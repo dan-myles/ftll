@@ -1,0 +1,256 @@
+namespace ftll.satellite
+
+priv struct Chat {
+    route: PinRoute
+    key: ftll.protocol.credential.Secret
+    body: str
+    streaming: bool
+}
+
+priv fn chat_request(state: Credentials, auth: str, raw: str) -> Option<Chat> needs { ftll.link.OpenSsl } {
+    let .Ok(.Object { keys, values }) = try std.json.Value.parse(raw) else { return .None }
+    let body = std.json.object()
+    let model: Option<str> = .None
+    let streaming = false
+    for i in 0..keys.len() {
+        let name = keys.get(i)
+        if name == "model" {
+            if model.is_some() { return .None }
+            let .Some(selected) = values.get(i).as_str() else { return .None }
+            model = .Some(selected.clone())
+        } else {
+            if name == "stream" { streaming = values.get(i).as_bool() ?? false }
+            body.push(name.clone(),values.get(i).clone())
+        }
+    }
+    let .Some(selected) = model else { return .None }
+    for id in state.routes.keys_view() {
+        let .Some(route) = state.routes.lookup(id) else { continue }
+        let .Some(copy) = state.copies.get_view(id) else { return .None }
+        if route.choice.pin.version != copy.version || state.reported.lookup(id) == .Some(copy.version) || state.refused.lookup(id) == .Some(copy.version) { continue }
+        let public = if copy.relay is .Some(token) && route.models.contains(selected) &&
+            ftll.link.constant_time_equal(std.bytes.of_str(auth),std.bytes.of_str("Bearer ${token.expose()}")) {
+            selected.clone()
+        } else {
+            let .Some(name) = route.authorize(selected,auth) else { continue }
+            move name
+        }
+        let .Some(key) = chat_key(copy.value) else { return .None }
+        body.push("model",.Str { value: public })
+        return .Some(Chat { route, key, body: body.finish().encode(), streaming })
+    }
+    .None
+}
+
+priv fn chat_current(shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat) -> bool {
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        let id = chat.route.choice.pin.account.value
+        let .Some(route) = state.credentials.routes.get_view(id) else { return false }
+        route.local == chat.route.local && state.credentials.refused.lookup(id) != .Some(route.choice.pin.version)
+    }
+}
+
+priv fn chat_error(client: ftll.link.Stream, status: u16) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
+    let data = "HTTP/1.1 $status Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    client.write(std.bytes.of_str(data),std.sys.Clock.now()+1000000000) ?? ()
+}
+
+// Buffer complete lines before writing any bytes. A provider can echo a
+// credential across several chunks, even in a successful event stream.
+priv fn chat_lines(client: ftll.link.Stream, key: ftll.protocol.credential.Secret, mut pending: std.bytes.Bytes,
+    bytes: [u8], done: bool, until: u64) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } fails { ftll.link.LinkError } {
+    let end: u64 = 0
+    for i in 0..bytes.len { if bytes[i] == 10 { end = i+1 } }
+    if done { end = bytes.len }
+    pending.push_bytes(bytes[0..end])
+    if (end > 0 || done) && pending.len() > 0 {
+        let value = pending.to_str() catch { _ => fail .Closed }
+        if value.contains(key.expose()) { fail .Closed }
+        client.write(pending.view_of(),until)?
+        pending.clear()
+    }
+    pending.push_bytes(bytes[end..bytes.len])
+}
+
+priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat)
+    needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } fails { ftll.link.LinkError } {
+    let until = std.sys.Clock.now()+3600000000000
+    let rx = std.bytes.Bytes.new()
+    defer rx.zeroize()
+    let scan: u64 = 0
+    let head: http.ReplyHead = loop {
+        if !chat_current(shared,chat) || std.sys.Clock.now() >= until { fail .Closed }
+        let piece = upstream.read_some(16384,std.sys.Clock.now()+500000000) catch {
+            ftll.link.LinkError.Timeout => continue
+            e => fail e
+        }
+        rx.push_bytes(piece)
+        if rx.len() > 65536 { fail .Closed }
+        if (try http.scan_head(rx.view_of(),mut scan)).is_ok() {
+            break http.parse_reply_head(rx.view_of(),false) catch { _ => fail .Closed }
+        }
+    }
+    if head.status < 200 || head.status >= 300 {
+        if head.status == 401 || head.status == 403 {
+            std.sync.Shared.with_mutex(shared) { mut state =>
+                let id = chat.route.choice.pin.account.value
+                if state.credentials.routes.get_view(id) is .Some(route) && route.local == chat.route.local {
+                    state.credentials.refused.insert(id.clone(),chat.route.choice.pin.version)
+                }
+            }
+        }
+        chat_error(client,if head.status >= 400 && head.status < 500 { head.status } else { 502 })
+        return
+    }
+    let mime = if chat.streaming { "text/event-stream" } else { "application/json" }
+    client.write(std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: $mime\r\nConnection: close\r\n\r\n"),until)?
+    let pending = std.bytes.Bytes.new()
+    defer pending.zeroize()
+    let decoder = http.ChunkedDecoder.new()
+    let decoded = std.bytes.Bytes.new()
+    defer decoded.zeroize()
+    let start = head.body_start
+    let total: u64 = 0
+    loop {
+        if !chat_current(shared,chat) || std.sys.Clock.now() >= until { fail .Closed }
+        decoded.clear()
+        let done = match head.framing {
+            .Empty => true
+            .Chunked => {
+                let _ = decoder.feed_bounded(rx.view_of()[start..rx.len()],mut decoded,ftll.protocol.MAX_FRAME_BYTES-total) catch { _ => fail .Closed }
+                decoder.is_done()
+            }
+            .Sized { len } => {
+                if len > ftll.protocol.MAX_FRAME_BYTES || rx.len()-start > len-total { fail .Closed }
+                decoded.push_bytes(rx.view_of()[start..rx.len()])
+                total+decoded.len() == len
+            }
+            .UntilClose => { decoded.push_bytes(rx.view_of()[start..rx.len()]); false }
+        }
+        total += decoded.len()
+        if total > ftll.protocol.MAX_FRAME_BYTES { fail .Closed }
+        chat_lines(client,chat.key,mut pending,decoded.view_of(),done,until)?
+        if done { return }
+        start = 0
+        rx.clear()
+        let piece = upstream.read_some(32768,std.sys.Clock.now()+500000000) catch {
+            ftll.link.LinkError.Timeout => continue
+            ftll.link.LinkError.Closed => {
+                if !(head.framing is .UntilClose) { fail .Closed }
+                chat_lines(client,chat.key,mut pending,[],true,until)?
+                return
+            }
+            e => fail e
+        }
+        rx.push_bytes(piece)
+    }
+}
+
+priv fn forward_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, chat: Chat)
+    needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock, std.sys.Net, std.sys.Dns } fails { ftll.link.LinkError } {
+    let .Some(target) = chat_url(chat.route.endpoint.base_url) else { fail .Closed }
+    let url = std.url.parse(target) catch { _ => fail .Closed }
+    let port: u16 = url.port ?? (if url.scheme == "https" { 443 } else { 80 })
+    let host = if url.host == "[::1]" { "::1" } else { url.host.clone() }
+    let endpoint = ftll.link.Endpoint { host, port }
+    let fd = endpoint.connect() catch { _ => fail .Closed }
+    defer std.sys.Net.close_quiet(move fd)
+    let until = std.sys.Clock.now()+30000000000
+    let upstream = if url.scheme == "https" {
+        ftll.link.Stream.public_tls(fd,url.host,until) catch { _ => fail ftll.link.LinkError.Tls }
+    } else { ftll.link.Stream.socket(fd) catch { _ => fail ftll.link.LinkError.Closed } }
+    defer upstream.close()
+    if !chat_current(shared,chat) { fail .Closed }
+    let header = "POST ${url.path} HTTP/1.1\r\nHost: ${endpoint.addr()}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${chat.body.len()}\r\nAuthorization: Bearer ${chat.key.expose()}\r\n\r\n"
+    defer header.zeroize()
+    upstream.write(std.bytes.of_str(header),until)?
+    upstream.write(std.bytes.of_str(chat.body),until)?
+    chat_response(client,upstream,shared,chat)?
+}
+
+priv fn receive_chat(client: ftll.link.Stream, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>) -> Chat
+    needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } fails { ftll.link.LinkError } {
+    let limit = std.sys.Clock.now()+30000000000
+    let rx = std.bytes.Bytes.new()
+    defer rx.zeroize()
+    let scan: u64 = 0
+    let (head,end) = loop {
+        rx.push_bytes(client.read_some(16384,limit)?)
+        match http.next_head(rx.view_of(),mut scan) {
+            .Whole { head, end } => break (head,end)
+            .More => continue
+            _ => fail ftll.link.LinkError.Closed
+        }
+    }
+    if http.method_name(head.method) != "POST" || http.target(rx.view_of(),head) != "/v1/chat/completions" { fail .Closed }
+    let text = std.text.from_utf8_slice(rx.view_of()[0..end]) catch { _ => fail .Closed }
+    let count: u64 = 0
+    for line in text.split("\r\n") { if std.text.ascii_lower_str(line).starts_with("authorization:") { count += 1 } }
+    if count != 1 { fail .Closed }
+    let .Some(auth) = executor_field(rx.view_of(),head,"authorization") else { fail .Closed }
+    let allowed = std.sync.Shared.with_mutex(shared) { mut state =>
+        for id in state.credentials.routes.keys_view() {
+            if state.credentials.copies.get_view(id) is .Some(copy) && copy.relay is .Some(token) &&
+                ftll.link.constant_time_equal(std.bytes.of_str(auth),std.bytes.of_str("Bearer ${token.expose()}")) { return true }
+            if state.credentials.routes.get_view(id) is .Some(route) &&
+                ftll.link.constant_time_equal(std.bytes.of_str(auth),std.bytes.of_str("Bearer ${route.token.expose()}")) { return true }
+        }
+        false
+    }
+    if !allowed || head.content_length > ftll.protocol.MAX_FRAME_BYTES { fail .Closed }
+    let body = std.bytes.Bytes.new()
+    defer body.zeroize()
+    let decoder = http.ChunkedDecoder.new()
+    let start = end
+    loop {
+        if head.chunked {
+            let _ = decoder.feed_bounded(rx.view_of()[start..rx.len()],mut body,ftll.protocol.MAX_FRAME_BYTES) catch { _ => fail .Closed }
+            if decoder.is_done() { break }
+        } else {
+            body.push_bytes(rx.view_of()[start..rx.len()])
+            if body.len() > head.content_length { fail .Closed }
+            if body.len() == head.content_length { break }
+        }
+        rx.clear()
+        start = 0
+        rx.push_bytes(client.read_some(32768,limit)?)
+    }
+    let raw = body.to_str() catch { _ => fail .Closed }
+    let chat = std.sync.Shared.with_mutex(shared) { mut state => chat_request(state.credentials,auth,raw) }
+    let .Some(request) = chat else { fail .Closed }
+    move request
+}
+
+priv linear struct Ingress {
+    socket: std.os.Fd
+    shared: std.sync.Shared<std.sync.Mutex<Equipment>>
+}
+
+priv fn chat_connection(move job: Ingress)
+    needs { std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } {
+    let Ingress { socket, shared } = move job
+    defer release_equipment(move shared)
+    let .Ok(client) = try ftll.link.Stream.take(move socket) else { return }
+    defer client.close()
+    let .Ok(request) = try receive_chat(client,shared) else { chat_error(client,401); return }
+    // Never repeat a POST after a timeout or write another response after a partial stream.
+    forward_chat(client,shared,request) ?? ()
+}
+
+priv fn serve_logins(socket: std.os.Fd, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>)
+    needs { std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Threads, std.tasks.Tasks } {
+    let _ = std.tasks.for_n_bounded(32,32) { _ =>
+        while !std.tasks.scope_cancelled() {
+            let .Ok(fd) = try std.sys.Net.accept(socket) else { break }
+            let ingress = Ingress { socket: move fd, shared: shared.share() }
+            match std.sys.Thread.spawn(move ingress,{ move job => chat_connection(move job) }) {
+                .Ok(worker) => std.sys.Thread.join(move worker)
+                .Err(e) => {
+                    let Ingress { socket: failed, shared: abandoned } = move e.arg
+                    std.sys.Net.close_quiet(move failed)
+                    release_equipment(move abandoned)
+                }
+            }
+        }
+    }
+}

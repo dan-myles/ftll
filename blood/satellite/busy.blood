@@ -10,7 +10,7 @@ priv fn return_busy(db: ftll.store.Db, job: DeliveryJob, replay: bool, now: i64)
     let .UserMessage { text, attachments } = item.body else { fail .Invalid }
     let id = new_queue_id() catch { _ => fail .Invalid }
     let entry = ftll.protocol.QueuedMessage { id: move id, item: .Some(job.item.clone()), text: text.clone(),
-        attachments: attachments.clone(), returned: .Some(true), maybe_received: .Some(replay) }
+        login: selected_login(job.owner), attachments: attachments.clone(), returned: .Some(true), maybe_received: .Some(replay) }
     let _ = append_event(db,.QueueReturned { thread: job.thread.clone(), message: move entry },now)?
 }
 

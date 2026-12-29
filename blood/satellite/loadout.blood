@@ -5,6 +5,9 @@ pub struct Loadout {
     pub blobs: ftll.blobs.Blobs
     pub base: std.json.Value = .Null
     pub deadbolt: str = "deadbolt"
+    priv builtin_routes: Vec<ftll.protocol.credential.Endpoint> = []
+    priv relay_port: u16 = 0
+    priv aliases: Map<str,std.json.Value> = Map.new()
     priv note: Option<str> = .None
     priv wanted: Map<str,str> = Map.new()
     priv running: Map<str,str> = Map.new()
@@ -107,8 +110,15 @@ priv fn config_text(state: Loadout, stored: StoredLoadout, endpoints: Vec<ftll.p
     }
     let (config,_) = ftll.opencode.render(stored.items,state.dir,state.base,available,state.deadbolt) catch { _ => fail .Invalid }
     let settings = stored.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
-    let result = ftll.opencode.apply_settings(config,settings,endpoints) catch { _ => fail .Invalid }
-    result.encode()
+    let providers = endpoints.clone()
+    if state.relay_port != 0 {
+        for endpoint in state.builtin_routes { providers.push(endpoint.clone()) }
+        for i in 0..providers.len() {
+            providers[i].base_url = "http://127.0.0.1:${state.relay_port}/v1"
+        }
+    }
+    let result = ftll.opencode.apply_settings(config,settings,providers) catch { _ => fail .Invalid }
+    pin_config(result,state.aliases)?
 }
 
 pub fn Loadout.fetch(state: Loadout, bundle: ftll.protocol.config.Bundle)

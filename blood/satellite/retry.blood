@@ -22,9 +22,12 @@ priv fn retry_plan(db: ftll.store.Db, thread: ftll.protocol.ThreadId, item: ftll
         [.Text(thread.value.clone()),.Text(item.value.clone()),move queued])?
     if rows.is_empty() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such undelivered message" } }
     let row = rows[0]
-    if !(row[4] is .Null) || (owner.login is .Some(login) && login.pin.is_some()) { fail unsupported_feature("Pinned login verification is unavailable") }
+    let saved: Option<ftll.protocol.credential.Pin> = if row[4] is .Null { .None } else {
+        .Some(std.json.decode<ftll.protocol.credential.Pin>(row[4].text()?) catch { _ => fail ftll.store.Error.Invalid })
+    }
+    check_saved_login(owner,saved)?
     let prompt = std.json.decode<StoredPrompt>(row[2].text()?) catch { _ => fail ftll.store.Error.Invalid }
-    if source is .Some(entry) && entry.login.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
+    if source is .Some(entry) { check_saved_login(owner,entry.login)? }
     let replay = if source is .Some(entry) { entry.maybe_received == .Some(true) } else { row[3].integer()? == 0 }
     let files = load_blobs(db,"item:${item.value}",prompt.attachments)?
     .Retry(Retry { thread: move owner, project: move project, item: item.clone(), session: row[5].text()?, moved: row[5].text()? != row[0].text()?, message: row[1].text()?,

@@ -14,9 +14,7 @@ priv fn command_plan(db: ftll.store.Db, id: ftll.protocol.ThreadId, operation: f
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let thread = changing(db,id)?
     if thread.status.is_running() { fail move_conflict("This thread is already running. Stop it or wait.") }
-    if (thread.login is .Some(login) && login.pin.is_some()) || (source is .Some(entry) && entry.login.is_some()) {
-        fail unsupported_feature("Pinned login verification is unavailable")
-    }
+    if source is .Some(entry) { check_saved_login(thread,entry.login)? }
     let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
         fail move_conflict("This thread has no session")
     }
@@ -58,7 +56,14 @@ priv fn prepare_command(job: AgentCommand, limit: Option<ftll.protocol.RuntimeMo
 
 // Commands have no backend message ID. The durable run is reattached on
 // restart, but an interrupted POST must never be repeated speculatively.
-priv fn deliver(job: DeliveryJob) needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+priv fn deliver(job: DeliveryJob) needs { ftll.backend.Backend, MachineServices } fails { ftll.backend.BackendError } {
+    if selected_login(job.owner) is .Some(pin) {
+        let config = login_config(job.owner,pin) catch { _ => fail ftll.backend.BackendError.Refused("The selected login is no longer available") }
+        let replay = job.body is .Prompt(_,prompt) && (prompt.replay || prompt.intent == .Steer)
+        ftll.backend.Backend.configure(job.session,.Login { config, pin: .Some(pin.clone()), replay }) catch {
+            _ => fail ftll.backend.BackendError.Refused("OpenCode could not confirm the selected login")
+        }
+    }
     if job.body is .Command(operation) {
         ftll.backend.Backend.prepare_session(job.session)?
         match operation {

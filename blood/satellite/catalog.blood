@@ -43,7 +43,7 @@ priv fn model_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, model: Optio
         fail ftll.protocol.RpcError.bad_request("Choose a public model and select its login separately.")
     }
     if thread.login is .Some(login) && login.pin.is_some() {
-        fail unsupported_feature("Changing this model requires login verification")
+        freeze_ready(db,id)?
     }
     let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
         fail move_conflict("This thread has no session")
@@ -53,17 +53,24 @@ priv fn model_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, model: Optio
 }
 
 priv fn configure_model(change: ModelChange) -> Prepared
-    needs { ftll.backend.Backend, std.sys.Random, std.sys.Clock } fails { ftll.protocol.RpcError } {
+    needs { ftll.backend.Backend, MachineServices, std.sys.Random, std.sys.Clock } fails { ftll.protocol.RpcError } {
     if change.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
     if change.login is .Some(login) {
-        if change.thread.login is .Some(previous) && previous.pin.is_some() {
+        if login.pin is .Some(pin) { let _ = login_config(change.thread,pin)? }
+        else if change.thread.login is .Some(previous) && previous.pin.is_some() {
             ftll.backend.Backend.configure(change.session,.Login { config: change.config.clone(), pin: login.pin.clone(), replay: false }) catch { _ => fail move_conflict("OpenCode did not confirm the login change") }
         }
         return .Configured(change.clone())
     }
     let prepared = change.clone()
     prepared.notice = .Some(new_item_id() catch { _ => fail ftll.protocol.RpcError.internal("Cannot allocate a notice") })
-    ftll.backend.Backend.configure(change.session,.Model(change.config.clone())) catch { e => fail backend_error(e) }
+    if selected_login(change.thread) is .Some(pin) {
+        let next = change.thread.clone()
+        next.model = change.config.model.clone()
+        next.variant = change.config.variant.clone()
+        let config = login_config(next,pin)?
+        ftll.backend.Backend.configure(change.session,.Login { config, pin: .Some(pin.clone()), replay: false }) catch { _ => fail move_conflict("OpenCode did not confirm the selected login") }
+    } else { ftll.backend.Backend.configure(change.session,.Model(change.config.clone())) catch { e => fail backend_error(e) } }
     .Configured(move prepared)
 }
 
@@ -81,7 +88,7 @@ priv fn commit_model(db: ftll.store.Db, request: ftll.protocol.RequestId, change
             if current.model != change.thread.model || std.json.encode(current.login) != std.json.encode(change.thread.login) {
                 return .Err(conflict("The login or model changed. Refresh the list and choose again."))
             }
-            if current.login is .Some(old) && old.pin.is_some() {
+            if std.json.encode(selected_login(current)) != std.json.encode(login.pin) {
                 freeze_ready(db,id) catch {
                     ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
                     e => return .Err(.Store(e))

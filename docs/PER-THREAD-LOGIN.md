@@ -4,35 +4,18 @@ A thread follows the machine default until the user pins a login.
 Threads can use different logins for one provider at once. At a limit, the user switches
 or waits. A missing or expired login blocks that pin.
 
-## Why a local proxy
+## Why a local relay
 
-In [OpenCode 2.4.6](../native/crates/ftll-opencode/openapi/opencode-2.4.6.json),
-`credential.activate` changes the active credential of an entire integration. Neither
-`Model.Ref` nor `session.prompt` takes a credential ID. Serial switches race background
-requests. An extra OpenCode per login cost 293 MiB median idle RSS on Apple silicon before
-MCP or language servers, and would split recovery across databases.
+OpenCode 2.4.6 activates credentials for an entire integration. Switching the active
+credential before each prompt races other threads, background work and retries.
+Running a separate server per account also splits session recovery across databases.
+In a local Apple silicon measurement each extra server used about 293 MiB at idle.
 
-Keep the existing OpenCode server, its DB and its restricted companion for projects that
-disallow plugins. Both use one supervised [CLIProxyAPI v8.1.31](https://github.com/router-for-me/CLIProxyAPI/tree/v8.1.31)
-per machine.
-
-## What worked
-
-A disposable Apple silicon run used two OpenCode providers on one 2.4.6 server. Each mapped
-`chat` to a different `modelID` (`ftll-a/chat` and `ftll-b/chat`). Each CLIProxy group had
-one prefix, one upstream and one disposable key. A loopback relay checked the key and model
-before forwarding to the test gateway. Two concurrent generations answered “pong” in 688 and
-862 ms. The relay saw each prompt once on its intended route. Both used the same hosted
-gateway login. Billing across real subscriptions remains untested.
-
-With a fake upstream, `session.generate` (the title API) used the parent's route for both
-parent and child. We checked the upstream request because the child's creation reply alone
-did not establish the route. A forced 401 reached one route once. Unprefixed and unknown
-models reached neither.
-
-In three fresh local runs both routes appeared after 77, 155 and 185 ms. CLIProxy peaked at
-76.2 to 78.9 MiB RSS (`wait4`, macOS arm64). These short runs exclude the cost of the FTLL
-relay, real OAuth clients and a full loadout.
+The Blood satellite runs one loopback listener for the managed OpenCode server
+and its restricted companion. Both see a private provider alias per account.
+Only the satellite maps that alias and its versioned model ID back to a fixed
+upstream. It does this in memory, so a second service, a shared proxy password
+and a downloaded executable are unnecessary.
 
 ## Which logins the relay accepts
 
@@ -61,7 +44,7 @@ Subscriptions lists subscription logins, which still follow the machine default.
 From the terminal, run `ftll accounts thread THREAD` to see
 the current choice and the Vault logins available for the thread's model. Append
 an account ID to pin that version or `default` to follow the machine again.
-Pinning requires a managed OpenCode server and a build with the bundled proxy.
+Pinning requires a managed OpenCode server and an available relay route.
 Leave the Settings text model empty. An explicit text model would send titles and
 summaries through the machine login. OpenCode agent and command model overrides
 also block pinned requests.
@@ -77,74 +60,32 @@ with the revision from `logins` and a selection of `"default"` or
 logins. A stale revision or account version requires a fresh choice. Finish any
 running work, answer pending requests and clear the queue before switching.
 
-## Release and license
-
-CLIProxyAPI v8.1.31 ships under the [MIT license](https://github.com/router-for-me/CLIProxyAPI/blob/v8.1.31/LICENSE).
-The license permits redistribution with its copyright and permission notice. We compared the
-license in the release archive with the one in the tagged source and kept the [notice](../native/crates/ftll-satellite/src/credentials/proxy/CLIProxyAPI-LICENSE.txt)
-verbatim. The macOS bundle puts it in `Contents/Resources`. Run `ftll --cliproxy-license`
-to verify the embedded executable and print the same notice on a headless install.
-
-The [bundle script](../scripts/bundle-macos.sh) embeds the executable in `ftll` so the app,
-standalone CLI, SSH installs and binary updates carry the same version. It checks the archive
-SHA-256 before extraction and the executable SHA-256 after signing. The satellite checks it
-again when staging its private copy. For an offline bundle, point `FTLL_CLIPROXY_ARCHIVE` at
-the release tarball. Ordinary Cargo builds skip the download. To build with a local copy, set
-`FTLL_BUNDLE_CLIPROXY` to the pinned executable at build time.
-
 ## Request path and recovery
 
-1. The Construct sends only in-scope [Vault](BYOK.md) accounts. The satellite builds a
-   private provider alias from the stable account ID. Map each alias to a unique model
-   prefix with one credential. Reject duplicate routes, provider or model mismatches
-   and collisions with user providers. Hide internal aliases from catalogs, defaults,
-   imports and user input. A client names an account, never a proxy route.
-2. Start the proxy on first use under a watchdog with a clean environment and private
-   working directory. Bind loopback only. Disable management, discovery, plugins, remote
-   catalogs, request logging (including error files), failover and retries. Authenticate
-   each launch, check its exact model list and reject unauthenticated access before use.
-   Share concurrent starts. Reap verified survivors, back off on crashes and stop with
-   the satellite. A failed proxy blocks pins only. Ship a checksummed binary with its
-   MIT license. Never discover a proxy on PATH or load user config.
-3. Keep upstream secrets out of arguments, environment, generated configs, events and logs.
-   CLIProxy client keys open the whole proxy. Only the satellite and proxy hold that key.
-   Give OpenCode one short-lived loopback credential per alias through its credential API.
-   Check the token, alias and model together on ingress. On egress check a separate route
-   token, version and scope, then attach the Vault credential to a fixed upstream with
-   redirects off. Rotate tokens on restart. Use 0700 directories and 0600 files. Same-user
-   hostile code remains outside this boundary.
-4. Pin under the thread lock, only while idle with no queued sends, children or approvals.
-   Check the account, version, provider, scope and model at admission and again before
-   dispatch. Save the effective account ID and version with each accepted message and run.
-   Use them for usage, errors, retries and steers. Switch the session model to the alias and read it
-   back before sending. Titles, compaction, drafts, agents and forks inherit the route.
-   Reject overrides that escape it, including a different Settings text model. A machine
-   move must reauthorize the same account before import.
-5. Revoke routes before acknowledging removal. Reject stale requests, cancel affected
-   work, wipe local copies and finish interrupted cleanup at boot. One refresh owner per
-   OAuth login writes back through Vault's version check. Reject unsupported flows until
-   their adapter proves refresh, revoke and account isolation. External servers and
-   machine-local logins cannot be pinned.
-6. On restart or reconnect, reconcile Vault versions, proxy health and OpenCode aliases
-   before resuming. Use the existing session spine and checkpoints. Compare the durable
-   pin to the server's model before replaying the original message ID. If uncertain,
-   keep the transcript readable and ask the user to sign in again or change the pin.
+1. The Construct sends the accounts in scope for this satellite. The satellite
+   hashes the account ID for the alias and the account version plus public model
+   ID for its private model. Replacing a key invalidates previous model IDs.
+   The alias config contains a loopback URL and model names. OpenCode receives
+   a separate random bearer for each alias through its credential API.
+2. The picker reads the persisted selection and its revision. Changing a login
+   requires an idle thread with no queued sends or pending approvals. The user
+   can still see a saved selection after the corresponding login disappears.
+3. At admission, match the provider, model, account and version. Record the pin
+   with the run, queue entry and outbox message. Before sending, verify the
+   session model through OpenCode. A steer or replay must already have the
+   right model. If the route is unavailable, leave the conversation readable
+   and stop the send. Returning to the machine default is an explicit choice.
+4. The relay accepts only a POST to `/v1/chat/completions`. Check the bearer
+   and private model together. Replace the model with its public name and
+   send one request to the configured upstream. OpenSSL verifies the system
+   trust chain and hostname for HTTPS. Never follow redirects, retry a POST,
+   or fall back to another account.
+5. Discard upstream errors and headers. Check complete response lines for an
+   echoed key before forwarding them, including across network chunk boundaries.
+   A 401 or 403 blocks the account version. Removing the route stops further
+   forwarding. New satellite processes issue new loopback credentials.
+6. Keep the public model in the transcript and on the wire. Moves, retries and
+   background actions that cannot confirm the saved pin must fail closed.
 
-## Delivery order
-
-Keep pinning unavailable until the backend can enforce it.
-
-1. Compile one route per account and model. Test duplicate routes, crossed credentials,
-   unknown aliases, rejection and absence of upstream secrets with two concurrent routes.
-2. Supervise the pinned proxy binary. Test a first-use race, a port collision, a wrong
-   binary, death on either side of readiness and satellite death.
-3. Wire the authenticated relay, Vault apply and revocation. Race rotation with removal,
-   crash around publication and cleanup, and scan files and logs for canaries.
-4. Add and verify provider-specific adapters. Test OAuth expiry, refresh conflicts,
-   restricted projects and unsupported logins. Block any unverified adapter.
-5. Add the capability, revision-checked pin command, CLI, MCP, protocol bump and next
-   satellite migration. Old rows follow the default. Race selection, send and a move.
-6. Route all generation and recovery. Crash before and after the switch, send and
-   checkpoint. Simulate duplicate commands, gaps and reconnects. Assert one account per
-   accepted message, no duplicate turn and no use after revocation.
-7. Add the manual picker, Subscriptions and the effective account on running threads.
+The previous Rust release used CLIProxyAPI between two loopback listeners.
+Blood packages need neither that executable nor its license command.

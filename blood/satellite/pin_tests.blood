@@ -1,0 +1,45 @@
+namespace ftll.satellite
+
+test "a private model matches only its account token and Vault version" {
+    provide { std.sys.Host, ftll.link.OpenSsl } {
+        let account = ftll.protocol.credential.Wanted { id: ftll.protocol.credential.AccountId { value: "acc_a" }, version: 4,
+            integration: "openai", label: "personal", kind: .Key, value: ftll.protocol.credential.Value.key(ftll.link.new_token()?) }
+        let .Some(a) = route_for(account,[]) else { fail account_error() }
+        account.id.value = "acc_b"
+        let .Some(b) = route_for(account,[]) else { fail account_error() }
+        let .Some(model) = a.model("openai/gpt-4o") else { fail account_error() }
+        assert a.model("other/gpt-4o").is_none()
+        assert a.authorize(model,"Bearer ${a.token.expose()}") == .Some("gpt-4o")
+        assert a.authorize(model,"Bearer ${b.token.expose()}").is_none()
+        assert b.authorize(model,"Bearer ${b.token.expose()}").is_none()
+        account.id.value = "acc_a"
+        account.version = 5
+        let .Some(next) = route_for(account,[]) else { fail account_error() }
+        assert next.alias == a.alias && next.authorize(model,"Bearer ${next.token.expose()}").is_none()
+        assert route_for(account,[a.endpoint.clone()]).is_none()
+        assert chat_url("http://provider.invalid").is_none()
+        assert chat_url("https://user@provider.invalid").is_none()
+        assert chat_url("http://127.0.0.1:9001/v1/") == .Some("http://127.0.0.1:9001/v1/chat/completions")
+    }
+}
+
+test "a successful provider response cannot echo a key split across chunks" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let addr = std.sys.SocketAddr.localhost(std.sys.Net.local_port(listener)?)
+        let client = ftll.link.Stream.take(ftll.link.connect(addr)?)?
+        defer client.close()
+        let server = ftll.link.Stream.take(std.sys.Net.accept(listener)?)?
+        defer server.close()
+        let key = ftll.protocol.credential.Secret.new(ftll.link.new_token()?)
+        let bytes = std.bytes.of_str(key.expose())
+        let pending = std.bytes.Bytes.new()
+        let limit = std.sys.Clock.now()+60000000000
+        chat_lines(server,key,mut pending,std.bytes.of_str("ok\n"),false,limit)?
+        chat_lines(server,key,mut pending,bytes[0..8],false,limit)?
+        assert (try chat_lines(server,key,mut pending,bytes[8..bytes.len()],true,limit)).is_err()
+        server.write(std.bytes.of_str("end"),limit)?
+        assert client.read_exact(6,limit)? == std.bytes.of_str("ok\nend")
+    }
+}

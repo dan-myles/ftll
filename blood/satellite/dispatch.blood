@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Logins(ftll.protocol.Thread)
     Command(AgentCommand)
     Edit(Conversation)
     Configure(ModelChange)
@@ -74,6 +75,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Core(.SlashCommandRun { thread, name, arguments }) => command_plan(db,thread,.Slash { name: name.clone(), arguments: arguments.clone() },.None)?
         .Core(.ThreadClear { thread }) => conversation(db,thread,.None)?
         .Core(.ThreadRewind { thread, item }) => conversation(db,thread,.Some(item.clone()))?
+        .Core(.ThreadLogins { thread }) => .Logins(thread_record(db,thread)?)
         .Core(.ThreadLoginSet { thread, revision, selection }) => login_change(db,thread,revision,selection)?
         .Core(.ThreadConfigure { thread, model, variant }) => model_change(db,thread,model,variant)?
         .Core(.ModelList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Models)
@@ -141,9 +143,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
                 fail unsupported_feature("This queue entry needs its original backend operation")
             }
             let owner = thread_record(db,thread)?
-            if entry.login.is_some() || (owner.login is .Some(login) && login.pin.is_some()) {
-                fail unsupported_feature("Pinned login verification is unavailable")
-            }
+            check_saved_login(owner,entry.login)?
             let project = project_record(db,owner.project)?
             let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
             let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
@@ -152,7 +152,6 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Core(.MessageSend { thread, text, attachments, delivery }) => {
             let owner = thread_record(db,thread)?
             let project = project_record(db,owner.project)?
-            if owner.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
             let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
             let .Some(bound) = session else { fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has no session" } }
             .Send(move project,move owner,move bound,text.clone(),attachments.clone(),delivery,.None)
@@ -196,6 +195,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
     fails { ftll.protocol.RpcError } {
     match work {
+        .Logins(thread) => .Catalog(login_read(thread,MachineServices.logins(thread)))
         .Interrupt(session,run) => {
             ftll.backend.Backend.interrupt(session,run) catch { e => fail backend_error(e) }
             .Interrupted
@@ -251,7 +251,15 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
             .Project(move project)
         }
-        .Relocate(source,target,model) => .Created(prepare_relocation(source,target,model,limit,now)?)
+        .Relocate(source,target,model) => {
+            if selected_login(source) is .Some(pin) {
+                let next = source.clone()
+                next.project = target.id.clone()
+                next.model = model.clone()
+                let _ = login_config(next,pin)?
+            }
+            .Created(prepare_relocation(source,target,model,limit,now)?)
+        }
         .Create(plan,project,title,model,history,mode) => {
             check_mode(limit,mode)?
             if model is .Some(name) && name.trim().starts_with("ftll-pin-") { fail ftll.protocol.RpcError.bad_request("Choose a public model") }
@@ -273,12 +281,12 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             prepared.members = plan.projects.clone()
             .Created(move prepared)
         }
-        .Command(job) => prepare_command(job,limit,now)?
+        .Command(job) => bind_message(prepare_command(job,limit,now)?)?
         .Edit(job) => edit_conversation(job,limit)?
         .Configure(change) => configure_model(change)?
         .Retry(job) => {
             if job.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
-            .Message(prepare_retry(job,limit,now)?,.Steer)
+            bind_message(.Message(prepare_retry(job,limit,now)?,.Steer))?
         }
         .Send(project,thread,session,text,files,delivery,source) => {
             if thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
@@ -287,7 +295,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
                 _ => fail ftll.protocol.RpcError.bad_request("Could not prepare this message and its attachments")
             }
             message.source = source.clone()
-            .Message(move message,delivery)
+            bind_message(.Message(move message,delivery))?
         }
         .Respond(answer) => {
             answer.send() catch { e => fail backend_error(e) }

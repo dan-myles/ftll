@@ -12,7 +12,6 @@ priv fn relocation(db: ftll.store.Db, thread: ftll.protocol.ThreadId, project: f
     let source = thread_record(db,thread)?
     if source.project == project { fail ftll.protocol.RpcError.bad_request("Choose another project.") }
     if source.status.is_running() || source.resume_at.is_some() { fail move_conflict("Finish the turn and cancel scheduled resumes before moving this thread.") }
-    if source.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("Pinned login verification is unavailable") }
     let target = project_record(db,project)?
     if target.sidebar.archived || target.sidebar.scratch { fail move_conflict("Choose an active project with a checkout on this machine.") }
     (move source,move target)

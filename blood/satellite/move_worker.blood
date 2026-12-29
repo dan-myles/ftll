@@ -62,6 +62,9 @@ priv fn move_import(state: Equipment, call: MachineCall, projects: Vec<ftll.prot
     let manifest = read_manifest(blobs,id)?
     let limit = managed_mode(policy_path()) catch { _ => fail move_conflict("Cannot read the machine policy") }
     verify_manifest(manifest,transfer,limit)?
+    let config = if selected_login(manifest.thread) is .Some(pin) {
+        private_config(manifest.thread,pin,login_choices(state,manifest.thread))?
+    } else { ftll.backend.SessionConfig { model: manifest.thread.model.clone(), variant: manifest.thread.variant.clone() } }
     let target: Option<ftll.protocol.Project> = for project in projects {
         if project.id == manifest.thread.project { break .Some(project.clone()) }
     } else { .None }
@@ -121,7 +124,7 @@ priv fn move_import(state: Equipment, call: MachineCall, projects: Vec<ftll.prot
     } else { .None }
     let directory = if workspace is .Some(work) { work.path.clone() } else { project.path.clone() }
     let session = ftll.backend.Backend.import_session(ftll.backend.ImportSession {
-        directory, config: ftll.backend.SessionConfig { model: manifest.thread.model.clone(), variant: manifest.thread.variant.clone() },
+        directory, config,
         project_config: enabled, export, brief: transfer_brief(manifest.thread,manifest.items)
     }) catch { _ => fail move_conflict("The agent could not import this session") }
     let caps = ftll.backend.Backend.capabilities()

@@ -31,15 +31,6 @@ pub enum ReadResult {
 
 priv fn is_read(db: ftll.store.Db, id: u64, command: ftll.protocol.Command) -> Option<ftll.link.Frame>
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    if command is .Core(.ThreadLogins { thread }) {
-        let .Some(raw) = db.thread(thread.value)? else {
-            return .Some(failure(id,ftll.protocol.RpcError { code: .NotFound, message: "No such thread" }))
-        }
-        let stored = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail .Invalid }
-        let current = stored.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }
-        // Without a verified route even a locally installed key cannot be selected.
-        return .Some(answer(id,.Core(.ThreadLogins { current, choices: [] })))
-    }
     if command is .Core(.AttachmentRead { thread, item, position }) {
         let attachment = item_attachment(db,thread,item,position)?
         if attachment is .Some(data) { return .Some(answer(id,.Core(.Attachment { attachment: move data }))) }

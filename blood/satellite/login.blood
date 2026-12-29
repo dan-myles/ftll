@@ -5,16 +5,89 @@ priv fn login_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, revision: u6
     let thread = changing(db,id)?
     let login = thread.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }
     if login.revision != revision { fail move_conflict("The login changed. Refresh the list and choose again.") }
-    if selection is .Pin(_) { fail move_conflict("This login is unavailable for the selected model on this machine.") }
-    if login.pin.is_some() {
+    let selected: Option<ftll.protocol.credential.Pin> = if selection is .Pin(pin) { .Some(pin.clone()) } else { .None }
+    if std.json.encode(login.pin) != std.json.encode(selected) {
         freeze_ready(db,id)?
         if revision == std.u64.MAX { fail move_conflict("Login revision exhausted") }
         login.revision += 1
-        login.pin = .None
+        login.pin = move selected
     }
     let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
         fail move_conflict("This thread has no session")
     }
     let config = ftll.backend.SessionConfig { model: thread.model.clone(), variant: thread.variant.clone() }
     .Configure(ModelChange { thread: move thread, session: ftll.backend.SessionId { value: move session }, config, login: .Some(move login) })
+}
+
+priv fn selected_login(thread: ftll.protocol.Thread) -> Option<ftll.protocol.credential.Pin> {
+    if thread.login is .Some(login) { login.pin.clone() } else { .None }
+}
+
+priv fn check_saved_login(thread: ftll.protocol.Thread, saved: Option<ftll.protocol.credential.Pin>) fails { ftll.protocol.RpcError } {
+    if std.json.encode(selected_login(thread)) != std.json.encode(saved) { fail move_conflict("This message belongs to another login") }
+}
+
+priv fn login_choices(state: Equipment, thread: ftll.protocol.Thread) -> Vec<ftll.protocol.credential.LoginChoice>
+    needs { std.sys.Fs } {
+    if !state.managed || thread.backend != "opencode" { return [] }
+    let .Some(model) = thread.model else { return [] }
+    let stored: Option<StoredLoadout> = try load_loadout(state.loadout.dir)
+    let .Some(snapshot) = stored else { return [] }
+    let settings = snapshot.settings ?? ftll.protocol.settings.MachineSettings {}
+    if !settings.text("models.text",.None).is_empty() || settings.text("opencode.server",.None) == "external" { return [] }
+    let disabled = settings.get("providers.disabled",.Some(thread.project.clone()))
+    let choices: Vec<ftll.protocol.credential.LoginChoice> = []
+    let ids = state.credentials.routes.keys()
+    ids.sort()
+    for id in ids {
+        let .Some(route) = state.credentials.routes.get_view(id) else { continue }
+        let .Some(copy) = state.credentials.copies.get_view(id) else { continue }
+        if route.choice.pin.version != copy.version || state.credentials.reported.lookup(id) == .Some(copy.version) || state.credentials.refused.lookup(id) == .Some(copy.version) || route.model(model).is_none() { continue }
+        if disabled.is_array() {
+            let blocked = for i in 0..disabled.len() {
+                if disabled.at_view(i) is .Some(entry) && entry.as_str() == .Some(route.endpoint.id.clone()) { break true }
+            } else { false }
+            if blocked { continue }
+        }
+        choices.push(route.choice.clone())
+    }
+    move choices
+}
+
+priv fn login_config(thread: ftll.protocol.Thread, pin: ftll.protocol.credential.Pin) -> ftll.backend.SessionConfig
+    needs { MachineServices } fails { ftll.protocol.RpcError } {
+    private_config(thread,pin,MachineServices.logins(thread))?
+}
+
+priv fn private_config(thread: ftll.protocol.Thread, pin: ftll.protocol.credential.Pin, choices: Vec<ftll.protocol.credential.LoginChoice>)
+    -> ftll.backend.SessionConfig fails { ftll.protocol.RpcError } {
+    let error = move_conflict("This thread's login is unavailable. Restore it or choose another login.")
+    let .Some(model) = thread.model else { fail error.clone() }
+    let split: Option<u64> = try std.text.find(model,"/")
+    let .Some(pos) = split else { fail error.clone() }
+    for choice in choices {
+        if choice.pin.account != pin.account || choice.pin.version != pin.version { continue }
+        let alias = "ftll-pin-${route_tag(pin.account.value)}"
+        let tag = route_tag("${pin.version}:${model[pos+1..model.len()]}")
+        return ftll.backend.SessionConfig { model: .Some("$alias/$tag"), variant: thread.variant.clone() }
+    }
+    fail error.clone()
+}
+
+priv fn login_read(thread: ftll.protocol.Thread, choices: Vec<ftll.protocol.credential.LoginChoice>) -> ftll.protocol.Reply {
+    let current = thread.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }
+    .Core(.ThreadLogins { current, choices: choices.clone() })
+}
+
+priv fn bind_message(move prepared: Prepared) -> Prepared needs { MachineServices } fails { ftll.protocol.RpcError } {
+    if prepared is .Message(message,delivery) {
+        if message.thread.model is .Some(model) && model.trim().starts_with("ftll-pin-") { fail move_conflict("Choose a public model") }
+        if selected_login(message.thread) is .Some(pin) {
+            let _ = login_config(message.thread,pin)?
+            let next = message.clone()
+            next.run.login = .Some(pin.clone())
+            return .Message(move next,delivery)
+        }
+    }
+    move prepared
 }

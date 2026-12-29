@@ -42,7 +42,7 @@ priv fn conversation(db: ftll.store.Db, id: ftll.protocol.ThreadId, item: Option
         fail move_conflict("This thread has no session")
     }
     let edit: Edit = if item is .Some(target) { rewind_point(db,id,target)? } else {
-        if thread.login is .Some(login) && (login.revision > 0 || login.pin.is_some()) {
+        if thread.login is .Some(login) && login.pin.is_some() {
             fail unsupported_feature("Starting a fresh session requires login verification")
         }
         .Clear

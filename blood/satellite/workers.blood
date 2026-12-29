@@ -6,6 +6,7 @@ priv enum DeliveryBody {
 }
 
 priv struct DeliveryJob {
+    owner: ftll.protocol.Thread
     thread: ftll.protocol.ThreadId
     run: ftll.protocol.RunId
     item: ftll.protocol.TurnItemId

@@ -11,7 +11,7 @@ priv fn forget_revoked(equipment: view std.sync.Shared<std.sync.Mutex<Equipment>
         let deleted: Option<()> = try state.keys.delete(PASSWORD_ACCOUNT)
         if !agents { return cleared.is_some() && deleted.is_some() }
         let call = MachineCall { peer: .Commander, request: ftll.protocol.RequestId { value: "revoked" }, command: .Credentials(.ForgetAll) }
-        let forgotten = try state.credentials.handle(call,state.loadout)
+        let forgotten = try state.credentials.handle(call,mut state.loadout)
         if forgotten.is_err() || cleared.is_none() || deleted.is_none() { return false }
         std.sys.Fs.remove("${state.data}/accounts-revoked") catch {
             std.sys.IoError { kind: .NotFound, .. } => return true

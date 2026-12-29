@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv layer Unavailable: MachineServices {
+    fn logins(thread: ftll.protocol.Thread) -> Vec<ftll.protocol.credential.LoginChoice> { [] }
     fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError } {
         fail unsupported_feature("No machine services")
     }

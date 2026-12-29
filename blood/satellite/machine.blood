@@ -27,6 +27,7 @@ pub struct MachineResult {
 }
 
 pub shareable service MachineServices {
+    fn logins(thread: ftll.protocol.Thread) -> Vec<ftll.protocol.credential.LoginChoice>
     fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError }
     fn commit(db: ftll.store.Db, call: MachineCall, result: MachineResult) fails { ftll.store.Error, ftll.protocol.RpcError }
 }
@@ -38,6 +39,7 @@ pub fn prepare_machine(call: MachineCall) -> MachineResult needs { MachineServic
 
 // These commands carry private values or report changing host state.
 priv fn live_reply(command: ftll.protocol.Command) -> bool {
+    command is .Core(.ThreadLogins { .. }) ||
     command is .Repos(.Heads { .. }) || command is .Repos(.Send { .. }) || command is .Repos(.Receive { .. }) ||
         command is .Config(.Apply { .. }) || command is .Update(_) || command is .Provider(_) || command is .Credentials(_) || command is .Build(_) || command is .Device(_) ||
         command is .Setup(.Doctor { .. }) || command is .Machine(.Diagnose { .. })

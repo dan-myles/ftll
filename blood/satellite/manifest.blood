@@ -178,7 +178,6 @@ priv fn verify_manifest(manifest: MoveManifest, transfer: str, limit: Option<ftl
     if manifest.transfer != transfer || manifest.version != 1 { fail ftll.protocol.RpcError.bad_request("This manifest is for another move or version") }
     check_mode(limit,manifest.thread.runtime_mode)?
     if manifest.thread.model is .Some(model) && model.trim().starts_with("ftll-pin-") { fail move_conflict("Choose a public model") }
-    if manifest.thread.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("This move needs a pinned login") }
     let items: Set<str> = Set.new()
     let runs: Set<str> = Set.new()
     for run in manifest.runs {

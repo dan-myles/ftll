@@ -140,7 +140,7 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
     if message.operation is .Some(operation) {
         if db.integer("SELECT EXISTS(SELECT 1 FROM runs r JOIN items i ON i.run=r.id WHERE r.id=?1 AND r.status='running' AND i.id=?2 AND r.thread=?3)",
             [.Text(message.run.id.value.clone()),.Text(message.item.value.clone()),.Text(message.thread.id.value.clone())])? == 0 { return }
-        let job = DeliveryJob { thread: message.thread.id.clone(), run: message.run.id.clone(), item: message.item.clone(),
+        let job = DeliveryJob { owner: message.thread.clone(), thread: message.thread.id.clone(), run: message.run.id.clone(), item: message.item.clone(),
             session: ftll.backend.SessionId { value: message.session.clone() }, body: .Command(operation.clone()) }
         if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }
         let _ = scheduler.delivering.insert(message.thread.id.clone())
@@ -156,7 +156,7 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
     } else { message.resolved.prompt_text(message.text) }
     let row = Outbound { item: message.item.clone(), thread: message.thread.id.clone(), message: message.message.clone(),
         session: message.session.clone(), text: move text, attachments: message.resolved.files.clone() }
-    let job = DeliveryJob { thread: message.thread.id.clone(), run: ftll.protocol.RunId { value: id.clone() }, item: message.item.clone(),
+    let job = DeliveryJob { owner: message.thread.clone(), thread: message.thread.id.clone(), run: ftll.protocol.RunId { value: id.clone() }, item: message.item.clone(),
         session: ftll.backend.SessionId { value: message.session.clone() },
         body: .Prompt(ftll.backend.MessageRef { value: message.message.clone() },row.prompt(intent,message.retry == .Some(true))) }
     if queue.try_send(.Deliver(move job)) is .Err(_) { fail ftll.link.LinkError.Closed }

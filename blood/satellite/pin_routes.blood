@@ -1,0 +1,228 @@
+namespace ftll.satellite
+
+// Only the public alias and model identifiers go into opencode.json. The
+// credential API gets a fresh loopback token, never the upstream key.
+pub struct PinRoute {
+    choice: ftll.protocol.credential.LoginChoice
+    endpoint: ftll.protocol.credential.Endpoint
+    alias: str
+    models: Map<str,str>
+    token: ftll.protocol.credential.Secret
+    local: str
+}
+
+priv fn route_tag(value: str) -> str {
+    let digest = ftll.files.hash_hex(std.bytes.of_str(value))
+    digest[0..32].clone()
+}
+
+priv fn builtin_chat(id: str) -> Option<ftll.protocol.credential.Endpoint> {
+    let names: Vec<str> = []
+    let base = match id {
+        "openai" => {
+            names = ["gpt-4.1","gpt-4.1-mini","gpt-4.1-nano","gpt-4o","gpt-4o-mini"]
+            "https://api.openai.com/v1"
+        }
+        "groq" => {
+            names = ["llama-3.1-8b-instant","llama-3.3-70b-versatile"]
+            "https://api.groq.com/openai/v1"
+        }
+        "deepseek" => { names = ["deepseek-chat","deepseek-reasoner"]; "https://api.deepseek.com" }
+        _ => return .None
+    }
+    let models: Vec<ftll.protocol.credential.EndpointModel> = []
+    for name in names { models.push(ftll.protocol.credential.EndpointModel { id: name.clone() }) }
+    .Some(ftll.protocol.credential.Endpoint { id: id.clone(), name: id.clone(), base_url: base, models })
+}
+
+priv fn chat_url(base: str) -> Option<str> {
+    if base.contains("\\") { return .None }
+    for i in 0..base.len() { if base.byte(i) <= 32 || base.byte(i) >= 127 { return .None } }
+    let end = base.len()
+    while end != 0 && base.byte(end-1) == 47 { end -= 1 }
+    let value = "${base[0..end]}/chat/completions"
+    let .Ok(url) = try std.url.parse(value) else { return .None }
+    if !url.userinfo.is_empty() || url.host.is_empty() || url.query.is_some() || url.fragment.is_some() { return .None }
+    if url.scheme != "https" && !(url.scheme == "http" && (url.host == "127.0.0.1" || url.host == "[::1]" || url.host == "::1")) { return .None }
+    .Some(move value)
+}
+
+priv fn chat_key(value: ftll.protocol.credential.Value) -> Option<ftll.protocol.credential.Secret> {
+    let .Ok(info) = try value.check() else { return .None }
+    if info.kind != .Key { return .None }
+    let .Ok(data) = try std.json.Value.parse(value.expose()) else { return .None }
+    let .Some(raw) = data.get_view("key") else { return .None }
+    let .Some(key) = raw.as_str() else { return .None }
+    if key.is_empty() { return .None }
+    for i in 0..key.len() { if key.byte(i) <= 32 || key.byte(i) >= 127 { return .None } }
+    .Some(ftll.protocol.credential.Secret.new(key.clone()))
+}
+
+priv fn matches_token(value: ftll.protocol.credential.Value, token: ftll.protocol.credential.Secret) -> bool {
+    let .Some(key) = chat_key(value) else { return false }
+    key.expose() == token.expose()
+}
+
+priv fn route_for(wanted: ftll.protocol.credential.Wanted, endpoints: Vec<ftll.protocol.credential.Endpoint>)
+    -> Option<PinRoute> needs { std.sys.Random } {
+    if wanted.integration.starts_with("ftll-pin-") || wanted.kind == .Oauth || chat_key(wanted.value).is_none() { return .None }
+    let custom: Option<ftll.protocol.credential.Endpoint> = .None
+    for item in endpoints {
+        if item.id != wanted.integration { continue }
+        if custom.is_some() || wanted.kind != .Endpoint { return .None }
+        custom = .Some(item.clone())
+    }
+    if wanted.kind == .Key { custom = builtin_chat(wanted.integration) }
+    let .Some(endpoint) = custom else { return .None }
+    if (try endpoint.validate()).is_err() || endpoint.models.is_empty() || chat_url(endpoint.base_url).is_none() { return .None }
+    let models: Map<str,str> = Map.new()
+    for model in endpoint.models {
+        if models.contains(model.id) { return .None }
+        let tagged = route_tag("${wanted.version}:${model.id}")
+        models.insert(model.id.clone(),move tagged)
+    }
+    let alias = "ftll-pin-${route_tag(wanted.id.value)}"
+    let .Ok(uuid) = try std.Uuid.v4() else { return .None }
+    let .Ok(token) = try ftll.link.new_token() else { return .None }
+    let choice = ftll.protocol.credential.LoginChoice { pin: ftll.protocol.credential.Pin { account: wanted.id.clone(), version: wanted.version },
+        label: wanted.label.clone(), active: wanted.active == .Some(true) }
+    .Some(PinRoute { choice, endpoint: endpoint.clone(), local: "$alias-${uuid.text()}", alias, models, token: ftll.protocol.credential.Secret.new(move token) })
+}
+
+pub fn PinRoute.model(route: PinRoute, selected: str) -> Option<str> {
+    let prefix = "${route.endpoint.id}/"
+    if !selected.starts_with(prefix) { return .None }
+    let .Some(tag) = route.models.get_view(selected[prefix.len()..selected.len()]) else { return .None }
+    .Some("${route.alias}/$tag")
+}
+
+pub fn PinRoute.authorize(route: PinRoute, model: str, auth: str) -> Option<str> needs { ftll.link.OpenSsl } {
+    if !ftll.link.constant_time_equal(std.bytes.of_str(auth),std.bytes.of_str("Bearer ${route.token.expose()}")) { return .None }
+    for key in route.models.keys_view() {
+        if route.models.get_view(key) is .Some(tag) && model == "${route.alias}/$tag" { return .Some(key.clone()) }
+    }
+    .None
+}
+
+priv fn route_provider(route: PinRoute, port: u16) -> std.json.Value {
+    let models = std.json.object()
+    for key in route.models.keys_view() {
+        let .Some(id) = route.models.lookup(key) else { continue }
+        let model = std.json.object()
+        model.push("name",.Str { value: id.clone() })
+        model.push("modelID",.Str { value: "${route.alias}/$id" })
+        models.push(id.clone(),model.finish())
+    }
+    let settings = std.json.object()
+    settings.push("baseURL",.Str { value: "http://127.0.0.1:$port/v1" })
+    let provider = std.json.object()
+    provider.push("settings",settings.finish())
+    provider.push("models",models.finish())
+    provider.push("name",.Str { value: route.alias.clone() })
+    provider.push("package",.Str { value: "@ai-sdk/openai-compatible" })
+    provider.finish()
+}
+
+priv fn pin_config(config: std.json.Value, aliases: Map<str,std.json.Value>) -> str fails { LoadoutError } {
+    if aliases.is_empty() { return config.encode() }
+    let root = std.json.object()
+    let providers = std.json.object()
+    let .Object { keys, values } = config else { fail .Invalid }
+    for i in 0..keys.len() {
+        if keys.get(i) != "providers" { root.push(keys.get(i).clone(),values.get(i).clone()); continue }
+        let .Object { keys: names, values: entries } = values.get(i) else { fail .Invalid }
+        for j in 0..names.len() {
+            if aliases.contains(names.get(j)) { fail .Invalid }
+            providers.push(names.get(j).clone(),entries.get(j).clone())
+        }
+    }
+    for name in aliases.keys_view() {
+        if aliases.lookup(name) is .Some(entry) { providers.push(name.clone(),entry) }
+    }
+    root.push("providers",providers.finish())
+    root.finish().encode()
+}
+
+priv fn install_routes(mut state: Credentials, mut loadout: Loadout, accounts: Vec<ftll.protocol.credential.Wanted>,
+    endpoints: Vec<ftll.protocol.credential.Endpoint>, rows: Vec<ftll.backend.StoredCredential>, mut keep: Set<str>)
+    needs { std.sys.Fs, std.sys.Random, std.os.Libc, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    if state.ingress == 0 { return }
+    let routes: Map<str,PinRoute> = Map.new()
+    for account in accounts {
+        let id = account.id.value
+        let .Some(copy) = state.copies.get_view(id) else { continue }
+        if !copy.usage_allowed || copy.version != account.version { continue }
+        let .Some(route) = route_for(account,endpoints) else { continue }
+        let reserved = for row in rows {
+            if row.integration == route.alias && !row.id.starts_with("${route.alias}-") { break true }
+        } else { false }
+        if reserved || loadout.aliases.contains(route.alias) { continue }
+        if state.routes.get_view(id) is .Some(old) && old.choice.pin.version == account.version &&
+            std.json.encode(old.endpoint) == std.json.encode(route.endpoint) {
+            for row in rows {
+                if row.id == old.local && row.integration == old.alias && row.active && matches_token(row.value,old.token) {
+                    route.token = old.token.clone()
+                    route.local = old.local.clone()
+                    break
+                }
+            }
+        }
+        loadout.aliases.insert(route.alias.clone(),route_provider(route,state.ingress))
+        routes.insert(id.clone(),move route)
+    }
+    state.routes = Map.new()
+    if routes.is_empty() { return }
+    loadout.providers(endpoints) catch { _ => fail account_error() }
+    for id in routes.keys_view() {
+        let .Some(route) = routes.lookup(id) else { continue }
+        let value = ftll.protocol.credential.Value.key(route.token.expose())
+        let installed = for row in rows {
+            if row.id == route.local && row.integration == route.alias && row.active && matches_token(row.value,route.token) { break true }
+        } else { false }
+        if !installed && !change_account(.Create { id: route.local.clone(), integration: route.alias.clone(), label: "FTLL", value, activate: true }) { continue }
+        let _ = keep.insert(route.local.clone())
+        state.routes.insert(id.clone(),route.clone())
+    }
+}
+
+// Give the ordinary custom provider its own loopback credential as well.
+// A credential left in OpenCode by an interrupted apply cannot authenticate
+// after restart. Install the replacement before deleting the old copy.
+priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.protocol.credential.Wanted,
+    previous: Option<AccountCopy>, mut keep: Set<str>, mut copies: Map<str,AccountCopy>, endpoints: Vec<ftll.protocol.credential.Endpoint>)
+    -> ftll.protocol.credential.Applied needs { ftll.backend.Backend, std.sys.Random } {
+    let failure = ftll.protocol.credential.Applied.Failed { reason: "The login relay could not install this endpoint" }
+    let .Some(route) = route_for(wanted,endpoints) else { return failure.clone() }
+    if previous is .Some(old) && old.version == wanted.version && old.relay is .Some(token) &&
+        same_value(old.value,wanted.value) && ((wanted.kind == .Key && old.endpoint.is_none()) || std.json.encode(old.endpoint) == std.json.encode(route.endpoint)) {
+        for row in rows {
+            if row.id == old.local && row.integration == wanted.integration &&
+                matches_token(row.value,token) {
+                let _ = keep.insert(old.local.clone())
+                copies.insert(wanted.id.value.clone(),AccountCopy { local: old.local.clone(), version: wanted.version, value: wanted.value.clone(),
+                    integration: wanted.integration.clone(), endpoint: if wanted.kind == .Endpoint { .Some(route.endpoint.clone()) } else { .None }, usage_allowed: true, relay: .Some(token.clone()) })
+                return .Applied
+            }
+        }
+    }
+    let .Ok(token) = try ftll.link.new_token() else { return failure.clone() }
+    let base = wanted.id.local(wanted.version)
+    let local = base.clone()
+    let names: Set<str> = Set.new()
+    for row in rows { let _ = names.insert(row.id.clone()) }
+    let index: u64 = 0
+    while names.contains(local) { index += 1; local = "$base-$index" }
+    if !change_account(.Create { id: local.clone(), integration: wanted.integration.clone(), label: wanted.label.clone(),
+            value: ftll.protocol.credential.Value.key(token), activate: wanted.active == .Some(true) }) {
+        for row in rows {
+            if ftll.protocol.credential.AccountId.parse_local(row.id) is .Some(parsed) && parsed.first == wanted.id {
+                let _ = keep.insert(row.id.clone())
+            }
+        }
+        return failure.clone()
+    }
+    let _ = keep.insert(local.clone())
+    copies.insert(wanted.id.value.clone(),AccountCopy { local, version: wanted.version, value: wanted.value.clone(), integration: wanted.integration.clone(),
+        endpoint: if wanted.kind == .Endpoint { .Some(route.endpoint.clone()) } else { .None }, usage_allowed: true, relay: .Some(ftll.protocol.credential.Secret.new(move token)) })
+    .Applied
+}
