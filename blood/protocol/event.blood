@@ -1,0 +1,293 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum CoreEvent {
+    @std.Json(rename: "thread.renamed") ThreadRenamed {
+        thread: ThreadId,
+        title: str,
+    },
+    @std.Json(rename: "run.finished") RunFinished {
+        thread: ThreadId,
+        run: RunId,
+        @std.Json(rename: "outcome") outcome_: RunOutcome,
+    },
+    @std.Json(rename: "item.upserted") ItemUpserted {
+        item: TurnItem,
+    },
+    @std.Json(rename: "item.text_appended") ItemTextAppended {
+        thread: ThreadId,
+        item: TurnItemId,
+        text: str,
+    },
+    @std.Json(rename: "thread.titled") ThreadTitled {
+        thread: ThreadId,
+        title: str,
+    },
+    @std.Json(rename: "threads.reordered") ThreadsReordered {
+        threads: Vec<ThreadId>,
+    },
+    @std.Json(rename: "thread.unread_set") ThreadUnreadSet {
+        thread: ThreadId,
+        unread: bool,
+    },
+    @std.Json(rename: "thread.group_set") ThreadGroupSet {
+        thread: ThreadId,
+        group: Option<str> = .None,
+    },
+    @std.Json(rename: "thread.deleted") ThreadDeleted {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.status_changed") ThreadStatusChanged {
+        thread: ThreadId,
+        status: ThreadStatus,
+        @std.Json(omit_empty) activity: Option<str> = .None,
+    },
+    @std.Json(rename: "thread.runtime_mode_set") ThreadRuntimeModeSet {
+        thread: ThreadId,
+        mode: RuntimeMode,
+    },
+    @std.Json(rename: "runtime_mode.default_set") DefaultRuntimeModeSet {
+        mode: RuntimeMode,
+    },
+    @std.Json(rename: "thread.permissions_granted") ThreadPermissionsGranted {
+        thread: ThreadId,
+        grants: Vec<PermissionGrant>,
+    },
+    @std.Json(rename: "thread.permission_revoked") ThreadPermissionRevoked {
+        thread: ThreadId,
+        grant: PermissionGrant,
+    },
+    @std.Json(rename: "project.trust_set") ProjectTrustSet {
+        project: ProjectId,
+        trust: ProjectTrust,
+    },
+    @std.Json(rename: "thread.pr_unlinked") ThreadPrUnlinked {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.worktree_parked") ThreadWorktreeParked {
+        thread: ThreadId,
+        branch: Option<str> = .None,
+    },
+    @std.Json(rename: "thread.resume_set") ThreadResumeSet {
+        thread: ThreadId,
+        resume: Option<ResumeAt> = .None,
+    },
+    @std.Json(rename: "thread.slot_wait") ThreadSlotWait {
+        thread: ThreadId,
+        waiting: bool,
+    },
+    @std.Json(rename: "thread.configured") ThreadConfigured {
+        thread: ThreadId,
+        model: Option<str> = .None,
+        variant: Option<str> = .None,
+    },
+    @std.Json(rename: "items.removed") ItemsRemoved {
+        thread: ThreadId,
+        ordinal: u64,
+    },
+    @std.Json(rename: "queue.updated") QueueUpdated {
+        thread: ThreadId,
+        id: QueuedId,
+        text: str,
+    },
+    @std.Json(rename: "queue.removed") QueueRemoved {
+        thread: ThreadId,
+        id: QueuedId,
+    },
+    @std.Json(rename: "queue.waiting") QueueWaiting {
+        thread: ThreadId,
+        id: QueuedId,
+    },
+    @std.Json(rename: "queue.moved") QueueMoved {
+        thread: ThreadId,
+        id: QueuedId,
+        to: u32,
+    },
+    @std.Json(rename: "item.withdrawn") ItemWithdrawn {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "queue.failed") QueueFailed {
+        thread: ThreadId,
+        id: QueuedId,
+        message: str,
+    },
+    @std.Json(rename: "thread.session_started") ThreadSessionStarted {
+        thread: ThreadId,
+        ordinal: u64,
+    },
+    @std.Json(rename: "thread.session_bound") ThreadSessionBound {
+        thread: ThreadId,
+        backend: str,
+        session: str,
+        fresh: bool,
+    },
+    @std.Json(rename: "thread.frozen") ThreadFrozen {
+        thread: ThreadId,
+        transfer: str,
+        to: MachineId,
+    },
+    @std.Json(rename: "thread.thawed") ThreadThawed {
+        thread: ThreadId,
+        transfer: str,
+    },
+    @std.Json(rename: "delivery.failed") DeliveryFailed {
+        thread: ThreadId,
+        item: TurnItemId,
+        error: str,
+        refused: bool,
+    },
+    @std.Json(rename: "delivery.retrying") DeliveryRetrying {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "delivery.discarded") DeliveryDiscarded {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "delivery.cleared") DeliveryCleared {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "thread.launched") ThreadLaunched {
+        thread: ThreadId,
+    },
+}
+
+pub enum Event {
+    Core(CoreEvent),
+    Machine(ftll.protocol.machine.Event),
+}
+
+impl std.Json for Event {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Core(value) => std.Json.to_json(value, mut out, mut at),
+            .Machine(value) => std.Json.to_json(value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<ftll.protocol.machine.Event>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
+        .Core(std.Json.from_json_at(bytes, mut at, depth)?)
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Event", found: .Missing }
+    }
+}
+
+pub fn Event.thread(event: Event) -> Option<view ThreadId> {
+    let .Core(core) = event else { return .None }
+    match core {
+        .ThreadRenamed { thread, .. } => .Some(thread),
+        .RunFinished { thread, .. } => .Some(thread),
+        .ItemUpserted { item } => .Some(item.thread),
+        .ItemTextAppended { thread, .. } => .Some(thread),
+        .ThreadTitled { thread, .. } => .Some(thread),
+        .ThreadUnreadSet { thread, .. } => .Some(thread),
+        .ThreadGroupSet { thread, .. } => .Some(thread),
+        .ThreadDeleted { thread, .. } => .Some(thread),
+        .ThreadStatusChanged { thread, .. } => .Some(thread),
+        .ThreadRuntimeModeSet { thread, .. } => .Some(thread),
+        .ThreadPermissionsGranted { thread, .. } => .Some(thread),
+        .ThreadPermissionRevoked { thread, .. } => .Some(thread),
+        .ThreadPrUnlinked { thread, .. } => .Some(thread),
+        .ThreadWorktreeParked { thread, .. } => .Some(thread),
+        .ThreadResumeSet { thread, .. } => .Some(thread),
+        .ThreadSlotWait { thread, .. } => .Some(thread),
+        .ThreadConfigured { thread, .. } => .Some(thread),
+        .ItemsRemoved { thread, .. } => .Some(thread),
+        .QueueUpdated { thread, .. } => .Some(thread),
+        .QueueRemoved { thread, .. } => .Some(thread),
+        .QueueWaiting { thread, .. } => .Some(thread),
+        .QueueMoved { thread, .. } => .Some(thread),
+        .ItemWithdrawn { thread, .. } => .Some(thread),
+        .QueueFailed { thread, .. } => .Some(thread),
+        .ThreadSessionStarted { thread, .. } => .Some(thread),
+        .ThreadSessionBound { thread, .. } => .Some(thread),
+        .ThreadFrozen { thread, .. } => .Some(thread),
+        .ThreadThawed { thread, .. } => .Some(thread),
+        .DeliveryFailed { thread, .. } => .Some(thread),
+        .DeliveryRetrying { thread, .. } => .Some(thread),
+        .DeliveryDiscarded { thread, .. } => .Some(thread),
+        .DeliveryCleared { thread, .. } => .Some(thread),
+        _ => .None,
+    }
+}
+
+pub fn Event.is_commander_event(event: Event) -> bool { !(event is .Core(_)) }
+
+pub fn Event.in_shell(event: Event) -> bool {
+    let .Core(core) = event else { return false }
+    match core {
+        .ItemUpserted { .. } => false,
+        .ItemTextAppended { .. } => false,
+        .ItemsRemoved { .. } => false,
+        .QueueUpdated { .. } => false,
+        .QueueRemoved { .. } => false,
+        .QueueWaiting { .. } => false,
+        .QueueMoved { .. } => false,
+        .ItemWithdrawn { .. } => false,
+        .QueueFailed { .. } => false,
+        .ThreadSessionStarted { .. } => false,
+        .ThreadSessionBound { .. } => false,
+        .ThreadFrozen { .. } => false,
+        .ThreadThawed { .. } => false,
+        .DeliveryFailed { .. } => false,
+        .DeliveryRetrying { .. } => false,
+        .DeliveryDiscarded { .. } => false,
+        .DeliveryCleared { .. } => false,
+        _ => true,
+    }
+}
+
+pub struct EventRecord {
+    pub seq: Seq,
+    pub at: i64,
+    pub event: Event,
+}
+
+@derive(std.Json)
+priv struct RecordHeader { seq: Seq, at: i64 }
+
+impl std.Json for EventRecord {
+    fn to_json(record: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "{\"seq\":")
+        std.Json.to_json(record.seq, mut out, mut at)
+        std.json.put(mut out, mut at, ",\"at\":")
+        std.Json.to_json(record.at, mut out, mut at)
+        std.json.put(mut out, mut at, ",")
+        put_flattened(record.event, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let cursor = at
+        let header: RecordHeader = std.Json.from_json_at(bytes, mut cursor, depth)?
+        EventRecord { seq: header.seq, at: header.at, event: std.Json.from_json_at(bytes, mut at, depth)? }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "event record", found: .Missing }
+    }
+}
+
+test "status before approvals and flattened log records" {
+    let legacy = r#"{"event":"thread.status_changed","thread":"t1","status":"running"}"#
+    let event = decode<Event>(legacy)?
+    assert(std.json.encode(event) == legacy)
+    assert(event.in_shell())
+    let wire = r#"{"seq":1,"at":2,"event":"machine.offline","machine":"m","last_seen":3}"#
+    let record = decode<EventRecord>(wire)?
+    assert(record.event.is_commander_event())
+    assert(std.json.encode(record) == wire)
+}

@@ -25,3 +25,15 @@ test "ids are scalar JSON on a single line" {
 @derive(std.Json)
 @std.Json(transparent)
 pub struct JsonValue { @std.Json(raw) pub text: str }
+
+priv fn read_variant<T: std.Json>(bytes: [u8], mut at: u64, depth: u64) -> Option<T> {
+    let cursor = at
+    let .Ok(value) = try std.Json.from_json_at<T>(bytes, mut cursor, depth) else { return .None }
+    at = cursor
+    .Some(move value)
+}
+
+priv fn put_flattened<T: std.Json>(value: T, mut out: [u8], mut at: u64) {
+    let nested = std.json.encode(value)
+    std.json.put(mut out, mut at, nested[1..nested.len()])
+}
