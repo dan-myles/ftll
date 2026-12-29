@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 fn git_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff"]
+    let names: Vec<str> = ["git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
     app.nav.panel = .Some(Route { area: .Git, place: .Panel })
@@ -30,5 +30,57 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     app.git.reader.split = name == "git-diff-split"
     app.git.reader.finding = name == "git-diff-find"
     if name == "git-review-comments" { app.git.reader.jump(5, 20.0) }
+    git_action_scene(mut app, name)
     .Some(move app)
+}
+
+priv fn git_action_scene(mut app: App, name: str) {
+    let w = GitWorkspace { current: "feat/outbox-delivery", checkout: .Some(ftll.protocol.Workspace { path: "ftll/feature", worktree: true }) }
+    w.refs = [
+        ftll.protocol.GitRef { name: "feat/outbox-delivery", current: true, at: 0, tracking: .Some(ftll.protocol.Tracking { ahead: 2, behind: 0 }) },
+        ftll.protocol.GitRef { name: "main", current: false, at: 0 },
+        ftll.protocol.GitRef { name: "fix/session-replay", current: false, at: 0 }
+    ]
+    w.trees = [ftll.protocol.WorktreeInfo { path: "ftll/feature", branch: .Some(w.current.clone()), ours: true, main: false }]
+    app.git.workspace = move w
+    app.git.form.subject = "Deliver answers through the outbox"
+    match name {
+        "git-actions-menu" => app.git.screen = .Menu
+        "git-branch-picker" | "git-branch-create" | "git-branch-conflict" => {
+            app.git.screen = .Branches
+            if name == "git-branch-create" { app.git.workspace.branch = "feat/delivery" }
+            if name == "git-branch-conflict" { app.git.error = ftll.protocol.DIRTY_SWITCH }
+        }
+        "git-commit-changes" | "git-actions-sheet" | "git-pr-create" => {
+            app.git.screen = .Actions
+            if name == "git-pr-create" { app.git.form.action = .CommitPushPr; app.git.form.title = app.git.form.subject.clone() }
+        }
+        "git-worktree-bar" | "git-worktree-dirty" => {
+            app.git.screen = .Worktrees
+            if name == "git-worktree-dirty" { app.git.error = ftll.protocol.DIRTY_WORKTREE }
+        }
+        "git-push-preview" | "git-push-hooks" | "git-hook-preview" => {
+            app.git.screen = .Actions
+            app.git.form.action = .Push
+            app.git.form.preview = .Some(ftll.protocol.PushPreview {
+                source: "feat/outbox-delivery", destination: "origin/feat/outbox-delivery", count: 1, files: 4, digest: "sample",
+                commits: [ftll.protocol.OutgoingCommit { short: "03d91af", subject: app.git.form.subject.clone(), author: "Dan", additions: 14, deletions: 4 }]
+            })
+            if name != "git-push-preview" {
+                app.git.form.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), thread: .Some(app.thread.clone()),
+                    destination: "origin/feat/outbox-delivery", names: ["pre-push"], digest: "sample-hook" })
+            }
+            if name == "git-hook-preview" { app.git.form.script = "#!/bin/sh\nscripts/check.sh" }
+        }
+        "git-restore" => {
+            app.git.screen = .Restore
+            app.git.pending = .Some(2)
+            git_area_receive(mut app, .Reply(2, .Repo(.RestorePlan { plan: ftll.protocol.RestorePlan {
+                run: ftll.protocol.RunId { value: "turn" }, now: "before", more: 0, yours: 1, later_turns: 2,
+                files: [ftll.protocol.RestoreFile { path: "src/outbox.rs", change: .Modified, yours: false },
+                    ftll.protocol.RestoreFile { path: "src/lib.rs", change: .Modified, yours: true }]
+            } })))
+        }
+        _ => ()
+    }
 }

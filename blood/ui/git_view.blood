@@ -144,6 +144,15 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "count", "${r.files.len()} files", ftll.design.TEXT_UI, t.ink3)
     }
     patch_view(app, mut v)
+    v.row("footer", git_bar()) { mut v =>
+        git_button(mut v, t, "branches", "Branches", .Show(.Branches))
+        v.spacer("space", .Fill, .Hug)
+        if g.scope is .Turn { run } { git_button(mut v, t, "restore", "Restore…", .Edit(.Restore(run.clone()))) }
+        if g.scope is .Uncommitted {
+            git_button(mut v, t, "push", "Push…", .Edit(.Begin(.Push)))
+            ftll.design.button(mut v, t, "commit", "Commit…", .Git(.Edit(.Begin(.Commit))), ftll.design.Button { tone: .Primary })
+        }
+    }
 }
 
 fn patch_view(app: App, mut v: ui.View<Msg>) {

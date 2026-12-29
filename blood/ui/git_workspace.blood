@@ -1,0 +1,166 @@
+namespace ftll.ui
+
+fn git_stack() -> ui.Box {
+    ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X3 }
+}
+
+fn git_title(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str) {
+    ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_TITLE, t.ink)
+}
+
+fn git_copy(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str) {
+    ftll.design.label(mut v, t, key, text, ftll.design.TEXT_UI, t.ink2)
+}
+
+fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
+    let t = app.theme
+    v.col("confirmation", git_stack()) { mut v =>
+        git_title(mut v, t, proposal.label)
+        git_copy(mut v, t, "project", "${app.project} · ${app.status}")
+        if app.git.workspace.checkout is .Some(w) { git_copy(mut v, t, "path", w.path) }
+        v.scroll("details", ui.Box { h: .Fill }) { mut v =>
+            git_copy(mut v, t, "detail", proposal.detail)
+        }
+        v.row("buttons", git_bar()) { mut v =>
+            git_button(mut v, t, "cancel", "Cancel", .Cancel)
+            ftll.design.button(mut v, t, "confirm", proposal.label, .Git(.Confirm), ftll.design.Button { tone: .Primary })
+        }
+    }
+}
+
+priv fn git_input(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, hint: str, value: str, field: GitField) {
+    ftll.design.field(mut v, t, key, hint, value, |move text| .Git(.Edit(.Text(field, move text))))
+}
+
+priv fn git_option(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, detail: str, move msg: GitMsg) {
+    ftll.design.row(mut v, t, key, label, ftll.design.Row { detail: detail.clone() })
+    v.on_click(.Git(move msg))
+}
+
+priv fn git_menu(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let w = app.git.workspace
+    git_title(mut v, t, "Source control")
+    if w.checkout is .Some(c) {
+        git_copy(mut v, t, "path", c.path)
+        for repo in c.repositories { git_copy(mut v, t, repo.folder, repo.folder) }
+    }
+    git_option(mut v, t, "branches", "Branches", w.current, .Show(.Branches))
+    git_option(mut v, t, "trees", "Worktrees", "", .Show(.Worktrees))
+    git_option(mut v, t, "pull", "Pull", "Fast-forward only", .Edit(.Pull))
+    ftll.design.rule(mut v, t, "actions")
+    let kinds: Vec<ftll.protocol.GitAction> = [.Commit, .Push, .CommitPush, .CreatePr, .CommitPushPr]
+    for kind in kinds { git_option(mut v, t, kind.label(), kind.label(), "", .Edit(.Begin(kind))) }
+    if w.kept.is_some() { git_button(mut v, t, "undo", "Undo restore…", .Edit(.Undo)) }
+    ftll.design.rule(mut v, t, "link-rule")
+    if w.linked is .Some(pr) {
+        git_copy(mut v, t, "pr", "#${pr.number} · ${pr.title}")
+        git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch" }, .Edit(.Watch(!pr.watch)))
+        git_button(mut v, t, "unlink", "Unlink…", .Edit(.Unlink))
+    } else {
+        git_input(mut v, t, "link", "Pull request URL or number", w.link, .Link)
+        git_button(mut v, t, "link-pr", "Link pull request…", .Edit(.Link))
+    }
+}
+
+priv fn git_branches(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let w = app.git.workspace
+    git_title(mut v, t, "Branches")
+    git_input(mut v, t, "name", "Find or create a branch", w.branch, .Branch)
+    git_input(mut v, t, "from", "Start from HEAD or enter a ref", w.base, .From)
+    ftll.design.switch(mut v, t, "stay", "Keep current checkout", w.stay, .Git(.Edit(.Stay)))
+    git_button(mut v, t, "create", "Create branch…", .Edit(.Create))
+    let query = std.text.lower(w.branch)
+    for i in 0..w.refs.len() {
+        let b = w.refs[i]
+        if !std.text.lower(b.name).contains(query) { continue }
+        let meta = if b.current { "Current" } else { b.remote.clone() ?? "" }
+        if b.tracking is .Some(tr) { meta.push(" ↑${tr.ahead} ↓${tr.behind}") }
+        ftll.design.row(mut v, t, "ref-$i", b.name, ftll.design.Row { selected: b.current, meta, detail: b.worktree.clone() ?? "" })
+        if !b.current { v.on_click(.Git(.Edit(.Switch(b.name.clone())))) }
+    }
+}
+
+priv fn git_worktrees(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let w = app.git.workspace
+    git_title(mut v, t, "Worktrees")
+    git_input(mut v, t, "from", "Base branch or HEAD", w.base, .From)
+    git_button(mut v, t, "create", "New worktree…", .Edit(.Worktree(.None)))
+    for tree in w.trees {
+        let branch = tree.branch.clone() ?? "Detached HEAD"
+        git_option(mut v, t, tree.path, branch, tree.path, .Edit(.Worktree(.Some(tree.path.clone()))))
+    }
+    if w.checkout is .Some(c) && c.worktree && c.parked.is_none() {
+        git_copy(mut v, t, "current", "Current worktree\n${c.path}")
+        git_button(mut v, t, "remove", "Remove if clean…", .Edit(.Remove(false)))
+        ftll.design.button(mut v, t, "force", "Discard changes and remove…", .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
+    }
+}
+
+priv fn git_path(mut v: ui.View<Msg>, t: ftll.design.Theme, form: GitForm, path: str, detail: str) {
+    let included = !form.excluded.contains(path)
+    let mark = if included { "✓" } else { "○" }
+    ftll.design.row(mut v, t, "path-$path", path, ftll.design.Row { detail: detail.clone(), meta: mark })
+    v.on_click(.Git(.Edit(.Toggle(path.clone()))))
+}
+
+priv fn git_restore(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    git_title(mut v, t, "Restore before this turn")
+    let .Some(plan) = app.git.workspace.plan else { return }
+    git_copy(mut v, t, "summary", "Later turns · ${plan.later_turns}     Paths with your edits · ${plan.yours}")
+    for f in plan.files { git_path(mut v, t, app.git.form, f.path, if f.yours { "Includes your edits" } else { "" }) }
+    if plan.more != 0 { git_copy(mut v, t, "more", "${plan.more} additional paths will stay untouched") }
+    git_button(mut v, t, "restore", "Review selected files…", .Edit(.ApplyRestore))
+}
+
+priv fn git_form(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let f = app.git.form
+    git_title(mut v, t, f.action.label())
+    if f.preview is .Some(p) {
+        git_copy(mut v, t, "range", "${p.source} → ${p.destination}\nCommits · ${p.count}     Files · ${p.files}")
+        for c in p.commits {
+            ftll.design.row(mut v, t, c.short, c.subject, ftll.design.Row { detail: "${c.short} · ${c.author}", meta: "+${c.additions} −${c.deletions}" })
+        }
+    }
+    if f.hooks is .Some(h) {
+        git_copy(mut v, t, "review", "These hooks can run code on the machine before pushing to ${h.destination}.")
+        for i in 0..h.names.len() { git_button(mut v, t, "hook-$i", h.names[i], .Edit(.Hook(i.to_u32()))) }
+        if !f.script.is_empty() { ftll.design.label(mut v, t, "script", f.script, ftll.design.TEXT_CODE, t.ink) }
+        let choices: Vec<ftll.protocol.HookChoice> = [.Once, .Always, .Skip]
+        for choice in choices { git_button(mut v, t, choice.label(), choice.label(), .Edit(.Review(.Some(choice)))) }
+        return
+    }
+    if f.action.commits() {
+        git_input(mut v, t, "subject", "Commit subject", f.subject, .Subject)
+        git_input(mut v, t, "body", "Description", f.body, .Body)
+        for file in app.git.reader.files { git_path(mut v, t, f, file.path, file.old_path.clone() ?? "") }
+    }
+    if f.action.opens_pr() {
+        git_input(mut v, t, "base", "Base branch", f.base, .Base)
+        git_input(mut v, t, "pr-title", "Pull request title", f.title, .Title)
+        git_input(mut v, t, "description", "Pull request description", f.description, .Description)
+        ftll.design.switch(mut v, t, "draft", "Open as draft", f.draft, .Git(.Edit(.Draft)))
+    }
+    if f.action != .Push { git_button(mut v, t, "generate", "Generate message", .Edit(.Generate)) }
+    if f.action != .Push || f.preview.is_some() {
+        ftll.design.button(mut v, t, "review", "Review…", .Git(.Edit(.Review(.None))), ftll.design.Button { tone: .Primary })
+    }
+}
+
+fn git_workspace_view(app: App, mut v: ui.View<Msg>) {
+    v.scroll("workspace", git_stack()) { mut v =>
+        match app.git.screen {
+            .Branches => git_branches(app, mut v)
+            .Worktrees => git_worktrees(app, mut v)
+            .Restore => git_restore(app, mut v)
+            .Actions => git_form(app, mut v)
+            .Menu => git_menu(app, mut v)
+            _ => ()
+        }
+        if app.git.created is .Some(id) { ftll.design.button(mut v, app.theme, "open", "Open new thread", .WatchThread(id.clone())) }
+    }
+}
