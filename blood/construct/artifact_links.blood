@@ -123,6 +123,9 @@ pub fn serve_artifact(pages: view std.sync.Shared<std.sync.Mutex<ArtifactPages>>
     }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail artifact_error() }
     defer ftll.store.close(move db)
+    // The visual subject runs on a worker and bypasses the normal hub router.
+    let present = mirror_project_exists(db,dir,rev.project) catch { _ => fail artifact_error() }
+    if !present { fail Rejected { code: "not_found",message: "no such project ${rev.project}" } }
     if cmd is .Share { share,.. } {
         if base.is_empty() { fail unsupported() }
         return share_artifact(pages,db,dir,rev,base,request,share)?
