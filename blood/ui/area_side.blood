@@ -268,9 +268,23 @@ priv fn side_device_view(mut side: SideArea, values: ftll.protocol.settings.Valu
 
 priv fn side_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     let changed = app.preferences.host.loaded && side_device_view(mut app.side, app.preferences.device)
-    if !app.sidebar || app.side.texture.is_some() || app.theme.texture == .Off { return changed }
+    if app.side.texture.is_some() || app.theme.texture == .Off { return changed }
     app.side.texture = ftll.design.upload(mut window, side_texture())
     changed || app.side.texture.is_some()
+}
+
+priv fn traffic_lights(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let capsule = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 18.0 })
+    v.row("lights", ui.Box { w: .Fixed(80.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: capsule,
+        gap: ftll.design.TRAFFIC_PITCH - ftll.design.SIZE_GLYPH }) { mut v =>
+        if app.headless {
+            for i in 0..3 {
+                let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ftll.design.TRAFFIC_LIGHT_COLOURS[i], 1.0)), radius: ftll.design.SIZE_GLYPH / 2.0 })
+                v.rect("light-$i", ui.Box { w: .Fixed(ftll.design.SIZE_GLYPH), h: .Fixed(ftll.design.SIZE_GLYPH), style: dot })
+            }
+        }
+    }
 }
 
 priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
@@ -281,16 +295,7 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     let width = side_motion_width(app, mut v)
     v.col("navigation", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
         v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-            let capsule = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 18.0 })
-            v.row("lights", ui.Box { w: .Fixed(80.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: capsule,
-                gap: ftll.design.TRAFFIC_PITCH - ftll.design.SIZE_GLYPH }) { mut v =>
-                if app.headless {
-                    for i in 0..3 {
-                        let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ftll.design.TRAFFIC_LIGHT_COLOURS[i], 1.0)), radius: ftll.design.SIZE_GLYPH / 2.0 })
-                        v.rect("light-$i", ui.Box { w: .Fixed(ftll.design.SIZE_GLYPH), h: .Fixed(ftll.design.SIZE_GLYPH), style: dot })
-                    }
-                }
-            }
+            traffic_lights(app, mut v)
             v.spacer("after-lights", .Fixed(ftll.design.SPACE_X2), .Hug)
             icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, "Toggle sidebar", .Sidebar)
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))

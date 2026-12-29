@@ -176,9 +176,7 @@ priv fn refresh(mut app: App) needs { ui.WindowHost } {
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
     prepare_visual_overlay(mut app, width)
-    let sidebar = if !app.demo && app.sidebar && ftll.design.room(width).sidebar {
-        ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL
-    } else { 0.0 }
+    let sidebar = navigation_width(app, width)
     let panel = panel_width(app, width) ?? 0.0
     let changed = false
     if app.nav.panel is .Some(r) {
@@ -208,6 +206,8 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         if prepare_draft(mut app, host, available) { changed = true }
         chrome += app.prompt_editor.height - ftll.design.SIZE_CONTROL_LG
     }
+    if tabbed(app, width) { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
+    if has_checkout(app) { chrome += ftll.design.SIZE_ROW }
     chrome += banner_height(app)
     if app.speech.reading.is_some() { chrome += ftll.design.SIZE_BAR }
     if app.find.open { chrome += ftll.design.SIZE_BAR }

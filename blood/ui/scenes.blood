@@ -60,6 +60,10 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         side_area_receive(mut app, .Shell(move shell))
     }
     if name == "thread-copy-menu" {
+        git_bind(mut app)
+        app.git.workspace.current = "ftll/stream-replies"
+        app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "/src/Worktree", worktree: true, repo: true,
+            branch: .Some(app.git.workspace.current.clone()), ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, at: 0 })
         app.side.list.selected.insert(app.thread.clone(), true)
         app.side.menu = .Copy
     }
@@ -158,6 +162,7 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
                 break
             }
         }
+        reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
         if name == "find" {
             app.find = Find { open: true, query: "coalesce" }
             search(mut app.find, app.transcript, false)

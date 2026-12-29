@@ -17,8 +17,30 @@ priv fn side_motion_width(app: App, mut v: ui.View<Msg>) -> f32 {
 
 priv fn navigation(app: App, mut v: ui.View<Msg>) { side_area_draw(app, mut v, .Sidebar) }
 
+priv fn tabbed(app: App, width: f32) -> bool {
+    !app.sidebar && !app.demo && app.nav.page.is_none() && ftll.design.room(width).sidebar
+}
+
+priv fn navigation_width(app: App, width: f32) -> f32 {
+    if tabbed(app, width) { ftll.design.SIZE_RAIL }
+    else if !app.demo && app.sidebar && ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL }
+    else { 0.0 }
+}
+
+priv fn tab_bar(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    v.row("tabs", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
+        icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))
+        icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, "Next thread", .Side(.History(true)))
+        side_tabs(app, mut v)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "show", "Show sidebar", .Sidebar, ftll.design.Button { tone: .Quiet })
+    }
+    ftll.design.rule(mut v, t, "divider")
+}
+
 priv fn thread_width(app: App, width: f32) -> f32 {
-    let side = if app.sidebar && ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
+    let side = navigation_width(app, width)
     width - side - (panel_width(app, width) ?? 0.0)
 }
 
@@ -31,8 +53,11 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     let show_branch = !branch.is_empty() && width >= 420.0 && app.git.thread == app.thread.value
     let compact = width < 540.0
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
-        if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
-        if !app.sidebar && !app.side.tabs.is_empty() { side_tabs(app, mut v) }
+        if !app.sidebar && !tabbed(app, v.width()) { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
+        if tabbed(app, v.width()) {
+            ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
+            ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
+        }
         else if app.nav.page is .Some(route) && route.area == .Hub && route.path == "home" {
             ftll.design.label(mut v, t, "name", "Home", ftll.design.TEXT_BAR_TITLE, t.ink)
             v.describe_heading()
@@ -61,6 +86,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             let when = app.allowance.clock
             ftll.design.label(mut v, t, "pause", if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }, ftll.design.TEXT_UI, t.ink2)
         }
+        if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if show_branch {
             v.row("branch", ui.Box { w: .Fixed(if compact { 112.0 } else { 188.0 }), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.icon(mut v, "git", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
@@ -125,7 +151,14 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let surface = v.style(ui.Style { bg: .Some(t.base) })
     let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
-        if side_motion_width(app, mut v) > 0.0 || (app.sidebar && ftll.design.room(v.width()).sidebar) { navigation(app, mut v) }
+        if tabbed(app, v.width()) {
+            v.col("compact-rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill }) { mut v =>
+                v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, justify: .Center }) { mut v =>
+                    traffic_lights(app, mut v)
+                }
+                side_rail(app, mut v)
+            }
+        } else if side_motion_width(app, mut v) > 0.0 || (app.sidebar && ftll.design.room(v.width()).sidebar) { navigation(app, mut v) }
         if app.nav.page is .Some(page) {
             v.col("area-page", ui.Box { h: .Fill }) { mut v =>
                 connection_banner(app, mut v)
@@ -143,6 +176,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
 priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
     let t = app.theme
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
+        if tabbed(app, v.width()) { tab_bar(app, mut v) }
         bar(app, mut v)
         connection_banner(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(thread_margin(thread_width(app, v.width())), ftll.design.SPACE_X3) }) { mut v =>
@@ -161,6 +195,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             offline_message(app, mut v)
             allowance_view(app, mut v)
             composer(app, mut v)
+            checkout_strip(app, mut v)
         }
         if !app.terminal_hidden && app.terminal is .Some(pane) {
             let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
@@ -177,5 +212,42 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             }
             v.describe_pane_title("Terminal")
         }
+    }
+}
+
+priv fn has_checkout(app: App) -> bool {
+    app.git.thread == app.thread.value && !app.thread.value.is_empty() && app.git.workspace.status is .Some(s) && s.repo
+}
+
+priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
+    if !has_checkout(app) { return }
+    let .Some(s) = app.git.workspace.status else { return }
+    let t = app.theme
+    let spanish = t.language == .Spanish
+    let name = if spanish { "Copia local" } else { "Local checkout" }
+    if !s.checkouts.is_empty() {
+        let count = s.checkouts.len()
+        name = if spanish { "$count repositorios" } else { "$count repositories" }
+    } else if s.worktree {
+        name = "Worktree"
+        for part in s.workspace.split("/") { if !part.is_empty() { name = part.clone() } }
+    }
+    let n = s.staged.to_u64() + s.unstaged.to_u64() + s.untracked.to_u64() + s.conflicted.to_u64()
+    let summary = if spanish { if n == 0 { "Sin cambios" } else { "$n con cambios" } }
+        else if n == 0 { "No changes" } else { "$n changed" }
+    v.row("checkout", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
+        v.row("workspace", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+            ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink3)
+            let font = t.font(ftll.design.TEXT_CAPTION)
+            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
+        }
+        v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "worktrees" }))
+        v.describe_click_label(name)
+        v.row("changes", ui.Box { w: .Hug, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_CAPTION, t.ink2)
+            if n > 0 { ftll.design.icon(mut v, "panel", ftll.design.GLYPH_PANEL_RIGHT, t.ink3) }
+        }
+        v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))
+        v.describe_click_label(summary)
     }
 }
