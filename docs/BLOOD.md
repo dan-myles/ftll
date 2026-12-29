@@ -75,7 +75,8 @@ scripts/blood-linux.sh build ftll.opencode_smoke.main -o "$PWD/opencode-smoke"
 Start **Blood Linux** manually in GitHub Actions to run both architectures
 on Ubuntu 24.04. It installs the CLI into an empty home, starts Construct
 and a satellite with `--no-opencode`, and checks the fleet subscription for
-the online machine. A separate step runs a live `opencode/big-pickle` session through
+the online machine. It adds a project through Construct and retries the same
+request to verify receipt replay. A separate step runs a live `opencode/big-pickle` session through
 the OpenCode driver in a fresh home, without repository credentials.
 
 ## Protocol API

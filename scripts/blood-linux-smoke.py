@@ -31,6 +31,29 @@ def receive(stream):
     return frame[0], frame[1:]
 
 
+def command(client, stream, number, request_id, **args):
+    send(client, struct.pack(">BQI", 2, number, 60000),
+         dict(id=request_id, request=dict(kind="command", **args)))
+    while True:
+        kind, payload = receive(stream)
+        if kind == 5:
+            continue
+        if kind != 3 or payload[:8] != struct.pack(">Q", number):
+            raise RuntimeError(f"unexpected reply to {request_id}, frame {kind}")
+        return json.loads(payload[8:])
+
+
+def project_check(client, stream, home, machine):
+    project = Path(home).resolve() / "example"
+    project.mkdir()
+    args = dict(command="placement.project_add", machine=machine, path=str(project))
+    first = command(client, stream, 2, "add", **args)
+    replay = command(client, stream, 3, "add", **args)
+    if first["project"]["path"] != str(project) or replay != first:
+        raise RuntimeError("project addition did not replay the original reply")
+    print("Satellite added a project and replayed its receipt")
+
+
 def run(binary):
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
@@ -86,7 +109,7 @@ def run(binary):
                     if construct.poll() is not None or satellite.poll() is not None:
                         raise RuntimeError("role exited")
                     print("Construct reported the installed satellite online")
-                    return
+                    return project_check(client, stream, home, machine["id"])
 
 
 if __name__ == "__main__":
