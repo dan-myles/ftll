@@ -62,3 +62,29 @@ priv fn hub_alert(mut v: ui.View<Msg>, t: ftll.design.Theme, hub: ftll.protocol.
             .Hub(.ResetAlert(hub.project.clone(), alert.at_)), ftll.design.Button { tone: if stopped { .Primary } else { .Quiet } })
     }
 }
+
+// Keep the overview independent of the saved width of the file and Git panels.
+priv fn hub_limit(spare: f32) -> f32 {
+    (spare - 388.0).clamp(ftll.design.SIZE_SIDEBAR, 712.0)
+}
+
+priv fn hub_chat_tabs(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let labels = ["Overview", "Threads", "Memory", "Board", "Artifacts", "Automations", "Chat"]
+    let paths = ["overview", "threads", "memory", "board", "artifacts", "automations", "chat"]
+    let width = thread_width(app, v.width())
+    v.row("hub-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
+        if width >= 740.0 * std.num.max(1.0, t.text_scale) {
+            ftll.design.tabs(mut v, t, "tabs", labels, 6) { i => .Navigate(Route { area: .Hub, path: paths[i].clone() }) }
+        } else {
+            let icons = [ftll.design.GLYPH_PANEL_RIGHT, ftll.design.GLYPH_ROWS_2, ftll.design.GLYPH_FILE_TEXT,
+                ftll.design.GLYPH_LIST_TREE, ftll.design.GLYPH_FILES, ftll.design.GLYPH_CLOCK]
+            ftll.design.icon(mut v, "bubble", ftll.design.GLYPH_MESSAGES_SQUARE, t.ink)
+            ftll.design.label(mut v, t, "current", "Chat", ftll.design.TEXT_UI_STRONG, t.ink)
+            for i in [1u64, 2, 3, 4, 0, 5] {
+                icon_button(mut v, t, paths[i], icons[i], labels[i], .Navigate(Route { area: .Hub, path: paths[i].clone() }))
+            }
+        }
+    }
+    ftll.design.rule(mut v, t, "hub-tabs-rule")
+}

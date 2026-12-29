@@ -58,6 +58,12 @@ priv fn watch_thread(mut app: App, move thread: ftll.protocol.ThreadId, mut cmds
 priv fn panel_width(app: App, width: f32) -> Option<f32> {
     if app.nav.panel.is_none() { return .None }
     let side = navigation_width(app, width)
+    if app.nav.panel is .Some(panel) && panel.area == .Hub {
+        let spare = width - side
+        if spare < ftll.design.SIZE_SIDEBAR + 388.0 { return .None }
+        let preferred = app.hub.split ?? std.num.min(spare - 486.0, 614.0)
+        return .Some(preferred.clamp(ftll.design.SIZE_SIDEBAR, hub_limit(spare)))
+    }
     let diff = app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Git && app.git.screen == .Changes
     let spare = width - side - (if diff { 430.0 } else { ftll.design.SIZE_MAIN_MIN })
     if spare < ftll.design.SIZE_PANEL_MIN { return .None }

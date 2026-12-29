@@ -188,8 +188,15 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
             thread_view(app, mut v)
         }
         if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
+            let overview = panel.area == .Hub
+            let limit = hub_limit(v.width() - navigation_width(app, v.width()))
             v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill })
             v.on_drag { ev =>
+                if overview {
+                    if ev.kind == .Start { return .Some(.Hub(.Grip(width))) }
+                    if ev.kind == .Move || ev.kind == .End { return .Some(.Hub(.Resize(ev.dx, limit))) }
+                    return .None
+                }
                 if ev.kind == .Start { return .Some(.PanelGrip(width)) }
                 if ev.kind == .Move { return .Some(.PanelDrag(ev.dx)) }
                 .None
@@ -204,6 +211,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>) {
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         if tabbed(app, v.width()) { tab_bar(app, mut v) }
         bar(app, mut v)
+        if app.nav.panel is .Some(panel) && panel.area == .Hub { hub_chat_tabs(app, mut v) }
         machine_thread_strip(app, mut v)
         connection_banner(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(thread_margin(thread_width(app, v.width())), ftll.design.SPACE_X3) }) { mut v =>

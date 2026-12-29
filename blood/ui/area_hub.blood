@@ -3,6 +3,8 @@ namespace ftll.ui
 pub struct HubArea {
     all_activity: bool = false
     width: f32 = 744.0
+    split: Option<f32> = .None
+    grip: f32 = 0.0
     project: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     name: str = ""
     notices: HubNotices = HubNotices {}
@@ -35,6 +37,8 @@ pub struct HubArea {
 
 pub enum HubMsg {
     AllActivity(bool)
+    Grip(f32)
+    Resize(f32, f32)
     RevealWake(u64, u64)
     Draft(DraftOwner, u64, ui.Id, DraftEdit)
     Retry
@@ -80,6 +84,8 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 hub_toggle(mut app.transcript, row)
             }
         }
+        .Grip(width) => app.hub.grip = width
+        .Resize(dx, limit) => app.hub.split = .Some((app.hub.grip - dx).clamp(ftll.design.SIZE_SIDEBAR, limit))
         .AllActivity(all) => {
             app.hub.all_activity = all
             hub_focus(mut app.transcript, app.hub.snapshot.is_pm(app.thread), all)
