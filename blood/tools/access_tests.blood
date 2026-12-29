@@ -4,7 +4,7 @@ priv layer Inspect: Router {
     fn collect(machine: str, request: str, action: ftll.protocol.PlainRequest, limit: u64) -> Vec<ftll.protocol.StreamItem> fails { ftll.construct.Rejected } { fail refused("unexpected stream") }
     fn attach(machine: str, request: str, action: ftll.protocol.PlainRequest, input: Option<str>, wait_ms: u64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } { fail refused("unexpected terminal") }
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } { .None }
-    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { Map.new() }
+    fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { let online: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new(); online.insert("m",[]); move online }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")
     }
@@ -66,6 +66,9 @@ test "link ownership precedes replay and command targets come from the typed act
         assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
         let terminal_call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "terminal" },caller: ftll.protocol.ThreadId { value: "t" },tool: "terminal",arguments: r#"{"action":"run","thread":"sibling","input":"hello"}"# }
         assert uplink(db,dir,"m",terminal_call,10)?.text.contains("only change")
+        db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','reader','client','read','active',X'00',1)")?
+        let write = ftll.construct.Work.Command { request: "terminal",device: .Some("d"),json: r#"{"command":"tool.call","kind":"command","tool":"terminal","arguments":{"action":"run","thread":"t","input":"hello","scopes":["operate"]}}"# }
+        assert handle(db,dir,write,10)?.contains("operate")
         terminal_call.tool = "files"
         terminal_call.arguments = r#"{"action":"grep","scope":{"project":"other"},"pattern":"text"}"#
         assert uplink(db,dir,"m",terminal_call,10)?.text.contains("outside")
@@ -168,6 +171,16 @@ test "link ownership precedes replay and command targets come from the typed act
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         let sent = invoke(db,dir,"m","send",r#"{"action":"send","thread":"child","text":"hello","machine":"other"}"#)?
         assert sent.error.is_none() && sent.text.contains("send/send/child")
+        let offline = Call { agent: .Thread(lookup(db,dir,"t")?),request: "delayed",tool: "thread",args: .Null,now: 10 }
+        let queued = started(db,offline,"child","away",1,"send","","hello",false)?
+        assert queued.status.contains("back")
+        let target = lookup(db,dir,"child")?
+        assert summary(db,mirror,"t",target,false)?.finished==.Some(false)
+        let collision: Option<Sent> = try started(db,offline,"child","away",1,"send","","different",false)
+        assert collision.is_none()
+        assert ftll.construct.outbox_next(db,"away",11)?.is_some()
+        assert ftll.construct.delivered(db,"delayed/send",.Ok { reply: std.json.Value.parse(r#"{"reply":"message_sent","item":"i","run":"later"}"#)? },12)?
+        assert summary(db,mirror,"t",target,false)?.run==.Some("later")
         let args = r#"{"action":"rename","thread":"child","title":"first","command":"thread.delete","caller":"sibling"}"#
         let first = invoke(db, dir, "m", "r", args)?
         assert first.error.is_none() && first.text.contains("r/rename")

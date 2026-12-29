@@ -50,8 +50,29 @@ priv fn summary(db: ftll.store.Db, mirror: ftll.store.Db, key: str, t: ftll.prot
                     let waiting = mirror.integer("SELECT count(*) FROM thread_composer c,json_each(c.json,'$.queue') q WHERE c.thread=?1 AND json_extract(q.value,'$.id')=?2", [.Text(id.clone()), .Text(parts[0][7..parts[0].len()].clone())])?
                     if waiting == 0 { s.run = .Some(latest.clone()) }
                 }
+            } else {
+                match ftll.construct.outbox_state(db,pending)? {
+                    .Some(.Queued { .. }) => {}
+                    .Some(.Delivered(.Ok { reply })) => {
+                        s.finished = .None
+                        match try std.json.decode<ftll.protocol.CoreReply>(reply.encode()) {
+                            .Ok(.MessageSent { run,.. }) => s.run = .Some(run.value.clone())
+                            .Ok(.MessageQueued { .. }) => s.run = .None
+                            _ => s.note = .Some("Unexpected reply to the queued message.")
+                        }
+                    }
+                    .Some(.Delivered(.Err { error })) => {
+                        s.finished = .None
+                        s.note = .Some("The queued message was refused: ${field(error,"message")}")
+                    }
+                    .Some(.Expired { machine }) => {
+                        s.finished = .None
+                        s.note = .Some("The queued message: $machine was not back in time, so this was never sent.")
+                    }
+                    .None => s.finished = .None
+                }
             }
-        }
+        } else if s.run.is_none() && mirror.last_run(id)?.is_none() { s.finished = .Some(false) }
         if s.run is .Some(run) {
             let status = mirror.optional("SELECT status FROM runs WHERE id=?1 AND thread=?2", [.Text(run.clone()), .Text(id.clone())])?
             s.finished = .Some(status.is_some() && status != .Some("running"))
@@ -174,8 +195,19 @@ priv fn wait(db: ftll.store.Db, dir: str, call: Call, id: str) -> ftll.protocol.
     let seconds = count(call.args, "timeout_secs", 300, 900)
     let end = std.sys.Clock.now()+seconds*1000000000
     let key = agent_key(call.agent)
+    let delegated = db.integer("SELECT count(*) FROM tool_children WHERE thread=?1 AND parent=?2 AND request=?3",[.Text(id.clone()),.Text(key.clone()),.Text(call.request.clone())])?==1
+    let mirror_deadline = std.num.min(end,std.sys.Clock.now()+5000000000)
     loop {
-        let t = lookup(db,dir,id)?
+        let t = lookup(db,dir,id) catch {
+            ftll.construct.Rejected { code,message } => {
+                if delegated && message==unknown(id).message && std.sys.Clock.now()<mirror_deadline {
+                    std.sys.Clock.sleep(std.time.millis(100))
+                    continue
+                }
+                fail ftll.construct.Rejected { code: code.clone(),message: message.clone() }
+            }
+            _ => ?
+        }
         reach(db,call.agent,t,false)?
         let s = {
             let mirror = store_of(db,dir,t)?

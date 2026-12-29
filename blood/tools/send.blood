@@ -27,7 +27,10 @@ priv fn started(db: ftll.store.Db, call: Call, id: str, machine: str, depth: i64
     needs { Router, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let request = "${call.request}/$step"
     let cmd = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: id.clone() }, text: text.clone(), delivery: if steer { .Steer } else { .Queue } }
-    let response = Router.satellite(machine,request,.Command(.Core(move cmd)))?
+    let command = ftll.protocol.Command.Core(move cmd)
+    let response = if ftll.construct.outbox_state(db,request)?.is_some() || !Router.labels()?.contains(machine) {
+        queued_message(db,machine,request,command,call.now)?
+    } else { Router.satellite(machine,request,.Command(move command))? }
     let reply = std.json.decode<ftll.protocol.CoreReply>(response) catch { _ => fail invalid("Invalid message reply.") }
     let sent = Sent { thread: id.clone(), machine: machine.clone(), run: .None, queued: .None, hop: depth, status: "running" }
     let pending: ftll.store.Value = .Null
@@ -39,7 +42,7 @@ priv fn started(db: ftll.store.Db, call: Call, id: str, machine: str, depth: i64
             pending = .Text("queued:${q.value}|$behind")
         }
         .Queued { .. } => {
-            sent.status = "queued: $machine is offline, and gets the message when it is back"
+            sent.status = "queued until its machine is back"
             pending = .Text(request)
         }
         _ => fail invalid("Unexpected message response.")
@@ -112,14 +115,15 @@ priv fn rank(mode: ftll.protocol.RuntimeMode) -> u64 {
 }
 
 priv fn placement(db: ftll.store.Db, dir: str, project: str, wanted: Option<ftll.protocol.MachineId>, call: Call) -> str
-    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     if db.optional("SELECT machine FROM tool_launches WHERE request=?1", [.Text(call.request.clone())])? is .Some(id) { return id.clone() }
     let values = ftll.construct.settings(db)?
+    let online = Router.labels()?
     let best: Option<str> = .None
     let cost = std.u64.MAX
     for m in ftll.construct.machines(db)? {
         if wanted is .Some(id) && id != m.id { continue }
-        if m.status != .Online { continue }
+        if !online.contains(m.id.value) { continue }
         let roles = ftll.protocol.fleet.roles(values, m.id)
         let load = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
         if !roles.threads || roles.cordon == .Some(true) || roles.full(load.running_threads) { continue }
@@ -175,8 +179,39 @@ priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
         let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(confirmed) else { fail refused("The machine did not confirm the child's runtime mode.") }
     }
     let id = child.id.value
-    let _ = db.execute("INSERT OR IGNORE INTO tool_children(thread,parent,project,machine,request,at,hop) VALUES(?1,?2,?3,?4,?5,?6,?7)", [.Text(id.clone()),.Text(agent_key(call.agent)),.Text(project.value.clone()),.Text(machine.clone()),.Text(call.request.clone()),.Integer(call.now),.Integer(depth)])?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let inserted = db.execute("INSERT OR IGNORE INTO tool_children(thread,parent,project,machine,request,at,hop) VALUES(?1,?2,?3,?4,?5,?6,?7)", [.Text(id.clone()),.Text(agent_key(call.agent)),.Text(project.value.clone()),.Text(machine.clone()),.Text(call.request.clone()),.Integer(call.now),.Integer(depth)])?
     if db.integer("SELECT count(*) FROM tool_children WHERE thread=?1 AND parent=?2 AND request=?3", [.Text(id.clone()),.Text(agent_key(call.agent)),.Text(call.request.clone())])? != 1 { fail refused("Invalid child thread.") }
+    if inserted==1 {
+        if chief(db,call.agent)? {
+            let key = "${call.request}/create"
+            let _ = db.execute("UPDATE chief_reservations SET thread=?2 WHERE request=?1",[.Text(key.clone()),.Text(id.clone())])?
+            ftll.chief.audit(db,ftll.chief.Audit { request: key,action: "thread.launch",target: .Some(id.clone()),outcome: "launched" },call.now)?
+        }
+        let event = ftll.protocol.CoreEvent.ThreadLaunched { thread: child.id.clone() }
+        let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,1,?2)",[.Integer(call.now),.Text(std.json.encode(event))])?
+    }
+    db.commit()?
     let sent = started(db,call,id,machine,depth,"brief","","${input.brief}${instruction(call.args)}",false)?
     Launched { thread: id.clone(), machine, run: sent.run.clone(), status: sent.status.clone() }
+}
+
+
+// Queue only when the link is absent before sending. A timeout on a live
+// request is ambiguous and must be retried with the original request id.
+priv fn queued_message(db: ftll.store.Db,machine: str,request: str,cmd: ftll.protocol.Command,now: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Core(.MessageSend { thread,.. }) = cmd else { fail invalid("Only messages may wait for a machine.") }
+    let command = std.json.Value.parse(std.json.encode(cmd)) catch { _ => fail .Invalid }
+    let state = ftll.construct.enqueue(db,request,machine,command,.Some(thread.value.clone()),86400000,now)?
+    if db.integer("SELECT count(*) FROM outbox WHERE request=?1 AND machine=?2 AND command=?3",[.Text(request.clone()),.Text(machine.clone()),.Text(command.encode())])?!=1 {
+        fail refused("Reserved request id.")
+    }
+    match state {
+        .Queued { expires_at,.. } => std.json.encode(ftll.protocol.CoreReply.Queued { machine: ftll.protocol.MachineId { value: machine.clone() },expires_at })
+        .Expired { .. } => fail invalid("$machine was not back in time, so this was never sent")
+        .Delivered(.Ok { reply }) => reply.encode()
+        .Delivered(.Err { error }) => fail invalid(field(error,"message"))
+    }
 }
