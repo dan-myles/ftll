@@ -1,0 +1,34 @@
+namespace ftll.worktree
+
+priv fn attempted(scratch: Candidate, script: ftll.protocol.RepoScript) -> bool
+    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    let child = scratch.start(script, false)?
+    std.sys.IoChild.abort(move child)
+    true
+}
+
+test "candidate checks require trust and reject a modified checkout" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("ftll-checks")?
+        defer temp.close_quiet()
+        let dir = temp.path()
+        let _ = read(dir, ["init", "--quiet"])?
+        let _ = read(dir, ["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-m", "initial"])?
+        let head = revision(dir, "HEAD")?
+        let scratch = candidate(dir, head, true)?
+        defer scratch.discard(false) catch { _ => assert false }
+        let script = ftll.protocol.RepoScript { name: "test", id: "test", command: "echo changed > new" }
+        let started: Option<bool> = try attempted(scratch, script)
+        assert started.is_none()
+        let job = scratch.start(script, true)?
+        defer std.sys.IoChild.abort(move job)
+        let end = std.perf.now_ns() + 60000000000
+        loop {
+            assert std.perf.now_ns() < end
+            if scratch.poll(mut job, true)? is .Some(ok) { assert !ok; break }
+        }
+        assert std.sys.Fs.exists("${scratch.path()}/new")?
+        assert !std.sys.Fs.exists("$dir/new")?
+    }
+}

@@ -31,7 +31,7 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/review/details.rs | review.blood reads stacks and line comments. |
 | git/review/source.rs | page.blood combines Construct review records. Satellite core: fetch and verify the head. |
 | git/review/guide.rs | review.blood builds bounded guide prompts and binds results to supplied paths. Satellite core: model calls and head revalidation. |
-| git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. Missing candidate preparation. |
-| git/autopilot/checks.rs | Missing trusted isolated checks. |
-| git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. |
+| git/autopilot.rs | Satellite core: composer gates, PR locks and scheduling. candidate.blood creates a detached checkout at the Construct commit. |
+| git/autopilot/checks.rs | candidate.blood selects checks, gates launch on trust, runs a cancellable process group and revalidates the checkout and push hooks. Satellite core: check the lease each poll, abort children and dispose of the candidate. |
+| git/autopilot/turn.rs | Satellite core: session guard, movement and agent dispatch. candidate.blood creates and discards worktrees. |
 | repos.rs | repos.blood lists heads and applies bundles. send.blood excludes known commits in one batch. Missing atomic checkout staging. Satellite core: blob ownership, locks, registration and migration. |

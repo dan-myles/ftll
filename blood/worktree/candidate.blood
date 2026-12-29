@@ -1,0 +1,93 @@
+namespace ftll.worktree
+
+// The core holds the repository lock for creation and disposal and rechecks the
+// lease before each script, during polling, and before authorizing the hook.
+pub linear struct Candidate {
+    priv project: str,
+    priv head: str,
+    priv root: std.r#test.TempDir,
+    priv dir: str,
+    priv deadline: u64,
+}
+
+pub fn candidate(project: str, head: str, trusted: bool) -> Candidate
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !trusted || head.len() != 40 { fail .Invalid }
+    check_oid(head)?
+    let root = std.r#test.TempDir.with_prefix("ftll-autopilot-")?
+    errdefer root.close_quiet()
+    let path = std.sys.Fs.resolve(root.path())?
+    let dir = "$path/tree"
+    let _ = git(project, ["-c", "core.hooksPath=/dev/null", "worktree", "add", "--quiet", "--detach",
+        dir.clone(), head.clone()], 60, [])?
+    Candidate { project: project.clone(), head: head.clone(), root: move root, dir,
+        deadline: std.perf.now_ns() + 1800000000000 }
+}
+
+pub fn Candidate.path(c: Candidate) -> str { c.dir.clone() }
+
+pub fn Candidate.discard(move c: Candidate, drop_ref: bool)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let Candidate { project, head, root, dir, .. } = move c
+    defer root.close_quiet()
+    let _ = git(project, ["-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", "--", dir], 60, [])?
+    if drop_ref {
+        let _ = read(project, ["-c", "core.hooksPath=/dev/null", "update-ref", "-d", "refs/ftll/candidates/$head", head])?
+    }
+}
+
+pub fn checks(config: ftll.protocol.RepoConfig) -> Vec<ftll.protocol.RepoScript> fails { Error } {
+    if !config.skipped.is_empty() { fail .Invalid }
+    let selected: Vec<ftll.protocol.RepoScript> = []
+    for script in config.scripts {
+        if script.run_on_settle || script.id == "check" || script.id == "test" || script.id == "lint" {
+            selected.push(script.clone())
+        }
+    }
+    selected
+}
+
+priv fn unchanged(c: Candidate) -> bool needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    revision(c.dir, "HEAD")? == c.head &&
+        execute(c.dir, ["status", "--porcelain", "--untracked-files=normal"], 20, [], 1024, false)?.is_empty()
+}
+
+pub fn Candidate.start(c: Candidate, script: ftll.protocol.RepoScript, trusted: bool) -> std.sys.IoChild
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    if !trusted || script.command.contains("\0") || script.command.len() > ftll.protocol.MAX_SCRIPT_COMMAND ||
+        script.command.trim().is_empty() || !unchanged(c)? { fail .Invalid }
+    let now = std.perf.now_ns()
+    if now >= c.deadline { fail .Timeout }
+    let cmd = std.sys.command("sh")
+    cmd.args = ["-c", script.command.clone()]
+    cmd.cwd = c.dir.clone()
+    let path = std.sys.Env.var("PATH") ?? ""
+    cmd.env = .Some(["PATH=$path", "HOME=${c.root.path()}", "CI=true", "GIT_TERMINAL_PROMPT=0"])
+    cmd.timeout_ns = c.deadline - now
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
+    })?
+}
+
+// Always abort the handle after polling, including on cancellation, so children
+// left behind by a completed shell are reaped with its group.
+pub fn Candidate.poll(c: Candidate, mut child: std.sys.IoChild, trusted: bool) -> Option<bool>
+    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if !trusted { fail .Invalid }
+    let now = std.perf.now_ns()
+    if now >= c.deadline { fail .Timeout }
+    let .Some(exit) = child.wait_within(std.num.min(c.deadline - now, 50000000))? else { return .None }
+    .Some(exit == (.Code { code: 0 }) && unchanged(c)?)
+}
+
+pub fn Candidate.check_push(c: Candidate, project: ftll.protocol.ProjectId, thread: ftll.protocol.ThreadId,
+    branch: str, previous: str, trusted: bool) needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc }
+    fails { Error, std.sys.IoError, std.os.Errno } {
+    if !trusted || !ftll.protocol.branch_ok(branch) || previous.len() != 40 || !unchanged(c)? { fail .Invalid }
+    check_oid(previous)?
+    if std.perf.now_ns() >= c.deadline { fail .Timeout }
+    let plan = inspect(c.dir, project, .Some(thread.clone()), branch)?
+    dry_run(c.dir, plan, false, branch, previous, true)?
+    if !unchanged(c)? { fail .Invalid }
+    if std.perf.now_ns() >= c.deadline { fail .Timeout }
+}
