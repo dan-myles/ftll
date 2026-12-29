@@ -37,7 +37,10 @@ priv fn first_row(start: u64, count: u64) -> u64 {
 priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     let t = app.theme
     let b = app.files.browser
-    v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
+    let inset = if panel_width(app, v.width()).is_some() { ftll.design.SIZE_THREAD_TWO } else { 0.0 }
+    let pad = ui.Insets.all(ftll.design.SPACE_X3)
+    pad.top += inset
+    v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad }) { mut v =>
         v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
             icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, "Files", file_msg(.Folder(b.dir.clone())))
             icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, "Go to file", .Files(.Command(3)))
@@ -47,7 +50,7 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
         }
         ftll.design.rule(mut v, t, "top")
         if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status, t.ink2, ftll.design.TEXT_UI) }
-        if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc); return }
+        if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc, inset); return }
         if b.mode == .Folder {
             v.row("dir", ui.Box { align: .Center }) { mut v =>
                 if !b.dir.is_empty() {
@@ -108,12 +111,12 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     }
 }
 
-priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
+priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) {
     let b = app.files.browser
     let t = app.theme
     let id = doc.serial
     if doc.file.body is .Image {
-        v.row("image-actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.row("image-actions", ui.Box { pad: ui.Insets { bottom: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Back to files", file_msg(.Folder(b.dir.clone())))
             let name = if (try std.text.rsplit_once(doc.file.path, "/")) is .Ok(pair) { pair.after.clone() } else { doc.file.path.clone() }
             v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
@@ -170,7 +173,11 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
             if app.files.image_serial == .Some(id) && app.files.picture is .Some(art) {
                 let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
                 let available = (width - 2.0 * ftll.design.SPACE_X3).max(1.0)
-                let height = (v.height() - 4.0 * ftll.design.SIZE_BAR).max(1.0)
+                // Reserve the tabs, divider, action and zoom rows before fitting the photo.
+                let tabs = ftll.design.SIZE_ROW + 1.0 + 2.0 * ftll.design.SPACE_X2
+                let controls = (2.0 + doc.editors.len().to_f32()) * (ftll.design.SIZE_CONTROL + ftll.design.SPACE_X2)
+                let status = if b.status.is_empty() { 0.0 } else { ftll.design.TEXT_UI.line_height + ftll.design.SPACE_X2 }
+                let height = v.height() - inset - tabs - controls - status - 2.0 * (ftll.design.SPACE_X3 + ftll.design.SPACE_X2)
                 let fit = std.num.min((available - 2.0 * ftll.design.SPACE_X4).max(1.0), (height - 2.0 * ftll.design.SPACE_X4).max(1.0) / art.aspect)
                 let actual = app.files.image_width.to_f32()
                 let w = if doc.actual { std.num.min(fit, actual) } else { fit }
@@ -191,8 +198,14 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
                     }
                 }
                 let format = if mime == "image/png" { "PNG" } else if mime == "image/jpeg" { "JPEG" } else { mime.clone() }
-                let size = if doc.file.size < 1024 { "${doc.file.size} B" } else { "${(doc.file.size + 512) / 1024} KB" }
-                v.row("zoom", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                let bytes = doc.file.size
+                let size = if bytes < 1024 { "$bytes bytes" }
+                    else if bytes < 1048576 { "${(bytes + 1023) / 1024} KB" }
+                    else {
+                        let tenths = (bytes * 10 + 524288) / 1048576
+                        "${tenths / 10}.${tenths % 10} MB"
+                    }
+                v.row("zoom", ui.Box { pad: ui.Insets { top: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     let meta = "${app.files.image_width} × ${app.files.image_height} · $format · $size"
                     v.text_box("meta", meta, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
                     ftll.design.segmented(mut v, t, "scale", ["100%", "Fit"], if doc.actual { 0 } else { 1 }, 106.0, |n| file_msg(.Zoom(id, n == 0, 0.0, 0.0)))
