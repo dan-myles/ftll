@@ -4,6 +4,7 @@ namespace ftll.ui
 pub enum Command {
     RestartUpdate
     RecallPanel
+    StepPanel(bool)
     Area(Area, u32)
     Palette
     New
@@ -55,7 +56,11 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
-    if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "panel.toggle", title: "Open last panel", command: .RecallPanel, opt: true, chord: 'b', shortcut: "⌥⌘B" }) }
+    if !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "panel.toggle", title: "Show or hide the right panel", command: .RecallPanel, opt: true, chord: 'b', shortcut: "⌥⌘B" })
+        entries.push(CommandEntry { id: "rightPanel.nextTab", title: "Next panel tab", command: .StepPanel(false), opt: true, chord: ']', shortcut: "⌥⌘]" })
+        entries.push(CommandEntry { id: "rightPanel.previousTab", title: "Previous panel tab", command: .StepPanel(true), opt: true, chord: '[', shortcut: "⌥⌘[" })
+    }
     let connection = app.preferences.connection
     if !connection.updating && connection.offer is .Some(offer) && offer.build.is_some() && (connection.phase is .Connected || connection.phase is .Back) {
         entries.push(CommandEntry { id: "app.restartToUpdate", title: "Restart to update", command: .RestartUpdate })
@@ -217,6 +222,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
         .Area(area, code) => area_command(area, code)
         .RestartUpdate => link_msg(.MatchApp(true))
         .RecallPanel => .RecallPanel
+        .StepPanel(previous) => .StepPanel(previous)
         .Palette => .Palette
         .New => .Reset
         .Model => .Picker(.Model)

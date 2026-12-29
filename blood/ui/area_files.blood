@@ -149,6 +149,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Lookup(action) => lookup_update(mut app, move action, mut cmds)
         .Locate(id, action) => locate(mut app, id, move action, mut cmds)
         .Command(3) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "goto" }))
+        .Command(2) if app.nav.panel is .Some(panel) && panel.area == .Files => cmds.send(.CloseArea(.Panel))
         .Command(code) if code >= 2 => cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: if code == 4 { "grep" } else { "files" } }))
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))

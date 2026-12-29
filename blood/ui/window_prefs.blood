@@ -29,8 +29,11 @@ priv fn remember_tab(mut app: App, route: Route) {
 
 priv fn recall_panel(app: App, mut cmds: ui.Cmds<Msg>) {
     if app.nav.panel.is_some() { cmds.send(.CloseArea(.Panel)); return }
-    if app.window_prefs.tab == "terminal" { cmds.send(.Terminal); return }
-    let target = match app.window_prefs.tab {
+    cmds.send(.SelectPanel(app.window_prefs.tab.clone()))
+}
+
+priv fn panel_route(tab: str) -> Route {
+    match tab {
         "3d" => Route { area: .Construct, place: .Panel, path: "scene" }
         "details" => Route { area: .Construct, place: .Panel, path: "details" }
         "files" => Route { area: .Files, place: .Panel, path: "files" }
@@ -40,7 +43,6 @@ priv fn recall_panel(app: App, mut cmds: ui.Cmds<Msg>) {
         "builds" => Route { area: .Machines, place: .Panel, path: "builds" }
         _ => Route { area: .Git, place: .Panel, path: "changes" }
     }
-    cmds.send(.Navigate(move target))
 }
 
 pub fn restore_window(mut app: App, root: std.json.Value) {

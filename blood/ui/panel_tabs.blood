@@ -1,0 +1,81 @@
+namespace ftll.ui
+
+// Terminal participates in the cycle but docks under the conversation.
+// Opening it must not overwrite the panel choice saved across launches.
+priv fn panel_tabs(app: App) -> Vec<str> {
+    let tabs: Vec<str> = ["files", "diff"]
+    let w = app.git.workspace
+    if w.linked.is_some() || !(w.forge is .Unknown) || app.git.screen == .Linked ||
+        (app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.pr.is_some()) {
+        tabs.push("pr")
+    }
+    if !app.git.todos.is_empty() || app.git.screen == .Plan { tabs.push("plan") }
+    tabs.push("details")
+    tabs.push("terminal")
+    move tabs
+}
+
+priv fn current_panel(app: App) -> str {
+    let .Some(panel) = app.nav.panel else { return "terminal" }
+    if panel.area == .Files { return "files" }
+    if panel.area == .Git {
+        if app.git.screen == .Linked { return "pr" }
+        if app.git.screen == .Plan { return "plan" }
+        return "diff"
+    }
+    panel.path.clone()
+}
+
+priv fn panel_target(app: App, previous: bool) -> str {
+    let terminal = app.terminal.is_some() && !app.terminal_hidden
+    if app.nav.panel.is_none() && !terminal { return app.window_prefs.tab.clone() }
+    let current = current_panel(app)
+    let tabs = panel_tabs(app)
+    let at = for i in 0..tabs.len() { if tabs[i] == current { break i } } else { 0 }
+    tabs[(at + (if previous { tabs.len()-1 } else { 1 })) % tabs.len()].clone()
+}
+
+priv fn select_panel(mut app: App, tab: str, mut cmds: ui.Cmds<Msg>) {
+    if app.thread.value.is_empty() { return }
+    if tab == "terminal" {
+        close_area(mut app,.Panel,mut cmds)
+        if app.terminal.is_none() || app.terminal_hidden { cmds.send(.Terminal) }
+        else { cmds.send(.FocusTerminal) }
+        return
+    }
+    if app.terminal.is_some() { app.terminal_hidden = true }
+    navigate(mut app,panel_route(tab),mut cmds)
+}
+
+priv fn panel_strip(app: App, mut v: ui.View<Msg>, route: Route) {
+    if app.thread.value.is_empty() || app.nav.page.is_some() || route.place != .Panel { return }
+    if route.area != .Git && route.area != .Files && !(route.area == .Construct && route.path == "details") { return }
+    let t = app.theme
+    let es = t.language == .Spanish
+    let tabs = panel_tabs(app)
+    let current = current_panel(app)
+    let wide = v.width() >= 410.0
+    v.row("panel-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
+        for tab in tabs {
+            let (name, glyph) = match tab {
+                "files" => (if es { "Archivos" } else { "Files" }, ftll.design.GLYPH_FILES)
+                "diff" => (if es { "Cambios" } else { "Diff" }, ftll.design.GLYPH_FILE_DIFF)
+                "pr" => (if es { "Solicitud de cambios" } else { "Pull request" }, ftll.design.GLYPH_GIT_PULL_REQUEST)
+                "plan" => ("Plan", ftll.design.GLYPH_LIST_TREE)
+                "terminal" => ("Terminal", ftll.design.GLYPH_TERMINAL)
+                _ => (if es { "Detalles" } else { "Details" }, ftll.design.GLYPH_INFO)
+            }
+            let selected = tab == current
+            let color = if selected { t.ink } else { t.ink2 }
+            let style = if selected { ui.Style { bg: .Some(t.raised), radius: ftll.design.RADIUS_CONTROL } } else { ui.Style {} }
+            v.row(tab, ui.Box { h: .Fixed(ftll.design.SIZE_ROW), w: .Hug, style: v.style(style), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2,0.0) }) { mut v =>
+                ftll.design.icon(mut v, "glyph", glyph, color)
+                if selected && wide { ftll.design.label(mut v,t,"name",name,ftll.design.TEXT_UI_STRONG,color) }
+            }
+            if !selected { v.on_click(.SelectPanel(tab.clone())) }
+            v.describe_click_label(name)
+            v.describe_label(name)
+        }
+    }
+    ftll.design.rule(mut v,t,"panel-line")
+}

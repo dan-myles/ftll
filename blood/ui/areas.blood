@@ -68,6 +68,7 @@ priv fn area_commands(app: App, mut entries: Vec<CommandEntry>) {
 }
 
 priv fn area_draw(app: App, mut v: ui.View<Msg>, route: Route) {
+    panel_strip(app, mut v, route)
     match route.area {
         .Hub => hub_area_draw(app, mut v, route.place)
         .Git => git_area_draw(app, mut v, route.place)

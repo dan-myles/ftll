@@ -101,6 +101,8 @@ pub enum Msg {
     PanelGrip(f32)
     PanelDrag(f32)
     RecallPanel
+    StepPanel(bool)
+    SelectPanel(str)
     Voice(VoiceAction)
     Navigate(Route)
     CloseArea(Place)
@@ -255,6 +257,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.window_prefs.panel_changed = true
         }
         .RecallPanel => recall_panel(app,mut cmds)
+        .StepPanel(previous) => {
+            let tab = panel_target(app,previous)
+            select_panel(mut app,tab,mut cmds)
+        }
+        .SelectPanel(tab) => select_panel(mut app,tab,mut cmds)
         .Navigate(route) => navigate(mut app, move route, mut cmds)
         .CloseArea(place) => close_area(mut app, place, mut cmds)
         .WatchThread(thread) => watch_thread(mut app, move thread, mut cmds)

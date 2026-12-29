@@ -47,7 +47,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | palette/scenes.rs | scenes.blood | Partial |
 | palette/status_move.rs | palette_hits.blood, sidebar_events.blood | Partial. Refresh retains selection and message hits. It still reruns the query instead of moving one ranked result. |
 | palette/view.rs | palette.blood, ../design/overlays.blood | Partial |
-| panel/mod.rs | chrome.blood | Partial |
+| panel/mod.rs | panel_tabs.blood, window_prefs.blood, chrome.blood | Files, Diff, linked PR, Plan and Details share a strip. Terminal docks below, joins the keyboard cycle and leaves the saved tab alone. Device, Builds and Scene have separate entry points. |
 | prompt_links.rs | links.blood | Partial |
 | prompt_links/review.rs | links.blood | Partial |
 | scenes.rs | scenes.blood | Partial |
