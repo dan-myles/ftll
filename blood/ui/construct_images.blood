@@ -1,0 +1,77 @@
+namespace ftll.ui
+
+pub enum PictureSource {
+    Ground(ftll.design.Theme, u32, u32, ui.Rect)
+    Visual(Vec<u8>)
+    Frame(Vec<u8>)
+}
+
+@derive(Copy)
+pub enum PictureTarget {
+    Ground
+    Visual(u64)
+    Frame(ftll.protocol.FrameHead)
+}
+
+pub struct PictureJob {
+    pub window_id: u64
+    pub serial: u64
+    pub target: PictureTarget
+    pub source: PictureSource
+}
+
+pub struct PictureResult {
+    pub window_id: u64
+    pub serial: u64
+    pub target: PictureTarget
+    pub pixels: Option<image.Image>
+}
+
+pub fn render_picture(job: PictureJob) -> PictureResult {
+    let pixels = match job.source {
+        .Ground(t, width, height, chat) => ftll.design.construct_print(t, width, height, chat)
+        .Visual(bytes) => (try image.decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 })).ok()
+        .Frame(bytes) => (try image.decode(bytes, image.Caps { max_pixels: 1280 * 720 })).ok()
+    }
+    PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: move pixels }
+}
+
+priv fn schedule_picture(mut app: App, target: PictureTarget, move source: PictureSource) -> u64 {
+    app.serial += 1
+    if target is .Ground {
+        for i in 0..app.construct.pictures.len() {
+            if app.construct.pictures[i].target is .Ground {
+                app.construct.pictures[i] = PictureJob { window_id: app.window_id, serial: app.serial, target, source: move source }
+                return app.serial
+            }
+        }
+    }
+    app.construct.pictures.push(PictureJob { window_id: app.window_id, serial: app.serial, target, source: move source })
+    app.serial
+}
+
+pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
+    match result.target {
+        .Ground if app.construct.ground_serial == result.serial => {
+            if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
+            app.construct.session.state.backdrop = .None
+            if result.pixels is .Some(pixels) { app.construct.session.state.backdrop = ftll.design.upload(mut window, pixels) }
+        }
+        .Frame(head) if app.construct.stage.serial == result.serial => {
+            app.construct.stage.serial = 0
+            if result.pixels is .Some(pixels) { let _ = stage_frame(mut app, mut window, head, pixels) }
+            else { app.construct.stage.error = "The scene frame couldn’t be decoded." }
+        }
+        .Visual(row) => {
+            let .Some(entry) = app.construct.visuals.rows.remove(row) else { return }
+            if entry.serial == result.serial {
+                entry.serial = 0
+                if result.pixels is .Some(pixels) { entry.art = ftll.design.upload(mut window, pixels) }
+                if entry.art.is_some() { visual_cache(mut app.construct.visuals, row, mut window) }
+                if entry.art.is_none() { entry.problem = "Couldn’t display this visual." }
+            }
+            app.construct.visuals.rows.insert(row, move entry)
+        }
+        _ => ()
+    }
+}

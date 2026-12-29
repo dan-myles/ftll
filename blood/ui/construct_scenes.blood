@@ -37,7 +37,8 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     }
     app.nav.page = .Some(Route { area: .Construct, path: "swarms" })
     app.construct.swarm.creating = name.ends_with("new") || name.ends_with("create")
-    if name == "swarms-empty" || name == "swarms-no-repo" { return .Some(move app) }
+    if name == "swarms-no-repo" { app.construct.swarm.creating = true; return .Some(move app) }
+    if name == "swarms-empty" { return .Some(move app) }
     app.construct.swarm.project = "ftll"
     app.construct.swarm.projects.push(ftll.protocol.Project { id: app.project_id.clone(), name: "ftll", path: "ftll", created_at: 0 })
     let crew: Vec<ftll.protocol.hub.project.Worker> = []
@@ -53,10 +54,16 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the core parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
         project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
         turns: 4, session_started_at: 0, created_at: 0, crew })
+    app.hub.snapshot = app.construct.hubs.clone()
+    app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
         item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
         item(mut app, .AssistantMessage { text: "Three agents are out on studio. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
+        if name == "named-swarm-launch" {
+            app.construct.swarm.launch = .Some(BatchForm { owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } },
+                project: app.project_id.clone(), title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
+        }
         if name == "named-swarm-drive" {
             app.construct.swarm.tab = 2
             for path in ["NOTES.md", "CREW.md", "AGENTS.md"] {

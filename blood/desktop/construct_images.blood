@@ -1,0 +1,23 @@
+namespace ftll.desktop
+
+priv fn pictures(jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) {
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
+        if ready.send(ftll.ui.render_picture(job)).is_err() { break }
+    }
+}
+
+priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.PictureJob>, mut window: ui.Window) needs { ui.WindowHost } {
+    let work = std.mem.replace(mut app.construct.pictures, [])
+    for job in move work {
+        if app.headless {
+            ftll.ui.picture_result(mut app, ftll.ui.render_picture(job), mut window)
+        } else {
+            match move jobs.try_send(move job) {
+                .Ok(_) => ()
+                .Err(.Full { item }) => app.construct.pictures.push(move item)
+                .Err(.Closed { .. }) => app.problem = "The image worker stopped."
+            }
+        }
+    }
+}

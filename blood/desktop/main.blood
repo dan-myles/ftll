@@ -89,7 +89,23 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     result
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>) -> u8 needs { std.tasks.Tasks, ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host } {
+    let jobs = std.sync.Channel.new<ftll.ui.PictureJob>(3)
+    let ready = std.sync.Channel.new<ftll.ui.PictureResult>(2)
+    defer jobs.release()
+    defer ready.release()
+    let result: u8 = 2
+    scope {
+        let painter = fork { pictures(jobs, ready) }
+        result = run_window(move app, args, path, live, ops, updates, installs, requests, events, jobs, ready)
+        jobs.close()
+        ready.close()
+        std.tasks.Task.cancel(move painter)
+    }
+    result
+}
+
+priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -121,6 +137,17 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         let first = desk.pages[0].id
         let focused = first
         let changed = false
+        for _ in 0..2 {
+            let .Ok(result) = ready_images.try_recv() else { break }
+            for i in 0..desk.pages.len() {
+                let id = desk.pages[i].id
+                if id != result.window_id { continue }
+                let _ = r.with_window(id) { mut w => ftll.ui.picture_result(mut desk.pages[i].state, result, mut w) }
+                r.invalidate(id)
+                changed = true
+                break
+            }
+        }
         if live {
             let now = std.sys.Clock.wall().ns / 1000000
             if calendar_minute != now / 60000 {
@@ -205,6 +232,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
                     redraw = true
                 }
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
+                if !desk.pages[i].state.construct.pictures.is_empty() { submit_pictures(mut desk.pages[i].state, jobs, mut w) }
             }
             if !snap && studio_window(mut studios, mut r, mut desk.pages[i], info.h, root) { redraw = true }
             if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {

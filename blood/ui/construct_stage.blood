@@ -6,6 +6,7 @@ pub struct SceneTab {
     thread: Option<ftll.protocol.ThreadId> = .None
     stage: ftll.protocol.SceneStage = ftll.protocol.SceneStage {}
     frames: Vec<TakeFrame> = []
+    serial: u64 = 0
     pending: Option<ftll.protocol.FrameHead> = .None
     bytes: Vec<u8> = []
     selected: Option<u32> = .None
@@ -90,7 +91,7 @@ priv fn stage_receive(mut app: App, thread: ftll.protocol.ThreadId, down: ftll.p
     }
 }
 
-priv fn stage_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+priv fn stage_window(mut app: App) -> bool {
     let .Some(thread) = app.construct.stage.thread else { return false }
     if thread != app.thread { stage_stop(mut app); return true }
     let side = ((app.construct.size.w - 48.0).max(160.0) * 2.0).min(720.0).to_u32()
@@ -98,12 +99,14 @@ priv fn stage_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Win
         app.construct.stage.width = side
         app.area_ops.push(.StageInput(thread.clone(), .View { width: side, height: side }))
     }
+    if app.construct.stage.serial != 0 { return false }
     let .Some(head) = std.mem.replace(mut app.construct.stage.pending, .None) else { return false }
     let bytes = std.mem.replace(mut app.construct.stage.bytes, [])
-    let .Ok(pixels) = try image.decode(bytes, image.Caps { max_pixels: 1280 * 720 }) else {
-        app.construct.stage.error = "The scene frame couldn’t be decoded."
-        return true
-    }
+    app.construct.stage.serial = schedule_picture(mut app, .Frame(head), .Frame(move bytes))
+    false
+}
+
+priv fn stage_frame(mut app: App, mut window: ui.Window, head: ftll.protocol.FrameHead, pixels: image.Image) -> bool needs { ui.WindowHost } {
     if pixels.w != head.width || pixels.h != head.height { app.construct.stage.error = "The scene frame has the wrong size."; return true }
     let .Some(art) = ftll.design.upload(mut window, pixels) else { app.construct.stage.error = "Couldn’t display this frame."; return true }
     app.construct.stage.error = ""

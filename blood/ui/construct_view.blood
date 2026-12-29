@@ -210,8 +210,15 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
 
 priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     let painted = visual_window(mut app, mut window)
-    if stage_window(mut app, mut window) { painted = true }
-    if !app.construct.active { return painted }
+    if stage_window(mut app) { painted = true }
+    if !app.construct.active {
+        if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
+        app.construct.session.state.backdrop = .None
+        app.construct.ground = .None
+        app.construct.ground_serial = 0
+        app.construct.last_frame = 0
+        return painted
+    }
     let size = app.construct.size
     if size.w < 1.0 || size.h < 1.0 { return false }
     let now = std.perf.now_ns()
@@ -227,10 +234,13 @@ priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs
         && key.chat.y == chat.y && key.chat.w == chat.w && key.chat.h == chat.h && key.dark == app.theme.dark
         && key.texture == app.theme.texture { return moving || painted }
     app.construct.ground = .Some(GroundKey { width: w, height: h, chat, dark: app.theme.dark, texture: app.theme.texture })
-    if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
-    app.construct.session.state.backdrop = .None
-    if app.theme.texture != .Off && ftll.design.construct_print(app.theme, w, h, ui.Rect.new(chat.x, chat.y, chat.w, chat.h)) is .Some(pixels) {
-        app.construct.session.state.backdrop = ftll.design.upload(mut window, pixels)
+    if app.theme.texture == .Off {
+        app.construct.ground_serial = 0
+        if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
+        app.construct.session.state.backdrop = .None
+    } else {
+        let source = PictureSource.Ground(app.theme.clone(), w, h, ui.Rect.new(chat.x, chat.y, chat.w, chat.h))
+        app.construct.ground_serial = schedule_picture(mut app, .Ground, move source)
     }
     true
 }

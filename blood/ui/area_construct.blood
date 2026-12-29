@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct ConstructArea {
+    pictures: Vec<PictureJob> = []
+    ground_serial: u64 = 0
     stage: SceneTab = SceneTab {}
     visuals: Visuals = Visuals {}
     details: Option<ftll.protocol.Thread> = .None
@@ -50,6 +52,7 @@ pub enum ConstructMsg {
     Scene(SceneAction)
     Visual(VisualMsg)
     Drive(DriveMsg)
+    Launch(LaunchMsg)
     Swarm(SwarmMsg)
 }
 
@@ -145,6 +148,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .Close(place) => {
             if place == .Panel { stage_stop(mut app) }
             if place != .Page { return }
+            swarm_board_stop(mut app)
             for id in [app.construct.canvas_feed, app.construct.hub_feed, app.construct.queue_feed, app.construct.fleet_feed] {
                 if id != 0 { area_unfollow(mut app, id) }
             }
@@ -225,6 +229,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .Scene(action) => stage_update(mut app, action)
         .Visual(action) => visual_update(mut app, action)
         .Drive(action) => drive_update(mut app, move action)
+        .Launch(action) => launch_update(mut app, move action)
         .Swarm(action) => swarm_update(mut app, move action, mut cmds)
     }
 }
@@ -249,6 +254,10 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
         .Stage(thread, down) => stage_receive(mut app, thread, down)
         .StageEnded(thread) if app.construct.stage.thread == .Some(thread.clone()) => app.construct.stage.closed = true
         .Feed(id, item) => {
+            if id == app.construct.swarm.board_feed && item is .Plain(.Board { value }) {
+                app.construct.swarm.board = .Some(value.clone())
+                return
+            }
             if id == app.construct.hub_feed && item is .Plain(.Hub { value }) {
                 if !app.construct.active && !app.construct.swarm.selected.is_empty() {
                     for cap in value.captains {
@@ -294,6 +303,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Reply(serial, reply) => {
+            launch_done(mut app, serial, "")
             if serial == app.construct.swarm.creating_id {
                 app.construct.swarm.creating = false
                 app.construct.swarm.creating_id = 0
@@ -327,6 +337,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Failed(serial, reason) => {
+            launch_done(mut app, serial, reason)
             if serial == app.construct.opening { app.construct.opening = 0 }
             if serial == app.construct.control { app.construct.control = 0 }
             if serial == app.construct.swarm.creating_id { app.construct.swarm.creating_id = 0 }

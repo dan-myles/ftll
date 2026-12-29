@@ -1,0 +1,116 @@
+namespace ftll.ui
+
+pub struct BatchForm {
+    owner: ftll.protocol.swarm.Owner
+    project: ftll.protocol.ProjectId
+    title: str = ""
+    brief: str = ""
+    items: str = ""
+    parallel: u64 = 2
+    tries: u64 = 1
+    collect: u64 = 1
+    serial: u64 = 0
+    batch: str = ""
+    problem: str = ""
+}
+
+pub enum LaunchMsg {
+    Open(ftll.protocol.ProjectId, ftll.protocol.swarm.Owner)
+    Title(str)
+    Brief(str)
+    Items(str)
+    Parallel(u64)
+    Tries(u64)
+    Collect(u64)
+    Submit
+    Cancel
+}
+
+priv fn batch_items(text: str) -> Vec<ftll.protocol.swarm.ItemSpec> {
+    let items: Vec<ftll.protocol.swarm.ItemSpec> = []
+    for raw in text.replace("\n", ",").split(",") {
+        let key = raw.trim()
+        if key.is_empty() { continue }
+        let input: Option<str> = .None
+        if (try key.split_once(":")) is .Ok(parts) && !parts.before.trim().is_empty() {
+            if !parts.after.trim().is_empty() { input = .Some(parts.after.trim()) }
+            key = parts.before.trim()
+        }
+        items.push(ftll.protocol.swarm.ItemSpec { key, input })
+    }
+    items
+}
+
+priv fn launch_update(mut app: App, move msg: LaunchMsg) {
+    if msg is .Open(project, owner) {
+        app.construct.swarm.launch = .Some(BatchForm { project: project.clone(), owner: owner.clone() })
+        return
+    }
+    let .Some(form) = std.mem.replace(mut app.construct.swarm.launch, .None) else { return }
+    if form.serial == 0 {
+        match move msg {
+            .Open | .Cancel => return
+            .Title(value) => form.title = move value
+            .Brief(value) => form.brief = move value
+            .Items(value) => form.items = move value
+            .Parallel(i) => form.parallel = i
+            .Tries(i) => form.tries = i
+            .Collect(i) => form.collect = i
+            .Submit => {
+                let parallel: [u32; 5] = [1, 2, 4, 6, 8]
+                form.batch = "batch-${std.perf.now_ns()}"
+                let value = ftll.protocol.swarm.Launch {
+                    batch: ftll.protocol.swarm.BatchId { value: form.batch.clone() }, owner: form.owner.clone(), project: form.project.clone(),
+                    title: form.title.trim(), brief: form.brief.trim(), items: batch_items(form.items),
+                    max_parallel: parallel[form.parallel], retry: ftll.protocol.swarm.Retry { attempts: form.tries.to_u32() + 1 },
+                    collect: if form.collect == 0 { .None } else if form.collect == 1 { .Report } else { .Review }
+                }
+                match try value.planned() {
+                    .Ok(_) => form.serial = area_request(mut app, .Construct, .Swarm(.Launch { value: move value }))
+                    .Err(e) => form.problem = e.message.clone()
+                }
+            }
+        }
+    }
+    app.construct.swarm.launch = .Some(move form)
+}
+
+priv fn launch_done(mut app: App, serial: u64, reason: str) {
+    let .Some(form) = app.construct.swarm.launch else { return }
+    if form.serial != serial { return }
+    if !reason.is_empty() {
+        let retry = form.clone()
+        retry.serial = 0
+        retry.problem = reason.clone()
+        app.construct.swarm.launch = .Some(move retry)
+        return
+    }
+    app.construct.swarm.batch = form.batch.clone()
+    app.construct.swarm.report = ""
+    app.construct.swarm.tab = 1
+    app.construct.swarm.launch = .None
+}
+
+priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
+    let t = app.theme
+    v.scroll("launch", ui.Box { h: .Fill, pad: ui.Insets.all(36.0), gap: 14.0 }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Start a batch", ftll.design.TEXT_TITLE, t.ink)
+        ftll.design.field(mut v, t, "name", "Batch title", form.title, |move text| .Construct(.Launch(.Title(move text))))
+        ftll.design.field(mut v, t, "brief", "What should each agent do?", form.brief, |move text| .Construct(.Launch(.Brief(move text))))
+        ftll.design.paragraph(mut v, t, "help", "Use {key} and {input} in the brief. Separate items with commas.", t.ink2)
+        ftll.design.field(mut v, t, "items", "Item name: input, next item: input", form.items, |move text| .Construct(.Launch(.Items(move text))))
+        ftll.design.label(mut v, t, "parallel", "Agents at once", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.segmented(mut v, t, "workers", ["1", "2", "4", "6", "8"], form.parallel, 280.0, |i| .Construct(.Launch(.Parallel(i))))
+        ftll.design.label(mut v, t, "tries", "Attempts per item", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.segmented(mut v, t, "attempts", ["1", "2", "3"], form.tries, 200.0, |i| .Construct(.Launch(.Tries(i))))
+        ftll.design.label(mut v, t, "collection", "When the batch finishes", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.segmented(mut v, t, "collect", ["None", "Report", "Review"], form.collect, 280.0, |i| .Construct(.Launch(.Collect(i))))
+        if !form.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", form.problem, t.failure) }
+        if form.serial == 0 {
+            v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
+                ftll.design.button(mut v, t, "start", "Start batch", .Construct(.Launch(.Submit)), ftll.design.Button { tone: .Primary })
+                ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Launch(.Cancel)))
+            }
+        } else { ftll.design.label(mut v, t, "busy", "Starting batch…", ftll.design.TEXT_UI, t.ink2) }
+    }
+}

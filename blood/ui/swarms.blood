@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct SwarmPage {
+    launch: Option<BatchForm> = .None
+    board_feed: u64 = 0
+    board: Option<ftll.protocol.hub.board.BoardPage> = .None
     selected: str = ""
     batch: str = ""
     report: str = ""
@@ -35,6 +38,8 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
     match move action {
         .Filter(i) => app.construct.swarm.filter = i
         .Select(id) => {
+            swarm_board_stop(mut app)
+            if app.construct.swarm.launch.is_some() { return }
             app.construct.swarm.selected = move id
             app.construct.swarm.tab = 0
             app.construct.swarm.batch = ""
@@ -44,9 +49,18 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Tab(i) => {
+            swarm_board_stop(mut app)
             app.construct.swarm.tab = i
             let id = ftll.protocol.captain.CaptainId { value: app.construct.swarm.selected.clone() }
             if i == 2 { drive_list(mut app, id) }
+            if i == 3 {
+                for cap in app.construct.hubs.captains {
+                    if cap.id != id { continue }
+                    let query = ftll.protocol.hub.board.BoardView.tasks(cap.project, 50)
+                    app.construct.swarm.board_feed = area_follow(mut app, .Construct, .SubscribeBoard { view_: move query })
+                    break
+                }
+            }
         }
         .Batch(id) => {
             app.construct.swarm.report = ""
@@ -163,6 +177,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
         icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close swarms", .CloseArea(.Page))
     }
     if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if page.launch is .Some(form) { launch_view(app, mut v, form); return }
     if page.creating {
         v.col("create", ui.Box { pad: ui.Insets.all(32.0), gap: 16.0 }) { mut v =>
             ftll.design.heading(mut v, t, "title", "New swarm")
@@ -181,7 +196,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
             if cap.id.value != page.selected { continue }
             v.row("captain", ui.Box { h: .Fill }) { mut v =>
                 v.col("work", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
-                    ftll.design.segmented(mut v, t, "tabs", ["Chat", "Batches", "Drive"], page.tab, 288.0, |i| .Construct(.Swarm(.Tab(i))))
+                    ftll.design.segmented(mut v, t, "tabs", ["Chat", "Batches", "Drive", "Board"], page.tab, 320.0, |i| .Construct(.Swarm(.Tab(i))))
                     if page.tab == 0 && cap.thread == .Some(app.thread.clone()) {
                         transcript_view(app, mut v)
                         queue_view(app, mut v)
@@ -189,7 +204,17 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
                     } else {
                         v.scroll("content", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
                             if page.tab == 2 { drive_view(app, mut v) }
-                            else if page.tab == 1 { swarm_batches(app, mut v) }
+                            else if page.tab == 1 {
+                                ftll.design.button(mut v, t, "start", "Start a batch", .Construct(.Launch(.Open(cap.project.clone(), .Named { captain: cap.id.clone() }))))
+                                swarm_batches(app, mut v)
+                            } else if page.tab == 3 {
+                                if page.board is .Some(board) {
+                                    for task in board.tasks {
+                                        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { meta: task.status.words() })
+                                    }
+                                    if board.tasks.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No tasks yet.", t.ink2) }
+                                }
+                            }
                             else { ftll.design.paragraph(mut v, t, "loading", "Waiting for the captain’s thread…", t.ink2) }
                         }
                     }
@@ -227,9 +252,17 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
                 ftll.design.heading(mut v, t, "title", hub.project.value, hub.settings.goal.clone() ?? "")
                 ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Construct(.Swarm(.Pause(hub.project.clone(), !hub.paused, hub.pause_revision))))
                 if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open chat", .WatchThread(id.clone())) }
+                ftll.design.button(mut v, t, "start", "Start a batch", .Construct(.Launch(.Open(hub.project.clone(), .Project))))
                 for worker in hub.workers { agent_row(mut v, t, worker) }
                 swarm_batches(app, mut v)
             }
         }
     }
+}
+
+priv fn swarm_board_stop(mut app: App) {
+    let id = app.construct.swarm.board_feed
+    if id != 0 { area_unfollow(mut app, id) }
+    app.construct.swarm.board_feed = 0
+    app.construct.swarm.board = .None
 }
