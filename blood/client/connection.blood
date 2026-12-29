@@ -249,23 +249,6 @@ priv fn notify(mut state: State, mut live: Session, stream: ftll.link.Stream, by
     }
 }
 
-priv fn incoming(stream: ftll.link.Stream, deadline: u64, wait: bool) -> Option<ftll.link.Frame> needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
-    let first = if wait { stream.read_exact(1, std.num.min(deadline, std.sys.Clock.now() + 25000000)) catch {
-        ftll.link.LinkError.Timeout => return .None
-        _ => ?
-    }
-    } else {
-        let byte = Vec.filled<u8>(1, 0)
-        if stream.try_read(mut byte.items.slice_mut(0, 1), deadline)? is .Wait(_) { return .None }
-        byte
-    }
-    let rest = stream.read_exact(3, deadline)?
-    let prefix: [u8; 4] = [first[0], rest[0], rest[1], rest[2]]
-    let length = ftll.link.frame_length(prefix, ftll.protocol.MAX_FRAME) catch { e => fail .InvalidFrame(e) }
-    let bytes = stream.read_exact(length.to_u64(), deadline)?
-    .Some(ftll.link.decode_frame(bytes, ftll.protocol.MAX_FRAME) catch { e => fail .InvalidFrame(e) })
-}
-
 priv fn send_command(mut state: State, mut live: Session, stream: ftll.link.Stream, out: std.sync.Channel<Update>, move origin: Origin,
     move id: ftll.protocol.RequestId, move command: ftll.protocol.Command, delivery: ftll.protocol.placement.Delivery
 ) needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
@@ -468,6 +451,7 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
 }
 
 priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let readers = Readers {}
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
     let saves = Vec.new_linear<SaveFile>()
@@ -498,7 +482,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
         flush_media(mut live)?
         flush_input(mut state, mut live)?
         flush_pipes(mut pipes, conn, stream, mut live)?
-        let .Some(frame) = receive_frame(mut pipes, conn, stream, idle)? else { continue }
+        let .Some(frame) = receive_frame(mut pipes, conn, stream, idle, mut readers)? else { continue }
         idle = std.sys.Clock.now() + ftll.link.IDLE_NS
         let complete = frame is .LaneEnd(_)
         match move frame {

@@ -5,6 +5,8 @@ namespace ftll.client
 priv linear struct Pipe {
     id: u64
     io: ftll.link.Stream
+    accepting: Option<u64> = .None
+    packet: Packet = Packet {}
 }
 
 priv fn close_pipe(move pipe: Pipe) needs { ftll.link.OpenSsl, std.os.Libc } {
@@ -35,7 +37,7 @@ priv fn flush_pipes(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, str
             pipes.push_linear(Pipe { id, io })
         }
         for i in 0..pipes.len() {
-            if pipes[i].id != id { continue }
+            if pipes[i].accepting.is_some() || pipes[i].id != id { continue }
             write(pipes[i].io, live.limit, move frame)?
             break
         }
@@ -43,7 +45,7 @@ priv fn flush_pipes(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, str
     let i: u64 = 0
     while i < pipes.len() {
         let id = pipes[i].id
-        if live.media.contains(id) || live.terminals.contains(id) || live.uploads.contains(id) || live.downloads.contains(id) {
+        if pipes[i].accepting.is_some() || live.media.contains(id) || live.terminals.contains(id) || live.uploads.contains(id) || live.downloads.contains(id) {
             i += 1
             continue
         }
@@ -52,31 +54,123 @@ priv fn flush_pipes(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, str
     }
 }
 
-priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Frame> needs {
+// A partial frame belongs to its stream. A quiet producer must never
+// hold the control stream or another lane waiting for its next byte.
+priv struct Packet {
+    prefix: bool = true
+    bytes: Vec<u8> = [0, 0, 0, 0]
+    used: u64 = 0
+}
+
+priv struct Readers {
+    control: Packet = Packet {}
+    next: u64 = 0
+}
+
+priv fn poll_packet(mut packet: Packet, stream: ftll.link.Stream, deadline: u64, limit: u32) -> ftll.link.Step<ftll.link.Frame> needs {
     ftll.link.OpenSsl, std.sys.Clock, std.os.Libc
 } fails { ftll.link.LinkError } {
-    let .Some(quic) = conn else { return incoming(stream, deadline, true)? }
-    if quic.poll_stream(true, deadline)? is .Ready(io) {
-        let first = io.read_frame(ftll.protocol.MAX_FRAME, std.sys.Clock.now() + ftll.link.HANDSHAKE_NS) catch {
-            e => { io.close(); fail e }
+    loop {
+        let end = packet.bytes.len()
+        match stream.try_read(mut packet.bytes.items.slice_mut(packet.used, end), deadline)? {
+            .Wait(interest) => return .Wait(interest)
+            .Ready(count) => packet.used += count
         }
-        let .LaneAccept(id, _) = first else { io.close(); fail .Protocol("Expected lane acceptance") }
-        pipes.push_linear(Pipe { id, io })
-        return .Some(move first)
-    }
-    if incoming(stream, deadline, false)? is .Some(frame) {
-        if lane_id(frame).is_some() { fail .Protocol("Lane frame on QUIC control stream") }
-        return .Some(move frame)
-    }
-    for i in 0..pipes.len() {
-        let frame = incoming(pipes[i].io, deadline, false) catch {
-            ftll.link.LinkError.Closed => return .Some(.LaneReset(pipes[i].id, "Lane closed"))
-            _ => ?
+        if packet.used < end { continue }
+        if packet.prefix {
+            let size = ftll.link.frame_length(packet.bytes, limit) catch { e => fail .InvalidFrame(e) }
+            packet = Packet { prefix: false, bytes: Vec.filled<u8>(size.to_u64(), 0) }
+            continue
         }
-        if frame is .Some(message) {
-            if lane_id(message) != .Some(pipes[i].id) || message is .LaneAccept { fail .Protocol("Unexpected QUIC lane") }
+        let frame = ftll.link.decode_frame(packet.bytes, limit) catch { e => fail .InvalidFrame(e) }
+        packet = Packet {}
+        return .Ready(move frame)
+    }
+}
+
+priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, deadline: u64, mut readers: Readers) -> Option<ftll.link.Frame> needs {
+    ftll.link.OpenSsl, std.sys.Clock, std.os.Libc
+} fails { ftll.link.LinkError } {
+    if conn is .Some(quic) && quic.poll_stream(true, deadline)? is .Ready(io) {
+        if pipes.len() >= 256 { io.close(); fail .Protocol("Too many open lanes") }
+        pipes.push_linear(Pipe { id: 0, io, accepting: .Some(std.sys.Clock.now() + ftll.link.HANDSHAKE_NS) })
+    }
+    let interest = ftll.link.Interest { fd: -1, events: 0, until: deadline }
+    let count = pipes.len() + 1
+    for step in 0..count {
+        let slot = (readers.next + step) % count
+        if slot == 0 {
+            match poll_packet(mut readers.control, stream, deadline, ftll.protocol.MAX_FRAME)? {
+                .Ready(frame) => {
+                    if conn.is_some() && lane_id(frame).is_some() { fail .Protocol("Lane frame on QUIC control stream") }
+                    readers.next = 1
+                    return .Some(move frame)
+                }
+                .Wait(w) => interest = w
+            }
+            continue
+        }
+        let i = slot - 1
+        let pipe = pipes.swap_remove(i) catch { std.NotFound {} => fail .Closed }
+        let id = pipe.id
+        let limit = if pipe.accepting.is_some() { ftll.link.MIN_FRAME } else { ftll.protocol.MAX_FRAME }
+        let until = std.num.min(deadline, pipe.accepting ?? deadline)
+        let result = poll_packet(mut pipe.packet, pipe.io, until, limit) catch {
+            ftll.link.LinkError.Closed => {
+                let opening = pipe.accepting.is_some()
+                close_pipe(move pipe)
+                if opening { return .None }
+                return .Some(.LaneReset(id, "Lane closed"))
+            }
+            e => { close_pipe(move pipe); fail e }
+        }
+        if result is .Ready(message) {
+            if pipe.accepting.is_some() {
+                let .LaneAccept(key, _) = message else { close_pipe(move pipe); fail .Protocol("Expected lane acceptance") }
+                pipe.id = key
+                pipe.accepting = .None
+            } else if lane_id(message) != .Some(id) || message is .LaneAccept {
+                close_pipe(move pipe)
+                fail .Protocol("Unexpected QUIC lane")
+            }
+            pipes.push_linear(move pipe)
+            pipes.swap(i, pipes.len() - 1)
+            readers.next = slot + 1
             return .Some(move message)
         }
+        pipes.push_linear(move pipe)
+        pipes.swap(i, pipes.len() - 1)
     }
-    incoming(stream, deadline, true)?
+    // QUIC streams share the control socket. Bound the wait for local ops.
+    let now = std.sys.Clock.now()
+    if interest.until > now {
+        let ms = std.num.min(25, (interest.until - now + 999999) / 1000000)
+        let rc = std.os.term_poll(interest.fd, interest.events, ms.to_i32())
+        if rc < 0 && rc != -std.os.EINTR { fail .Io(-rc) }
+    }
+    .None
+}
+
+test "a split prefix and body survive polling between reads" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let (a, b) = ftll.link.memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let sender = ftll.link.Stream.socket(a)?
+        defer sender.close()
+        let reader = ftll.link.Stream.socket(b)?
+        defer reader.close()
+        let packet = Packet {}
+        let limit = ftll.link.MIN_FRAME
+        let frame = ftll.link.Frame.LaneData(2, [1, 2, 3])
+        let bytes = frame.encode(limit)?
+        let until = std.sys.Clock.now() + 60000000000
+        for i in 0..bytes.len() {
+            sender.write([bytes.byte(i)], until)?
+            let step = poll_packet(mut packet, reader, until, limit)?
+            if i + 1 == bytes.len() {
+                assert step is .Ready(decoded) && decoded == frame
+            } else { assert step is .Wait(_) }
+        }
+    }
 }

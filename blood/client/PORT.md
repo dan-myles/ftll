@@ -17,7 +17,7 @@ rows block cutover.
 | lib.rs | connection.blood, local.blood | Launch and local configuration |
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
-| remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
+| remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and a local Construct relay verified, public n0 unverified |
 | connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. No relay-to-direct path upgrade yet |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host integration pending |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
@@ -134,3 +134,18 @@ survive backoff, and overflow returns a failure to the originating request.
 Disconnected is emitted once when a previously Connected session ends,
 before any backoff or problem notice. Initial dial errors and unrelated
 problems do not produce this update. Disable actions until Connected.
+
+For the relay run the Rust Construct served its own relay on loopback
+37490. The pairing link was stripped of all direct address hints in a
+private pipe. The desktop paired through that relay and showed the saved
+project and thread. On direct QUIC, relay-only QUIC and an independently
+approved device, the probe logged Connected(true), Disconnected once,
+Connected(false), then a successful project list. The approval helper
+compared the client and Construct phrases privately before granting the
+throwaway device read and operate access. The probe used the known test
+endpoint. LAN discovery itself was not exercised.
+
+After switching to incremental packet reads, five direct QUIC runs, one
+TLS run and one relay-only run each returned all five automatic feeds,
+two 20-item snapshots and a project list, then matched 1,300,000 bytes
+after upload and download.
