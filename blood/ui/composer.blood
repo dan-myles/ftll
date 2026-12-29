@@ -167,7 +167,7 @@ priv fn context_height(app: App) -> f32 {
     if app.delivery.checking || app.delivery.lost > 0 { n += 1 }
     if has_excerpts(app) { n += std.num.min(2, app.excerpts.len()) }
     if git_review_count(app) > 0 { n += 1 }
-    if rewinding(app) || app.side.rewound.contains(app.thread) { n += 1 }
+    if rewinding(app) || has_rewound_text(app) { n += 1 }
     if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
@@ -192,7 +192,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     delivery_row(app, mut v)
     if rewinding(app) {
         ftll.design.label(mut v, t, "rewind", if app.side.files.is_some() { t.word("Restoring attachments…") } else { t.word("Rewinding conversation…") }, ftll.design.TEXT_UI, t.ink2)
-    } else if app.side.rewound.contains(app.thread) {
+    } else if has_rewound_text(app) {
         ftll.design.button(mut v, t, "recover-edit", t.word("Restore rewound text"), .Side(.RecoverEdit(app.thread.clone())))
     }
     if app.recovered > 0 {

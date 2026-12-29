@@ -121,6 +121,7 @@ pub enum CoreEvent {
     @std.Json(rename: "items.removed") ItemsRemoved {
         thread: ThreadId,
         ordinal: u64,
+        @std.Json(omit_empty) rewound_text: Option<str> = .None,
     },
     @std.Json(rename: "queue.added") QueueAdded {
         thread: ThreadId,

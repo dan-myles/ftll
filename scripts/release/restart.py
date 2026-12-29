@@ -270,6 +270,20 @@ def exercise(stack, before, after, case, pinned, count_threads=False, rollback=F
             client, stream, current, child = start(after)
             wire["wait_for_mirror"](client, stream, 12, "thread", thread)
             wait_for("recovered rewind", lambda: history() == original[:2])
+            request(client, stream, 14, "recovery", kind="subscribe_thread", thread=thread)
+            while True:
+                kind, payload = wire["receive"](client, stream)
+                if kind != 5:
+                    raise RuntimeError("Expected a recovered thread")
+                notice = json.loads(payload)
+                if notice["subscription"] != "recovery":
+                    continue
+                item = notice["item"]
+                if item.get("event") == "items.removed" or (
+                        "items" in item and not any(row["id"] == target for row in item["items"])):
+                    if item.get("rewound_text") != "Return ORCHID":
+                        raise RuntimeError("The recovered prompt was not offered to the client")
+                    break
             if workspace() != state or call("git.last_restore", thread=thread)["restored"] != old:
                 raise RuntimeError("Recovery changed the checkout or lost the previous restore")
             call("git.restore_undo", thread=thread, kept=old["kept"])

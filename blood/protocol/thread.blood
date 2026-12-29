@@ -11,6 +11,7 @@ pub struct ThreadSnapshot {
     pub usage: Option<Usage> = .None,
     pub session_from: Option<u64> = .None,
     pub undelivered: Vec<Undelivered> = [],
+    @std.Json(omit_empty) pub rewound_text: Option<str> = .None,
 }
 
 test "threads written before approvals default to approval required" {

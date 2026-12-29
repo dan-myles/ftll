@@ -77,6 +77,7 @@ priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
         }
         "item.text_appended" => change(db, row, "INSERT INTO item_text(item,text) VALUES(?1->>'$.item',?1->>'$.text')")?
         "run.started" => {
+            change(db, row, "UPDATE thread_composer SET json=json_remove(json,'$.rewound_text') WHERE thread=?1->>'$.run.thread' AND json->>'$.rewound_text' IS NOT NULL")?
             change(db, row, "INSERT INTO runs(id,thread,status,json) VALUES(?1->>'$.run.id',?1->>'$.run.thread',?1->>'$.run.status',?1->'$.run')")?
             change(db, row, "INSERT INTO usage_by_run(run,model) SELECT ?1->>'$.run.id',json->>'$.model' FROM threads WHERE id=?1->>'$.run.thread'")?
             change(db, row, "UPDATE threads SET updated_at=?2,json=json_set(json,'$.updated_at',?2,'$.status','running','$.activity',NULL) WHERE id=?1->>'$.run.thread'")?

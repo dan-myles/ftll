@@ -472,7 +472,7 @@ priv fn expire_requests(mut r: Requests, event: ftll.protocol.Event) {
         let expired = match event {
             .Core(.RunFinished { thread, run, outcome_: .Interrupted { .. } }) =>
                 old.thread == thread && old.root_request_run() == .Some(run.clone())
-            .Core(.ItemsRemoved { thread, ordinal }) => old.thread == thread && old.ordinal >= ordinal
+            .Core(.ItemsRemoved { thread, ordinal, .. }) => old.thread == thread && old.ordinal >= ordinal
             .Core(.ItemWithdrawn { thread, item }) => old.thread == thread && old.id == item
             .Core(.ThreadDeleted { thread }) => old.thread == thread
             .Core(.ItemUpserted { item }) => item.thread == old.thread && item.id == old.id &&

@@ -18,6 +18,7 @@ test "Edit with files recovers both sides of the OpenCode boundary after restart
                 let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
                 let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
                 let send = prepared(db)?
+                send.text = "> quoted\n\nKeep **this** prompt"
                 std.sys.write_text("$dir/file","base")?
                 let _ = commit_message(db,ftll.protocol.RequestId { value: "send" },send,.Queue,2,.None)?
                 capture_prompt(tmp.path(),db,send)?
@@ -46,7 +47,7 @@ test "Edit with files recovers both sides of the OpenCode boundary after restart
             if boundary != "unconfirmed" {
                 let committed = boundary == "committed"
                 let outcome = reconcile_files(tmp.path(),write,committed)
-                let reply = settle_rewind(db,plan,outcome,6)?
+                let reply = settle_rewind(db,plan,outcome,6,true)?
                 assert db.receipt(request.value)? == .Some(reply.clone())
                 assert db.item(plan.item.value)?.is_none() == committed
                 if committed { assert reply.contains("repo.restored") }
@@ -66,11 +67,20 @@ test "Edit with files recovers both sides of the OpenCode boundary after restart
             if boundary == "unconfirmed" {
                 assert rewind_current(db,plan)?
                 assert rewind_write(db,plan)?.is_none()
-                let _ = settle_rewind(db,plan,.Committed,9)?
+                let _ = settle_rewind(db,plan,.Committed,9,true)?
                 assert db.item(plan.item.value)?.is_none()
             }
             assert db.integer("SELECT count(*) FROM meta WHERE key GLOB 'rewind:*'",[])? == 0
             assert last_restore(db,thread)?.is_none()
+            let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(db.thread_snapshot(thread.value)? ?? "")?
+            if boundary == "before stage" { assert snapshot.rewound_text.is_none() }
+            else {
+                assert snapshot.rewound_text == .Some("> quoted\n\nKeep **this** prompt")
+                let replacement = prepared(db)?
+                let _ = commit_message(db,ftll.protocol.RequestId { value: "replace" },replacement,.Queue,10,.None)?
+                let next = std.json.decode<ftll.protocol.ThreadSnapshot>(db.thread_snapshot(thread.value)? ?? "")?
+                assert next.rewound_text.is_none()
+            }
             assert std.sys.Fs.read_text("$dir/file")? == "agent"
             assert std.sys.Fs.read_text("$dir/other")? == "mine"
         }

@@ -37,6 +37,7 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"thread.configured","thread":"sample","model":null,"variant":null}"#,
         r#"{"event":"thread.usage","thread":"sample","usage":{"context_tokens":1,"context_window":null}}"#,
         r#"{"event":"items.removed","thread":"sample","ordinal":1}"#,
+        r#"{"event":"items.removed","thread":"sample","ordinal":1,"rewound_text":"original"}"#,
         r#"{"event":"queue.added","thread":"sample","message":{"id":"sample","text":"sample","attachments":[]}}"#,
         r#"{"event":"queue.updated","thread":"sample","id":"sample","text":"sample"}"#,
         r#"{"event":"queue.removed","thread":"sample","id":"sample"}"#,

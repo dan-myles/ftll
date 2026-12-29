@@ -9,7 +9,7 @@ pub fn Db.shell_snapshot(db: Db) -> str needs { Sqlite } fails { Error } {
 }
 
 pub fn Db.thread_snapshot(db: Db, id: str) -> Option<str> needs { Sqlite } fails { Error } {
-    db.optional("SELECT json_object('seq',(SELECT coalesce(max(seq),0) FROM events),'thread',json(t.json),'log',(SELECT value FROM meta WHERE key='log'),'runs',(SELECT json_group_array(json(json) ORDER BY rowid) FROM runs WHERE thread=?1),'items',(SELECT json_group_array(json($ITEM) ORDER BY ordinal) FROM items WHERE thread=?1),'queue',json(coalesce(c.json->'$.queue','[]')),'usage',c.json->'$.usage','session_from',c.json->'$.session_from','undelivered',json(coalesce(c.json->'$.undelivered','[]'))) FROM threads t LEFT JOIN thread_composer c ON t.id=c.thread WHERE t.id=?1", [.Text(id.clone())])?
+    db.optional("SELECT json_object('seq',(SELECT coalesce(max(seq),0) FROM events),'thread',json(t.json),'log',(SELECT value FROM meta WHERE key='log'),'runs',(SELECT json_group_array(json(json) ORDER BY rowid) FROM runs WHERE thread=?1),'items',(SELECT json_group_array(json($ITEM) ORDER BY ordinal) FROM items WHERE thread=?1),'queue',json(coalesce(c.json->'$.queue','[]')),'usage',c.json->'$.usage','session_from',c.json->'$.session_from','rewound_text',c.json->>'$.rewound_text','undelivered',json(coalesce(c.json->'$.undelivered','[]'))) FROM threads t LEFT JOIN thread_composer c ON t.id=c.thread WHERE t.id=?1", [.Text(id.clone())])?
 }
 
 pub fn Db.next_ordinal(db: Db, thread: str) -> i64 needs { Sqlite } fails { Error } {

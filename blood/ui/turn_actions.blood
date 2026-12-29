@@ -118,14 +118,19 @@ priv fn finish_rewind(mut app: App, serial: u64, reply: Option<view ftll.protoco
     true
 }
 
+priv fn has_rewound_text(app: App) -> bool {
+    app.side.rewound.contains(app.thread) || app.composer.rewound_text.is_some()
+}
+
 priv fn recover_edit(mut app: App, thread: ftll.protocol.ThreadId) {
-    if app.thread != thread || !app.side.rewound.contains(thread) { return }
+    if app.thread != thread || !has_rewound_text(app) { return }
     if !app.draft.is_empty() || app.editing.is_some() || app.pending_submit.is_some() || !app.attachments.is_empty() || !app.attached.saving.is_empty() ||
         !app.quote.is_empty() || has_conversation(app) || has_excerpts(app) || git_review_count(app) != 0 {
         app.problem = .Local("Put aside your draft to restore the rewound text.")
         return
     }
-    let .Some(value) = app.side.rewound.remove(thread) else { return }
+    let value = if app.side.rewound.remove(thread) is .Some(saved) { move saved }
+        else { ThreadDraft { draft: std.mem.replace(mut app.composer.rewound_text,.None) ?? "", files: [], quote: "" } }
     app.prompts.revision += 1
     app.prompts.recall = .None
     app.mentioned.clear()

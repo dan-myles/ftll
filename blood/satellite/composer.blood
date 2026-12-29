@@ -31,7 +31,7 @@ priv fn composer_event(db: ftll.store.Db, event: ftll.protocol.CoreEvent) needs 
         .ThreadUsage { thread, usage } => {
             let _ = db.execute("INSERT OR REPLACE INTO usage(thread,json) VALUES(?1,?2)",[.Text(thread.value.clone()),.Text(std.json.encode(usage))])?
         }
-        .ItemsRemoved { thread, ordinal } => unlink_rewound(db,thread.value,std.num.min(ordinal,std.i64.MAX.to_u64()).to_i64())?
+        .ItemsRemoved { thread, ordinal, .. } => unlink_rewound(db,thread.value,std.num.min(ordinal,std.i64.MAX.to_u64()).to_i64())?
         .QueueAdded { thread, message } => {
             let _ = db.execute("INSERT INTO queue(id,thread,position,json) VALUES(?1,?2,(SELECT coalesce(max(position)+1,0) FROM queue WHERE thread=?2),?3)",
                 [.Text(message.id.value.clone()),.Text(thread.value.clone()),.Text(std.json.encode(message))])?

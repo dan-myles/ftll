@@ -499,7 +499,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         .Rewound(plan,resume,applied) => {
             run.active -= 1
             if !(applied is .Unconfirmed) {
-                let saved = settle_rewind(db,plan,applied,now)?
+                let saved = settle_rewind(db,plan,applied,now,resume)?
                 if plan.restore.is_some() && !run.watches.active.is_empty() { run.watches.wake = 0 }
                 let _ = run.rewinds.remove(plan.thread)
                 let _ = run.rewind_requests.remove(plan.request)

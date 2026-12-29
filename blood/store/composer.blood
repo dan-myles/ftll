@@ -24,7 +24,7 @@ priv fn fold(db: Db, row: LogRow, kind: str) needs { Sqlite } fails { Error } {
         "queue.removed" => compose(db, row, "'$.queue',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.id'!=?1->>'$.id')")?
         "queue.moved" => compose(db, row, "'$.queue',(WITH q AS (SELECT key,value,value->>'$.id'=?1->>'$.id' AS moving FROM json_each(thread_composer.json,'$.queue')) SELECT json_group_array(json(value)) FROM (SELECT value FROM q ORDER BY CASE WHEN moving THEN 2*(?1->>'$.to') ELSE 2*row_number() OVER(PARTITION BY moving ORDER BY key)-1 END))")?
         "thread.session_started" => {
-            compose(db, row, "'$.session_from',?1->'$.ordinal'")?
+            compose(db, row, "'$.session_from',?1->'$.ordinal','$.rewound_text',NULL")?
             discard(db, row, "1")?
         }
         "delivery.discarded" => {
@@ -32,6 +32,7 @@ priv fn fold(db: Db, row: LogRow, kind: str) needs { Sqlite } fails { Error } {
             change(db, row, "UPDATE thread_composer SET json=json_set(json,'$.undelivered[#]',json_object('item',?1->>'$.item','error','','state',json_object('state','discarded','maybe_received',json(coalesce((SELECT value->'$.maybe_received' FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.item'=?1->>'$.item'),'false'))))) WHERE thread=?1->>'$.thread' AND EXISTS(SELECT 1 FROM json_each(thread_composer.json,'$.queue') WHERE value->>'$.item'=?1->>'$.item') AND NOT EXISTS(SELECT 1 FROM json_each(thread_composer.json,'$.undelivered') WHERE value->>'$.item'=?1->>'$.item')")?
         }
         "items.removed" => {
+            compose(db, row, "'$.rewound_text',?1->>'$.rewound_text'")?
             let rewound = "EXISTS(SELECT 1 FROM items WHERE items.id=value->>'$.item' AND ordinal>=?1->>'$.ordinal')"
             compose(db, row, "'$.queue',(SELECT json_group_array(json(CASE WHEN $rewound THEN json_remove(value,'$.item','$.maybe_received') ELSE value END)) FROM json_each(thread_composer.json,'$.queue')),'$.undelivered',(SELECT json_group_array(json(value)) FROM json_each(thread_composer.json,'$.undelivered') WHERE NOT $rewound)")?
             change(db, row, "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread=?1->>'$.thread' AND ordinal>=?1->>'$.ordinal')")?
