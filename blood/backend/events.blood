@@ -1,0 +1,65 @@
+namespace ftll.backend
+
+pub struct Generated {
+    pub text: str,
+    pub usage: Option<ftll.protocol.TokenUsage>,
+}
+
+pub struct BackendEvent {
+    pub session: SessionId,
+    pub run: Option<ftll.protocol.RunId>,
+    pub kind: BackendEventKind,
+}
+
+pub enum BackendEventKind {
+    Item {
+        key: str,
+        status: ftll.protocol.ItemStatus,
+        body: ftll.protocol.TurnItemBody,
+        parent: Option<str>,
+    },
+    RequestRecovered {
+        key: str,
+    },
+    TextDelta {
+        key: str,
+        text: str,
+    },
+    RunStarted,
+    RunFinished {
+        outcome: ftll.protocol.RunOutcome,
+    },
+    Usage {
+        context_tokens: u64,
+    },
+    Renamed {
+        title: str,
+    },
+    NotTaken {
+        message: MessageRef,
+        error: str,
+        withdrawn: bool,
+    },
+    RunRecovered,
+    PeriodLost {
+        messages: Vec<str>,
+        keys: Vec<str>,
+    },
+    Checkpoint {
+        mark: str,
+    },
+}
+
+pub shareable service EventSink {
+    fn emit(move event: BackendEvent)
+}
+
+priv fn release_sink(move sink: std.sync.Sink<BackendEvent>) { std.sync.Sink.release(move sink) }
+
+pub layer Events(move sender: std.sync.Sink<BackendEvent>): EventSink {
+    let sink: std.sync.Sink<BackendEvent> = move sender
+    defer release_sink(move sink)
+    fn emit(move event: BackendEvent) {
+        let _ = sink.send(move event)
+    }
+}

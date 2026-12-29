@@ -1,0 +1,25 @@
+namespace ftll.backend
+
+pub shareable service Backend {
+    fn id() -> str
+    fn capabilities() -> Capabilities
+    fn version() -> str fails { BackendError }
+    fn start_session(request: StartSession) -> SessionId fails { BackendError }
+    fn send(session: SessionId, run: ftll.protocol.RunId, message: MessageRef, prompt: Prompt) -> () fails { BackendError }
+    fn new_message_ref() -> MessageRef
+    fn interrupt(session: SessionId, run: ftll.protocol.RunId) -> () fails { BackendError }
+    fn answer_approval(session: SessionId, approval: ftll.protocol.ApprovalId, decision: ftll.protocol.ApprovalDecision) -> () fails { BackendError }
+    fn answer_question(session: SessionId, request: ftll.protocol.ApprovalId, answers: Option<Map<str, Vec<str>>>) -> () fails { BackendError }
+    fn prepare_session(session: SessionId) -> () fails { BackendError }
+    fn run_command(session: SessionId, run: ftll.protocol.RunId, name: str, arguments: str) -> () fails { BackendError }
+    fn compact(session: SessionId, run: ftll.protocol.RunId) -> () fails { BackendError }
+    fn withdraw(session: SessionId, message: MessageRef) -> () fails { BackendError }
+    fn rewind(session: SessionId, message: MessageRef) -> () fails { BackendError }
+    fn delete_session(session: SessionId) -> () fails { BackendError }
+    fn forget_session(session: SessionId)
+    fn fork_session(session: SessionId, at: ForkPoint) -> Forked fails { BackendError }
+    fn set_title(session: SessionId, title: str) -> () fails { BackendError }
+    fn generate_title(session: SessionId) -> str fails { BackendError }
+    fn generate_text(session: SessionId, prompt: str, model: Option<str>) -> Generated fails { BackendError }
+    fn export_session(session: SessionId) -> Vec<u8> fails { BackendError }
+}
