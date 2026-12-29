@@ -59,6 +59,7 @@ pub struct RemoteSettings {
     inspecting: Set<str> = Set.new()
     changing_account: bool = false
     saving: bool = false
+    shared: Option<ftll.protocol.settings.Values> = .None
     outbox: Vec<SettingsCall> = []
     pending: Map<u64, SettingsAwait> = Map.new()
     latest: Map<str, u64> = Map.new()
@@ -135,6 +136,32 @@ priv fn send_settings(mut app: App) {
         if !key.is_empty() { app.preferences.remote.latest.insert(move key, id) }
         app.preferences.remote.pending.insert(id, move call.expect)
     }
+}
+
+// Desktop calls this only for linked sibling windows on the same Construct.
+// A sibling's reply cannot finish our write. Keep the newest snapshot until
+// our own serial has been checked, including when that write is refused.
+pub fn share_settings(mut app: App, values: ftll.protocol.settings.Values) {
+    if !app.preferences.remote.live || values.rev < app.preferences.synced.rev { return }
+    if app.preferences.remote.loaded && values.rev == app.preferences.synced.rev { return }
+    if app.preferences.remote.saving {
+        if app.preferences.remote.shared is .Some(held) && held.rev >= values.rev { return }
+        app.preferences.remote.shared = .Some(values.clone())
+        return
+    }
+    accept_settings(mut app.preferences, values)
+    picker_catalog(mut app)
+    update_model(mut app)
+    filter_models(mut app.models)
+}
+
+priv fn accept_settings(mut p: Preferences, values: ftll.protocol.settings.Values) {
+    if !p.editing.is_empty() && p.synced.get(p.editing, p.level) != values.get(p.editing, p.level) {
+        p.edit_conflict = true
+        p.error = .Local("Settings changed. Reopen the editor.")
+    }
+    p.synced = values.clone()
+    p.remote.loaded = true
 }
 
 priv fn settings_receive(mut app: App, input: AreaInput) {
@@ -292,6 +319,10 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     } else if input is .Reply(_, reply) {
         let finishing = app.preferences.setup.open && app.preferences.setup.step == .Done && asked is .Setup(.Save(.Done, true))
         let revision = app.preferences.synced.rev
+        if asked is .Read && app.preferences.remote.saving && reply is .Settings(.Values { values }) {
+            share_settings(mut app, values)
+            return
+        }
         settings_result(mut app.preferences, asked, reply)
         if app.preferences.synced.rev != revision {
             picker_catalog(mut app)
@@ -312,6 +343,9 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
             }
         }
     }
+    if !app.preferences.remote.saving && std.mem.replace(mut app.preferences.remote.shared, .None) is .Some(newer) {
+        share_settings(mut app, newer)
+    }
     send_settings(mut app)
 }
 
@@ -322,8 +356,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             let .FirstRead(pin, refreshed) = asked else { return }
             if !current_first(p, pin) { return }
             if p.remote.saving || values.rev < p.synced.rev { return }
-            p.synced = values.clone()
-            p.remote.loaded = true
+            accept_settings(mut p, values)
             for entry in values.entries { if entry.key == "models.default" { return } }
             p.remote.queue(.Provider(.List { machine: .None }), .FirstCatalog(pin.clone(), values.rev, refreshed))
         }
@@ -331,7 +364,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         .Settings(.Values { values }) if asked is .FirstWrite => {
             let .FirstWrite(pin, model, rev) = asked else { return }
             if values.rev > rev && values.rev >= p.synced.rev && values.get("models.default", .Global) == .Some(.Str { value: model.clone() }) {
-                p.synced = values.clone()
+                accept_settings(mut p, values)
                 if current_first(p, pin) { p.first_model = model.clone() }
             } else { p.remote.queue(.Settings(.Get), .Read) }
         }
@@ -367,7 +400,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                     if p.page == .Usage { load_remote_page(mut p) }
                 }
             } else if !(asked is .Read) { p.error = .Local("Unexpected settings reply."); return }
-            if values.rev >= p.synced.rev { p.synced = values.clone(); p.remote.loaded = true }
+            if values.rev >= p.synced.rev { accept_settings(mut p, values) }
         }
         .Core(.Machines { machines }) if asked is .CheckInvitation => check_invitation(mut p, machines)
         .Core(.Machines { machines }) if asked is .Machines => {

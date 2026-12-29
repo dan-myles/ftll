@@ -4,7 +4,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 
 | Reference | Blood implementation | Remaining differences |
 | --- | --- | --- |
-| settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
+| settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. share_settings takes confirmed snapshots from sibling windows on the same Construct. Desktop routing pending. |
 | settings/navigation.rs | settings_view, settings_directory, settings_search | Responsive tabs, two or four columns, translated search, Return to open a match and directory handoff. Dismissing search or All settings preserves the selected override and requests focus on the originating button. Result counts have polite live announcements. Focus restoration in the native window remains unverified. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
 | settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. The shared shortcut_editor records, removes, filters and resets shortcuts. The General footer reads the desktop version. settings_chat lists the fleet default followed by project and machine overrides. Opening a row requests a catalog for that scope. Some translations remain incomplete. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
@@ -60,6 +60,8 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 An isolated update exercise intercepted all commands. It checked rejection of a stale rollout version, refusal of direct install with clients, duplicate submission prevention, recovery after refusal, a client-free update, the local app download request and a confirmed channel change. The eight timed update frames were captured again after the new layout.
 
 A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
+
+An isolated sibling-window exercise checked rejection of old snapshots, preservation of a text draft after a conflicting edit, blocking the stale save, and merging the newest pending snapshot after success or failure of the window’s own write.
 
 A Chat exercise checked machine selection, manual model entry, reset, opening from search, stale catalog rejection and a failed write without changing the confirmed default. The navigation exercise dismissed directory and direct searches, ignored late typing and saved and reset a project override on the original project.
 

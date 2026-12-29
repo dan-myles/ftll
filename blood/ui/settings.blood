@@ -47,6 +47,7 @@ pub struct Preferences {
     rows: Vec<ftll.protocol.settings.Def> = []
     menu: str = ""
     editing: str = ""
+    edit_conflict: bool = false
     draft: str = ""
     error: AppProblem = .None
     device: ftll.protocol.settings.Values = ftll.protocol.settings.Values { rev: 0 }
@@ -258,6 +259,7 @@ fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value
 
 priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
     if p.editing != key { return }
+    if p.edit_conflict { p.error = .Local("Settings changed. Reopen the editor."); return }
     let .Some(d) = ftll.protocol.settings.def(key) else { return }
     let value: std.json.Value = match d.control {
         .Number { .. } | .Providers | .Models | .Repositories | .Prices =>
@@ -541,7 +543,13 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             }
             p.menu = if opening { move key } else { "" }
         }
-        .Edit(key, text) => { close_directory(mut p); p.editing = move key; p.draft = move text; p.error = .None }
+        .Edit(key, text) => {
+            close_directory(mut p)
+            if p.editing != key { p.edit_conflict = false }
+            p.editing = move key
+            p.draft = move text
+            if !p.edit_conflict { p.error = .None }
+        }
         .Save(key) => p.save(key)
         .Set(key, value) => {
             let adjusting = p.menu == key && key == "worktrees.cleanup_archived_days" && value.is_some()
