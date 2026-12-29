@@ -26,5 +26,6 @@ See ../secrets/PORT.md for the Zig build and the Linux linker requirements.
 
 github reads FTLL_UPDATE_SOURCE. Release.fetch returns verified bytes for
 distribution. For installation, use Target.of(executable), pass its bundle
-flag to stage and its path to install. The installed version check also
-warms the new executable on macOS.
+flag to stage and its path to install. On macOS the installed version check
+warms the new executable for up to five seconds. A timeout leaves the health
+check to the watchdog. Launch errors and wrong versions restore the old build.

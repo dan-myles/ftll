@@ -57,9 +57,24 @@ priv fn run(program: str, move args: Vec<str>, timeout: u64, cap: u64) -> Vec<u8
 }
 
 pub fn says_version(path: str, version: str) needs { std.sys.Process } fails { Error } {
+    probe(path,version,false)?
+}
+
+priv fn probe(path: str, version: str, warming: bool) needs { std.sys.Process } fails { Error } {
     let binary = if path.contains("/") { path.clone() } else { "./$path" }
-    let out = run(binary,["--version"],30000000000,4096)?
-    let text = out.to_str() catch { _ => fail .Unpack }
+    let cmd = std.sys.command(binary)
+    cmd.args = ["--version"]
+    cmd.timeout_ns = if warming { 5000000000 } else { 30000000000 }
+    let result = std.sys.run_bytes(cmd,4096) catch { _ => fail .Unpack }
+    check_probe(result,version,warming)?
+}
+
+priv fn check_probe(result: std.sys.BytesOutput, version: str, warming: bool) fails { Error } {
+    if result.truncated { fail .Unpack }
+    if warming && result.timed_out { return }
+    if result.timed_out || result.status != (.Code { code: 0 }) { fail .Unpack }
+
+    let text = result.stdout.to_str() catch { _ => fail .Unpack }
     if text.trim() != "ftll $version" { fail .Unpack }
 }
 
@@ -152,7 +167,7 @@ pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.P
         std.sys.Fs.rename(scratch,at)?
     }
     let binary = if staged.bundle { "$at/Contents/MacOS/ftll" } else { at.clone() }
-    says_version(binary,staged.version) catch {
+    probe(binary,staged.version,std.os.macos()) catch {
         e => {
             undo(at,staged.bundle)?
             fail e

@@ -63,3 +63,32 @@ test "the update target keeps an app and its embedded CLI together" {
     assert app.bundle == std.os.macos()
     if app.bundle { assert app.path == "/tmp/Example.app" }
 }
+
+test "only an installed macOS probe tolerates a scan timeout" {
+    let output = std.sys.BytesOutput { status: .Code { code: 1 }, stdout: [], timed_out: true }
+    check_probe(output,"1",true)?
+    assert (try check_probe(output,"1",false)).is_err()
+    output.timed_out = false
+    assert (try check_probe(output,"1",true)).is_err()
+    output.status = .Code { code: 0 }
+    output.stdout = std.bytes.of_str("ftll 2\n")
+    assert (try check_probe(output,"1",true)).is_err()
+    check_probe(output,"2",true)?
+}
+
+test "install restores the previous file after a failed launch" {
+    provide { std.sys.Host, Verify } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let at = dir.join("old")?
+        let path = dir.join("new")?
+        std.sys.write_text(at,"old")?
+        std.sys.write_text(path,"#!/bin/sh\nexit 1\n")?
+        let staged = Staged { path: move path, bundle: false, version: "1" }
+        let refused = false
+        install(move staged,at) catch { Error.Unpack => { refused = true }, e => fail e }
+        assert refused
+        assert std.sys.Fs.read_text(at)? == "old"
+        assert !std.sys.Fs.exists("$at.prev")?
+    }
+}
