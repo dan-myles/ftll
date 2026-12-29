@@ -3,6 +3,7 @@ namespace ftll.satellite
 pub struct RestoredSend {
     pub unconfirmed: bool = false
     priv wake: bool = false
+    priv login: Option<ftll.protocol.credential.Pin> = .None
     pub run: ftll.protocol.RunId
     pub message: ftll.backend.MessageRef
     pub prompt: ftll.backend.Prompt
@@ -25,13 +26,13 @@ pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> nee
             if attachment is .Path { .. } { break false }
         } else { true }
         let size: Option<u64> = try ftll.files.check_message(send.text,send.attachments)
-        let wake = send.login.is_none() && frozen && size.is_some()
+        let wake = frozen && size.is_some()
         // A thread admits only one delivery at a time. Only the last
         // unacknowledged send can still be waiting for its first POST.
         let unconfirmed = wake && (!restored.is_empty() ||
             db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 1) &&
             db.integer("SELECT count(*) FROM outbox o WHERE item=?1 AND sent=0 AND NOT EXISTS(SELECT 1 FROM outbox later WHERE later.thread=o.thread AND later.rowid>o.rowid)",[.Text(send.item.value.clone())])? == 1
-        restored.push(RestoredSend { wake, unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })
+        restored.push(RestoredSend { wake, login: send.login.clone(), unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })
     }
     move restored
 }
@@ -41,7 +42,7 @@ pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> nee
 priv fn may_wake(db: ftll.store.Db, id: ftll.protocol.ThreadId, limit: Option<ftll.protocol.RuntimeMode>)
     -> bool needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error } {
     let thread = thread_record(db,id) catch { ftll.protocol.RpcError { .. } => return false, e => fail e }
-    if selected_login(thread).is_some() || thread.sidebar.shelf == .Archived || thread.backend != "opencode" { return false }
+    if thread.sidebar.shelf == .Archived || thread.backend != "opencode" { return false }
     if thread.model is .Some(model) && model.trim().starts_with("ftll-pin-") { return false }
     let project = project_record(db,thread.project) catch { ftll.protocol.RpcError { .. } => return false, e => fail e }
     let allowed: Option<()> = try check_prompt(project,thread,limit)
@@ -51,7 +52,7 @@ priv fn may_wake(db: ftll.store.Db, id: ftll.protocol.ThreadId, limit: Option<ft
 }
 
 pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit: Option<ftll.protocol.RuntimeMode>)
-    needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.backend.BackendError } {
+    needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, ftll.backend.BackendError } {
     for binding in bindings(db)? {
         let session = ftll.backend.SessionId { value: binding.session.clone() }
         state.know(session,binding.mark)
@@ -61,7 +62,14 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
             if active is .Some(id) { state.restore_run(session,ftll.protocol.RunId { value: id.clone() })? }
             continue
         }
+        let thread = thread_record(db,binding.thread) catch { _ => fail ftll.store.Error.Invalid }
         let allowed = may_wake(db,binding.thread,limit)?
+        for send in sends {
+            if (try check_saved_login(thread,send.login)).is_err() { allowed = false; break }
+        }
+        if allowed && thread.login is .Some(login) && (login.pin.is_some() || login.revision != 0) {
+            state.await_login(session,thread,std.sys.Clock.now())
+        }
         for send in sends {
             if !allowed || !send.wake {
                 state.hold_send(session,send.run,send.message)?

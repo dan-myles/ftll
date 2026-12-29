@@ -275,24 +275,30 @@ priv fn clear_inbox(c: Client, batch: Vec<Snapshot>, ids: Set<str>, stopping: bo
     changed
 }
 
-priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool, logins_only: bool = false)
     needs { Network, ftll.backend.EventSink } fails { Error } {
-    let keys = std.sync.Shared.with_mutex(shared) { mut s => s.tracked.keys() }
+    let keys = std.sync.Shared.with_mutex(shared) { mut s =>
+        if logins_only { s.logins.keys() } else { s.tracked.keys() }
+    }
     let missed: Option<Error> = .None
     for key in keys {
         if key.starts_with(RESTRICTED) != restricted { continue }
         let root = if restricted { key[RESTRICTED.len()..key.len()].clone() } else { key.clone() }
-        let ticket: Option<(u64, str)> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if s.tracked.get_view(key) is .Some(t) && !t.dispatching { .Some((t.generation, mark_of(t).cursor)) }
+        let now = std.sys.Clock.now()
+        let ready = std.sync.Shared.with_mutex(shared) { mut s => replay_ready(s,key,now) }
+        if !ready { continue }
+        let ticket: Option<(u64, str, Option<ReplayLogin>)> = std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.get_view(key) is .Some(t) && !t.dispatching { .Some((t.generation, mark_of(t).cursor,s.logins.lookup(key))) }
             else { .None }
         }
-        let .Some((generation, cursor)) = ticket else { missed = .Some(.Gap); continue }
+        let .Some((generation, cursor, login)) = ticket else { missed = .Some(.Gap); continue }
         let batch = recover_root(c, root, if cursor.is_empty() { .None } else { .Some(cursor) }) catch {
             Error.Http(404) => {
                 let stale = std.sync.Shared.with_mutex(shared) { mut s =>
                     if s.tracked.get_view(key) is .Some(current) && (current.generation != generation || current.dispatching) {
                         return true
                     }
+                    let _ = s.logins.remove(key)
                     if s.tracked.remove(key) is .Some(t) {
                         finish(mut t, .Failed { message: "OpenCode no longer has this session." })
                     }
@@ -303,10 +309,11 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
             },
             err => { missed = .Some(err); continue },
         }
+        let allowed = batch[0].guarded && (replay_allowed(c,root,login) catch { e => { missed = .Some(e); continue } })
         let cleanup: Option<(Set<str>,bool)> = std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
                 let current = t.generation == generation && !t.dispatching
-                if current && t.restart_pending && !batch[0].guarded {
+                if current && t.restart_pending && !allowed {
                     for id in t.queued.keys_view() { let _ = t.withdrawing.insert(id.clone()) }
                     t.queued.clear()
                     t.restart_pending = false
@@ -351,6 +358,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                         t.restart_pending = false
                         t.dispatching = !replay.is_empty()
                     }
+                    if replay.is_empty() { let _ = s.logins.remove(key) }
                 }
                 s.tracked.insert(key.clone(), move t)
                 current
@@ -369,7 +377,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     if t.generation == generation {
                         t.dispatching = false
                         t.restart_pending = retry
-                        if !retry { t.unconfirmed = .None }
+                        if !retry { t.unconfirmed = .None; let _ = s.logins.remove(key) }
                         t.generation += 1
                     }
                     s.tracked.insert(key.clone(), move t)
@@ -432,6 +440,9 @@ priv fn read_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
         let now = std.sys.Clock.now()
         if now >= next_check {
             if retire_if_idle(shared, restricted) { fail .Busy }
+            if string(event,"type") != "server.connected" {
+                reconcile_all(shared,c,restricted,true)?
+            }
             next_check = now + 1000000000
         }
         if event.is_null() { continue }

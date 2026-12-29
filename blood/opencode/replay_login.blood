@@ -1,0 +1,50 @@
+namespace ftll.opencode
+
+// A private provider is useless until the Construct supplies its account.
+// Keep just those sessions pending. The event stream and the other sessions
+// can start immediately, including approvals for already active executions.
+priv enum ReplayLogin {
+    Waiting(ftll.protocol.Thread,u64)
+    Verify(ftll.backend.SessionUpdate)
+    Deny
+}
+
+pub fn State.await_login(mut s: State, session: ftll.backend.SessionId, thread: ftll.protocol.Thread, now: u64) {
+    if thread.login is .Some(login) && login.pin.is_some() {
+        s.logins.insert(session.value.clone(),.Waiting(thread.clone(),now+30000000000))
+    } else {
+        let config = ftll.backend.SessionConfig { model: thread.model.clone(), variant: thread.variant.clone() }
+        s.logins.insert(session.value.clone(),.Verify(.Login { config, pin: .None, replay: true }))
+    }
+}
+
+pub fn State.pending_logins(s: State) -> Map<str,ftll.protocol.Thread> {
+    let waiting: Map<str,ftll.protocol.Thread> = Map.new()
+    for key in s.logins.keys_view() {
+        if s.logins.get_view(key) is .Some(.Waiting(thread,_)) { waiting.insert(key.clone(),thread.clone()) }
+    }
+    move waiting
+}
+
+pub fn State.confirm_login(mut s: State, key: str, config: Option<ftll.backend.SessionConfig>, now: u64) {
+    let .Some(.Waiting(thread,until)) = s.logins.get_view(key) else { return }
+    let answer: ReplayLogin = if now < until && config is .Some(model) && thread.login is .Some(login) && login.pin.is_some() {
+        .Verify(.Login { config: model.clone(), pin: login.pin.clone(), replay: true })
+    } else { .Deny }
+    s.logins.insert(key.clone(),move answer)
+}
+
+priv fn replay_ready(s: State, key: str, now: u64) -> bool {
+    if s.logins.get_view(key) is .Some(.Waiting(_,until)) { return now >= until }
+    true
+}
+
+priv fn replay_allowed(c: Client, root: str, login: Option<ReplayLogin>) -> bool needs { Network } fails { Error } {
+    let .Some(decision) = login else { return true }
+    let .Verify(update) = decision else { return false }
+    configure(c,root,update) catch {
+        Error.Login => return false
+        e => fail e
+    }
+    true
+}

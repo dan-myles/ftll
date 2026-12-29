@@ -403,6 +403,17 @@ priv fn work_loop(worker: Worker)
             continue
         }
         if perform(mut leases,worker.rpc,worker.data,job,worker.limit) is .Some(done) {
+            if job is .Prepare(_,.Machine(call)) && call.command is .Credentials(.Apply { .. }) &&
+                done is .Prepared(_,.Ok(.Machine(_))) && worker.backend is .Some(agent) {
+                let waiting = std.sync.Shared.with_mutex(agent) { mut state => state.pending_logins() }
+                for key in waiting.keys_view() {
+                    let .Some(thread) = waiting.get_view(key) else { continue }
+                    let .Some(pin) = selected_login(thread) else { continue }
+                    let config: Option<ftll.backend.SessionConfig> = try login_config(thread,pin)
+                    let now = std.sys.Clock.now()
+                    std.sync.Shared.with_mutex(agent) { mut state => state.confirm_login(key,config,now) }
+                }
+            }
             if job is .Prepare(_,.Files(_,.Open { scope,.. })) && !leases.is_empty_linear() { retain_editor(worker,scope,mut leases) }
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }

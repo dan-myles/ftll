@@ -59,10 +59,14 @@ priv fn prepare_command(job: AgentCommand, limit: Option<ftll.protocol.RuntimeMo
 priv fn deliver(job: DeliveryJob, rpc: view Option<ConstructRpc>) needs { ftll.backend.Backend, MachineServices, std.sys.Clock } fails { ftll.backend.BackendError } {
     ftll.backend.Backend.prepare_session(job.session)?
     if rpc is .Some(link) { hub_context(link,job)? }
-    if selected_login(job.owner) is .Some(pin) {
-        let config = login_config(job.owner,pin) catch { _ => fail ftll.backend.BackendError.Refused("The selected login is no longer available") }
+    if job.owner.login is .Some(login) && (login.pin.is_some() || login.revision != 0) {
+        let config = if login.pin is .Some(pin) {
+            login_config(job.owner,pin) catch { _ => fail ftll.backend.BackendError.Refused("The selected login is no longer available") }
+        } else {
+            ftll.backend.SessionConfig { model: job.owner.model.clone(), variant: job.owner.variant.clone() }
+        }
         let replay = job.body is .Prompt(_,prompt) && (prompt.replay || prompt.intent == .Steer)
-        ftll.backend.Backend.configure(job.session,.Login { config, pin: .Some(pin.clone()), replay }) catch {
+        ftll.backend.Backend.configure(job.session,.Login { config, pin: login.pin.clone(), replay }) catch {
             _ => fail ftll.backend.BackendError.Refused("OpenCode could not confirm the selected login")
         }
     }

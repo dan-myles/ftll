@@ -532,3 +532,33 @@ test "startup without an agent expires requests and keeps undelivered prompts an
         assert plan.replay && plan.message == send.message
     }
 }
+
+test "restart waits for a matching account and holds back a delivery saved for another version" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let pin = ftll.protocol.credential.Pin { account: ftll.protocol.credential.AccountId { value: "acc_a" }, version: 2 }
+        let login = ftll.protocol.credential.ThreadLogin { revision: 1, pin: .Some(pin.clone()) }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let _ = append_event(db,.ThreadLoginChanged { thread: thread.clone(), login: login.clone() },1)?
+        let send = prepared(db)?
+        send.run.login = .Some(pin.clone())
+        let saved = commit_message(db,ftll.protocol.RequestId { value: "a" },send,.Queue,2,.None)?
+        assert saved.contains(send.item.value)
+        let initial = ftll.opencode.State.new()
+        restore_sessions(db,mut initial,.None)?
+        assert initial.pending_logins().contains("s1")
+        initial.confirm_login("s1",.None,std.sys.Clock.now())
+        assert initial.pending_logins().is_empty()
+        pin.version += 1
+        login.pin = .Some(pin.clone())
+        login.revision += 1
+        let _ = append_event(db,.ThreadLoginChanged { thread: thread.clone(), login: login.clone() },3)?
+        let changed = ftll.opencode.State.new()
+        restore_sessions(db,mut changed,.None)?
+        assert changed.pending_logins().is_empty()
+        assert changed.tracked.get("s1")?.run == .Some(send.run.id.clone())
+    }
+}

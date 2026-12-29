@@ -1,6 +1,7 @@
 namespace ftll.opencode
 
 pub struct State {
+    priv logins: Map<str,ReplayLogin> = Map.new(),
     pub deferred: bool = false,
     pub boot_failed: bool = false,
     pub boot_attempt: u64 = 0,
@@ -210,7 +211,7 @@ priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll
     let conflict = std.sync.Shared.with_mutex(shared) { mut s =>
         if !s.tracked.contains(session.value) { s.know(session, .None) }
         let .Some(tracker) = s.tracked.remove(session.value) else { return true }
-        let busy = tracker.dispatching || !tracker.withdrawing.is_empty() || tracker.stopping || tracker.uncertain_stop || (tracker.run is .Some(previous) && (previous != run || prompt is .None))
+        let busy = s.logins.contains(session.value) || tracker.dispatching || !tracker.withdrawing.is_empty() || tracker.stopping || tracker.uncertain_stop || (tracker.run is .Some(previous) && (previous != run || prompt is .None))
         if !busy {
             tracker.dispatching = true
             tracker.generation += 1
