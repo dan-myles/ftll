@@ -1,6 +1,12 @@
 namespace ftll.link
 
 pub shareable extern service OpenSsl {
+    priv fn md_new() -> Option<std.ffi.MutPtr<u8>> = "EVP_MD_CTX_new"
+    priv fn md_free(p: std.ffi.MutPtr<u8>) = "EVP_MD_CTX_free"
+    priv fn sha256() -> Option<std.ffi.Ptr<u8>> = "EVP_sha256"
+    priv fn init(p: std.ffi.MutPtr<u8>, md: std.ffi.Ptr<u8>) -> i32 = "EVP_DigestInit"
+    priv fn update(p: std.ffi.MutPtr<u8>, data: [u8]) -> i32 = "EVP_DigestUpdate"
+    priv fn finish(p: std.ffi.MutPtr<u8>, @ptr mut digest: [u8], mut len: u32) -> i32 = "EVP_DigestFinal_ex"
     priv fn quic(fd: i32, seed: [u8], ip: [u8], port: u16) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_quic"
     priv fn public_key(seed: [u8], mut out: [u8]) -> i32 = "ftll_ssl_public"
     priv fn remote(p: std.ffi.MutPtr<u8>, mut out: [u8]) -> i32 = "ftll_ssl_remote"

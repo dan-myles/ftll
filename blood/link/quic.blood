@@ -193,6 +193,7 @@ pub fn LaneStream.read(lane: LaneStream, mut link: Link) -> Frame needs { OpenSs
 pub fn LaneStream.write(lane: LaneStream, mut link: Link, frame: Frame) needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
     if link.closed { fail .Closed }
     check_lane(frame, lane.id)?
+    record(mut link, frame, true, std.sys.Clock.now())
     lane.io.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
         e => { link.lanes.reset(lane.id); fail e },
     }

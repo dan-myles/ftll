@@ -1,0 +1,40 @@
+namespace ftll.link
+
+pub const VERSION: str = "0.2.0"
+
+pub fn file_digest(path: str) -> str needs { std.sys.Fs, OpenSsl } fails { std.sys.IoError, LinkError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let .Some(ctx) = OpenSsl.md_new() else { fail .Tls }
+    defer OpenSsl.md_free(ctx)
+    let .Some(md) = OpenSsl.sha256() else { fail .Tls }
+    if OpenSsl.init(ctx, md) != 1 { fail .Tls }
+    let chunk = std.bytes.Bytes.with_capacity(1048576)
+    loop {
+        chunk.clear()
+        if std.sys.Fs.read_some_max(fd, mut chunk, 1048576)? == 0 { break }
+        if OpenSsl.update(ctx, chunk) != 1 { fail .Tls }
+    }
+    let bytes = Vec.filled<u8>(32, 0)
+    let len: u32 = 0
+    if OpenSsl.finish(ctx, mut bytes.items.slice_mut(0, 32), mut len) != 1 || len != 32 { fail .Tls }
+    std.enc.hex_str(bytes)
+}
+
+pub fn software() -> str needs { std.sys.Fs, std.sys.Process, OpenSsl } {
+    let path = std.sys.Process.self_path() catch { std.sys.IoError { .. } => return "ftll $VERSION" }
+    let digest: Option<str> = try file_digest(path)
+    if digest is .Some(hex) { return "ftll $VERSION (build ${hex[0..12]})" }
+    "ftll $VERSION"
+}
+
+test "the advertised binary digest is SHA-256 across chunk boundaries" {
+    provide { std.sys.MemFs, OpenSsl } {
+        std.sys.Fs.write("abc", std.bytes.of_str("abc"))?
+        assert(file_digest("abc")? == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+        let big: Vec<u8> = []
+        for i in 0..3145735 { big.push((i * 31 % 251).to_u8()) }
+        std.sys.Fs.write("big", big)?
+        assert(file_digest("big")? == std.enc.hex_str(sha256(big)?))
+    }
+}

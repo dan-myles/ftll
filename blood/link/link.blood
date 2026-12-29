@@ -15,6 +15,7 @@ pub struct Link {
     priv next_ping: u64,
     priv closed: bool = false,
     pub lanes: Lanes,
+    pub traffic: Traffic = Traffic {},
 }
 
 pub fn Link.new(dialer: bool, local_limit: u32, peer_limit: u32) -> Link needs { std.sys.Clock } fails { LinkError } {
@@ -29,6 +30,7 @@ pub fn Link.write(mut link: Link, s: Stream, frame: Frame) needs { std.sys.Clock
     s.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
         e => { link.closed = true; fail e },
     }
+    record(mut link, frame, true, std.sys.Clock.now())
     if frame is .Goodbye(_) { link.closed = true }
 }
 
@@ -52,6 +54,7 @@ pub fn Link.cancel(mut link: Link, s: Stream, id: u64) needs { std.sys.Clock, st
 }
 
 priv fn dispatch(mut link: Link, s: Stream, move frame: Frame, now: u64) -> Option<Frame> needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
+    record(mut link, frame, false, now)
     let ms = now / 1000000
     match frame {
         .Handshake(_) => fail .Protocol("a second handshake"),
@@ -62,7 +65,7 @@ priv fn dispatch(mut link: Link, s: Stream, move frame: Frame, now: u64) -> Opti
         .Request(id, timeout, _) => {
             if link.incoming.contains(id) { fail .Protocol("request id reused while in flight") }
             if link.incoming.len() >= 1024 {
-                let error = std.bytes.of_str(r#"{"code":"internal","message":"too many requests in flight; retry later"}"#)
+                let error = std.bytes.of_str(std.json.encode(ftll.protocol.RpcError { code: .Internal, message: "too many requests in flight; retry later" }))
                 link.write(s, .Error(id, move error))?
             } else {
                 link.incoming.insert(id, now + timeout.to_u64() * 1000000)

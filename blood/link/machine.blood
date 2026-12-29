@@ -1,0 +1,15 @@
+namespace ftll.link
+
+pub fn named() -> Option<str> needs { std.sys.Env } {
+    let name = (std.sys.Env.var("FTLL_MACHINE") ?? "").trim()
+    if name.is_empty() { .None } else { .Some(move name) }
+}
+
+pub fn machine_name() -> str needs { std.sys.Env } {
+    if named() is .Some(name) { return move name }
+    for name in [std.sys.Env.hostname() ?? "", std.sys.Env.var("HOSTNAME") ?? ""] {
+        let label = name.trim().split(".")[0].trim()
+        if !label.is_empty() && std.text.ascii_lower_str(label) != "localhost" { return move label }
+    }
+    "this-machine"
+}

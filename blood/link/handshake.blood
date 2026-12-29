@@ -38,7 +38,7 @@ priv fn check_version(hello: ftll.protocol.Hello, welcome: ftll.protocol.Welcome
         return .Some(ftll.protocol.Refusal {
             code: .Version, reason: "this side speaks protocol $version, the dialer ${hello.protocol}",
             software: welcome.software.clone(),
-            mismatch: .Some(ftll.protocol.VersionMismatch { dialer: hello.protocol, acceptor: version, release: "0.2.0" }),
+            mismatch: .Some(ftll.protocol.VersionMismatch { dialer: hello.protocol, acceptor: version, release: VERSION }),
         })
     }
     if hello.max_frame < MIN_FRAME {

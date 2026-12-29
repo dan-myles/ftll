@@ -1,0 +1,55 @@
+namespace ftll.link
+
+pub enum Status {
+    Connecting(u32), Up(ftll.protocol.Welcome), Retrying(u32, u64), Stopped,
+}
+
+@derive(Copy)
+pub struct Reconnect<C> {
+    pub cursor: Option<C> = .None,
+    pub backoff: ftll.retry.Backoff,
+    priv attempt: u32 = 0,
+}
+
+pub fn Reconnect.new<C>() -> Reconnect<C> {
+    Reconnect { backoff: ftll.retry.Backoff.standard() }
+}
+
+pub fn Reconnect.run<C: std.Clone>(mut state: Reconnect<C>, hello: ftll.protocol.Hello, token: std.tasks.CancelToken,
+    dial: () -> Result<Stream, LinkError>,
+    resume: (mut Link, Stream, ftll.protocol.Welcome, Option<C>) -> Result<(), LinkError> from {},
+    serve: (mut Link, Stream) -> Result<(), LinkError> from {},
+    cursor: () -> Option<C> from {},
+    status: Status -> ()) needs { std.sys.Clock, std.sys.Random, std.tasks.Tasks, std.os.Libc, OpenSsl }
+    fails { LinkError, std.os.Errno, std.tasks.Cancelled } {
+    defer status(.Stopped)
+    while !token.is_cancelled() {
+        status(.Connecting(state.attempt))
+        let outcome = try {
+            let stream = dial()?
+            defer stream.close()
+            let welcome = stream.dial(hello)?
+            let link = Link.new(true, hello.max_frame, welcome.max_frame)?
+            let up = std.sys.Clock.now()
+            status(.Up(welcome.clone()))
+            let result = try {
+                resume(mut link, stream, welcome, state.cursor)?
+                let served = serve(mut link, stream)
+                state.cursor = cursor()
+                served?
+            }
+            if std.sys.Clock.now() - up >= 10000000000 { state.attempt = 0 }
+            link.write(stream, .Goodbye("reconnecting")) ?? ()
+            result?
+        }
+        if outcome is .Err(.Refused(r)) {
+            if r.code != .Pending { fail .Refused(move r) }
+        }
+        if token.is_cancelled() { return }
+        let bits = std.bytes.load_u64_be(std.sys.Random.bytes(8)?, 0) >> 11
+        let delay = state.backoff.delay_ns(state.attempt, bits.to_f64() / 9007199254740992.0)
+        if state.attempt < std.u32.MAX { state.attempt += 1 }
+        status(.Retrying(state.attempt, delay))
+        std.tasks.sleep(std.time.nanos(delay))?
+    }
+}
