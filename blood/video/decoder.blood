@@ -1,0 +1,106 @@
+namespace ftll.video
+
+pub linear struct Decoder {
+    priv format: u64 = 0, priv session: u64 = 0, priv image: u64 = 0,
+    priv length_size: u64 = 4, priv waiting: bool = true,
+    priv metadata: Option<Meta> = .None, priv ended: Option<str> = .None,
+}
+
+@derive(Copy)
+pub struct Picture { pub width: u64, pub height: u64 }
+
+pub fn decoder() -> Decoder { Decoder {} }
+
+priv fn Decoder.reset(mut d: Decoder) needs { VT } {
+    if d.image != 0 { VT.release(d.image) }
+    if d.session != 0 {
+        VT.invalidate(d.session)
+        VT.release(d.session)
+    }
+    if d.format != 0 { VT.release(d.format) }
+    d.image = 0
+    d.session = 0
+    d.format = 0
+    d.waiting = true
+}
+
+pub fn Decoder.close(move d: Decoder) needs { VT } {
+    d.reset()
+    let Decoder { format: _, session: _, image: _, length_size: _, waiting: _, metadata: _, ended: _ } = d
+}
+
+pub fn Decoder.meta(d: Decoder) -> Option<Meta> { d.metadata }
+
+priv fn Decoder.decode(mut d: Decoder, data: [u8]) -> Option<Picture> needs { VT } fails { Error } {
+    if d.session == 0 { fail .Missing }
+    validate(data,d.length_size)?
+    let n = data.len()
+    let block: u64 = 0
+    check(VT.block(0,0,n,0,0,0,n,1,mut block))?
+    defer VT.release(block)
+    check(VT.copy(data,block,0,n))?
+    let sample: u64 = 0
+    check(VT.sample(0,block,d.format,1,0,0,1,[n],mut sample))?
+    defer VT.release(sample)
+    let slot: [u64; 2] = [0,0]
+    let info: u32 = 0
+    let status = VT.decode(d.session,sample,0,mut slot,mut info)
+    let waited = VT.wait(d.session)
+    if slot[0] != 0 {
+        if d.image != 0 { VT.release(d.image) }
+        d.image = slot[0]
+    }
+    check(status)?
+    check(waited)?
+    if slot[1] != 0 { fail .AccessUnit }
+    if slot[0] == 0 { return .None }
+    let width = VT.width(d.image)
+    let height = VT.height(d.image)
+    check_size(width,height)?
+    if VT.pixel_format(d.image) != BGRA { fail .Unsupported }
+    .Some(Picture { width, height })
+}
+
+pub fn Decoder.push(mut d: Decoder, frame: Frame) -> Option<Picture> needs { VT } fails { Error } {
+    if d.ended is .Some(reason) { fail .Ended(reason.clone()) }
+    if frame.payload.len() >= MAX_FRAME_BYTES { fail .Oversize }
+    match frame.tag {
+        META => {
+            let header = meta(frame.payload)?
+            if header.codec != .H264 { fail .Unsupported }
+            d.metadata = .Some(header)
+        },
+        DESCRIPTION => {
+            if d.metadata.is_none() { fail .Missing }
+            let config = avcc(frame.payload)?
+            d.reset()
+            d.format = format(config)?
+            d.session = session(d.format)?
+            d.length_size = config.size
+        },
+        KEYFRAME | DELTA => {
+            if d.metadata.is_none() { fail .Missing }
+            if frame.tag == DELTA && d.waiting { return .None }
+            d.waiting = true
+            let picture = d.decode(frame.payload)?
+            d.waiting = false
+            return picture
+        },
+        ENDED => {
+            let raw = std.text.from_utf8_slice(frame.payload) ?? ""
+            let reason = (std.json.decode<Ended>(raw) ?? Ended { reason: raw.clone() }).reason
+            d.ended = .Some(reason.clone())
+            fail .Ended(reason)
+        },
+        _ => (),
+    }
+    .None
+}
+
+pub fn Decoder.present(d: Decoder, mut window: ui.Window, slot: ui.ExternalSlot) -> bool needs { ui.WindowHost, ui.MacUnsafeHost } {
+    d.image != 0 && window.bind_external(slot,.PixelBuffer,d.image,true)
+}
+
+pub fn mirror<Msg>(mut v: ui.View<Msg>, key: str, slot: ui.ExternalSlot, size: ui.Size) {
+    v.image(key,size,ui.ImageId.external(slot))
+}

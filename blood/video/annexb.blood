@@ -1,0 +1,109 @@
+namespace ftll.video
+
+priv struct Writer {
+    sps: Vec<u8> = [], pps: Vec<u8> = [], described: Vec<u8> = [],
+    unit: std.bytes.Bytes = std.bytes.Bytes.new(), slice: bool = false, idr: bool = false,
+}
+
+priv fn description(sps: [u8], pps: [u8]) -> Vec<u8> fails { Error } {
+    if sps.len() < 4 || sps.len() > 65535 || pps.is_empty() || pps.len() > 65535 { fail .Description }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(1)
+    bytes.push_bytes(sps[1..4])
+    bytes.push_byte(255)
+    bytes.push_byte(225)
+    bytes.push_u16_be(sps.len().to_u16())
+    bytes.push_bytes(sps)
+    bytes.push_byte(1)
+    bytes.push_u16_be(pps.len().to_u16())
+    bytes.push_bytes(pps)
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+priv fn Writer.flush(mut w: Writer, mut out: std.bytes.Bytes) fails { Error } {
+    if !w.slice { return }
+    if !w.sps.is_empty() && !w.pps.is_empty() {
+        let avcc = description(w.sps,w.pps)?
+        if avcc != w.described {
+            append(mut out,DESCRIPTION,avcc)?
+            w.described = avcc
+        }
+    }
+    append(mut out,if w.idr { KEYFRAME } else { DELTA },w.unit.view_of())?
+    w.unit.clear()
+    w.slice = false
+    w.idr = false
+}
+
+priv fn Writer.nal(mut w: Writer, mut out: std.bytes.Bytes, bytes: [u8]) fails { Error } {
+    let n = bytes.len()
+    while n > 0 && bytes[n-1] == 0 { n -= 1 }
+    if n == 0 { return }
+    let kind = bytes[0]&31
+    let slice = kind == 1 || kind == 5
+    if w.slice && ((kind >= 6 && kind <= 9) || (slice && n > 1 && bytes[1]&128 != 0)) {
+        w.flush(mut out)?
+    }
+    if n+4+w.unit.len() >= MAX_FRAME_BYTES { fail .Oversize }
+    if kind == 7 { w.sps = bytes[0..n].to_vec() }
+    else if kind == 8 { w.pps = bytes[0..n].to_vec() }
+    else {
+        w.slice = w.slice || slice
+        w.idr = w.idr || kind == 5
+        w.unit.push_u32_be(n.to_u32())
+        w.unit.push_bytes(bytes[0..n])
+    }
+}
+
+pub fn simlock_frames_from_annexb(data: [u8], width: u32, height: u32, fps: u32) -> Vec<u8> fails { Error } {
+    check_size(width.to_u64(),height.to_u64())?
+    let header = Meta { codec: .H264, width, height, fps: fps.to_f64() }
+    let out = std.bytes.Bytes.new()
+    append(mut out,META,std.json.encode(header))?
+    let w = Writer {}
+    let start: u64 = 0
+    for i in 2..data.len() {
+        if data[i] == 1 && data[i-1] == 0 && data[i-2] == 0 {
+            if start > 0 { w.nal(mut out,data[start..i-2])? }
+            start = i+1
+        }
+    }
+    if start > 0 { w.nal(mut out,data[start..])? }
+    w.flush(mut out)?
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv struct Avcc { size: u64, sets: Vec<Vec<u8>> = [] }
+
+priv fn avcc(data: [u8]) -> Avcc fails { Error } {
+    if data.len() < 7 || data[0] != 1 || (data[4]&3) == 2 { fail .Description }
+    let config = Avcc { size: (data[4]&3).to_u64()+1 }
+    let at: u64 = 5
+    for i in 0..2 {
+        if at >= data.len() { fail .Description }
+        let count = if i == 0 { data[at]&31 } else { data[at] }
+        if count == 0 { fail .Description }
+        at += 1
+        for j in 0..count.to_u64() {
+            if at+2 > data.len() { fail .Description }
+            let n = length(data[at..at+2])
+            at += 2
+            if n == 0 || at+n > data.len() { fail .Description }
+            config.sets.push(data[at..at+n].to_vec())
+            at += n
+        }
+    }
+    config
+}
+
+priv fn validate(data: [u8], size: u64) fails { Error } {
+    if data.is_empty() || size == 0 || size > 4 { fail .AccessUnit }
+    let at: u64 = 0
+    while at < data.len() {
+        if at+size > data.len() { fail .AccessUnit }
+        let n = length(data[at..at+size])
+        at += size
+        if n == 0 || at+n > data.len() { fail .AccessUnit }
+        at += n
+    }
+}

@@ -1,0 +1,10 @@
+Package {
+    name: "ftll.video"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: ["CFData*", "CFRelease", "CFRetain", "CFStringCreateWithCString", "CFDictionary*", "CFNumberCreate", "CMVideoFormatDescription*", "CMSampleBuffer*", "CMBlockBuffer*", "VTDecompressionSession*", "CVPixelBuffer*", "ftll_video_output", "memcpy"]
+        macos: Link { frameworks: ["CoreFoundation", "CoreMedia", "CoreVideo", "VideoToolbox"] }
+    }
+}

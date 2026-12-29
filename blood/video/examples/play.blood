@@ -1,0 +1,44 @@
+namespace ftll.video.play
+
+priv fn draw(slot: ui.ExternalSlot, mut v: ui.View<u64>) {
+    ftll.video.mirror(mut v,"screen",slot,ui.Size { w: 360.0, h: 780.0 })
+}
+
+pub fn main() fails { std.sys.IoError, ftll.video.Error } {
+    provide { std.sys.Host, ftll.video.VT, ui.WindowHost, ui.MacUnsafeHost } {
+        let clip = std.sys.Fs.read("blood/video/examples/screen.h264")?
+        let stream = ftll.video.simlock_frames_from_annexb(clip,360,780,20)?
+        let splitter = ftll.video.splitter()
+        let frames = splitter.push(stream)?
+        let decoder = ftll.video.decoder()
+        defer decoder.close()
+        let scene = ui.Scene.open<u64>(16,360.0,780.0)
+        let window = ui.Window.open(360.0,780.0,"Mirror",.Dark,.Headless {})
+        defer window.close()
+        let .Some(slot) = ui.ExternalSlot.new(1) else { fail .Unsupported }
+        let count: u64 = 0
+        let total: u64 = 0
+        for frame in frames {
+            let start = std.perf.now_ns()
+            let picture = decoder.push(frame)?
+            let ns = std.perf.now_ns()-start
+            if picture is .Some(p) {
+                count += 1
+                total += ns
+                if !decoder.present(mut window,slot) { fail .Unsupported }
+                scene.pending = .Rebuild(.Msg)
+                let update = scene.step_host_with(slot,mut window,draw)
+                let _ = window.flush_offscreen(scene.slab.v.decl.bytes.view_of(),update,false)
+                if count == 1 || count == 30 {
+                    let size = window.pixel_size()
+                    let pixels = Vec.filled<u8>(size.w.to_u64()*size.h.to_u64()*4,0)
+                    if pixels.is_empty() || window.read_pixels(mut pixels) != pixels.len() { fail .Missing }
+                    std.sys.Fs.write(".snaps/frame-$count-${size.w}x${size.h}.bgra",pixels)?
+                }
+                std.sys.Stdio.write_out("$count ${p.width}x${p.height} $ns ns\n")?
+            }
+        }
+        if count == 0 { fail .Missing }
+        std.sys.Stdio.write_out("$count frames, ${total/count} ns/frame\n")?
+    }
+}

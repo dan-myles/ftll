@@ -1,0 +1,104 @@
+namespace ftll.video
+
+pub const MAX_FRAME_BYTES: u64 = 8388608
+pub const MAX_DIMENSION: u64 = 16384
+pub const DESCRIPTION: u8 = 1
+pub const KEYFRAME: u8 = 2
+pub const DELTA: u8 = 3
+pub const SEED: u8 = 4
+pub const META: u8 = 5
+pub const ALIVE: u8 = 6
+pub const ENDED: u8 = 7
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "lowercase")
+pub enum Codec { H264, Mjpeg }
+
+@derive(Copy, std.Json)
+pub struct Meta { pub codec: Codec, pub width: u32, pub height: u32, pub fps: f64 }
+@derive(std.Json)
+pub struct Ended { pub reason: str = "" }
+pub struct Frame { pub tag: u8, pub payload: Vec<u8> }
+
+@derive(Eq, Show)
+pub enum Error {
+    Oversize, Empty, NoMeta, BadMeta, BadSize, Description, AccessUnit,
+    Missing, Unsupported, Ended(str), Platform(i32),
+}
+
+priv fn check_size(w: u64, h: u64) fails { Error } {
+    if w == 0 || h == 0 || w > MAX_DIMENSION || h > MAX_DIMENSION { fail .BadSize }
+}
+
+pub fn meta(payload: [u8]) -> Meta fails { Error } {
+    let .Ok(m) = try std.json.decode<Meta>(std.text.from_utf8_slice(payload) ?? "") else { fail .BadMeta }
+    check_size(m.width.to_u64(),m.height.to_u64())?
+    m
+}
+
+priv fn append(mut out: std.bytes.Bytes, tag: u8, payload: [u8]) fails { Error } {
+    if payload.len() >= MAX_FRAME_BYTES { fail .Oversize }
+    out.push_u32_be((payload.len()+1).to_u32())
+    out.push_byte(tag)
+    out.push_bytes(payload)
+}
+
+pub fn encode_frame(tag: u8, payload: [u8]) -> Vec<u8> fails { Error } {
+    let out = std.bytes.Bytes.new()
+    append(mut out,tag,payload)?
+    std.bytes.Bytes.into_vec(move out)
+}
+
+pub struct FrameSplitter {
+    priv buf: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv seen: bool = false,
+    priv failed: Option<Error> = .None,
+}
+
+pub fn splitter() -> FrameSplitter { FrameSplitter {} }
+
+priv fn length(data: [u8]) -> u64 {
+    let n: u64 = 0
+    for b in data { n = (n << 8) | b.to_u64() }
+    n
+}
+
+pub fn FrameSplitter.pending(s: FrameSplitter) -> u64 { s.buf.len() }
+
+priv fn split(mut s: FrameSplitter, chunk: [u8]) -> Vec<Frame> fails { Error } {
+    let frames: Vec<Frame> = []
+    let at: u64 = 0
+    while at < chunk.len() {
+        if s.buf.len() < 4 {
+            let end = std.num.min(chunk.len(),at+4-s.buf.len())
+            s.buf.push_bytes(chunk[at..end])
+            at = end
+            if s.buf.len() < 4 { break }
+        }
+        let n = length(s.buf.view_of()[0..4])
+        if n == 0 { fail .Empty }
+        if n > MAX_FRAME_BYTES { fail .Oversize }
+        let end = std.num.min(chunk.len(),at+4+n-s.buf.len())
+        s.buf.push_bytes(chunk[at..end])
+        at = end
+        if s.buf.len() < 5 { break }
+        let tag = s.buf.view_of()[4]
+        if !s.seen && tag != META { fail .NoMeta }
+        if s.buf.len() < n+4 { break }
+        s.seen = true
+        frames.push(Frame { tag, payload: s.buf.view_of()[5..].to_vec() })
+        s.buf.clear()
+    }
+    frames
+}
+
+pub fn FrameSplitter.push(mut s: FrameSplitter, chunk: [u8]) -> Vec<Frame> fails { Error } {
+    if s.failed is .Some(e) { fail e.clone() }
+    match try split(mut s,chunk) {
+        .Ok(frames) => frames,
+        .Err(e) => {
+            s.failed = .Some(e.clone())
+            fail e
+        },
+    }
+}

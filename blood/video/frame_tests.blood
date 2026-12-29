@@ -1,0 +1,15 @@
+namespace ftll.video
+
+test "a fragmented frame starts with meta and invalid input poisons the stream" {
+    let s = splitter()
+    assert s.push([0,0])?.is_empty()
+    assert s.push([0,2,META])?.is_empty()
+    let frames = s.push([42,0,0,0,1,ALIVE])?
+    assert frames.len() == 2 && frames[0].payload[0] == 42 && frames[1].tag == ALIVE
+    assert (try s.push([0,128,0,1])).is_err()
+    assert (try s.push([0,0,0,1,META])).is_err()
+    let other = splitter()
+    assert (try other.push([0,0,0,1,DELTA])).is_err()
+    assert (try validate([0,0,0,3,1],4)).is_err()
+    assert (try avcc([1,2,3,4,255,225,0,10])).is_err()
+}

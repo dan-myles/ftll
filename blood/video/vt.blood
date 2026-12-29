@@ -1,0 +1,81 @@
+namespace ftll.video
+
+@repr(C) @derive(Copy)
+pub struct Time { value: i64, scale: i32, flags: u32, epoch: i64 }
+
+pub extern service VT {
+    fn data(alloc: u64, @ptr bytes: [u8], len: u64) -> u64 = "CFDataCreate"
+    fn pointer(data: u64) -> u64 = "CFDataGetBytePtr"
+    fn retain(handle: u64) -> u64 = "CFRetain"
+    fn release(handle: u64) = "CFRelease"
+    fn string(alloc: u64, name: std.ffi.CStr, encoding: u32) -> u64 = "CFStringCreateWithCString"
+    fn number(alloc: u64, kind: u64, @ptr value: [i32]) -> u64 = "CFNumberCreate"
+    fn dictionary(alloc: u64, capacity: u64, keys: u64, values: u64) -> u64 = "CFDictionaryCreateMutable"
+    fn set(dict: u64, key: u64, value: u64) = "CFDictionarySetValue"
+    fn format(alloc: u64, n: u64, @ptr sets: [u64], @ptr sizes: [u64], len: i32, mut result: u64) -> i32 = "CMVideoFormatDescriptionCreateFromH264ParameterSets"
+    fn session(alloc: u64, format: u64, spec: u64, attrs: u64, @ptr callback: [u64], mut result: u64) -> i32 = "VTDecompressionSessionCreate"
+    fn invalidate(session: u64) = "VTDecompressionSessionInvalidate"
+    fn block(alloc: u64, memory: u64, length: u64, allocator: u64, source: u64, offset: u64, size: u64, flags: u32, mut result: u64) -> i32 = "CMBlockBufferCreateWithMemoryBlock"
+    fn copy(@ptr bytes: [u8], block: u64, offset: u64, length: u64) -> i32 = "CMBlockBufferReplaceDataBytes"
+    fn sample(alloc: u64, block: u64, format: u64, count: u64, times: u64, timing: u64, sizes: u64, @ptr lengths: [u64], mut result: u64) -> i32 = "CMSampleBufferCreateReady"
+    fn decode(session: u64, sample: u64, flags: u32, @ptr mut slot: [u64], mut info: u32) -> i32 = "VTDecompressionSessionDecodeFrame"
+    fn wait(session: u64) -> i32 = "VTDecompressionSessionWaitForAsynchronousFrames"
+    fn width(pixel: u64) -> u64 = "CVPixelBufferGetWidth"
+    fn height(pixel: u64) -> u64 = "CVPixelBufferGetHeight"
+    fn pixel_format(pixel: u64) -> u32 = "CVPixelBufferGetPixelFormatType"
+    fn store(slot: u64, @ptr data: [u64], count: u64) -> u64 = "memcpy"
+    @c_symbol("ftll_video_output")
+    fn callback() -> std.ffi.CFn<fn(u64,u64,i32,u32,u64,move Time,move Time) -> ()>
+}
+
+@c_fn("ftll_video_output")
+pub fn output(_context: u64, slot: u64, status: i32, _flags: u32, image: u64, move _pts: Time, move _duration: Time) {
+    provide { VT } {
+        if slot == 0 { return }
+        let pixel = if image != 0 && status == 0 { VT.retain(image) } else { 0 }
+        let _ = VT.store(slot,[pixel,if status == 0 { 0 } else { 1 }],16)
+    }
+}
+
+priv fn check(status: i32) fails { Error } {
+    if status != 0 { fail .Platform(status) }
+}
+
+priv fn format(av: Avcc) -> u64 needs { VT } fails { Error } {
+    let data: Vec<u64> = []
+    defer release_sets(data)
+    let pointers: Vec<u64> = []
+    let sizes: Vec<u64> = []
+    for set in av.sets {
+        let item = VT.data(0,set,set.len())
+        if item == 0 { fail .Description }
+        data.push(item)
+        pointers.push(VT.pointer(item))
+        sizes.push(set.len())
+    }
+    let result: u64 = 0
+    check(VT.format(0,data.len(),pointers,sizes,av.size.to_i32(),mut result))?
+    if result == 0 { fail .Description }
+    result
+}
+
+priv fn release_sets(handles: Vec<u64>) needs { VT } {
+    for h in handles { VT.release(h) }
+}
+
+priv const BGRA: u32 = 0x42475241
+
+priv fn session(format: u64) -> u64 needs { VT } fails { Error } {
+    let key = VT.string(0,c"PixelFormatType",0x08000100)
+    let surface = VT.string(0,c"IOSurfaceProperties",0x08000100)
+    let number = VT.number(0,3,[BGRA.to_i32()])
+    let empty = VT.dictionary(0,0,0,0)
+    let attrs = VT.dictionary(0,0,0,0)
+    defer release_sets([attrs,empty,number,surface,key])
+    VT.set(attrs,key,number)
+    VT.set(attrs,surface,empty)
+    let result: u64 = 0
+    check(VT.session(0,format,0,attrs,[VT.callback().raw(),0],mut result))?
+    if result == 0 { fail .Description }
+    result
+}
