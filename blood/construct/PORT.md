@@ -36,13 +36,13 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `hub/dream/tool.rs` |  | Missing |
 | `hub/federation.rs` |  | Missing |
 | `hub/grooming.rs` |  | Missing |
-| `hub/inbox.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies. Worker and PM completion feeds remain. |
 | `hub/memory.rs` | [schema.blood](schema.blood) | Tables only. |
 | `hub/memory/diff.rs` |  | Missing |
 | `hub/memory/disk.rs` |  | Missing |
 | `hub/memory/tool.rs` |  | Missing |
 | `hub/mod.rs` | [hub.blood](hub.blood), [schema.blood](schema.blood) | Pause and reorder. Hub commands and runtime remain. |
-| `hub/outbox.rs` | [schema.blood](schema.blood) | Tables only. |
+| `hub/outbox.rs` | [notices.blood](notices.blood) | Lead notices, deduplication and atomic answers. Chief integration and tool registration remain. |
 | `hub/rotation.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Rotation policy and brief. |
 | `hub/usage.rs` | [hub.blood](hub.blood) | Metrics reads. Ingestion remains. |
 | `hub/wake.rs` | [schema.blood](schema.blood) | Tables only. |

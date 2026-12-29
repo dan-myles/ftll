@@ -13,3 +13,27 @@ test "a replayed pause cannot undo a later resume or advance its revision" {
         assert db.last_seq()? == 2
     }
 }
+
+test "notice authorization and retries preserve a single answer and inbox entry" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let thread = ftll.protocol.ThreadId { value: "lead" }
+        let project = ftll.protocol.ProjectId { value: "p" }
+        let machine = ftll.protocol.MachineId { value: "m" }
+        let ask = ftll.protocol.hub.outbox.Ask { title: "Ready" }
+        let refused = try { let _ = notify(db, "one", thread, machine, project, ask.clone(), 10)?; false } catch {
+            Rejected { code: "forbidden", .. } => true
+            _ => ?
+        }
+        assert refused
+        db.batch("INSERT INTO hub_sessions(thread,project,machine,reason,at) VALUES('lead','p','m','start',0)")?
+        assert notify(db, "one", thread, machine, project, ask.clone(), 10)? is .New("n:one")
+        assert notify(db, "one", thread, machine, project, ask.clone(), 11)? is .New("n:one")
+        answer_notice(db, "notice:n:one", .Dismiss, 12)?
+        answer_notice(db, "notice:n:one", .Dismiss, 13)?
+        assert db.integer("SELECT count(*) FROM hub_inbox WHERE kind='outbox_answered'", [])? == 1
+        assert db.integer("SELECT count(*) FROM queue_answers WHERE state='done'", [])? == 1
+        assert db.last_seq()? == 2
+    }
+}

@@ -1,0 +1,91 @@
+namespace ftll.construct
+
+pub enum Sent {
+    New(str)
+    Repeat(str)
+}
+
+pub fn notify(db: ftll.store.Db, request: str, thread: ftll.protocol.ThreadId, machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId, move input: ftll.protocol.hub.outbox.Ask, now: i64) -> Sent needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let id = "n:$request"
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT project FROM hub_sessions WHERE thread=?1 AND machine=?2", [.Text(thread.value.clone()), .Text(machine.value.clone())])? != .Some(project.value.clone()) {
+        fail Rejected { code: "forbidden", message: "Only a swarm's lead thread can notify the user here" }
+    }
+    if db.optional("SELECT id FROM queue_notices WHERE id=?1", [.Text(id.clone())])?.is_some() {
+        db.commit()?
+        return .New(move id)
+    }
+    let ask = ftll.protocol.hub.outbox.Ask.check(move input) catch {
+        ftll.protocol.hub.outbox.Invalid { message } => fail Rejected { code: "bad_request", message: message.clone() }
+    }
+    if !ask.options.is_empty() || ask.decision_card.is_some() {
+        let .Some(card) = ask.decision_card.clone() else { fail bad_request() }
+        card.check(.Some(ask.title.clone()), ask.options) catch { _ => fail bad_request() }
+        ask.decision_card = .Some(move card)
+    }
+    let dedupe = ask.dedupe.clone() ?? std.text.lower(ask.title)
+    let window = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?).dedupe_ms()
+    if window > 0 {
+        let args: Vec<ftll.store.Value> = [.Text(project.value.clone()), .Text(dedupe.clone()), .Integer(now - window)]
+        if db.optional("SELECT json FROM queue_notices WHERE project=?1 AND dedupe=?2 AND answered=0 AND at>=?3 ORDER BY at DESC LIMIT 1", args)? is .Some(json) {
+            let held = std.json.decode<ftll.protocol.hub.outbox.Notice>(json) catch { _ => fail .Invalid }
+            held.repeats = .Some(std.u32.saturating_add(held.repeats ?? 0, 1))
+            let _ = db.execute("UPDATE queue_notices SET json=?2 WHERE id=?1", [.Text(held.id.value.clone()), .Text(std.json.encode(held))])?
+            db.commit()?
+            return .Repeat(held.id.value.clone())
+        }
+    }
+    let level = ask.level()
+    if level.queued() && db.integer("SELECT count(*) FROM queue_notices WHERE project=?1 AND answered=0 AND level IN ('attention','urgent')", [.Text(project.value.clone())])? >= 500 {
+        fail Rejected { code: "conflict", message: "Wait for answers before asking more" }
+    }
+    let notice = ftll.protocol.hub.outbox.Notice {
+        id: ftll.protocol.hub.outbox.NoticeId { value: id.clone() }, project: project.clone(), machine: machine.clone(), thread: thread.clone(),
+        level, title: ask.title.clone(), body: ask.body.clone(), options: ask.options.clone(), decision_card: ask.decision_card.clone(),
+        recommended: ask.recommended, dedupe: ask.dedupe.clone(), at_: now
+    }
+    let _ = db.execute("INSERT INTO queue_notices(id,project,thread,level,dedupe,at,answered,json) VALUES(?1,?2,?3,?4,?5,?6,0,?7)",
+        [.Text(id.clone()), .Text(project.value.clone()), .Text(thread.value.clone()), .Text(level.name()), .Text(dedupe), .Integer(now), .Text(std.json.encode(notice))])?
+    append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Notice { notice }))?
+    db.commit()?
+    .New(move id)
+}
+
+pub fn answer_notice(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if key.len() > 512 || !key.starts_with("notice:") { fail bad_request() }
+    let id = key[7..key.len()].clone()
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let .Some(json) = db.optional("SELECT json FROM queue_notices WHERE id=?1", [.Text(id.clone())])? else {
+        fail Rejected { code: "not_found", message: "No notice $id" }
+    }
+    let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(json) catch { _ => fail .Invalid }
+    let words = match answer {
+        .Text { text } => {
+            if notice.options.is_empty() || text.len() > ftll.protocol.MAX_ANSWER || text.trim().is_empty() { fail bad_request() }
+            text.trim()
+        }
+        .Dismiss => "(dismissed without an answer)"
+        _ => fail bad_request()
+    }
+    let choice = if answer is .Dismiss { ftll.protocol.QueueAnswer.Dismiss } else { ftll.protocol.QueueAnswer.Text { text: words.clone() } }
+    if notice.answer is .Some(old) {
+        if old != words { fail Rejected { code: "conflict", message: "Already answered" } }
+        db.commit()?
+        return
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief_notices'", [])? > 0 {
+        if db.integer("SELECT count(*) FROM chief_notices WHERE entry=?1", [.Text(id.clone())])? > 0 { fail unsupported() }
+    }
+    notice.answer = .Some(words.clone())
+    notice.answered_at = .Some(now)
+    let summary = if answer is .Dismiss { "The user dismissed \"${notice.title}\"" } else { "The user answered \"${notice.title}\": $words" }
+    let _ = db.execute("UPDATE queue_notices SET answered=1,json=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(notice))])?
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) VALUES(?1,'outbox_answered',?2,?3,?4,?5,?6,?7)",
+        [.Text(notice.project.value.clone()), .Text(notice.thread.value.clone()), .Text(notice.machine.value.clone()), .Text(summary), .Text("notice $id"), .Text(key.clone()), .Integer(now)])?
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,?2,?3,0,'done',?4,?4)",
+        [.Text(key.clone()), .Text(notice.title.clone()), .Text(std.json.encode(choice)), .Integer(now)])?
+    append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: choice }))?
+    db.commit()?
+}
