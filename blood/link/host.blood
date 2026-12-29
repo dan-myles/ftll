@@ -205,6 +205,13 @@ priv fn read_piece(mut peer: SocketState) -> bool needs { std.os.Libc, OpenSsl }
     true
 }
 
+// Before the binary preamble, satellites used newline-delimited JSON.
+// Old clients need a line they can display, even when they sent just "{".
+pub fn legacy_goodbye() -> Vec<u8> {
+    let reason = "this FTLL (ftll $VERSION) speaks protocol ${ftll.protocol.PROTOCOL_VERSION}; update the app"
+    std.bytes.of_str("{\"type\":\"goodbye\",\"reason\":${std.json.encode(reason)}}\n")
+}
+
 priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll.protocol.Welcome, now: u64, mut events: Vec<HostEvent>, byte: i32) needs { std.os.Libc, OpenSsl } fails { LinkError } {
     peer.pending = false
     peer.want_write = false
@@ -229,6 +236,11 @@ priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll
     for _ in 0..32 {
         if peer.phase == .Closing || peer.phase == .Authorizing || peer.stalled { return }
         if !read_piece(mut peer)? { return }
+        if peer.phase == .Preamble && peer.input[0] == 123 && welcome.role == .Satellite && peer.refusal.is_none() {
+            enqueue_bytes(mut peer,legacy_goodbye(),now)
+            peer.phase = .Closing
+            return
+        }
         if peer.at < peer.input.len() { continue }
         peer.at = 0
         if peer.phase == .Preamble {

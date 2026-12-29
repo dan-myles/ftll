@@ -21,9 +21,7 @@ pub fn accept_client(fd: view std.os.Fd, stream: ftll.link.Stream, local: ftll.p
     let peek: i32 = 2
     if Socket.receive(raw,mut first,peek)? != 1 { fail ftll.link.LinkError.Closed }
     if first[0] == 123 {
-        let reason = "this FTLL (ftll ${ftll.link.VERSION}) speaks protocol ${ftll.protocol.PROTOCOL_VERSION}; update the app"
-        let line = "{\"type\":\"goodbye\",\"reason\":${std.json.encode(reason)}}\n"
-        stream.write(std.bytes.of_str(line),std.sys.Clock.now()+ftll.link.HANDSHAKE_NS)?
+        stream.write(ftll.link.legacy_goodbye(),std.sys.Clock.now()+ftll.link.HANDSHAKE_NS)?
         fail ftll.link.LinkError.InvalidHandshake
     }
     let hello = stream.accept(local,{ h => ftll.link.trusted_role(h,[.Client]) })?

@@ -11,6 +11,14 @@ test "the shared host wakes for a snapshot and rejects inbound construct roles" 
         let port = std.sys.Net.local_port(socket) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
         let host = listen(move socket,move identity,move local)?
         defer { assert Listener.close(move host) }
+        let old = ftll.link.connect(std.sys.SocketAddr.localhost(port))?
+        defer std.sys.Net.close_quiet(move old)
+        let lines = ftll.link.Stream.socket(old)?
+        defer lines.close()
+        let deadline = std.sys.Clock.now()+ftll.link.HANDSHAKE_NS
+        lines.write([123],deadline)?
+        let goodbye = ftll.link.legacy_goodbye()
+        assert lines.read_exact(goodbye.len(),deadline)? == goodbye
         let client = ftll.link.connect(std.sys.SocketAddr.localhost(port))?
         defer std.sys.Net.close_quiet(move client)
         let stream = ftll.link.Stream.socket(client)?

@@ -88,4 +88,4 @@ PIDs were unchanged, all three runs completed, the three user messages
 appeared once each and the last answer had 200 distinct lines ending in
 “two hundred”.
 
-needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.
+ftll.link.Host and accept_client both send the legacy JSON goodbye. A standalone CLI answered a single opening brace and a complete old hello, then admitted a protocol 156 client on the same port.
