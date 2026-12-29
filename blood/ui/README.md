@@ -31,7 +31,7 @@ estimates until visible. The anchor identifies a block and an offset inside it.
 A point stores a message index, block index and UTF-8 byte in displayed text.
 
 The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
-`terminal-tests` or `transcript`. Add `--light` and `--snap PATH` as needed.
+`terminal-tests`, `markdown`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.
 Build `ftll.desktop.profile.main` separately with `--release` to measure the
 2× headless transcript. The profiler includes updates, text layout and the
 runner turn. It does not measure monitor presentation latency.
@@ -43,7 +43,12 @@ posts one after setting the backing size. It counts the turn immediately after
 the final resize separately from the next 100 idle turns. Use FTLL_DESIGN_ASSETS
 to point a bundled desktop build at its design assets.
 
-The open Markdown line is parsed again on each delta. A long unbroken line
-continues in slices of up to 4096 bytes plus the remainder of a UTF-8 character.
-Copy rejoins those slices. Formatting that crosses a slice or a physical newline
-can still be lost. Table cells use equal columns and copy with tabs.
+The profiler reports elapsed and process CPU nanoseconds for the same turns.
+The latter includes all process threads. Compare CPU times on shared machines.
+
+Use markdown(source, true) for an open message. Feed UTF-8 chunks through
+Message.feed and call finish at EOF. EventStream owns the committed source
+boundary. Preview parsing starts at the last emitted source offset. A forward
+reference can defer output until EOF, so the preview may include more than
+one paragraph. Reflow retains shaped lines before the last mutable break.
+Table cells use equal columns and copy with tabs.

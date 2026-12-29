@@ -8,7 +8,7 @@ pub fn transcript_scene(dark: bool) -> App {
     for n in 0..500 { code.push("let number = $n  // sample\n") }
     code.push("```")
     for i in 0..10000 {
-        let message = if i == 9999 { markdown("Construct\n") }
+        let message = if i == 9999 { markdown("Construct\n\n", true) }
             else if i == 4 { markdown("![Checkerboard](fixture.png)") }
             else if i % 997 == 0 && i > 0 { markdown(code) }
             else if i % 11 == 0 { markdown("## Message $i\n$sample\n\n> A quote\n1. First step\n2. Second step\n```blood\nlet n = $i\n```") }
@@ -32,10 +32,21 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
     if name == "transcript" { return .Some(transcript_scene(dark)) }
+    if name == "markdown-cases" {
+        let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Markdown", model: "Construct" }
+        app.transcript.push(markdown(markdown_sample()))
+        return .Some(move app)
+    }
     let app = App {
         thread: ftll.protocol.ThreadId { value: "t-stream" }, theme: ftll.design.theme(dark),
         status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
+    }
+    if name == "markdown" {
+        app.status = "Markdown showcase"
+        item(mut app, .UserMessage { text: "Where do streamed deltas get joined, and how should I read the code?" })
+        item(mut app, .AssistantMessage { text: "## Where deltas are joined\n\nStreaming text is joined in **`crates/ftll-opencode/src/coalesce.rs`** before it reaches the daemon, so the UI sees *at most one* append per item every 33 ms. See [the pump](crates/ftll-opencode/src/pump.rs#L35) and [OpenCode's docs](https://opencode.ai/docs).\n\n- [x] Join deltas for the same item\n- [x] Keep order across items\n- [ ] Flush on idle\n\n| Stage | Owner | Cost per delta |\n| --- | --- | --- |\n| Mapper | `ftll-opencode` | O(1) |\n| Coalescer | `ftll-opencode` | O(1) |\n| Fold | `ftll-client` | O(1) |\n\n> The UI never re-parses a whole reply: only the last block grows.\n\n```rust\npub fn push(&mut self, event: BackendEvent) -> Vec<BackendEvent> {\n    match (&mut self.held, &event.kind) {\n        (Some(held), BackendEventKind::TextDelta { key, text }) if held.key == *key => {\n            held.text.push_str(text);\n            Vec::new()\n        }\n        _ => self.held.replace(event).into_iter().collect(),\n    }\n}\n```\n\n1. Open `src/main.rs:12` for the entry point.\n2. Run `cargo test -p ftll-opencode`.\n\n<details>\n<summary>Full test output</summary>\n\n```\nrunning 4 tests\ntest coalesce::tests::a_delta_for_another_item_releases_the_first ... ok\ntest result: ok. 4 passed\n```\n</details>\n\n<details>\n<summary>Why 33 ms</summary>\n\nTwo frames at 60 Hz.\n</details>\n", streaming: false })
+        return .Some(move app)
     }
     if name != "demo" && name != "streaming" && name != "terminal-prompt" && name != "terminal-tests" {
         return .None
@@ -78,4 +89,8 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
     if image.is_none() { return false }
     app.transcript.messages[4].blocks[0].image = .Some(image)
     true
+}
+
+priv fn markdown_sample() -> str {
+    "A heading\n=========\n\nA paragraph with *emphasis across\ntwo lines* and café.\r\n\r\n1. First\n\n   Another paragraph\n\n   - Nested\n\n     ~~~blood\n     let x = 1\n     ~~~\n\n2. Second\n\n> A quote\n> spanning lines\n\n~~~blood\nlet y = 2\n~~~\n\n````blood\nlet z = 3\n````\n\nA | B\n--- | ---\na\\|b | `c|d`\n\nA [reference][guide].\n\n[guide]: https://example.org/\n"
 }

@@ -66,7 +66,14 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
     if line.spans.is_empty() {
         run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, origin, y)
     } else {
-        for span in line.spans {
+        let a0: u64 = 0
+        let b0 = line.spans.len()
+        while a0 < b0 {
+            let mid = (a0 + b0) / 2
+            if line.spans[mid].end <= start { a0 = mid + 1 } else { b0 = mid }
+        }
+        for index in a0..line.spans.len() {
+            let span = line.spans[index]
             if span.start >= end { break }
             if span.end > start {
                 run(mut v, theme, line, syntax.Span {
@@ -83,19 +90,20 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     if w.starts.len() < 2 { return }
     let (lo, hi) = bounds(app.transcript, i, k)
     let theme = app.theme
-    let style = if line.kind == .Code || line.kind == .Fence || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+    let style = if line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
         else { ui.Style {} }
+    let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
+    let count = (app.transcript.height / w.font.line_height).to_u64() + 2
+    let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
-        if line.kind == .Fence { return }
+        if line.kind == .Rule { ftll.design.rule(mut v, theme, "divider"); return }
         if line.image is .Some(image) {
             v.image("image", ui.Size.new(ftll.design.SIZE_EMPTY_SYMBOL, ftll.design.SIZE_EMPTY_SYMBOL), image)
             v.describe_image(line.text)
             return
         }
-        let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
-        let count = (app.transcript.height / w.font.line_height).to_u64() + 2
-        for n in first..std.num.min(w.starts.len() - 1, first + count) { wrapped(mut v, theme, line, lo, hi, n) }
+        for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
         if line.kind == .Thought || line.kind == .Quote || line.kind == .Writing || (line.kind == .Command && line.passed) {
             v.row("status", ui.Box { h: .Fill, align: .Center }) { mut v =>
                 if line.kind == .Thought {
@@ -110,7 +118,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             }
         }
     }
-    v.describe_label(line.text)
+    v.describe_label(line.text[w.stops[w.starts[first]]..w.stops[w.starts[stop]]])
     if line.kind == .Heading { v.describe_heading() }
 }
 

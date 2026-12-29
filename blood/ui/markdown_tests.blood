@@ -1,0 +1,52 @@
+namespace ftll.ui
+
+test "Markdown events preserve source ranges, styling and copy across arbitrary transport boundaries" {
+    let source = markdown_sample()
+    let bytes = std.bytes.of_str(source)
+    let whole = Transcript {}
+    whole.push(markdown(source))
+    whole.select_all()
+    let copy = whole.selected_text()
+    assert copy.contains("across two lines")
+    assert copy.contains("a|b\tc|d")
+    assert copy.contains("let x = 1")
+    assert copy.contains("let y = 2")
+    assert copy.contains("let z = 3")
+    let linked = false
+    for block in whole.messages[0].blocks {
+        for link in block.links { if link.url == "https://example.org/" { linked = true } }
+    }
+    assert linked
+    let long = Message {}
+    long.append("A *long ")
+    for _ in 0..50 { long.append("A paragraph that crosses the old formatting boundary, with a few more words to make it reach the end. ") }
+    long.append("ending*.")
+    assert long.blocks.len() == 1
+    assert long.blocks[0].text.len() > 4096
+    assert long.blocks[0].spans[1].tone == .Keyword
+    assert long.blocks[0].spans[1].end > 4096
+    for max in [1u64, 7u64, 31u64] {
+        let m = Message {}
+        let pos: u64 = 0
+        let seed: u64 = 13
+        while pos < source.len() {
+            seed = (seed * 48271) % 2147483647
+            let next = std.num.min(source.len(), pos + 1 + seed % max)
+            m.feed(bytes.view_range(pos, next))
+            pos = next
+        }
+        m.finish()
+        assert m.blocks.len() == whole.messages[0].blocks.len()
+        for i in 0..m.blocks.len() {
+            let a = m.blocks[i]
+            let b = whole.messages[0].blocks[i]
+            assert a.text == b.text && a.kind == b.kind && a.source == b.source
+            assert a.indent == b.indent && a.columns == b.columns
+            assert a.spans == b.spans && a.links == b.links
+        }
+        let t = Transcript {}
+        t.push(move m)
+        t.select_all()
+        assert t.selected_text() == copy
+    }
+}

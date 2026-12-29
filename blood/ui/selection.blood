@@ -26,10 +26,7 @@ pub fn start_selection(mut t: Transcript, p: Point, clicks: u32) {
     let text = t.messages[p.row].blocks[p.block].text
     if clicks >= 3 {
         t.anchor.byte = 0
-        let lines = t.messages[p.row].blocks
-        while t.anchor.block > 0 && lines[t.anchor.block].joined { t.anchor.block -= 1 }
-        while t.head.block + 1 < lines.len() && lines[t.head.block + 1].joined { t.head.block += 1 }
-        t.head.byte = lines[t.head.block].text.len()
+        t.head.byte = text.len()
     } else if clicks == 2 {
         let (a, b) = ui.edit_run(text, 0, text.len(), p.byte)
         t.anchor.byte = a

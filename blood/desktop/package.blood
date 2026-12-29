@@ -11,6 +11,7 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
+            "clock_gettime_nsec_np",
             "objc_autoreleasePoolPush",
             "objc_autoreleasePoolPop",
             "sel_registerName",

@@ -25,6 +25,9 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         .ThreadRenamed { thread, title } | .ThreadTitled { thread, title } => {
             if thread == app.thread { app.status = title.clone() }
         }
+        .RunStarted { run } => {
+            if run.thread == app.thread { app.run = .Some(run.id.clone()) }
+        }
         .ItemUpserted { item } => {
             if item.thread == app.thread { upsert(mut app, item) }
         }
@@ -35,6 +38,12 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         }
         .RunFinished { thread, run, .. } => {
             if thread == app.thread && app.run == .Some(run.clone()) {
+                for id in app.open_items.keys() {
+                    if app.open_items.remove(id) is .Some(row) {
+                        app.transcript.messages[row].finish()
+                        sync_height(mut app.transcript, row)
+                    }
+                }
                 app.run = .None
                 app.notice = .Some(app.status.clone())
             }
@@ -50,7 +59,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
             for file in attachments { value.push("  ${file.name}") }
             single(Line { text: move value, kind: .User })
         }
-        .AssistantMessage { text, .. } => markdown(text)
+        .AssistantMessage { text, streaming } => markdown(text, streaming)
         .Reasoning { text, .. } => single(Line { text: "Thought", detail: text.clone(), kind: .Thought })
         .CommandExecution { command, output, exit_code } => single(Line {
             text: "Ran   $command", detail: output.clone() ?? "", kind: .Command, passed: exit_code == .Some(0)
@@ -67,16 +76,15 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
     }
     if item.status is .Running { app.run = item.run.clone() }
     if app.items.lookup(item.id) is .Some(row) {
-        let old = app.transcript.heights.top(row + 1)
-        app.transcript.heights.set(row, message.heights.total())
-        if !app.transcript.follow && old <= app.transcript.scroll {
-            app.transcript.scroll += app.transcript.heights.top(row + 1) - old
-        }
         app.transcript.messages[row] = move message
+        sync_height(mut app.transcript, row)
     } else {
         app.items.insert(item.id.clone(), app.transcript.messages.len())
         app.transcript.push(move message)
     }
+    if item.body is .AssistantMessage { streaming: true, .. } {
+        if app.items.lookup(item.id) is .Some(row) { app.open_items.insert(item.id.clone(), row) }
+    } else { let _ = app.open_items.remove(item.id) }
 }
 
 pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
@@ -88,8 +96,12 @@ pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
         } else { transcript.messages[row].blocks[0].detail.push(text) }
         return
     }
-    let old = transcript.heights.top(row + 1)
     transcript.messages[row].append(text)
+    sync_height(mut transcript, row)
+}
+
+priv fn sync_height(mut transcript: Transcript, row: u64) {
+    let old = transcript.heights.top(row + 1)
     let size = transcript.messages[row].heights.total()
     transcript.heights.set(row, size)
     if transcript.follow { transcript.scroll = transcript.bottom() }

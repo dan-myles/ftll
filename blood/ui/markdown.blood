@@ -1,122 +1,204 @@
 namespace ftll.ui
 
+pub struct Pending {
+    parser: md.EventStream = md.EventStream.new(.Gfm)
+    source: std.bytes.Bytes = std.bytes.Bytes.new()
+    offset: u64 = 0
+    closed: u64 = 0
+}
+
+priv struct InlineState {
+    depth: u64 = 0
+    url: str = ""
+    start: u64 = 0
+}
+
 priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
     let start = line.text.len()
     line.text.push(std.text.from_utf8_slice(bytes) ?? "�")
     line.spans.push(syntax.Span { start, end: line.text.len(), tone })
 }
 
-priv fn prose(source: str) -> Line {
-    let line = Line { text: "" }
-    if source.starts_with("> ") { line.kind = .Quote }
-    if source.starts_with("|") && source.ends_with("|") && source.len() > 1 {
-        line.kind = .Table
-        let divider = true
-        let start: u64 = 1
-        for i in 1..source.len() {
-            if source.byte(i) != 124 { continue }
-            let cell = source[start..i].trim()
-            if !cell.starts_with("---") && !cell.starts_with(":---") { divider = false }
-            if start > 1 { line.text.push("\t") }
-            append_span(mut line, cell, .Plain)
-            start = i + 1
+priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
+    match part {
+        .Open => state.depth += 1
+        .Close => state.depth -= 1
+        .Link { dest, safe, .. } => {
+            state.start = line.text.len()
+            if safe { state.url = std.text.from_utf8_slice(dest) ?? "" }
         }
-        if divider { return Line { text: "", kind: .Fence } }
-        return move line
+        .EndLink => {
+            if !state.url.is_empty() {
+                line.links.push(Link { start: state.start, end: line.text.len(), url: std.mem.replace(mut state.url, "") })
+            }
+        }
+        .Image => { if line.text.is_empty() && line.kind == .Body { line.kind = .Image } }
+        .EndImage => ()
+        .Text { text } => append_span(mut line, text, if !state.url.is_empty() { .Function } else if state.depth > 0 { .Keyword } else { .Plain })
+        .Code { text } => append_span(mut line, text, .StringLit)
+        .Autolink { text, safe, .. } => {
+            let start = line.text.len()
+            append_span(mut line, text, .Function)
+            if safe { line.links.push(Link { start, end: line.text.len(), url: std.text.from_utf8_slice(text) ?? "" }) }
+        }
+        .Html { text } => append_span(mut line, text, .Plain)
+        .Break { kind } => append_span(mut line, if kind is .Hard { "\n" } else { " " }, .Space)
     }
-    if source.starts_with("#") { line.kind = .Heading }
-    if source.starts_with("![") { line.kind = .Image }
-    let prefix = source.find(". ") ?? source.len()
-    if prefix > 0 && prefix < source.len() && (std.num.parse_u64(source[0..prefix]) ?? std.u64.MAX) != std.u64.MAX {
-        append_span(mut line, source[0..prefix + 2], .Plain)
+}
+
+// Only the provisional suffix is replaceable. Reuse its measured prefix when
+// inline parsing left the displayed bytes alone, even if their tone changed.
+priv fn place(mut m: Message, mut at: u64, move line: Line) {
+    if at >= m.blocks.len() { m.push(move line) }
+    else {
+        let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent
+        if same && line.text.starts_with(m.blocks[at].text) && line.kind != .Table {
+            line.layout = std.mem.replace(mut m.blocks[at].layout, Wrap {})
+            if line.text.len() != m.blocks[at].text.len() { line.layout.extended = true }
+        } else { m.heights.set(at, ui.engine.height_units(estimate(line))) }
+        m.blocks[at] = move line
     }
+    at += 1
+}
+
+priv fn cell(mut line: Line, mut inl: md.Inlines, data: [u8]) {
+    if line.columns > 0 { line.text.push("\t") }
+    line.columns += 1
+    let state = InlineState {}
+    inl.parse_cell(data) { part => inline_event(mut line, mut state, part) }
+}
+
+priv fn shifted(span: md.Span, base: u64) -> md.Span {
+    md.Span { start: span.start + base, end: span.end + base }
+}
+
+priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inlines, base: u64) -> u64 {
     let depth: u64 = 0
-    let url = ""
-    let link_start: u64 = 0
-    md.parse_events(source, .Gfm) { batch, mut inl =>
-        for event in batch.events {
-            match event {
-                .Para { text, .. } | .Heading { text, .. } => {
-                    if text.start > 0 && line.text.is_empty() && text.start < source.len() && source.is_char_boundary(text.start) {
-                        append_span(mut line, source[0..text.start], .Plain)
-                    }
-                    inl.parse(text.slice(batch.text)) { part =>
-                        match part {
-                            .Open => depth += 1
-                            .Close => depth -= 1
-                            .Link { dest, safe, .. } => {
-                                link_start = line.text.len()
-                                if safe { url = std.text.from_utf8_slice(dest) ?? "" }
-                            }
-                            .EndLink => {
-                                if !url.is_empty() {
-                                    line.links.push(Link { start: link_start, end: line.text.len(), url: std.mem.replace(mut url, "") })
-                                }
-                            }
-                            .Text { text: raw } => append_span(mut line, raw, if !url.is_empty() { .Function } else if depth > 0 { .Keyword } else { .Plain })
-                            .Code { text: raw } => append_span(mut line, raw, .StringLit)
-                            .Autolink { text: raw, safe, .. } => {
-                                let start = line.text.len()
-                                append_span(mut line, raw, .Function)
-                                if safe { line.links.push(Link { start, end: line.text.len(), url: std.text.from_utf8_slice(raw) ?? "" }) }
-                            }
-                            .Html { text: raw } => append_span(mut line, raw, .Plain)
-                            .Break => append_span(mut line, " ", .Space)
-                            _ => ()
-                        }
-                    }
+    let quotes: u64 = 0
+    let marker = ""
+    let end = base
+    for i in 0..batch.events.len() {
+        let source = shifted(batch.sources[i], base)
+        end = std.num.max(end, source.end)
+        let indent = depth + quotes
+        match batch.events[i] {
+            .Quote { count } => quotes += count
+            .EndQuote { count } => quotes -= count
+            .Item { kind, position, task } => {
+                if position is .First { depth += 1 }
+                marker = match kind { .Ordered { start } => "$start. ", .Bullet => "• " }
+                match task {
+                    .Checked => marker.push("☑ ")
+                    .Unchecked => marker.push("☐ ")
+                    .None => ()
                 }
-                _ => ()
+            }
+            .EndItem => marker = ""
+            .EndList { count, .. } => { depth -= count; marker = "" }
+            .Heading { text, .. } | .Para { text, .. } => {
+                let kind: Kind = if batch.events[i] is .Heading { .Heading } else if quotes > 0 { .Quote } else { .Body }
+                let line = Line { text: "", kind, source, indent }
+                if !marker.is_empty() { append_span(mut line, marker, .Plain); marker = "" }
+                let state = InlineState {}
+                inl.parse(text.slice(batch.text)) { part => inline_event(mut line, mut state, part) }
+                place(mut m, mut at, move line)
+            }
+            .Rule => place(mut m, mut at, Line { text: "", kind: .Rule, source, indent })
+            .Code { info, text } => {
+                let language = std.text.from_utf8_slice(info.slice(batch.text)) ?? ""
+                let lexer = syntax.start(language.trim())
+                let pos = text.start
+                while pos < text.end {
+                    let nl = std.bytes.find_byte(batch.text, pos, text.end, 10)
+                    let range = md.Span { start: pos, end: nl }
+                    let line = Line {
+                        text: std.text.from_utf8_slice(range.slice(batch.text)) ?? "",
+                        source: shifted(batch.source_span(range), base), indent, kind: .Code
+                    }
+                    syntax.lex_line(mut lexer, line.text, mut line.spans)
+                    place(mut m, mut at, move line)
+                    pos = nl + 1
+                }
+                marker = ""
+            }
+            .Raw { text } => place(mut m, mut at, Line { text: std.text.from_utf8_slice(text.slice(batch.text)) ?? "", source, indent })
+            .Table { text, layout } => {
+                let table = text.slice(batch.text)
+                let header = Line { text: "", kind: .Table, source, indent }
+                for k in layout.start..layout.end { cell(mut header, mut inl, batch.columns[k].cell.slice(table)) }
+                place(mut m, mut at, move header)
+                let pos = layout.body
+                let cells: Vec<md.Span> = []
+                while pos < table.len() {
+                    let nl = std.bytes.find_byte(table, pos, table.len(), 10)
+                    let raw = table[pos..nl]
+                    md.split_table_row(raw, mut cells)
+                    let range = md.Span { start: text.start + pos, end: text.start + nl }
+                    let line = Line { text: "", kind: .Table, source: shifted(batch.source_span(range), base), indent }
+                    for k in 0..(layout.end - layout.start) {
+                        if k < cells.len() { cell(mut line, mut inl, cells[k].slice(raw)) }
+                        else { cell(mut line, mut inl, "") }
+                    }
+                    place(mut m, mut at, move line)
+                    pos = nl + 1
+                }
             }
         }
     }
-    if line.spans.is_empty() { line.text = source.clone() }
-    move line
+    end
 }
 
-priv fn parse_tail(mut m: Message, complete: bool) -> Line {
-    if m.tail.starts_with("```") && !m.continuation {
-        if complete {
-            m.fenced = !m.fenced
-            if m.fenced { m.lexer = syntax.start(m.tail[3..m.tail.len()].trim()) }
+priv fn resize_blocks(mut m: Message, count: u64) {
+    m.blocks.truncate(count)
+    m.heights.sums.truncate(count)
+    if count == 0 { m.push(Line { text: "" }) }
+}
+
+pub fn Message.feed(mut m: Message, chunk: [u8]) {
+    let pending = m.pending.pop() ?? Pending {}
+    let at = pending.closed
+    let end = pending.offset
+    pending.source.push_bytes(chunk)
+    pending.parser.feed(chunk) { batch, mut inl =>
+        end = std.num.max(end, consume(mut m, mut at, batch, mut inl, 0))
+    }
+    pending.closed = at
+    if end > pending.offset {
+        let next = std.bytes.Bytes.new()
+        next.push_bytes(pending.source.view_range(end - pending.offset, pending.source.len()))
+        pending.source = move next
+        pending.offset = end
+    }
+    // EventStream deliberately retains unresolved reference links until EOF.
+    // Render a disposable preview from the uncommitted input only.
+    if (try std.text.from_utf8_slice(pending.source.view_of())).ok() is .Some(tail) {
+        let base = pending.offset
+        md.parse_events(tail, .Gfm) { batch, mut inl =>
+            let _ = consume(mut m, mut at, batch, mut inl, base)
         }
-        return Line { text: "", kind: .Fence }
+        resize_blocks(mut m, at)
     }
-    if !m.fenced { return prose(m.tail) }
-    let line = Line { text: m.tail.clone(), kind: .Code }
-    let lexer = m.lexer
-    syntax.lex_line(mut lexer, line.text, mut line.spans)
-    if complete { m.lexer = lexer }
-    move line
+    m.pending.push(move pending)
 }
 
-priv fn commit_tail(mut m: Message, complete: bool) {
-    let line = parse_tail(mut m, complete)
-    line.joined = m.continuation
-    let last = m.blocks.len() - 1
-    m.heights.set(last, ui.engine.height_units(estimate(line)))
-    m.blocks[last] = move line
+pub fn Message.append(mut m: Message, delta: str) { m.feed(delta) }
+
+pub fn Message.finish(mut m: Message) {
+    let .Some(pending) = (try m.pending.pop()).ok() else { return }
+    let at = pending.closed
+    pending.parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
+    resize_blocks(mut m, at)
 }
 
-pub fn Message.append(mut m: Message, delta: str) {
-    if m.blocks.is_empty() { m.push(Line { text: "" }) }
-    let start: u64 = 0
-    for i in 0..delta.len() {
-        let newline = delta.byte(i) == 10
-        if !newline && (m.tail.len() + i - start < 4096 || !delta.is_char_boundary(i)) { continue }
-        m.tail.push(delta[start..i])
-        commit_tail(mut m, true)
-        m.tail = ""
-        m.continuation = !newline
-        m.push(Line { text: "" })
-        start = if newline { i + 1 } else { i }
+pub fn markdown(source: str, streaming: bool = false) -> Message {
+    let m = Message {}
+    if streaming { m.append(source) }
+    else {
+        let parser = md.EventStream.new(.Gfm)
+        let at: u64 = 0
+        parser.feed(source) { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
+        parser.finish { batch, mut inl => let _ = consume(mut m, mut at, batch, mut inl, 0) }
+        resize_blocks(mut m, at)
     }
-    m.tail.push(delta[start..delta.len()])
-    commit_tail(mut m, false)
-}
-
-pub fn markdown(source: str) -> Message {
-    let message = Message {}
-    message.append(source)
-    move message
+    move m
 }

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct Wrap {
+    extended: bool = false
     width: f32 = 0.0
     font: ui.Font = ui.Font {}
     stops: Vec<u64> = []
@@ -16,7 +17,7 @@ priv fn estimate(line: Line) -> f32 {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
         .Image => ftll.design.SIZE_EMPTY_SYMBOL
         .Command => ftll.design.SIZE_BAR
-        .Fence => ftll.design.SPACE_X2
+        .Rule => ftll.design.SPACE_X2
         .Code => ftll.design.BRAND_CODE.line_height
         _ => ftll.design.SIZE_ROW
     }
@@ -30,33 +31,48 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
-    if line.layout.width == width && line.layout.font == f { return false }
-    let w = std.mem.replace(mut line.layout, Wrap {})
-    w.width = width
-    w.starts.clear()
-    let text = line.text
-    if w.font != f || w.stops.is_empty() || line.kind == .Table {
-        w.font = f
-        w.stops.clear()
-        w.advances.clear()
-        let at: u64 = 0
-        w.stops.push(0)
-        while at < text.len() {
-            at = text.next_grapheme(at)
-            w.stops.push(at)
-        }
-        if !text.is_empty() {
-            let _ = ui.host_field_offsets(host, std.bytes.of_str(text), f.size_pt, f.face.to_u64(), w.stops, mut w.advances)
-        }
-        if w.advances.len() != w.stops.len() {
-            w.advances.clear()
-            for i in 0..w.stops.len() { w.advances.push(i.to_f32() * f.size_pt) }
-        }
+priv fn measure(mut w: Wrap, text: str, host: u64, start: u64) needs { ui.WindowHost } {
+    let base = if start == 0 { 0 } else { w.stops[start] }
+    let offset = if start == 0 { 0.0 } else { w.advances[start] }
+    w.stops.truncate(start)
+    w.advances.truncate(start)
+    let stops: Vec<u64> = [0]
+    let at = base
+    while at < text.len() {
+        at = text.next_grapheme(at)
+        stops.push(at - base)
     }
+    let advances: Vec<f32> = []
+    if at > base {
+        let _ = ui.host_field_offsets(host, std.bytes.of_str(text[base..at]), w.font.size_pt, w.font.face.to_u64(), stops, mut advances)
+    }
+    for i in 0..stops.len() {
+        w.stops.push(base + stops[i])
+        w.advances.push(offset + if advances.len() == stops.len() { advances[i] } else { i.to_f32() * w.font.size_pt })
+    }
+}
+
+priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
+    let same = line.layout.width == width && line.layout.font == f
+    if same && !line.layout.extended { return false }
+    let w = std.mem.replace(mut line.layout, Wrap {})
+    let text = line.text
+    let lo: u64 = 0
+    if same && w.extended && w.starts.len() > 2 {
+        // Revisit the last break as a combining character or longer word may move it.
+        let stable = w.starts.len() - 3
+        lo = w.starts[stable]
+        w.starts.truncate(stable)
+    } else { w.starts.clear() }
+    if w.extended || w.font != f || w.stops.is_empty() || line.kind == .Table {
+        w.font = f
+        measure(mut w, text, host, lo)
+    }
+    w.width = width
+    w.extended = false
     let last = w.stops.len() - 1
-    if line.kind == .Table && line.spans.len() > 1 {
-        let column = width / line.spans.len().to_f32()
+    if line.kind == .Table && line.columns > 1 {
+        let column = width / line.columns.to_f32()
         let shift = 0.0
         let index: u64 = 0
         for i in 0..last {
@@ -72,23 +88,23 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
         else if line.kind == .Writing || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
         else { 0.0 }
+    w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     let limit = std.num.max(f.size_pt, width - if bubble { pad * 2.0 } else { w.left })
-    w.starts.push(0)
-    let lo: u64 = 0
+    w.starts.push(lo)
     while lo < last {
         let hi = lo + 1
         let space = lo
-        while hi < last && w.advances[hi + 1] - w.advances[lo] <= limit {
+        while hi < last && text.byte(w.stops[hi - 1]) != 10 && w.advances[hi + 1] - w.advances[lo] <= limit {
             if text.byte(w.stops[hi]) == 32 { space = hi + 1 }
             hi += 1
         }
-        if hi < last && space > lo { hi = space }
+        if hi < last && text.byte(w.stops[hi - 1]) != 10 && space > lo { hi = space }
         w.starts.push(hi)
         lo = hi
     }
     if last == 0 { w.starts.push(0) }
     let content = (w.starts.len() - 1).to_f32() * f.line_height
-    w.height = if line.kind == .Fence { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 }) }
+    w.height = if line.kind == .Rule { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 }) }
     w.inset = (w.height - content) / 2.0
     line.layout = move w
     true

@@ -4,8 +4,9 @@ namespace ftll.ui
 pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Kind { Body, User, Thought, Command, Heading, Writing, Code, Fence, Quote, Image, Table }
+pub enum Kind { Body, User, Thought, Command, Heading, Writing, Code, Rule, Quote, Image, Table }
 
+@derive(Eq)
 pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
@@ -17,17 +18,16 @@ pub struct Line {
     spans: Vec<syntax.Span> = []
     links: Vec<Link> = []
     expanded: bool = false
-    joined: bool = false
+    indent: u64 = 0
+    columns: u64 = 0
+    source: md.Span = md.Span { start: 0, end: 0 }
     layout: Wrap = Wrap {}
 }
 
 pub struct Message {
     blocks: Vec<Line> = []
     heights: Heights = Heights {}
-    tail: str = ""
-    fenced: bool = false
-    lexer: syntax.Lexer = syntax.start("")
-    continuation: bool = false
+    pending: Vec<Pending> = []
 }
 
 pub struct Transcript {
@@ -74,9 +74,9 @@ pub fn Transcript.selected_text(t: Transcript) -> str {
         for k in first..(if b.row == i { std.num.min(b.block + 1, end) } else { end }) {
             let (lo, hi) = bounds(t, i, k)
             let line = t.messages[i].blocks[k]
-            if line.kind == .Fence { continue }
+            if line.kind == .Rule { continue }
             if !separator && i != a.row { result.push("\n\n") }
-            else if separator && !line.joined { result.push("\n") }
+            else if separator { result.push("\n") }
             separator = true
             result.push(t.messages[i].blocks[k].text[lo..hi])
         }

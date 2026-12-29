@@ -1,5 +1,10 @@
 namespace ftll.desktop.profile
 
+// Darwin CLOCK_PROCESS_CPUTIME_ID includes all process threads.
+priv extern service ProfileClock {
+    fn nanos(clock: u32) -> u64 = "clock_gettime_nsec_np"
+}
+
 priv fn shell(_app: ftll.ui.App, mut sh: ui.app.Shell<u64, ftll.ui.Msg>) {
     sh.window(1, "Transcript profile", 1180.0, 760.0)
 }
@@ -12,8 +17,11 @@ priv fn report(label: str, mut samples: Vec<u64>) needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { ftll.ui.Scripted, std.sys.Host, ui.WindowHost } {
+    provide { ProfileClock, ftll.ui.Scripted, std.sys.Host, ui.WindowHost } {
         let start = std.perf.now_ns()
+        let started_cpu = ProfileClock.nanos(12)
+        let since_cpu = started_cpu
+        let cpu: Vec<u64> = []
         let app = ftll.ui.transcript_scene(true)
         let r = ui.app.Runner.open_headless<u64, ftll.ui.Msg>(.Retina2x)
         defer r.close()
@@ -36,6 +44,7 @@ pub fn main() -> u8 {
             ftll.ui.draw(1, state, mut v)
         }, |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds)) {
             let now = std.perf.now_ns()
+            let now_cpu = ProfileClock.nanos(12)
             let host = r.window_handle(1)
             if frame == 0 {
                 let uploaded = false
@@ -45,7 +54,7 @@ pub fn main() -> u8 {
             if frame == 0 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
             } else if frame == 1 {
-                std.sys.Stdio.eprintln("first rendered transcript ns=${now - start} messages=${app.transcript.messages.len()}")
+                std.sys.Stdio.eprintln("first rendered transcript wall_ns=${now - start} cpu_ns=${now_cpu - started_cpu} messages=${app.transcript.messages.len()}")
             } else if frame <= 801 {
                 if frame == 101 { scrolled = app.transcript.scroll > 0 }
                 if frame == 601 {
@@ -55,11 +64,12 @@ pub fn main() -> u8 {
                     if r.window(1) is .Some(info) { resized = info.w == width.to_f32() }
                 }
                 samples.push(now - since)
-                if frame == 201 { report("scroll", mut samples) }
-                if frame == 401 { report("stream 204800 bytes", mut samples) }
-                if frame == 601 { report("drag", mut samples) }
+                cpu.push(now_cpu - since_cpu)
+                if frame == 201 { report("scroll wall", mut samples); report("scroll cpu", mut cpu) }
+                if frame == 401 { report("stream 204800 bytes wall", mut samples); report("stream 204800 bytes cpu", mut cpu) }
+                if frame == 601 { report("drag wall", mut samples); report("drag cpu", mut cpu) }
                 if frame == 801 {
-                    report("resize", mut samples)
+                    report("resize wall", mut samples); report("resize cpu", mut cpu)
                     draws = 0
                 }
             } else if frame == 802 {
@@ -74,6 +84,7 @@ pub fn main() -> u8 {
                 return 0
             }
             since = std.perf.now_ns()
+            since_cpu = ProfileClock.nanos(12)
             if frame >= 1 && frame < 201 {
                 if frame == 101 { app.transcript.scroll = app.transcript.heights.top(997) }
                 let _ = r.with_window(1) { mut w =>
