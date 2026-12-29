@@ -1,6 +1,14 @@
 namespace ftll.link
 
 pub shareable extern service OpenSsl {
+    priv fn quic(fd: i32, seed: [u8], ip: [u8], port: u16) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_quic"
+    priv fn public_key(seed: [u8], mut out: [u8]) -> i32 = "ftll_ssl_public"
+    priv fn remote(p: std.ffi.MutPtr<u8>, mut out: [u8]) -> i32 = "ftll_ssl_remote"
+    priv fn connection(p: std.ffi.MutPtr<u8>) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_accept_connection"
+    priv fn stream(p: std.ffi.MutPtr<u8>, accept: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_stream"
+    priv fn refuse(p: std.ffi.MutPtr<u8>, reason: [u8]) = "ftll_ssl_refuse"
+    priv fn refusal(p: std.ffi.MutPtr<u8>, mut reason: [u8]) -> u64 = "ftll_ssl_refusal"
+    priv fn events(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_events"
     priv fn create(fd: i32, server: i32, cert: [u8], key: [u8]) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_new"
     priv fn check(cert: [u8], key: [u8]) -> i32 = "ftll_ssl_check"
     priv fn generate(mut cert: [u8], mut key: [u8], mut cn: u32, mut kn: u32) -> i32 = "ftll_ssl_generate"

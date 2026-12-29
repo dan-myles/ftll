@@ -1,0 +1,203 @@
+namespace ftll.link
+
+pub struct MachineKey { priv seed: Vec<u8> }
+
+pub fn MachineKey.generate() -> MachineKey needs { std.sys.Random } fails { std.os.Errno } {
+    MachineKey { seed: std.sys.Random.bytes(32)? }
+}
+
+pub fn MachineKey.load_or_create(path: str) -> MachineKey needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno, std.Malformed, LinkError } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            let key = MachineKey.generate()?
+            write_private(path, std.bytes.of_str(base32(key.seed)))?
+            return move key
+        },
+        e => fail e,
+    }
+    let .Some(seed) = decode_base32(text.trim()) else { fail .Tls }
+    if seed.len() != 32 { fail .Tls }
+    MachineKey { seed }
+}
+
+pub fn MachineKey.id(key: MachineKey) -> str needs { OpenSsl } fails { LinkError } {
+    let bytes = Vec.filled<u8>(32, 0)
+    if OpenSsl.public_key(key.seed, mut bytes.items.slice_mut(0, 32)) != 1 { fail .Tls }
+    std.enc.hex_str(bytes)
+}
+
+pub linear struct QuicListener {
+    priv raw: i32,
+    priv handle: std.ffi.MutPtr<u8>,
+}
+
+pub linear struct Quic {
+    priv raw: i32,
+    priv handle: std.ffi.MutPtr<u8>,
+    pub remote: str,
+}
+
+priv fn drive(handle: std.ffi.MutPtr<u8>, raw: i32, until: u64) needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    if now >= until { fail .Timeout }
+    let timer = OpenSsl.events(handle)
+    if timer < 0 { fail .Tls }
+    let ms = std.num.min(timer.to_u64(), (until - now - 1) / 1000000 + 1)
+    let rc = std.os.term_poll(raw, std.os.POLLIN, ms.to_i32())
+    if rc < 0 && rc != -std.os.EINTR { fail .Io(-rc) }
+    if OpenSsl.events(handle) < 0 { fail .Tls }
+}
+
+priv fn retry_io(s: Stream, rc: i32, until: u64) needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if s.quic is .Some(p) {
+        if rc == -2 || rc == -3 { drive(p, s.input, until)?; return }
+        let bytes = Vec.filled<u8>(900, 0)
+        let n = OpenSsl.refusal(p, mut bytes.items.slice_mut(0, 900))
+        if n > 0 {
+            let text = std.text.from_utf8_slice(bytes.view_of()[0..n]) ?? "connection refused"
+            let refusal = std.json.decode<ftll.protocol.Refusal>(text) ?? ftll.protocol.Refusal { code: .Auth, reason: text }
+            fail .Refused(move refusal)
+        }
+    }
+    tls_wait(s.input, rc, until)?
+}
+
+priv fn authenticate(p: std.ffi.MutPtr<u8>, raw: i32, until: u64) -> str needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    loop {
+        let rc = OpenSsl.step(p)
+        if rc == 1 { break }
+        if rc != -2 && rc != -3 { fail .Tls }
+        drive(p, raw, until)?
+    }
+    let bytes = Vec.filled<u8>(32, 0)
+    if OpenSsl.remote(p, mut bytes.items.slice_mut(0, 32)) != 1 { fail .Tls }
+    std.enc.hex_str(bytes)
+}
+
+pub fn Quic.dial(fd: view std.os.Fd, key: MachineKey, addr: std.sys.SocketAddr, expected: str) -> Quic from { fd } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError, std.os.Errno } {
+    std.os.set_nonblocking(fd)?
+    let raw = fd.borrow().raw_fd()
+    let conn = match addr {
+        .V4 { ip, port } => OpenSsl.quic(raw, key.seed, ip.octets(), port),
+        .V6 { ip, port, scope_id } => {
+            if scope_id != 0 { fail .Protocol("scoped IPv6 address unsupported") }
+            OpenSsl.quic(raw, key.seed, ip.octets(), port)
+        },
+    }
+    let .Some(handle) = conn else { fail .Tls }
+    errdefer OpenSsl.free(handle)
+    let remote = authenticate(handle, raw, std.sys.Clock.now() + HANDSHAKE_NS)?
+    if remote != expected { fail .PinMismatch }
+    Quic { raw, handle, remote }
+}
+
+pub fn QuicListener.new(fd: view std.os.Fd, key: MachineKey) -> QuicListener from { fd } needs { OpenSsl, std.os.Libc } fails { std.os.Errno, LinkError } {
+    std.os.set_nonblocking(fd)?
+    let raw = fd.borrow().raw_fd()
+    let .Some(handle) = OpenSsl.quic(raw, key.seed, [], 0) else { fail .Tls }
+    QuicListener { raw, handle }
+}
+
+pub fn QuicListener.accept(listener: view QuicListener, gate: str -> Option<ftll.protocol.Refusal>, until: u64) -> Quic from { listener } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    loop {
+        if OpenSsl.connection(listener.handle) is .Some(handle) {
+            errdefer OpenSsl.free(handle)
+            let remote = authenticate(handle, listener.raw, std.num.min(until, std.sys.Clock.now() + HANDSHAKE_NS))?
+            if gate(remote) is .Some(reason) {
+                OpenSsl.refuse(handle, refusal_bytes(reason.clone()))
+                fail .Refused(move reason)
+            }
+            return Quic { raw: listener.raw, handle, remote }
+        }
+        drive(listener.handle, listener.raw, until)?
+    }
+}
+
+pub fn Quic.stream(conn: view Quic, accept: bool) -> Stream from { conn } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let until = std.sys.Clock.now() + HANDSHAKE_NS
+    loop {
+        if OpenSsl.stream(conn.handle, if accept { 1 } else { 0 }) is .Some(p) {
+            return Stream { input: conn.raw, output: conn.raw, ssl: .Some(p), quic: .Some(conn.handle) }
+        }
+        drive(conn.handle, conn.raw, until)?
+    }
+}
+
+pub fn Quic.close(move conn: Quic) needs { OpenSsl } {
+    match conn { Quic { handle, .. } => OpenSsl.free(handle) }
+}
+
+pub fn QuicListener.close(move listener: QuicListener) needs { OpenSsl } {
+    match listener { QuicListener { handle, .. } => OpenSsl.free(handle) }
+}
+
+priv fn refusal_bytes(move reason: ftll.protocol.Refusal) -> Vec<u8> {
+    loop {
+        let bytes = std.bytes.of_str(std.json.encode(reason))
+        if bytes.len() <= 900 { return move bytes }
+        if reason.reason.is_empty() {
+            return std.bytes.of_str(std.json.encode(ftll.protocol.Refusal { code: reason.code, reason: "connection refused" }))
+        }
+        let n = reason.reason.floor_char_boundary(reason.reason.len() / 2)
+        reason.reason = reason.reason[0..n].clone()
+    }
+}
+
+pub linear struct LaneStream {
+    priv io: Stream,
+    pub id: u64,
+}
+
+pub fn Quic.accept_ticket(conn: view Quic, mut link: Link, ticket: ftll.protocol.LaneTicket) -> LaneStream from { conn } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let io = conn.stream(false)?
+    errdefer io.close()
+    let frame = link.lanes.accept(ticket, std.sys.Clock.now() / 1000000)?
+    io.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS)?
+    LaneStream { io, id: ticket.lane.value }
+}
+
+pub fn Quic.incoming_lane(conn: view Quic, mut link: Link) -> LaneStream from { conn } needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let io = conn.stream(true)?
+    errdefer io.close()
+    let first = io.read_frame(link.local_limit, std.sys.Clock.now() + HANDSHAKE_NS)?
+    let .LaneAccept(id, window) = first else { link.closed = true; fail .Protocol("expected lane accept") }
+    let response = link.lanes.confirm(id, window, std.sys.Clock.now() / 1000000) catch {
+        e => { link.closed = true; fail e },
+    }
+    io.send(response, link.peer_limit, std.sys.Clock.now() + WRITE_NS)?
+    if response is .LaneReset(_, reason) { fail .LaneReset(move reason) }
+    LaneStream { io, id }
+}
+
+priv fn check_lane(frame: Frame, expected: u64) fails { LinkError } {
+    match frame {
+        .LaneData(id, _) | .LaneCredit(id, _) | .LaneEnd(id) | .LaneReset(id, _) => {
+            if id != expected { fail .Protocol("wrong lane stream") }
+        },
+        _ => fail .Protocol("unexpected frame on lane stream"),
+    }
+}
+
+pub fn LaneStream.read(lane: LaneStream, mut link: Link) -> Frame needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let frame = lane.io.read_frame(link.local_limit, std.sys.Clock.now() + IDLE_NS) catch {
+        LinkError.InvalidFrame(e) => { link.closed = true; fail .InvalidFrame(e) },
+        e => { link.lanes.reset(lane.id); fail e },
+    }
+    check_lane(frame, lane.id) catch { e => { link.closed = true; fail e } }
+    link.last_read = std.sys.Clock.now()
+    let result = dispatch(mut link, lane.io, move frame, link.last_read) catch { e => { link.closed = true; fail e } }
+    let .Some(event) = result else { fail .LaneReset("lane closed") }
+    move event
+}
+
+pub fn LaneStream.write(lane: LaneStream, mut link: Link, frame: Frame) needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if link.closed { fail .Closed }
+    check_lane(frame, lane.id)?
+    lane.io.send(frame, link.peer_limit, std.sys.Clock.now() + WRITE_NS) catch {
+        e => { link.lanes.reset(lane.id); fail e },
+    }
+}
+
+pub fn LaneStream.close(move lane: LaneStream) needs { OpenSsl } {
+    match lane { LaneStream { io, .. } => io.close() }
+}

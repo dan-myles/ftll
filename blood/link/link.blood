@@ -51,7 +51,7 @@ pub fn Link.cancel(mut link: Link, s: Stream, id: u64) needs { std.sys.Clock, st
     if link.pending.remove(id).is_some() { link.write(s, .Cancel(id))? }
 }
 
-priv fn Link.dispatch(mut link: Link, s: Stream, move frame: Frame, now: u64) -> Option<Frame> needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
+priv fn dispatch(mut link: Link, s: Stream, move frame: Frame, now: u64) -> Option<Frame> needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     let ms = now / 1000000
     match frame {
         .Handshake(_) => fail .Protocol("a second handshake"),
@@ -122,7 +122,7 @@ pub fn Link.next_frame(mut link: Link, s: Stream) -> Frame needs { std.sys.Clock
         } }
         let frame = s.read_frame(link.local_limit, idle) catch { e => { link.closed = true; fail e } }
         link.last_read = std.sys.Clock.now()
-        let event = link.dispatch(s, move frame, link.last_read) catch { e => { link.closed = true; fail e } }
+        let event = dispatch(mut link, s, move frame, link.last_read) catch { e => { link.closed = true; fail e } }
         if event is .Some(value) { return move value }
     }
 }

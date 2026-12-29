@@ -3,7 +3,7 @@ Package {
     deps: [Dep { name: "ftll.protocol" }, Dep { name: "ftll.retry" }]
     ffi: Ffi {
         symbols: ["ftll_ssl_*", "SHA256"]
-        common: Link { c_sources: ["openssl.c"], libs: ["ssl", "crypto"] }
+        common: Link { c_sources: ["openssl.c", "quic.c"], libs: ["ssl", "crypto"] }
         macos: Link {
             c_flags: ["-I/opt/homebrew/include", "-I/usr/local/include"]
             ld_flags: ["-L/opt/homebrew/lib", "-L/usr/local/lib"]

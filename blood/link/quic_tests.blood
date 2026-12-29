@@ -1,0 +1,16 @@
+namespace ftll.link
+
+test "QUIC uses the stable Ed25519 identity and rejects frames on the wrong lane" {
+    provide { std.sys.MemFs, std.sys.Random.Live, OpenSsl } {
+        let first = MachineKey.load_or_create("endpoint")?
+        let second = MachineKey.load_or_create("endpoint")?
+        assert(first.id()? == second.id()?)
+        assert(first.id()?.len() == 64)
+        assert(first.id()? != MachineKey.generate()?.id()?)
+        std.sys.Fs.write("endpoint", [0])?
+        let broken: Option<MachineKey> = try MachineKey.load_or_create("endpoint")
+        assert(broken.is_none())
+        assert((try check_lane(.LaneCredit(3, 64), 1)).is_err())
+        assert((try check_lane(.Ping(1), 1)).is_err())
+    }
+}
