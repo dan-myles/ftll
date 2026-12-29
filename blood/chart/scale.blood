@@ -1,0 +1,73 @@
+namespace ftll.chart
+
+@derive(Copy)
+priv struct Range {
+    lo: f64 = std.f64.MAX,
+    hi: f64 = std.f64.NEG_INFINITY,
+}
+
+priv fn include(mut r: Range, v: f64) {
+    r.lo = r.lo.min(v)
+    r.hi = r.hi.max(v)
+}
+
+priv struct Scale {
+    lo: f64, hi: f64, step: f64,
+    start: f64, end: f64,
+    ticks: Vec<f64> = [],
+}
+
+priv fn project(s: Scale, v: f64) -> f64 {
+    let t = if s.hi == s.lo { 0.5 } else { (v - s.lo) / (s.hi - s.lo) }
+    s.start + (s.end - s.start) * t
+}
+
+priv fn scale(r: Range, a: Axis, count: f64, start: f64, end: f64) -> Scale fails { Invalid } {
+    let lo = a.min ?? r.lo
+    let hi = (a.max ?? r.hi).max(lo + std.f64.EPSILON)
+    let span = (hi - lo).max(std.f64.EPSILON)
+    let mag = std.f64.pow(10.0, (span / count).log10().floor())
+    let step = mag * 10.0
+    let factors: Vec<f64> = [1.0, 2.0, 2.5, 5.0]
+    for m in factors {
+        if span / (mag * m) <= count { step = mag * m
+            break }
+    }
+    let low = a.min ?? ((lo / step).floor() * step)
+    let high = a.max ?? ((hi / step).ceil() * step)
+    if !step.is_finite() || !(high - low).is_finite() || high < low {
+        fail Invalid { reason: "Axis range exceeds the drawable bounds." }
+    }
+    let out = Scale { lo: low, hi: high, step, start, end }
+    let t = (low / step).ceil() * step
+    while t <= high + step * 1e-9 && out.ticks.len() < 16 {
+        out.ticks.push(t)
+        t += step
+    }
+    out
+}
+
+pub fn format(v: f64, step: f64, unit: Option<str>) -> str {
+    let millions = step >= 1e6
+    let thousands = !millions && step >= 1e3 && v.abs() >= 1e4
+    let divisor = if millions { 1e6 } else if thousands { 1e3 } else { 1.0 }
+    let digits = (-(step / divisor).log10().floor()).clamp(0.0, 4.0).to_u64()
+    let raw = std.text.fmt_f64_fixed_ties_even(v / divisor, digits)
+    if raw == "-0" { raw = "0" }
+    let out = ""
+    if digits == 0 && divisor == 1.0 {
+        let first: u64 = if raw.starts_with("-") { 1 } else { 0 }
+        for i in 0..raw.len() {
+            if i > first && (raw.len() - i) % 3 == 0 { out.push(",") }
+            out.push(raw[i..i+1])
+        }
+    } else { out.push(raw) }
+    if millions { out.push("M") } else if thousands { out.push("k") }
+    if unit is .Some(u) {
+        if u != "%" && !u.is_empty() { out.push(" ") }
+        out.push(u)
+    }
+    out
+}
+
+pub fn text_width(text: str) -> f64 { text.char_count().to_f64() * 7.2 }

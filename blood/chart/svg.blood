@@ -1,0 +1,75 @@
+namespace ftll.chart
+
+pub struct Colours {
+    pub series: Vec<str>,
+    pub other: str,
+    pub line: str,
+    pub line_strong: str,
+    pub ink2: str,
+    pub ink3: str,
+    pub ground: str,
+    pub font: str,
+}
+
+pub fn escape(text: str) -> str {
+    text.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;").replace("'","&#39;")
+}
+
+priv fn colour(c: Colours, tone: Tone) -> str {
+    match tone {
+        .Series(i) => if i < c.series.len() { escape(c.series[i]) } else { escape(c.other) },
+        .Line => escape(c.line),
+        .LineStrong => escape(c.line_strong),
+        .Ink2 => escape(c.ink2),
+        .Ink3 => escape(c.ink3),
+    }
+}
+
+priv fn xy(p: Point) -> str {
+    "${std.text.fmt_f64_fixed(p.x,2)} ${std.text.fmt_f64_fixed(p.y,2)}"
+}
+
+pub fn path_data(path: Vec<Seg>) -> str {
+    let d = ""
+    for seg in path {
+        match seg {
+            .Move(p) => d.push("M${xy(p)}"),
+            .Line(p) => d.push("L${xy(p)}"),
+            .Quad { control, to } => d.push("Q${xy(control)} ${xy(to)}"),
+            .Close => d.push("Z"),
+        }
+    }
+    d
+}
+
+pub fn svg(plot: Plot, c: Colours, labels: bool = true) -> str {
+    let w = plot.width
+    let h = plot.height
+    let out = "<svg xmlns='http://www.w3.org/2000/svg' width='$w' height='$h' viewBox='0 0 $w $h' font-family='${escape(c.font)}' font-size='12'>"
+    for mark in plot.marks {
+        match mark {
+            .Fill { path,tone,alpha } => out.push("<path d='${path_data(path)}' fill='${colour(c,tone)}' fill-opacity='$alpha'/>"),
+            .Stroke { points,tone } => {
+                out.push("<polyline points='")
+                for p in points { out.push("${xy(p)} ") }
+                out.push("' fill='none' stroke='${colour(c,tone)}' stroke-width='2' stroke-linejoin='round' stroke-linecap='round'/>")
+            },
+            .Rule { a,b,tone } => out.push("<line x1='${a.x}' y1='${a.y+0.5}' x2='${b.x}' y2='${b.y+0.5}' stroke='${colour(c,tone)}' stroke-width='1'/>"),
+            .Dot { at,tone } => out.push("<circle cx='${at.x}' cy='${at.y}' r='4' fill='${colour(c,tone)}' stroke='${escape(c.ground)}' stroke-width='2'/>"),
+        }
+    }
+    if labels {
+        for label in plot.labels {
+            let anchor = match label.align { .Start => "start", .Middle => "middle", .End => "end" }
+            out.push("<text x='${label.at.x}' y='${label.at.y+4.2}' text-anchor='$anchor' fill='${colour(c,label.tone)}'>${escape(label.text)}</text>")
+        }
+        for entry in plot.legend {
+            let x = entry.at.x
+            let y = entry.at.y
+            out.push("<rect x='$x' y='${y-5.0}' width='10' height='10' fill='${colour(c,entry.tone)}'/>")
+            out.push("<text x='${x+16.0}' y='${y+4.2}' fill='${escape(c.ink2)}'>${escape(entry.text)}</text>")
+        }
+    }
+    out.push("</svg>")
+    out
+}

@@ -1,0 +1,109 @@
+namespace ftll.chart
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind { Bar, Line, Area, Scatter }
+
+@derive(std.Json)
+pub struct Axis {
+    @std.Json(omit_empty) pub label: Option<str> = .None,
+    @std.Json(omit_empty) pub unit: Option<str> = .None,
+    @std.Json(omit_empty) pub categories: Vec<str> = [],
+    @std.Json(omit_empty) pub min: Option<f64> = .None,
+    @std.Json(omit_empty) pub max: Option<f64> = .None,
+}
+
+
+@derive(std.Json)
+pub struct Series {
+    pub name: str,
+    @std.Json(omit_empty) pub values: Vec<Option<f64>> = [],
+    @std.Json(omit_empty) pub points: Vec<Vec<f64>> = [],
+}
+
+@derive(std.Json)
+pub struct Spec {
+    pub kind: Kind,
+    pub x: Axis = Axis {},
+    pub y: Axis = Axis {},
+    pub series: Vec<Series>,
+    pub stacked: bool = false,
+    @std.Json(omit_empty) pub height: Option<f64> = .None,
+}
+
+pub struct Invalid { pub reason: str }
+
+pub fn checked(json: str) -> Spec fails { Invalid } {
+    let spec = std.json.decode<Spec>(json) catch {
+        std.json.Bad { .. } => fail Invalid { reason: "Invalid chart specification." }
+    }
+    spec.check()?
+    spec
+}
+
+pub fn Spec.categorical(s: Spec) -> bool {
+    s.kind == .Bar || (s.kind != .Scatter && !s.x.categories.is_empty())
+}
+
+priv fn check_label(label: str) fails { Invalid } {
+    if label.char_count() > 80 { fail Invalid { reason: "Chart labels take at most 80 characters." } }
+}
+
+priv fn check_axis(a: Axis) fails { Invalid } {
+    if a.label is .Some(v) { check_label(v)? }
+    if a.unit is .Some(v) { check_label(v)? }
+    let lo = a.min ?? -std.f64.MAX
+    let hi = a.max ?? std.f64.MAX
+    if !lo.is_finite() || !hi.is_finite() || lo >= hi {
+        fail Invalid { reason: "Axis bounds must be finite and increasing." }
+    }
+}
+
+pub fn Spec.check(s: Spec) fails { Invalid } {
+    let cap: u64 = if s.kind == .Scatter { 3 } else { 4 }
+    if s.series.is_empty() || s.series.len() > cap {
+        fail Invalid { reason: "Give 1 to $cap series." }
+    }
+    check_axis(s.x)?
+    check_axis(s.y)?
+    let h = s.height ?? 220.0
+    if !h.is_finite() || h < 140.0 || h > 560.0 {
+        fail Invalid { reason: "Chart height must be 140 to 560 points." }
+    }
+    if s.stacked && (s.kind != .Bar && s.kind != .Area || !s.categorical()) {
+        fail Invalid { reason: "Only categorical bars and areas stack." }
+    }
+    let n = s.x.categories.len()
+    if s.categorical() {
+        if n == 0 || n > 120 { fail Invalid { reason: "Give 1 to 120 categories." } }
+        for label in s.x.categories { check_label(label)? }
+    }
+    let any = false
+    for series in s.series {
+        check_label(series.name)?
+        if s.categorical() {
+            if !series.points.is_empty() || series.values.len() != n {
+                fail Invalid { reason: "Give one value per category, null for none." }
+            }
+            for value in series.values {
+                if value is .Some(v) {
+                    if !v.is_finite() || (s.stacked && v < 0.0) {
+                        fail Invalid { reason: "Use finite values and nonnegative stacks." }
+                    }
+                    any = true
+                }
+            }
+        } else {
+            if !series.values.is_empty() || series.points.len() > 2000 {
+                fail Invalid { reason: "Give at most 2000 points per series." }
+            }
+            for p in series.points {
+                if p.len() != 2 || !p[0].is_finite() || !p[1].is_finite() {
+                    fail Invalid { reason: "Each point needs two finite numbers." }
+                }
+                any = true
+            }
+        }
+    }
+    if !any { fail Invalid { reason: "No series has a value to draw." } }
+}

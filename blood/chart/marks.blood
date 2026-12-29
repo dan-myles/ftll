@@ -1,0 +1,116 @@
+namespace ftll.chart
+
+pub fn bar_path(x: f64, w: f64, base: f64, end: f64, rounded: bool) -> Vec<Seg> {
+    let r = if rounded { (w / 2.0).min(4.0).min((end-base).abs()) } else { 0.0 }
+    let inner = if end <= base { end + r } else { end - r }
+    [
+        .Move(pt(x,base)), .Line(pt(x,inner)),
+        .Quad { control: pt(x,end), to: pt(x+r,end) },
+        .Line(pt(x+w-r,end)),
+        .Quad { control: pt(x+w,end), to: pt(x+w,inner) },
+        .Line(pt(x+w,base)), .Close,
+    ]
+}
+
+priv fn bars(mut plot: Plot, s: Spec, x: Scale, y: Scale, base: f64) {
+    let k = if s.stacked { 1.0 } else { s.series.len().to_f64() }
+    let gaps = 2.0 * (k - 1.0)
+    let group = (x.step * 0.72).min(40.0 * k + gaps)
+    let w = ((group - gaps) / k).max(1.0)
+    for c in 0..s.x.categories.len() {
+        let left = project(x, c.to_f64()) - group / 2.0
+        let sum: f64 = 0.0
+        let last: u64 = 0
+        for i in 0..s.series.len() {
+            if (s.series[i].values[c] ?? 0.0) > 0.0 { last = i }
+        }
+        for i in 0..s.series.len() {
+            let .Some(v) = s.series[i].values[c] else { continue }
+            let at = left
+            let from = base
+            let to = project(y, v)
+            if s.stacked {
+                if v <= 0.0 { continue }
+                from = project(y, sum) - (if sum > 0.0 { 2.0 } else { 0.0 })
+                sum += v
+                to = project(y, sum)
+                if from - to < 0.5 { continue }
+            } else { at += i.to_f64() * (w + 2.0) }
+            let path = bar_path(at,w,from,to,!s.stacked || i == last)
+            plot.marks.push(.Fill { path, tone: .Series(i), alpha: 1.0 })
+            if !s.stacked && s.series.len() == 1 && s.x.categories.len() <= 12 {
+                let step = if v.fract() == 0.0 { 1.0 } else if (v*10.0).fract().abs() < 1e-9 { 0.1 } else { 0.01 }
+                let pos = if to <= base { to - 10.0 } else { to + 10.0 }
+                add_label(mut plot, at+w/2.0,pos,format(v,step,s.y.unit),.Middle,.Ink2)
+            }
+        }
+    }
+}
+
+priv struct Run { points: Vec<Point> = [], under: Vec<f64> = [] }
+
+priv fn flush(mut plot: Plot, mut run: Run, s: Spec, tone: Tone) {
+    let n = run.points.len()
+    if n == 0 { return }
+    if s.kind == .Area {
+        let path: Vec<Seg> = [.Move(run.points[0])]
+        for j in 1..n { path.push(.Line(run.points[j])) }
+        for j in 0..n {
+            let i = n - 1 - j
+            path.push(.Line(pt(run.points[i].x,run.under[i])))
+        }
+        path.push(.Close)
+        let alpha = if s.stacked { 0.85 } else { 0.16 }
+        plot.marks.push(.Fill { path, tone, alpha })
+    }
+    if n == 1 { plot.marks.push(.Dot { at: run.points[0], tone }) }
+    else { plot.marks.push(.Stroke { points: std.mem.take(mut run.points), tone }) }
+    run.points.clear()
+    run.under.clear()
+}
+
+priv fn compare(a: f64, b: f64) -> Ordering {
+    if a < b { .Less } else if a > b { .Greater } else { .Equal }
+}
+
+priv fn lines(mut plot: Plot, s: Spec, x: Scale, y: Scale, base: f64) {
+    let floor = Vec.filled<f64>(s.x.categories.len(),0.0)
+    let ends: Vec<Label> = []
+    for i in 0..s.series.len() {
+        let run = Run {}
+        let last: Option<f64> = .None
+        if s.categorical() {
+            for c in 0..s.x.categories.len() {
+                let .Some(v) = s.series[i].values[c] else {
+                    flush(mut plot,mut run,s,.Series(i))
+                    continue
+                }
+                let top = floor[c] + v
+                run.under.push(project(y, floor[c]))
+                if s.stacked { floor[c] = top }
+                run.points.push(pt(project(x, c.to_f64()),project(y, top)))
+                last = .Some(project(y, top))
+            }
+        } else {
+            let points = s.series[i].points.clone()
+            points.sort_by { a,b => compare(a[0],b[0]) }
+            for p in points {
+                run.points.push(pt(project(x, p[0]),project(y, p[1])))
+                run.under.push(base)
+                last = .Some(project(y, p[1]))
+            }
+        }
+        flush(mut plot,mut run,s,.Series(i))
+        if last is .Some(at) {
+            ends.push(Label { at: pt(x.end+8.0,at), text: s.series[i].name.clone(), align: .Start, tone: .Ink2 })
+        }
+    }
+    if s.series.len() > 1 {
+        ends.sort_by { a,b => compare(a.at.y,b.at.y) }
+        let prev = std.f64.NEG_INFINITY
+        for label in ends {
+            prev = label.at.y.max(prev + 16.0)
+            add_label(mut plot, label.at.x,prev,label.text,.Start,.Ink2)
+        }
+    }
+}

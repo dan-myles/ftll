@@ -1,0 +1,11 @@
+namespace ftll.chart
+
+test "chart data cannot inject SVG or index malformed pairs" {
+    let spec = checked(r#"{"kind":"bar","x":{"categories":["<script>"]},"series":[{"name":"n","values":[2]}]}"#)?
+    let plot = layout(spec,400.0)?
+    let c = Colours { series: [], other: "red", line: "gray", line_strong: "black", ink2: "black", ink3: "gray", ground: "white", font: "mono" }
+    let picture = svg(plot,c)
+    assert picture.contains("&lt;script&gt;") && !picture.contains("<script>")
+    assert (try checked(r#"{"kind":"line","series":[{"name":"n","points":[[1]]}]}"#)).is_err()
+    assert (try checked(r#"{"kind":"area","stacked":true,"x":{"categories":["a"]},"series":[{"name":"n","values":[-1]}]}"#)).is_err()
+}
