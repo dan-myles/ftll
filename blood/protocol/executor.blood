@@ -1,0 +1,128 @@
+namespace ftll.protocol.executor
+
+@derive(std.Json)
+@std.Json(tag: "mode", rename_all: "snake_case")
+pub enum Mode {
+    Off,
+    Managed,
+    Attach {
+        url: str,
+        @std.Json(omit_empty) key: Option<str> = .None,
+    },
+    Cloud {
+        key: str,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum State {
+    Off,
+    NotInstalled,
+    Starting,
+    Running,
+    Unreachable,
+}
+
+@derive(std.Json)
+pub struct Status {
+    pub mode: Mode,
+    pub state: State,
+    @std.Json(omit_empty) pub url: Option<str> = .None,
+    @std.Json(omit_empty) pub version: Option<str> = .None,
+    pub pinned: str,
+    @std.Json(omit_empty) pub detail: Option<str> = .None,
+    @std.Json(omit_empty) pub next: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "executor.status")
+    Status,
+    @std.Json(rename: "executor.configure")
+    Configure {
+        mode: Mode,
+    },
+    @std.Json(rename: "executor.install")
+    Install,
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "executor.status")
+    Status {
+        status: Status,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "executor.configured")
+    Configured {
+        mode: Mode,
+    },
+    @std.Json(rename: "executor.installed")
+    Installed {
+        version: str,
+    },
+}
+
+@derive(std.Json)
+pub struct McpRequest {
+    @std.Json(omit_empty) pub caller: Option<ftll.protocol.ThreadId> = .None,
+    pub method: str,
+    @std.Json(omit_empty) pub headers: Vec<ftll.protocol.Pair<str, str>> = [],
+    @std.Json(omit_empty) pub body: str = "",
+}
+
+@derive(std.Json)
+pub struct McpResponse {
+    pub status: u16,
+    @std.Json(omit_empty) pub headers: Vec<ftll.protocol.Pair<str, str>> = [],
+    @std.Json(omit_empty) pub body: str = "",
+    @std.Json(omit_empty) pub stream: Option<ftll.protocol.LaneTicket> = .None,
+}
+
+pub const MAX_REQUEST: u64 = 1048576
+pub struct Invalid { pub message: str }
+
+pub fn Mode.validate(mode: Mode) fails { Invalid } {
+    let key = match mode {
+        .Off | .Managed => return,
+        .Cloud { key } => key.clone(),
+        .Attach { url, key } => {
+            if url.len() > 2048 || !(url.starts_with("http://") || url.starts_with("https://")) {
+                fail Invalid { message: "Expected an HTTP or HTTPS URL" }
+            }
+            let .Some(name) = key else { return }
+            name.clone()
+        },
+    }
+    if !ftll.protocol.config.is_secret_name(key) { fail Invalid { message: "Invalid secret name" } }
+}
+
+pub fn McpRequest.validate(request: McpRequest) fails { Invalid } {
+    let methods: Vec<str> = ["POST", "GET", "DELETE"]
+    if !methods.contains(request.method) { fail Invalid { message: "Invalid MCP method" } }
+    if request.body.len() > MAX_REQUEST { fail Invalid { message: "MCP request is too large" } }
+    let allowed: Vec<str> = ["content-type", "accept", "mcp-session-id", "mcp-protocol-version", "last-event-id"]
+    if request.headers.len() > allowed.len() * 2 { fail Invalid { message: "Too many MCP headers" } }
+    for header in request.headers {
+        if !allowed.contains(header.first) || header.second.len() > 4096 {
+            fail Invalid { message: "Only MCP's own headers are passed on" }
+        }
+    }
+}
+
+test "requests carry only MCP headers" {
+    let request = McpRequest { method: "POST", headers: [ftll.protocol.Pair { first: "mcp-session-id", second: "s" }], body: "{}" }
+    request.validate()?
+    request.headers.push(ftll.protocol.Pair { first: "authorization", second: "Bearer x" })
+    assert((try request.validate()).is_err())
+    request.headers.clear()
+    request.method = "PUT"
+    assert((try request.validate()).is_err())
+}

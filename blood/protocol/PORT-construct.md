@@ -19,3 +19,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | captain.rs | captain.blood, captain_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | swarm.rs | swarm.blood, swarm_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | automation.rs | automation.blood, automation_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| executor.rs | executor.blood, executor_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
