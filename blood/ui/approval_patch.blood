@@ -1,0 +1,72 @@
+namespace ftll.ui
+
+// Keep offsets into the request body. Use the Git reader's hunk parser so
+// +++ and --- are never counted as changes before the first hunk.
+priv struct ApprovalPatch {
+    lines: Vec<PatchLine> = []
+    added: u64 = 0
+    removed: u64 = 0
+    start: u64 = 0
+}
+
+priv const REVIEW_LINES: u64 = 12
+
+priv fn approval_patch(source: str) -> Option<ApprovalPatch> {
+    if source.is_empty() || source.len() > 524288 || source.contains("\ndiff --git ") || source.contains("\nIndex: ") { return .None }
+    let index = patch_index(source)
+    let result = ApprovalPatch {}
+    for line in index.lines {
+        if line.kind == .Hunk { continue }
+        if line.kind == .Add { result.added += 1 }
+        if line.kind == .Remove { result.removed += 1 }
+        result.lines.push(line)
+    }
+    if result.added + result.removed == 0 { return .None }
+    .Some(move result)
+}
+
+priv fn approval_scope(row: Ticket, patterns: Vec<str>) -> str {
+    if patterns.contains("*") && row.item is .Some(item) && item.body is .ApprovalRequest { kind, action, .. } {
+        return match kind {
+            .FileEdit => "Allow all file edits in this thread"
+            .Command => "Allow all commands in this thread"
+            .Other => "Allow $action on any resource in this thread"
+        }
+    }
+    "Always allow ${std.text.join(patterns, ", ")} in this thread"
+}
+
+priv fn approval_changes(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool) {
+    let .Some(patch) = row.patch else { return }
+    let .Some(item) = row.item else { return }
+    let .ApprovalRequest { diff: .Some(source), resources, .. } = item.body else { return }
+    let title = if resources.is_empty() { "Proposed changes" } else { std.text.join(resources, ", ") }
+    let end = std.num.min(patch.lines.len(), patch.start + REVIEW_LINES)
+    v.row("summary", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.ink2)
+        ftll.design.paragraph(mut v, t, "path", title, t.ink, ftll.design.TEXT_CODE)
+        ftll.design.label(mut v, t, "added", "+${patch.added}", ftll.design.TEXT_UI_STRONG, t.ok)
+        ftll.design.label(mut v, t, "removed", "−${patch.removed}", ftll.design.TEXT_UI_STRONG, t.failure)
+    }
+    v.col("changes", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+        for i in patch.start..end {
+            let line = patch.lines[i]
+            let fill = match line.kind { .Add => t.add_bg, .Remove => t.del_bg, _ => t.well }
+            let ink = match line.kind { .Add => t.ok, .Remove => t.failure, _ => t.ink2 }
+            let sign = match line.kind { .Add => "+", .Remove => "−", _ => " " }
+            let number = if line.new > 0 { "${line.new}" } else if line.old > 0 { "${line.old}" } else { "" }
+            v.row_ix(i, ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X2, 1.0), gap: ftll.design.SPACE_X2, style: v.style(ui.Style { bg: .Some(fill) }) }) { mut v =>
+                v.text_box("no", number, .Fixed(ftll.design.SIZE_BAR), .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
+                ftll.design.label(mut v, t, "sign", sign, ftll.design.TEXT_CODE, ink)
+                ftll.design.paragraph(mut v, t, "content", source[line.start..line.end], ink, ftll.design.TEXT_CODE)
+            }
+        }
+    }
+    if patch.lines.len() > REVIEW_LINES {
+        v.row("pages", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            if patch.start > 0 { ftll.design.button(mut v, t, "back", "Previous", respond(inbox, row.revision, .Patch(patch.start - REVIEW_LINES))) }
+            ftll.design.label(mut v, t, "range", "${patch.start + 1}–$end of ${patch.lines.len()}", ftll.design.TEXT_UI, t.ink2)
+            if end < patch.lines.len() { ftll.design.button(mut v, t, "next", "Next", respond(inbox, row.revision, .Patch(end))) }
+        }
+    }
+}

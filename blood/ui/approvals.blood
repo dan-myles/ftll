@@ -15,6 +15,7 @@ priv enum Ask {
 
 priv struct Ticket {
     asked_at: i64 = 0
+    patch: Option<ApprovalPatch> = .None
     revision: u64
     source: str
     identity: str
@@ -46,6 +47,7 @@ priv struct Requests {
 }
 
 pub enum DecisionAction {
+    Patch(u64)
     Select
     Highlight(u64, u64)
     Choose(u64, u64)
@@ -93,7 +95,10 @@ priv fn decision_describe(mut ticket: Ticket, item: ftll.protocol.TurnItem) {
             if subagent is .Some(agent) { ticket.meta = "$agent · ${ticket.meta}" }
             let text = std.text.join(resources, "\n")
             if text.is_empty() { text = action.clone() }
-            if diff is .Some(patch) { text.push("\n$patch") }
+            if diff is .Some(patch) {
+                ticket.patch = approval_patch(patch)
+                if ticket.patch.is_some() { text = "" } else { text.push("\n$patch") }
+            }
             if reason is .Some(why) { text.push("\n$why") }
             ticket.detail = move text
             ticket.ask = .Permit { once: action.clone(), always: always.clone() }

@@ -150,6 +150,7 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
             let swarm = db.integer("SELECT count(*) FROM hub_sessions WHERE thread=?1", [.Text(id.clone())])? != 0
             for json in mirror.pending_requests(id)? {
                 let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+                if !active_request(mirror, item)? { continue }
                 if item_entry(item, row[1].text()?, thread[1].text()?, swarm) is .Some(entry) { entries.push(move entry) }
             }
         }

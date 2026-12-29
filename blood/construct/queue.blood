@@ -60,6 +60,16 @@ priv fn decision_command(item: ftll.protocol.TurnItem, answer: ftll.protocol.Que
     }
 }
 
+// Older satellites can leave a running item behind after an interrupt.
+// The run record is authoritative even if the item was never withdrawn.
+priv fn active_request(mirror: ftll.store.Db, item: ftll.protocol.TurnItem) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if item.status != .Running { return false }
+    let .Some(run) = item.run else { return true }
+    // A child agent can still be waiting after its parent completes.
+    mirror.integer("SELECT count(*) FROM runs WHERE id=?1 AND thread=?2 AND status='interrupted'",
+        [.Text(run.value.clone()), .Text(item.thread.value.clone())])? == 0
+}
+
 pub fn claim_answer(db: ftll.store.Db, mirror: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     if key.len() > 512 { fail bad_request() }
     let parts = key.split(":")
@@ -88,7 +98,7 @@ pub fn claim_answer(db: ftll.store.Db, mirror: ftll.store.Db, key: str, answer: 
         fail Rejected { code: "conflict", message: "The agent stopped waiting" }
     }
     let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
-    if item.status != .Running || item.thread.value != parts[1] { fail Rejected { code: "conflict", message: "The request is no longer open" } }
+    if !active_request(mirror, item)? || item.thread.value != parts[1] { fail Rejected { code: "conflict", message: "The request is no longer open" } }
     let open = match item.body {
         .ApprovalRequest { approval, decision: .None, .. } => parts[0] == "approval" && approval.value == parts[2]
         .UserInputRequest { request, answers: .None, .. } => parts[0] == "input" && request.value == parts[2]

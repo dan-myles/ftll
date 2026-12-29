@@ -22,6 +22,9 @@ priv struct FileDraft {
 }
 
 priv struct Document {
+    actual: bool = false
+    pan_x: f32 = 0.0
+    pan_y: f32 = 0.0
     serial: u64
     file: ftll.protocol.FileContent
     draft: Option<FileDraft> = .None
@@ -74,6 +77,7 @@ pub enum FileAction {
     Stop
     Offset(u64, u64, f32)
     Disk(u64, u64, f32)
+    Zoom(u64, bool, f32, f32)
     Preview(u64)
     SelectRow(u64, u64, ui.Id)
     Pick(u64, u64)
@@ -136,7 +140,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
         if !(action is .Folder || action is .Grep || action is .Config) { return }
     }
-    if action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
+    if action is .Zoom || action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
@@ -223,6 +227,11 @@ priv fn edit_document(mut app: App, move action: FileAction) {
     let id = doc.serial
     let path = doc.file.path.clone()
     match move action {
+        .Zoom(serial, actual, x, y) if serial == id && doc.file.body is .Image => {
+            doc.actual = actual
+            doc.pan_x = x
+            doc.pan_y = y
+        }
         .Preview(serial) if serial == id && doc.draft.is_none() => {
             if doc.preview.is_some() { doc.preview = .None }
             else if doc.file.body is .Text { text } && text.len() <= 65536 { doc.preview = .Some(markdown(text)) }

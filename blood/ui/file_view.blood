@@ -112,7 +112,15 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
     let b = app.files.browser
     let t = app.theme
     let id = doc.serial
-    ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE)
+    if doc.file.body is .Image {
+        v.row("image-actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Back to files", file_msg(.Folder(b.dir.clone())))
+            let name = if (try std.text.rsplit_once(doc.file.path, "/")) is .Ok(pair) { pair.after.clone() } else { doc.file.path.clone() }
+            v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
+            ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
+        }
+        for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }
+    } else { ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE) }
     if doc.draft is .Some(d) {
         if d.conflict is .Some(other) {
             ftll.design.heading(mut v, t, "their", "On disk")
@@ -163,8 +171,34 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
                 let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
                 let available = (width - 2.0 * ftll.design.SPACE_X3).max(1.0)
                 let height = (v.height() - 4.0 * ftll.design.SIZE_BAR).max(1.0)
-                ftll.design.artwork(mut v, "image", art, std.num.min(available, height / art.aspect))
+                let fit = std.num.min((available - 2.0 * ftll.design.SPACE_X4).max(1.0), (height - 2.0 * ftll.design.SPACE_X4).max(1.0) / art.aspect)
+                let actual = app.files.image_width.to_f32()
+                let w = if doc.actual { std.num.min(fit, actual) } else { fit }
+                let scale = if doc.actual { actual / w } else { 1.0 }
+                let anchor_x = doc.pan_x
+                let anchor_y = doc.pan_y
+                v.col("stage", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.well), clip_children: true }) }) { mut v =>
+                    v.image_styled("image", ui.Size.new(w, w * art.aspect), art.id, v.style(ui.Style { scale, anchor_x, anchor_y }))
+                }
+                if doc.actual && scale > 1.0 {
+                    v.on_input { move event =>
+                        if event.kind is .Wheel { dx, dy, .. } {
+                            let x = (anchor_x + dx / (actual - w)).clamp(0.0, 1.0)
+                            let y = (anchor_y + dy / ((actual - w) * art.aspect)).clamp(0.0, 1.0)
+                            return .Send(file_msg(.Zoom(id, true, x, y)))
+                        }
+                        .Pass
+                    }
+                }
+                let format = if mime == "image/png" { "PNG" } else if mime == "image/jpeg" { "JPEG" } else { mime.clone() }
+                let size = if doc.file.size < 1024 { "${doc.file.size} B" } else { "${(doc.file.size + 512) / 1024} KB" }
+                v.row("zoom", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    let meta = "${app.files.image_width} × ${app.files.image_height} · $format · $size"
+                    v.text_box("meta", meta, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink2) }))
+                    ftll.design.segmented(mut v, t, "scale", ["100%", "Fit"], if doc.actual { 0 } else { 1 }, 106.0, |n| file_msg(.Zoom(id, n == 0, 0.0, 0.0)))
+                }
             } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) && app.files.image_job.is_none() { "Image preview unavailable" } else { "Loading image…" }, mime) }
+            return
         }
     }
     for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }

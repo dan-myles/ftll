@@ -90,6 +90,8 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             app.files.image_job = .None
             if app.files.browser.doc is .Some(doc) && app.files.image_serial == .Some(doc.serial)
                 && result.pixels is .Some(pixels) {
+                app.files.image_width = pixels.w
+                app.files.image_height = pixels.h
                 app.files.picture = ftll.design.upload(mut window, pixels)
             }
         }

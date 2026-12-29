@@ -79,6 +79,13 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     }
     let .Some(i) = decision_index(r, revision) else { return .None }
     if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
+    if action is .Patch(start) {
+        if r.selected == .Some(revision) && std.mem.replace(mut r.rows[i].patch, .None) is .Some(patch) {
+            if start < patch.lines.len() && start % REVIEW_LINES == 0 { patch.start = start }
+            r.rows[i].patch = .Some(move patch)
+        }
+        return .None
+    }
     if r.rows[i].stale || r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
     if action is .RemoveFile(field, n) {
         if field < r.rows[i].fields.len() {
@@ -106,7 +113,7 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
 priv fn decision_result(mut r: Requests, serial: u64, reason: str) -> bool {
     for i in 0..r.rows.len() {
         if r.rows[i].sending != .Some(serial) { continue }
-        if reason.is_empty() { decision_retire(mut r, i, "Answer sent.") }
+        if reason.is_empty() { decision_retire(mut r, i, if r.rows.len() == 1 { "" } else { "Answer sent." }) }
         else if reason.starts_with("No such request") || reason.starts_with("No such question") || reason.contains("expired") || reason.contains("already answered") || reason.contains("no longer") || reason.contains("changed") {
             decision_retire(mut r, i, reason)
         } else {

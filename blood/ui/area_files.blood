@@ -11,6 +11,8 @@ pub struct FilesArea {
     output: ScriptOutput = ScriptOutput {}
     scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
+    image_width: u32 = 0
+    image_height: u32 = 0
     image_job: Option<u64> = .None
     image_serial: Option<u64> = .None
     picture: Option<ftll.design.Art> = .None
@@ -77,7 +79,7 @@ priv fn share_pending(mut files: FilesArea) {
 }
 
 priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: DecisionAction) {
-    let review = action is .Select || action is .Next || action is .Choose || action is .Write
+    let review = action is .Patch || action is .Select || action is .Next || action is .Choose || action is .Write
     if !review && app.connection != "Connected" { return }
     if !inbox && app.files.thread != app.thread.value { return }
     if action is .Attach(field) {
@@ -206,10 +208,12 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             if app.files.thread != app.thread.value { app.files.inline = Requests {} }
             app.files.thread = app.thread.value.clone()
             app.files.agent = move agent
+            let interrupted: Set<ftll.protocol.RunId> = Set.new()
+            for run in snapshot.runs { if run.status == .Interrupted { interrupted.insert(run.id.clone()) } }
             let missing: Vec<u64> = []
             for ticket in app.files.inline.rows {
                 if ticket.item is .Some(old) {
-                    let found = for item in snapshot.items { if item.id == old.id { break true } } else { false }
+                    let found = for item in snapshot.items { if item.id == old.id && !(item.run is .Some(run) && interrupted.contains(run)) { break true } } else { false }
                     if !found { missing.push(ticket.revision) }
                 }
             }
@@ -217,6 +221,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
                 if decision_index(app.files.inline, rev) is .Some(i) { decision_retire(mut app.files.inline, i, "Answered elsewhere or expired.") }
             }
             for item in snapshot.items {
+                if item.run is .Some(run) && interrupted.contains(run) { continue }
                 if item.body is .ApprovalRequest || item.body is .UserInputRequest {
                     thread_request(mut app.files.inline, mut app.files.revision, item, app.files.agent)
                 }
@@ -380,6 +385,10 @@ priv fn files_inline_height(app: App) -> f32 {
     if decision_current(app.files.inline) is .Some(i) {
         let row = app.files.inline.rows[i]
         if row.ask is .Questions { return 476.0 }
+        if row.patch is .Some(patch) {
+            let lines = std.num.min(REVIEW_LINES, patch.lines.len()).to_f32()
+            return 190.0 + lines * (ftll.design.TEXT_CODE.line_height + 2.0)
+        }
         if row.detail.contains("\n") { return 328.0 }
         return 184.0
     }
@@ -392,7 +401,10 @@ priv fn expire_requests(mut r: Requests, event: ftll.protocol.Event) {
         i -= 1
         let .Some(old) = r.rows[i].item else { continue }
         let expired = match event {
-            .Core(.RunFinished { thread, run, .. }) => old.thread == thread && old.run == .Some(run.clone())
+            .Core(.RunFinished { thread, run, outcome_ }) => {
+                let child = old.body is .ApprovalRequest { subagent: .Some(_), .. } || old.body is .UserInputRequest { subagent: .Some(_), .. }
+                old.thread == thread && old.run == .Some(run.clone()) && (!child || outcome_ is .Interrupted)
+            }
             .Core(.ItemsRemoved { thread, ordinal }) => old.thread == thread && old.ordinal >= ordinal
             .Core(.ItemWithdrawn { thread, item }) => old.thread == thread && old.id == item
             .Core(.ThreadDeleted { thread }) => old.thread == thread

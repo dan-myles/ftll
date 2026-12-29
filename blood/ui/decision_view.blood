@@ -49,13 +49,13 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
         .Restricted(why) => { ftll.design.paragraph(mut v, t, "restricted", why, t.ink2); return }
         .Notice => { ftll.design.button(mut v, t, "dismiss", "Dismiss", respond(inbox, id, .Deny)); return }
         .Permit { always, once } => {
-            let scope = std.text.join(always, ", ")
+            let scope = approval_scope(row, always)
             if !inbox {
                 let remember = !always.is_empty() && row.choice == .Some(1)
                 let decision: ftll.protocol.ApprovalDecision = if remember { .Always } else { .Once }
                 v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
                     if !always.is_empty() {
-                        ftll.design.paragraph(mut v, t, "scope", "Always allow $scope in this thread", t.ink2, ftll.design.TEXT_UI)
+                        ftll.design.paragraph(mut v, t, "scope", scope, t.ink2, ftll.design.TEXT_UI)
                     }
                     ftll.design.button(mut v, t, "deny", "Deny", respond(false, id, .Deny), ftll.design.Button { tone: .Quiet, hint: "esc" })
                     if !always.is_empty() {
@@ -78,7 +78,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
             let deny: u64 = if always.is_empty() { 1 } else { 2 }
             option_row(mut v, t, "once", "Allow once", once, row.choice == .Some(0), respond(true, id, .Choose(0, 0)))
             if deny == 2 {
-                option_row(mut v, t, "always", "Allow matching commands", "Always allow $scope in this thread.", row.choice == .Some(1), respond(true, id, .Choose(0, 1)))
+                option_row(mut v, t, "always", "Always allow", scope, row.choice == .Some(1), respond(true, id, .Choose(0, 1)))
             }
             option_row(mut v, t, "deny", "Deny", "Send a refusal to the agent.", row.choice == .Some(deny), respond(true, id, .Choose(0, deny)))
             if keys {
@@ -201,7 +201,8 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
             ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
             if !origin.is_empty() { ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI) }
         }
-        if row.card is .Some(card) { decision_summary(mut v, t, row, card, false) }
+        approval_changes(mut v, t, row, inbox)
+        if row.card is .Some(card) && row.patch.is_none() { decision_summary(mut v, t, row, card, false) }
         if !row.detail.is_empty() {
             v.row("well", ui.Box { gap: ftll.design.SPACE_X3, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
                 if !inbox && row.item is .Some(item) && item.body is .ApprovalRequest { kind: .Command, .. } {

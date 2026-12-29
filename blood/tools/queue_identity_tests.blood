@@ -32,6 +32,8 @@ test "queue answers cannot follow an edited task, a new publication or a differe
         defer ftll.store.close(move mirror)
         mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
             INSERT INTO threads VALUES('t','p',0,'{"status":"needs_approval"}');
+            INSERT INTO runs VALUES('stopped','t','running','{}');
+            INSERT INTO items VALUES('late','t','stopped',3,'running','{"id":"late","thread":"t","run":"stopped","ordinal":3,"status":"running","body":{"type":"approval_request","approval":"late","action":"edit","resources":["file"],"always":[]}}');
             INSERT INTO items VALUES('a','t',NULL,1,'running','{"id":"a","thread":"t","ordinal":1,"status":"running","body":{"type":"approval_request","approval":"a","action":"edit","resources":["file"],"always":[]}}');
             INSERT INTO items VALUES('q','t',NULL,2,'running','{"id":"q","thread":"t","ordinal":2,"status":"running","body":{"type":"user_input_request","request":"q","title":"Which?","questions":[]}}');"#)?
         db.batch(r#"INSERT INTO mirrors(log,machine) VALUES('log_a','m');
@@ -64,7 +66,14 @@ test "queue answers cannot follow an edited task, a new publication or a differe
             UPDATE artifacts SET latest=2;
             UPDATE issues SET generation=2,decision='blocked' WHERE seq=1;
             UPDATE hubs SET enabled=0;"#)?
+        mirror.batch("UPDATE runs SET status='interrupted' WHERE id='stopped'")?
         let after = waiting_keys(db, dir)?
+        assert before.contains("approval:t:late") && !after.contains("approval:t:late")
+        let expired = try {
+            let _ = ftll.construct.claim_answer(db, mirror, "approval:t:late", .Approval(.Once), 5)?
+            false
+        } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? }
+        assert expired
         for key in ["approval:t:a","input:t:q","board:post:p:1","notice:n","choice:1","chief:1","ask:q","autopilot:a","cleanup:activate:1","alert:offline:m:1"] {
             assert before.contains(key) && after.contains(key)
         }
