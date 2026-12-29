@@ -1,6 +1,11 @@
 namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "construct" { return construct_area_scene("commander", dark) }
+    if name == "motion-named-swarm" { return swarm_scene("named-swarm", dark) }
+    if name == "commander-ideas" || name == "commander-decision" || name == "commander-morning" {
+        return .Some(construct_inbox(name, dark))
+    }
     if name == "construct-restore" {
         let .Some(app) = construct_area_scene("canvas-decision", dark) else { return .None }
         let route = Route { area: .Files, place: .Sheet, path: "restore/r1" }
@@ -43,11 +48,12 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     app.construct.pause = name == "commander-pause"
     app.construct.overview = name == "commander-memory" || name == "commander-activity"
     app.construct.tab = if name == "commander-memory" { 1 } else { 2 }
-    if name == "commander-catch-up" || name == "commander-morning" {
-        app.construct.brief = .Some(ftll.protocol.QueueBrief { from_: 0, to: 3600000, dnd: .Some(name == "commander-morning"),
-            decisions: [ftll.protocol.QueueLine { text: "Allow a 30-minute pairing link?", thread: .Some(ftll.protocol.ThreadId { value: "pair" }) }],
-            completed: [ftll.protocol.QueueLine { text: "The diff view now wraps long lines." }, ftll.protocol.QueueLine { text: "Text layout tests passed." }],
-            blocked: [ftll.protocol.QueueLine { text: "Forge is waiting for a base image." }] })
+    if name == "commander-catch-up" {
+        app.construct.brief = .Some(ftll.protocol.QueueBrief { from_: 0, to: 7200000,
+            decisions: [ftll.protocol.QueueLine { text: "Allow pairing links to last 30 minutes instead of 15?", thread: .Some(ftll.protocol.ThreadId { value: "pair" }) }],
+            completed: [ftll.protocol.QueueLine { text: "Cache the file tree · 18 tests passed", thread: .Some(ftll.protocol.ThreadId { value: "cache" }) }],
+            failed: [ftll.protocol.QueueLine { text: "The simulator image is missing on Iris.", thread: .Some(ftll.protocol.ThreadId { value: "image" }) }],
+            merged: [ftll.protocol.QueueLine { text: "Merge the file tree cache." }] })
     }
     if name == "commander-memory" {
         app.construct.drive = CaptainDrive { path: "memory/USER.md", text: "Keep changes small. Check the desktop in both appearances.", revision: 3, latest: 3 }
@@ -55,7 +61,7 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
             today: ftll.protocol.chief.Today { running: [], batches: 0, waiting_on_you: 1, issues: [], online: 2, offline: 0 },
             proposals: [ftll.protocol.chief.Proposal { id: 11, run: 7, path: "memory/USER.md", text: "Check the desktop in light and dark mode before merging UI changes." }] })
     }
-    if name == "commander-activity" || name == "commander-ideas" {
+    if name == "commander-activity" {
         app.construct.overview = true
         app.construct.activity.push(ftll.protocol.chief.Activity { action: "Suggested an idea", summary: "Keep pairing links open longer.", reason: "Two setup sessions timed out.", outcome: "Waiting for review", at_: 0, idea: .Some(1) })
         if name == "commander-activity" {
@@ -117,12 +123,37 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             turns: 2, session_started_at: 0, created_at: app.now_ms - 86400000,
             settings: ftll.protocol.hub.project.Settings { goal: .Some("Refresh the desktop snapshots after the font change.") } })
     }
+    if name == "swarms" || name == "swarms-project" {
+        let items: Vec<ftll.protocol.swarm.Item> = []
+        for i in 0..12 {
+            items.push(ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "Crate ${i + 1}",
+                state: if i < 3 { .Done } else if i < 6 { .Running } else { .Queued }, attempt: 1 })
+        }
+        app.construct.hubs.batches.push(ftll.protocol.swarm.Batch { id: ftll.protocol.swarm.BatchId { value: "edition" },
+            project: app.project_id.clone(), owner: .Project, title: "Move crates to edition 2024", by: "ftll", state: .Running,
+            max_parallel: 3, retry: ftll.protocol.swarm.Retry { attempts: 2 }, collect: .Report, items, created_at: app.now_ms })
+    }
+    if name == "swarms-project" {
+        app.construct.hubs.hubs[0].pm = .Some(app.thread.clone())
+        app.construct.hubs.hubs[0].workers[0].title = "Update the client"
+        app.construct.hubs.hubs[0].workers[1].title = "Check the protocol"
+        app.construct.hubs.hubs[0].workers[2].title = "Migrate the daemon"
+        app.construct.session.state.queue.push(ftll.protocol.QueueEntry { key: "edition", kind: .Question, at: 0,
+            title: "Update the minimum Rust version?", thread: .Some(app.construct.hubs.hubs[0].workers[1].thread.clone()), in_thread: .Some(true) })
+        item(mut app, .UserMessage { text: "Move the workspace to Rust 2024. Check each crate before moving on.", attachments: [] })
+        item(mut app, .AssistantMessage { text: "Three crates are done. The client and daemon are building on studio. The protocol crate needs a decision about the minimum Rust version.", streaming: false })
+    }
     app.hub.snapshot = app.construct.hubs.clone()
     side_hubs(mut app.side, app.hub.snapshot)
     if name == "swarms-project" { app.construct.swarm.selected = "project/ftll" }
     app.side.list.load(ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 1 }, projects: app.construct.swarm.projects.clone(), threads: [] })
     if named && name != "named-swarms" {
         app.construct.swarm.selected = "parity"
+        if name == "named-swarm" {
+            app.run = .Some(ftll.protocol.RunId { value: "r1" })
+            app.started = 64800000
+            app.now_ms = 64818000
+        }
         app.construct.session.state.queue.push(ftll.protocol.QueueEntry { key: "shortcut", kind: .Question, at: 0,
             title: "Which shortcut should open the palette?", thread: .Some(app.construct.hubs.captains[0].crew[1].thread.clone()), in_thread: .Some(true) })
         item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
@@ -164,7 +195,9 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         }
         if name == "named-swarm-drive" {
             app.construct.swarm.tab = 2
-            app.construct.drive.captain = ftll.protocol.captain.CaptainId { value: "parity" }
+            let rules = "## Before changing a shortcut\nCheck the keybindings table for conflicts on macOS and Linux.\n\n## Before opening a pull request\nRun the parity checker and include the affected rows in the report."
+            app.construct.drive = CaptainDrive { captain: ftll.protocol.captain.CaptainId { value: "parity" },
+                path: "CREW.md", text: rules.clone(), current: rules.clone(), saved: rules.clone(), latest: 3, revision: 3 }
             for path in ["NOTES.md", "CREW.md", "AGENTS.md"] {
                 app.construct.drive.files.push(ftll.protocol.captain.DriveFile { path: path.clone(), revision: 1, bytes: 64, actor: .Captain, at_: 0 })
             }
@@ -260,4 +293,36 @@ pub fn sample_visual(mut app: App, name: str, move html: str, move bytes: Vec<u8
     app.construct.visuals.rows.insert(1, move entry)
     if table { item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false }) }
     true
+}
+
+priv fn construct_inbox(name: str, dark: bool) -> App {
+    let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Inbox", connection: "Connected" }
+    app.nav.page = .Some(Route { area: .Files, path: "inbox" })
+    app.files.loaded = true
+    let ideas = name == "commander-ideas"
+    let card = if ideas {
+        ftll.protocol.Decision { question: "Which swarm should take this idea?", context: "Translate customer notifications.",
+            why_human: "The evidence doesn’t identify one clear owner. You decide which lead should plan it.",
+            links: [.Source { label: "Idea 42 in Activity" }], options: [
+                ftll.protocol.OptionChange { label: "ledger", consequence: "Send the idea to ledger for planning under its own rules." },
+                ftll.protocol.OptionChange { label: "website", consequence: "Send the idea to website for planning under its own rules." },
+                ftll.protocol.OptionChange { label: "Plan a new swarm", consequence: "Ask Construct to draft a scope." },
+                ftll.protocol.OptionChange { label: "Leave unassigned", consequence: "Keep the idea in Activity." }] }
+    } else {
+        ftll.protocol.Decision { question: "Should offline drafts sync when users reconnect?", context: "Drafts now survive a restart, even without a connection.",
+            links: [.Source { label: "Offline drafts · 12 tests passed" }, .Source { label: "PR #41" }],
+            why_human: "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.",
+            recommendation: .Some("Your construct recommends keeping drafts on the device."), options: [
+                ftll.protocol.OptionChange { label: "Keep drafts on this device", consequence: "Drafts stay private on this device. Lose it and the drafts are gone.", diagram: .Some(.Mermaid { source: "flowchart LR\n  Mac --> Storage[Local disk]" }) },
+                ftll.protocol.OptionChange { label: "Sync across devices", consequence: "Users can switch devices, but the server gets a copy of each draft.", diagram: .Some(.Mermaid { source: "flowchart LR\n  Mac --> Server --> Laptop" }) }] }
+    }
+    let entry = ftll.protocol.QueueEntry { key: "chief:decision", at: 0, title: card.question.clone(), kind: .Question,
+        recommended: if ideas { .None } else { .Some(0) }, options: [option.label.clone() for option in card.options], decision_card: .Some(card.clone()) }
+    refresh_inbox(mut app.files.inbox, mut app.files.revision, [move entry])
+    if name == "commander-morning" {
+        app.files.overview.open = true
+        app.files.overview.brief = .Some(ftll.protocol.QueueBrief { from_: 1, to: 7200001, dnd: .Some(true),
+            decisions: [ftll.protocol.QueueLine { text: card.question.clone() }], completed: [ftll.protocol.QueueLine { text: "Offline drafts · 12 tests passed" }] })
+    }
+    move app
 }

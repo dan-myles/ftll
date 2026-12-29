@@ -95,8 +95,11 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     option_row(mut v, t, "option-$i-$n", if focused { "›  ${option.label}" } else { option.label.clone() }, option.description.clone() ?? "", row.fields[i].picked.contains(n), respond(inbox, id, .Choose(i, n)))
                     if row.card is .Some(card) && n < card.options.len() && card.options[n].label == option.label
                         && card.options[n].diagram is .Some(diagram) {
-                        v.col("evidence-$i-$n", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                            decision_diagram(mut v, t, diagram)
+                        let compared = v.width() >= 800.0 && diagram is .Mermaid { source } && !decision_flow(source).is_empty()
+                        if !compared {
+                            v.col("evidence-$i-$n", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                                decision_diagram(mut v, t, diagram)
+                            }
                         }
                     }
                     if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
@@ -169,22 +172,10 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
                 ftll.design.label(mut v, t, "meta", origin, ftll.design.TEXT_UI, t.ink2)
             }
         } else {
-            ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
+            ftll.design.paragraph(mut v, t, "title", row.title, t.ink, if inbox && row.card.is_some() { ftll.design.FONT_DISPLAY } else if inbox { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG })
             if !origin.is_empty() { ftll.design.paragraph(mut v, t, "meta", origin, t.ink2, ftll.design.TEXT_UI) }
         }
-        if row.card is .Some(card) {
-            ftll.design.paragraph(mut v, t, "context", card.context, t.ink2)
-            ftll.design.paragraph(mut v, t, "why", card.why_human, t.ink)
-            if card.recommendation is .Some(why) { ftll.design.paragraph(mut v, t, "recommendation", why, t.ink) }
-            for n in 0..card.links.len() {
-                let link = card.links[n]
-                match link {
-                    .Web { .. } => ftll.design.button(mut v, t, "source-$n", link.label(), .Files(.Review(row.revision, .Link(n))))
-                    .Thread { thread, .. } => ftll.design.button(mut v, t, "source-$n", link.label(), .WatchThread(thread.clone()))
-                    .Source { .. } => ftll.design.paragraph(mut v, t, "source-$n", link.label(), t.ink2, ftll.design.TEXT_UI)
-                }
-            }
-        }
+        if row.card is .Some(card) { decision_summary(mut v, t, row, card, false) }
         if !row.detail.is_empty() {
             v.row("well", ui.Box { gap: ftll.design.SPACE_X3, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
                 if !inbox && row.item is .Some(item) && item.body is .ApprovalRequest { kind: .Command, .. } {

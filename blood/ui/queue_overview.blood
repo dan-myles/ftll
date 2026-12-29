@@ -41,7 +41,19 @@ priv fn overview_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let state = app.files.overview
     v.scroll("overview", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.heading(mut v, t, "title", "While you were away")
+        v.row("title", ui.Box { gap: 18.0, align: .Center, pad: ui.Insets.xy(0.0, 20.0) }) { mut v =>
+            if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "construct", mark, 88.0) }
+            ftll.design.paragraph(mut v, t, "title", "While you were away", t.ink, ftll.design.FONT_DISPLAY)
+            if state.brief is .Some(brief) {
+                ftll.design.button(mut v, t, "read", "Mark as read", .Files(.Overview(.Dismiss(brief.to))))
+            }
+        }
+        if decision_current(app.files.inbox) is .Some(i) {
+            let row = app.files.inbox.rows[i]
+            if !row.stale && row.card is .Some(card) {
+                v.col("decision", ui.Box { gap: 12.0 }) { mut v => decision_summary(mut v, t, row, card, true) }
+            }
+        }
         if state.digest is .Some(digest) {
             for i in 0..digest.titles.len() { ftll.design.paragraph(mut v, t, "digest-$i", digest.titles[i], t.ink2) }
         }
@@ -52,7 +64,6 @@ priv fn overview_view(app: App, mut v: ui.View<Msg>) {
             brief_rows(mut v, t, "Unread", brief.unread)
             brief_rows(mut v, t, "Completed", brief.completed)
             brief_rows(mut v, t, "Merged", brief.merged)
-            ftll.design.button(mut v, t, "dismiss", "Dismiss brief", .Files(.Overview(.Dismiss(brief.to))))
         }
     }
 }

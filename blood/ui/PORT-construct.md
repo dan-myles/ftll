@@ -9,14 +9,23 @@ shell routes these to Construct pages `construct`, `swarms` and
 | --- | --- | --- |
 | chief/mod, shell, view, pause | area_construct, construct_view | Editor formatting. The shared footer opens the existing Scripts restore review for the selected turn. Verify applying and undoing a restore in a disposable checkout. |
 | chief/canvas and children | ftll.canvas.Session, construct_live, construct_history and construct_view | Verify pointer resizing in a window. Image bindings and the remaining motion differences in the canvas port. |
-| chief/brief, scenes | construct_scenes, construct_brief, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
+| chief/brief, scenes | construct_scenes, construct_brief, construct_decision, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
-| captains/swarm and children | swarm_batches, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
+| captains/swarm and children | swarms, swarm_workspace, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
 | details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Child forks, change history and linked task navigation remain. |
 | visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
+
+For desktop comparisons, use `--scene construct` or `commander` for the
+conversation, `canvas-decision` for suggested answers and `commander-pause`,
+`commander-activity`, `commander-memory` and `commander-catch-up` for the
+other Construct views. The Inbox owns `commander-morning`, `commander-ideas`
+and `commander-decision`. Short linear Mermaid flows render as nodes. More
+complex diagrams retain their source. Use `swarms`, `swarms-project`,
+`named-swarm`, `named-swarm-batch` and `named-swarm-drive` for swarm views.
+`motion-named-swarm` is a still of the named swarm, without a timed script.
 
 The canvas reads run measurements and swarm costs from the last 64 items of
 up to 128 recently viewed threads in this window. It counts the latest reported

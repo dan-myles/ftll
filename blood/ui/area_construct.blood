@@ -359,6 +359,12 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             if id != app.construct.hub_feed && id != app.construct.canvas_feed && id != app.construct.queue_feed && id != app.construct.fleet_feed { return }
             if id == app.construct.hub_feed && item is .Plain(.Hub { value }) {
                 if !app.construct.active && !app.construct.swarm.selected.is_empty() {
+                    for hub in value.hubs {
+                        if app.construct.swarm.selected == "project/${hub.project.value}" && hub.pm.is_some() && hub.pm != .Some(app.thread.clone()) {
+                            app.watch = hub.pm.clone()
+                            break
+                        }
+                    }
                     for cap in value.captains {
                         if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() && cap.thread != .Some(app.thread.clone()) {
                             app.watch = cap.thread.clone()

@@ -41,7 +41,7 @@ pub fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size:
         v.col("bar",ui.Box { style: v.style(shell_style(t,12.0)),pad: ui.Insets.xy(7.0,6.0),gap: 5.0,w: .Hug }) { mut v =>
             for i in 0..icons.len() {
                 if i == 5 { ftll.design.rule(mut v,t,"rule") }
-                let st = if i == 0 { ui.Style { bg: .Some(t.palette.copper.scale_alpha(0.2)),radius: 8.0,border: .Some(t.palette.copper.scale_alpha(0.36)),border_w: 1.0 } } else { ui.Style {} }
+                let st = if i == 0 { ui.Style { bg: .Some(ftll.design.surface_tint(t.palette.copper.with_alpha(0.20),t.panel)),radius: 8.0,border: .Some(t.palette.copper.scale_alpha(0.36)),border_w: 1.0 } } else { ui.Style {} }
                 v.row_ix(i,ui.Box { style: v.style(st),align: .Center,justify: .Center,..ui.Box.fixed(44.0,44.0) }) { mut v =>
                     if i == 0 {
                         if chat.mark is .Some(art) { ftll.design.artwork(mut v,"mark",art,28.0) }

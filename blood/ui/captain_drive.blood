@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct CaptainDrive {
     captain: ftll.protocol.captain.CaptainId = construct_id()
+    open_rules: bool = false
     files: Vec<ftll.protocol.captain.DriveFile> = []
     revisions: Vec<ftll.protocol.captain.DriveRevision> = []
     request: u64 = 0
@@ -20,6 +21,7 @@ pub struct CaptainDrive {
 
 pub enum DriveMsg {
     List
+    Root(str)
     New(str)
     Restore
     Review(u64, bool)
@@ -35,7 +37,12 @@ pub enum DriveMsg {
     Cancel
 }
 
-priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId) {
+priv fn drive_root(path: str) -> bool {
+    for file in ftll.protocol.captain.ROOT_FILES { if path == file { return true } }
+    false
+}
+
+priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId, open_rules: bool = false) {
     if app.construct.drive.editing && app.construct.drive.captain == captain { return }
     if app.construct.drive.editing {
         let draft = std.mem.replace(mut app.construct.drive, CaptainDrive {})
@@ -48,7 +55,7 @@ priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId) {
     }
     let id = captain.clone()
     let request = area_request(mut app, .Construct, .Captain(.DriveList { captain: id.clone() }))
-    app.construct.drive = CaptainDrive { captain: id, request }
+    app.construct.drive = CaptainDrive { captain: id, request, open_rules }
 }
 
 priv fn drive_edit(mut d: CaptainDrive) {
@@ -66,6 +73,18 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
     app.construct.error = ""
     match move action {
         .List => drive_list(mut app, captain)
+        .Root(file) => {
+            if app.construct.drive.editing || !drive_root(file) { return }
+            for f in app.construct.drive.files {
+                if f.path == file {
+                    drive_update(mut app, .Read(file.clone(), .None))
+                    return
+                }
+            }
+            let files = std.mem.replace(mut app.construct.drive.files, [])
+            app.construct.drive = CaptainDrive { captain, files }
+            drive_update(mut app, .New(move file))
+        }
         .Path(value) => app.construct.drive.new_path = move value
         .New(file) => {
             if (try ftll.protocol.captain.check_path(file)) is .Err(e) { app.construct.error = e.message.clone(); return }
@@ -132,7 +151,15 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
     if serial != app.construct.drive.request { return }
     app.construct.drive.request = 0
     match reply {
-        .Drive { captain, files, .. } if captain == app.construct.drive.captain => app.construct.drive.files = files.clone()
+        .Drive { captain, files, .. } if captain == app.construct.drive.captain => {
+            app.construct.drive.files = files.clone()
+            if app.construct.drive.open_rules {
+                app.construct.drive.open_rules = false
+                for f in files {
+                    if f.path == ftll.protocol.captain.CREW { drive_update(mut app, .Read(f.path.clone(), .None)); break }
+                }
+            }
+        }
         .File { captain, path, revision, text } if captain == app.construct.drive.captain => {
             app.construct.drive.path = path.clone()
             app.construct.drive.revision = revision
@@ -165,6 +192,10 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     let d = app.construct.drive
     if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
     if d.request != 0 { ftll.design.label(mut v, t, "busy", "Updating Drive…", ftll.design.TEXT_UI, t.ink2); return }
+    if !app.construct.active && !d.editing && !d.historical && drive_root(d.path) {
+        drive_document(app, mut v)
+        return
+    }
     if d.path.is_empty() {
         ftll.design.heading(mut v, t, "drive", "Drive")
         let roots: Vec<str> = if d.captain == construct_id() { ["memory/USER.md", "AGENTS.md"] } else { ["AGENTS.md", "CREW.md", "NOTES.md"] }
@@ -223,5 +254,46 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+    }
+}
+
+// The rules distributed to workers and the captain’s own instructions
+// have different audiences. Keep the original Drive paths for writes.
+priv fn drive_document(app: App, mut v: ui.View<Msg>) {
+    let d = app.construct.drive
+    let t = app.theme
+    let tab: u64 = if d.path == "CREW.md" { 0 } else if d.path == "NOTES.md" { 1 } else { 2 }
+    let labels = ["Rules", "Notes", "Instructions", "Files"]
+    let help = ["Shared with agents in this swarm.", "Notes for the captain.", "Instructions for the captain."]
+    v.row("title", ui.Box { align: .Center }) { mut v =>
+        v.col("heading", ui.Box { gap: 6.0 }) { mut v =>
+            ftll.design.label(mut v, t, "title", labels[tab], ftll.design.FONT_DISPLAY, t.ink)
+            ftll.design.paragraph(mut v, t, "help", help[tab], t.ink2)
+        }
+        ftll.design.button(mut v, t, "edit", "Edit", .Construct(.Drive(.Edit)))
+    }
+    v.col("roots", ui.Box { pad: ui.Insets { top: 10.0 } }) { mut v =>
+        ftll.design.tabs(mut v, t, "sections", labels, tab, |i| .Construct(.Drive(match i {
+            0 => .Root("CREW.md"), 1 => .Root("NOTES.md"), 2 => .Root("AGENTS.md"), _ => .List
+        })))
+        ftll.design.rule(mut v, t, "line")
+    }
+    let i: u64 = 0
+    for line in d.text.split("\n") {
+        if line.trim().is_empty() { continue }
+        if line.starts_with("## ") { ftll.design.paragraph(mut v, t, "header-$i", line[3..], t.ink, ftll.design.FONT_SUBHEAD) }
+        else if line.starts_with("# ") { ftll.design.paragraph(mut v, t, "header-$i", line[2..], t.ink, ftll.design.TEXT_TITLE) }
+        else { ftll.design.paragraph(mut v, t, "line-$i", line, t.ink) }
+        i += 1
+    }
+    ftll.design.rule(mut v, t, "divider")
+    v.row("history", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "revision", "Revision ${d.revision}", ftll.design.TEXT_UI_STRONG, t.ink)
+        v.spacer("fill", .Fill, .Hug)
+        ftll.design.button(mut v, t, "show", "History", .Construct(.Drive(.History)))
+    }
+    for r in d.revisions {
+        ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
+        v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
     }
 }
