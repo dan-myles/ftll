@@ -4,19 +4,19 @@ priv const REPLY: str = "The migration adds one column, asked_by, to the decisio
 
 priv fn code_sample(mut v: ui.View<Event>, t: Theme, key: str, lines: [str], diff: bool) {
     let style = v.style(ui.Style { border: .Some(t.line), border_w: 1.0, bg: .Some(t.well), clip_children: true })
-    v.col(key, ui.Box { style, pad: ui.Insets.xy(0.0, SPACE_X2) }) { mut v =>
+    let lexer = syntax.start("rust")
+    let spans: Vec<syntax.Span> = []
+    let advance = v.measure_text("0000000000", t.font(TEXT_CODE)) / 10.0
+    v.col(key, ui.Box { style, pad: ui.Insets.xy(0.0, SPACE_X3) }) { mut v =>
         for i in 0..lines.len() {
             let line = lines[i]
             let added = diff && line.starts_with("+")
             let removed = diff && line.starts_with("-")
-            let ink = if line.starts_with("@@") { t.ink3 } else { t.ink }
             let fill = if added { t.add_bg } else if removed { t.del_bg } else { ui.Color.clear() }
-            let style = v.style(ui.Style { bg: .Some(fill) })
-            v.row_ix(i, ui.Box { pad: ui.Insets.xy(SPACE_X3, 0.0), style }) { mut v =>
-                let font = t.font(TEXT_CODE)
-                let width = v.measure_text(line, font) + SPACE_X1
-                v.text_box("line", line, ui.Sizing.fixed(width), ui.Sizing.fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
-            }
+            spans.clear()
+            if line.starts_with("@@") { spans.push(syntax.Span { start: 0, end: line.len(), tone: .Comment }) }
+            else { syntax.lex_line(mut lexer, line, mut spans) }
+            code_line(mut v, t, "line-$i", line, spans, advance, fill)
         }
     }
 }
@@ -54,8 +54,20 @@ priv fn diff_sample(mut v: ui.View<Event>, g: Gallery) {
 priv fn markdown_sample(mut v: ui.View<Event>, t: Theme, code: bool) {
     if !code {
         label(mut v, t, "heading", "Answers reach the captain", TEXT_TITLE, t.ink)
-        paragraph(mut v, t, "intro", "The answer was recorded and then went nowhere. Outbox::answer removed the pending decision and returned nothing, so the captain that asked was never resumed.", t.ink)
-        paragraph(mut v, t, "list", "   •   answer now returns the effect that delivers it.\n   •   The captain resumes on Event::Answered.\n   •   One migration adds asked_by, so delivery survives a restart.", t.ink)
+        let w = std.num.min(SIZE_MEASURE, v.width())
+        prose(mut v, t, "intro", w, [
+            RichRun { text: "The answer was recorded and then went nowhere. " },
+            RichRun { text: "Outbox::answer", role: .InlineCode },
+            RichRun { text: " removed the pending decision and returned nothing, so the captain that asked was never resumed." }
+        ])
+        v.col("list", ui.Box { gap: SPACE_X1, pad: ui.Insets { left: SPACE_X3 } }) { mut v =>
+            prose(mut v, t, "first", w - SPACE_X3, [RichRun { text: "• " }, RichRun { text: "answer", role: .InlineCode },
+                RichRun { text: " now returns the effect that delivers it." }])
+            prose(mut v, t, "second", w - SPACE_X3, [RichRun { text: "• The captain resumes on " },
+                RichRun { text: "Event::Answered", role: .InlineCode }, RichRun { text: "." }])
+            prose(mut v, t, "third", w - SPACE_X3, [RichRun { text: "• One migration adds " },
+                RichRun { text: "asked_by", role: .Strong }, RichRun { text: ", so delivery survives a restart." }])
+        }
     }
     code_sample(mut v, t, "rust", [
         "pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {",

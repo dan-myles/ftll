@@ -1,6 +1,6 @@
 namespace ftll.design
 
-priv enum Event { Answer, Toggle, Panel, Select(u64), Edit(str), Input(u64, str), Action }
+priv enum Event { Answer, Toggle, Panel, Palette, Focus, Tab(u64), Select(u64), Edit(str), Input(u64, str), Action }
 priv struct Gallery {
     t: Theme
     sidebar: Theme
@@ -17,15 +17,31 @@ priv struct Gallery {
     started: bool = false
     tick: u64 = 12
     selected: u64 = 0
+    tab: u64 = 0
+    palette_open: bool = false
     inputs: Vec<str> = ["", "relay-1.tail.net", "4829"]
     value: str = ""
 }
 
 priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
     match move msg {
-        .Answer => g.pending = false
+        .Answer => {
+            g.pending = false
+            cmds.focus(gallery_editor())
+        }
+        .Tab(i) => g.tab = i
+        .Focus => cmds.focus(gallery_query())
+        .Palette => {
+            g.palette_open = !g.palette_open
+            g.selected = 0
+            g.value = ""
+            cmds.focus(if g.palette_open { gallery_query() } else { gallery_editor() })
+        }
         .Panel => g.panel_open = !g.panel_open
-        .Toggle => g.checked = !g.checked
+        .Toggle => {
+            g.checked = !g.checked
+            if g.page.contains("palette") { cmds.focus(if g.checked { gallery_query() } else { gallery_editor() }) }
+        }
         .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
         .Edit(value) => { g.value = move value; if g.page.contains("palette") { g.selected = 0 } else if g.page.starts_with("dock/question/") { g.selected = 2 } }
         .Input(i, text) => g.inputs[i] = move text
@@ -221,6 +237,9 @@ pub fn run_gallery(clock: |u32| -> u64) -> u8 needs { std.tasks.Tasks, ui.Window
     if !install(mut sh, "blood/design/assets") { std.sys.Stdio.eprintln("Font registration failed"); return 4 }
     if !install_art(mut sh, mut g, move prepared) { std.sys.Stdio.eprintln("Cannot upload gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
+    if !g.headless && (g.page.starts_with("float/palette/") || g.page == "screen/palette") {
+        ui.dispatch_with(mut scene, mut g, Event.Focus, draw, update)
+    }
     if bench { measure(mut sh, mut scene, mut g, clock); return 0 }
     if sample is .Some(n) {
         if path.is_empty() { return 2 }
@@ -270,7 +289,7 @@ priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, c
 }
 
 priv fn layer(mut v: ui.View<Event>, g: Gallery) {
-    if !g.checked {
+    if !g.checked && !g.palette_open {
         button(mut v, g.t, "open", "Open", .Toggle)
         return
     }
@@ -286,7 +305,7 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         if g.page.ends_with("info") { toast(mut v, g.t, "toast", .Done, "Pull request 41 merged", "", "View", .Toggle) }
         else if g.page.ends_with("error") { toast(mut v, g.t, "toast", .Failed, "forge stopped answering", "Its 7 threads keep running and resume when it returns.", "Retry", .Toggle) }
         else { toast(mut v, g.t, "toast", .Waiting, "Parity is waiting on you", "Merge PR 41 now or wait for Linux?", "Open", .Toggle) }
-    } else if g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
+    } else if g.palette_open || g.page.starts_with("float/palette/") || g.page == "screen/palette" || g.page == "motion/palette/open" {
         let all: Vec<str> = ["Outbox answers reach the captain", "Outbox view on the Fleet screen", "Terminal over the protocol", "Construct: Outbox store", "Open Needs you", "Route this thread to another machine", "Check out a pull request", "Run cargo sqlx migrate run"]
         let results: Vec<str> = []
         let details: Vec<PaletteItem> = []
@@ -308,7 +327,7 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
             v.key(.Down, ui.Mods {}, .Select((g.selected + 1) % results.len()))
         }
         palette_results(mut v, g.t, "palette", g.value, results, g.selected, details, { move s => Event.Edit(move s) }) { i => Event.Select(i) }
-        v.key(.Escape, ui.Mods {}, .Toggle)
+        v.key(.Escape, ui.Mods {}, if g.palette_open { .Palette } else { .Toggle })
     } else if g.page == "kit/popover/open" {
         v.col("anchor", ui.Box { w: ui.Sizing.fixed(SIZE_MACHINE), gap: SPACE_X1 }) { mut v =>
             button(mut v, g.t, "machine", "forge", .Toggle)
@@ -343,14 +362,16 @@ priv fn layer(mut v: ui.View<Event>, g: Gallery) {
         if down.move_next(entries) && down.highlighted is .Some(i) { v.key(.Down, ui.Mods {}, .Select(i.to_u64())) }
         v.key(.Escape, ui.Mods {}, .Toggle)
         v.key(.Enter, ui.Mods {}, .Toggle)
-        v.row("menus", ui.Box { w: .Hug, gap: SPACE_X1 }) { mut v =>
-            menu(mut v, g.t, "menu", current, entries, .Toggle) { _ => Event.Toggle }
+        v.row("menus", ui.Box { w: .Hug, h: .Hug, gap: SPACE_X1 }) { mut v =>
+            menu_panel(mut v, g.t, "menu", current, entries, false) { _ => Event.Toggle }
             if nested {
                 let more: Vec<ui.kit.MenuEntry> = [
                     .Action { id: "here", label: "Iris" }, .Action { id: "relay", label: "relay-1" },
                     .Action { id: "attic", label: "attic (offline)", disabled: true }
                 ]
-                menu(mut v, g.t, "machines", ui.kit.MenuState { open: true, highlighted: .Some(1) }, more, .Toggle) { _ => Event.Toggle }
+                v.col("nested", ui.Box { w: .Hug, pad: ui.Insets { top: SIZE_ROW * 2.0 + SPACE_X1 } }) { mut v =>
+                    menu_panel(mut v, g.t, "machines", ui.kit.MenuState { open: true, highlighted: .Some(1) }, more, true) { _ => Event.Toggle }
+                }
             }
         }
     }
@@ -445,7 +466,11 @@ priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Galle
         let elapsed = std.sys.Clock.now() - start
         let frame = elapsed / period
         if frame != g.tick {
+            let opening = !g.started
             advance_gallery(mut g, frame)
+            if opening && g.started && g.page == "motion/palette/open" {
+                ui.dispatch_with(mut scene, mut g, Event.Focus, draw, update)
+            }
             if g.page.starts_with("motion/") {
                 if frame >= 18 {
                     scene.invalidate()
@@ -457,7 +482,8 @@ priv fn live_gallery(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Galle
         }
         let kind = scene.step_host_with(g, mut sh, draw)
         if !(kind is .Idle) || sh.has_pending_submit() { let _ = sh.present(mut scene, kind, scene.wants_frame()) }
-        let delay = (period - elapsed % period + 999999) / 1000000
+        let until_tick = (period - elapsed % period + 999999) / 1000000
+        let delay = if scene.wants_frame() { std.num.min(8, until_tick) } else { until_tick }
         if !sh.poll_inputs_with(delay, mut events, mut scene, mut g, ui.OutlineText {}, draw, update) { break }
     }
 }
@@ -488,4 +514,12 @@ priv fn draft_sample(mut v: ui.View<Event>, g: Gallery, mode: str) {
                 }
             }
         }, ["Opus 5.5", "High", "Build", "Ask before edits", "forge"], .None, { i => .Some(Event.Select(i)) })
+}
+
+priv fn gallery_query() -> ui.Id {
+    palette_focus(ui.key("root").child("screen").child("overlay"), "palette")
+}
+
+priv fn gallery_editor() -> ui.Id {
+    composer_focus(ui.key("root").child("screen").child("window").child("center").child("main"), "composer")
 }

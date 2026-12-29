@@ -43,3 +43,78 @@ pub fn code_ink(t: Theme, tone: syntax.Tone) -> ui.Color {
 pub fn code_font(t: Theme, tone: syntax.Tone) -> ui.Font {
     t.font(if tone == .Keyword { ui.Font { face: 34, ..TEXT_CODE } } else { TEXT_CODE })
 }
+
+// Paint pre-lexed runs without making a widget for every token. The caller
+// supplies the source column advance so emphasis never moves the next token.
+pub fn code_line<M>(mut v: ui.View<M>, t: Theme, key: str, line: str, spans: [syntax.Span], advance: f32, fill: ui.Color) {
+    let h = t.font(TEXT_CODE).line_height
+    let style = v.style(ui.Style { bg: .Some(fill), clip_children: true })
+    v.row(key, ui.Box { h: ui.Sizing.fixed(h), style }) { mut v =>
+        let x = SPACE_X3
+        for span in spans {
+            let text = line[span.start..span.end]
+            let width = if text.len() == std.text.char_count(text) { advance * text.len().to_f32() }
+                else { v.measure_text(text, t.font(TEXT_CODE)) }
+            if span.tone != .Space && width > 0.0 {
+                let _ = v.paint_text(text, ui.PaintText {
+                    at: ui.Rect { x, y: 0.0, w: width + SPACE_X1, h }, font: code_font(t, span.tone), color: code_ink(t, span.tone)
+                })
+            }
+            x += width
+        }
+    }
+}
+
+pub struct RichRun { pub text: str, pub role: RichRole = .Body }
+
+priv struct Word {
+    text: str
+    role: RichRole
+    x: f32
+    y: f32
+    width: f32
+}
+
+// Short, already parsed paragraphs. Virtual transcripts can use rich_style
+// directly with their own persistent line and selection data.
+pub fn prose<M>(mut v: ui.View<M>, t: Theme, key: str, width: f32, runs: [RichRun]) {
+    let words: Vec<Word> = []
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    let pitch = t.font(TEXT_READ).line_height
+    let space = v.measure_text(" ", t.font(TEXT_READ))
+    let gap: f32 = 0.0
+    for run in runs {
+        let style = rich_style(t, run.role)
+        let extra: f32 = if run.role == .InlineCode { SPACE_X1 } else { 0.0 }
+        let parts = run.text.split(" ")
+        for i in 0..parts.len() {
+            if i > 0 { gap = space }
+            let text = parts[i]
+            if text.is_empty() { continue }
+            let w = v.measure_text(text, style.font) + extra*2.0
+            if x > 0.0 && x + gap + w > width { x = 0.0; y += pitch; gap = 0.0 }
+            x += gap
+            words.push(Word { text: text.clone(), role: run.role, x, y, width: w })
+            gap = 0.0
+            x += w
+        }
+    }
+    v.col(key, ui.Box { h: ui.Sizing.fixed(y+pitch), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for word in words {
+            let style = rich_style(t, word.role)
+            let chip = word.role == .InlineCode
+            if chip {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: word.x, y: word.y+2.0, w: word.width, h: pitch-4.0 },
+                    fill: style.chip, radius: RADIUS_CHIP })
+            }
+            if word.role == .Link {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: word.x, y: word.y+pitch-3.0, w: word.width, h: 1.0 }, fill: style.underline })
+            }
+            let _ = v.paint_text(word.text, ui.PaintText {
+                at: ui.Rect { x: word.x + (if chip { SPACE_X1 } else { 0.0 }), y: word.y, w: word.width+1.0, h: pitch },
+                font: style.font, color: style.ink
+            })
+        }
+    }
+}

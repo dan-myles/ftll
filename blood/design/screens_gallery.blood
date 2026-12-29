@@ -4,23 +4,25 @@ priv fn sidebar_sample(mut v: ui.View<Event>, g: Gallery, here: str) {
     let t = g.t
     let wait = if here == "empty" { Status.Running } else { Status.Waiting }
     sidebar(mut v, t, "side", g.art[g.art.len() - 1], g.page.ends_with("title-row"), { mut v =>
-        row(mut v, t, "search", "Search or run", Row { glyph: GLYPH_SEARCH, meta: "⌘K" })
+        search_button(mut v, t, "search", .Palette)
         v.spacer("gap", .Hug, ui.Sizing.fixed(SPACE_X3))
         row(mut v, t, "fleet", "Fleet", Row { selected: here == "fleet", meta: "⌘1" })
         row(mut v, t, "needs", "Needs you", Row { selected: here == "needs", meta: if here == "empty" { "" } else { "3" } })
-        heading(mut v, t, "projects", "Projects")
+        v.spacer("projects-gap", .Hug, ui.Sizing.fixed(SPACE_X3))
+        pane_group(mut v, t, "projects", "Projects")
         row(mut v, t, "ftll", "ftll", Row { meta: "9", selected: here == "project" })
         let titles: [str; 8] = ["Parity", "Outbox answers reach the captain", "Right panel: diff tab", "Terminal over the protocol", "Checkpoint rollback", "Event log in SQLite", "Popover rims", "Markdown table tone"]
         let states: [Status; 8] = [.Running, wait, .Running, .Running, .Failed, .Done, wait, .Done]
         let meta: [str; 8] = ["captain", "2m", "now", "now", "14m", "1h", "6m", "1d"]
         for i in 0..8 {
-            if i == 6 { row(mut v, t, "rune", "rune-kit", Row { meta: "3" }) }
+            if i == 6 { v.spacer("rune-gap", .Hug, ui.Sizing.fixed(SPACE_X1)); row(mut v, t, "rune", "rune-kit", Row { meta: "3" }) }
             row(mut v, t, "thread-$i", titles[i], Row { status: .Some(states[i]), meta: meta[i].clone(), indent: SIZE_CHIP,
                 selected: (i == 0 && here == "captain") || (i == 1 && here == "thread") })
         }
+        v.spacer("website-gap", .Hug, ui.Sizing.fixed(SPACE_X1))
         row(mut v, t, "website", "website", Row { meta: "1" })
     }, { mut v =>
-        heading(mut v, t, "machines", "Machines", "3 of 4")
+        pane_group(mut v, t, "machines", "Machines", "3 of 4")
         row(mut v, t, "iris", "Iris", Row { status: .Some(.Online), meta: "Construct" })
         row(mut v, t, "forge", "forge", Row { status: .Some(.Online), meta: "7" })
         row(mut v, t, "relay", "relay-1", Row { status: .Some(.Online), meta: "3" })
@@ -53,7 +55,7 @@ priv fn transcript_sample(mut v: ui.View<Event>, g: Gallery) {
             tool_line(mut v, t, "run", .Running, "Running", "cargo check -p ftll-commander", "8 s")
         }
         paragraph(mut v, t, "stream", if g.page == "perf/thread-streaming" { "$REPLY Construct tests, then open the pull request against main with the two commits split: the effect change first, the migration second. $REPLY" } else { REPLY }, t.ink)
-        if !arrival { running(mut v, t, "writing", "Writing", g.tick) }
+        if !arrival && (g.page == "screen/thread" || g.page == "screen/thread-narrow" || g.page == "screen/palette" || g.page == "perf/thread-streaming") { running(mut v, t, "writing", "Writing", g.tick) }
     }
     if !arrival && g.pending {
         approval(mut v, t, "approval", Request { title: "Run a command outside the worktree?", meta: "forge, 2 min ago", detail: "cargo sqlx migrate run --database-url sqlite://$$HOME/.ftll/commander.db" }, .Focused) { mut v =>
@@ -71,16 +73,16 @@ priv fn panel_sample(mut v: ui.View<Event>, g: Gallery, width: f32, captain: boo
     side_pane(mut v, t, "panel", width) { mut v =>
         v.row("top", ui.Box { align: .Center, min_h: SIZE_BAR, pad: ui.Insets.xy(SPACE_X4, 0.0) }) { mut v =>
             let names: Vec<str> = if captain { ["Memory", "Transcript", "Artifacts"] } else { ["Diff", "Terminal", "Files", "Plan"] }
-            tabs(mut v, t, "tabs", names, g.selected) { i => Event.Select(i) }
+            tabs(mut v, t, "tabs", names, g.tab) { i => Event.Tab(i) }
             v.spacer("space", .Fill, .Hug)
             if !captain { caption(mut v, t, "2 files  +11 -3") }
         }
         if g.page == "screen/thread-presence" { artwork(mut v, "edge", g.art[0], width, 0.6) }
         v.scroll("contents", ui.Box { h: .Fill, pad: ui.Insets.all(SPACE_X3), gap: SPACE_X3 }) { mut v =>
-            if captain && g.selected == 1 {
+            if captain && g.tab == 1 {
                 message(mut v, t, "start", "Reach feature parity with T3 Code")
                 paragraph(mut v, t, "report", "Three of eight steps are merged. The delivery fix is ready but needs a migration on the Construct database.", t.ink)
-            } else if captain && g.selected == 2 {
+            } else if captain && g.tab == 2 {
                 row(mut v, t, "changes", "Outbox delivery", Row { meta: "+11 -3", glyph: GLYPH_GIT_BRANCH })
                 pr_badge(mut v, t, "pr", 41, .Open, .Passing)
             } else if captain {
@@ -90,15 +92,15 @@ priv fn panel_sample(mut v: ui.View<Event>, g: Gallery, width: f32, captain: boo
                 paragraph(mut v, t, "detail2", "Close the parity list in order. Keep a thread for each item, one pull request per change.", t.ink2)
                 heading(mut v, t, "notes", "Notes")
                 paragraph(mut v, t, "record", "Linux can run hardware tests before CI. Answer the Outbox and resume on delivery.", t.ink2)
-            } else if g.selected == 1 {
+            } else if g.tab == 1 {
                 paragraph(mut v, t, "cmd", "$$ cargo check -p ftll-commander", t.palette.foreground, TERMINAL_TEXT)
                 paragraph(mut v, t, "build", "Checking ftll-commander v0.1.0", t.terminal(2), TERMINAL_TEXT)
                 running(mut v, t, "run", "Running", g.tick)
-            } else if g.selected == 2 {
+            } else if g.tab == 2 {
                 row(mut v, t, "folder", "crates/ftll-commander/src", Row { glyph: GLYPH_CHEVRON_DOWN })
                 row(mut v, t, "outbox", "outbox.rs", Row { meta: "+6 -2", indent: FILES_INDENT })
                 row(mut v, t, "captain", "captain.rs", Row { meta: "+3 -1", indent: FILES_INDENT })
-            } else if g.selected == 3 {
+            } else if g.tab == 3 {
                 plan_step(mut v, t, "read", .Done, "Trace the answer", "2 files")
                 plan_step(mut v, t, "change", .Done, "Resume the captain", "+11 -3")
                 plan_step(mut v, t, "run", .Waiting, "Apply migration", "forge", true)
@@ -231,7 +233,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
     let thread = here == "thread"
     let captain = here == "captain"
     let room = room(v.width())
-    let palette = (g.page == "motion/palette/open" && g.started) || g.page == "screen/palette" || g.page.starts_with("float/palette/")
+    let palette = g.palette_open || (g.page == "motion/palette/open" && g.started) || g.page == "screen/palette" || g.page.starts_with("float/palette/")
     v.stack("screen", ui.Box.fill()) { mut v =>
         v.row("window", ui.Box.fill()) { mut v =>
             if room.sidebar || g.page.starts_with("pane/sidebar/") { sidebar_sample(mut v, g, here) }
@@ -239,7 +241,7 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
                 v.col("center", ui.Box.fill()) { mut v =>
                     let title = match here { "fleet" => "Fleet", "captain" => "Parity", "settings" => "Settings", "project" => "ftll", "thread" => "Outbox answers reach the captain", _ => "Needs you" }
                     top_bar(mut v, t, "bar", title) { mut v =>
-                        if thread {
+                        if thread && v.width() >= 1100.0 {
                             chip(mut v, t, "project", "ftll")
                             chip(mut v, t, "machine", "forge")
                             chip(mut v, t, "branch", "feat/outbox-delivery", .Rest, "", true)
@@ -291,11 +293,16 @@ priv fn screen_sample(mut v: ui.View<Event>, g: Gallery) {
                 side_overlay(mut v, t, "inspector", .Panel) { mut v => panel_sample(mut v, g, SIZE_PANEL_MIN, false) }
             }
         }
-        if g.checked && (g.page.starts_with("float/") || palette) {
+        if thread { v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette) }
+        if g.palette_open || (g.checked && (g.page.starts_with("float/") || palette)) {
+            if palette || g.page.starts_with("float/menu/") {
+                v.rect("dismiss", ui.Box.fill())
+                v.on_click(if g.palette_open { .Palette } else { .Toggle })
+            }
             if g.page.starts_with("float/dialog/") { layer(mut v, g) }
             else {
                 let toast = g.page.starts_with("float/toast/")
-                let pad = if palette { ui.Insets { top: std.num.min(PALETTE_TOP, v.height() * 0.15) } } else if toast { ui.Insets { bottom: 316.0, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
+                let pad = if palette { ui.Insets { top: std.num.min(PALETTE_TOP, v.height() * 0.15) } } else if toast { ui.Insets { bottom: 280.0 + SPACE_X8, right: SIZE_PANEL + SPACE_X8 } } else { ui.Insets { top: 62.0, left: 296.0 } }
                 v.col("overlay", ui.Box { h: .Fill, pad, align: if palette { .Center } else if toast { .End } else { .Start }, justify: if toast { .End } else { .Start },
                     style: v.style(ui.Style { bg: .Some(if palette { t.scrim } else { ui.Color.clear() }) }) }) { mut v =>
                     layer(mut v, g)

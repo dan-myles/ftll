@@ -354,3 +354,22 @@ Theme washes such as `hover`, `select`, `text_select`, `add_bg` and `del_bg`
 are ready for Blood's linear compositor. Use them directly. For a new wash
 defined in encoded sRGB, use `surface_tint(raw, ground)` once when preparing
 the palette. Use `over(raw, ground)` when baking pixels on the CPU.
+
+`search_button(mut v, t, "search", Msg.Open)` and
+`pane_group(mut v, t, "projects", "Projects")` provide sidebar headers.
+`menu` owns dismissal for a single menu. For an anchored chain, put
+`menu_panel(mut v, t, "menu", state, entries, false, pick)` inside one
+dismissible layer and pass `true` to the child panel in that layer.
+
+Use the parent's stable ID to transfer keyboard focus when opening a palette
+or returning to the composer. The scene resolves it after drawing the new view.
+
+```blood
+cmds.focus(ftll.design.palette_focus(parent, "palette"))
+cmds.focus(ftll.design.composer_focus(main, "composer"))
+```
+
+For short formatted paragraphs pass a list of `RichRun { text, role }` to
+`prose(mut v, t, key, width, runs)`. For pre-lexed code use
+`code_line(mut v, t, key, line, spans, advance, fill)` with the column width
+measured from the scaled code face.

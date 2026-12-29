@@ -27,8 +27,52 @@ pub fn surface(t: Theme, lift: Lift, radius: f32 = RADIUS_FLOAT) -> ui.Style {
 
 pub fn menu<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, state: ui.kit.MenuState, entries: [ui.kit.MenuEntry],
     move close: M, pick: |u32| -> M) {
-    ui.kit.menu_with(mut v, key, state, entries, t.mode(), ui.kit.MenuConfig {
-        width: SIZE_MENU, radius: RADIUS_CARD, dismiss_on_outside: true }, move close, pick)
+    if !state.open || entries.is_empty() { return }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.rect("outside", ui.Box.fill())
+        v.on_click(close.clone())
+        menu_panel(mut v, t, "menu", state, entries, false, pick)
+    }
+}
+
+// The host can place multiple panels in one dismissible layer. Only the
+// parent needs a copy of the backdrop. All selection indices include dividers.
+pub fn menu_panel<M>(mut v: ui.View<M>, t: Theme, key: str, state: ui.kit.MenuState,
+    entries: [ui.kit.MenuEntry], nested: bool, pick: |u32| -> M) {
+    if !state.open || entries.is_empty() { return }
+    let style = surface(t, .Float, RADIUS_CARD)
+    if nested { style.frost = 0.0; style.bg = .Some(t.raised) }
+    let width = std.num.min(SIZE_MENU, std.num.max(1.0, v.width() - SPACE_X4))
+    v.scroll(key, ui.Box { w: ui.Sizing.fixed(width), max_h: std.num.max(SIZE_ROW, v.height()-SPACE_X4),
+        pad: ui.Insets.all(SPACE_X1 + 1.0), style: v.style(style) }) { mut v =>
+        for i in 0..entries.len() {
+            match entries[i] {
+                .Separator => {
+                    v.col_ix(i, ui.Box { pad: ui.Insets.xy(0.0, SPACE_X1) }) { mut v => rule(mut v, t, "rule") }
+                }
+                .SectionHeader { label: title } => {
+                    v.row_ix(i, ui.Box { min_h: SIZE_ROW, pad: ui.Insets.xy(SPACE_X2,0.0), align: .Center }) { mut v =>
+                        label(mut v, t, "section", title, TEXT_UI_STRONG, t.ink3)
+                    }
+                }
+                .Action { label: title, shortcut, disabled, destructive, .. } => {
+                    let selected = state.highlighted == .Some(i.to_u32())
+                    let look = if disabled { Look.Disabled } else { Look.Rest }
+                    let st = if selected && !disabled { selected_row(t) } else { t.interactive(ui.Color.clear(), look) }
+                    v.row_ix(i, ui.Box { h: ui.Sizing.fixed(SIZE_ROW), style: v.style(st), gap: SPACE_X2,
+                        align: .Center, pad: ui.Insets.xy(SPACE_X2, 0.0) }) { mut v =>
+                        let ink = if destructive { t.failure } else { t.ink }
+                        v.text_box("label", title, .Fill, ui.Sizing.fixed(t.font(TEXT_UI).line_height),
+                            v.style(ui.Style { font: t.font(TEXT_UI), color: .Some(ink) }))
+                        if !shortcut.is_empty() { key_cap(mut v, t, "key", shortcut) }
+                    }
+                    if !disabled { v.on_click(pick(i.to_u32())); v.describe_click_label(title) }
+                    else { v.describe(ui.DISABLED, title) }
+                }
+            }
+        }
+    }
 }
 
 pub fn popover<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, open: bool, width: f32, move close: M,
@@ -66,12 +110,12 @@ pub fn dialog<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, title: str, d
 }
 
 pub fn toast<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, state: Status, title: str, detail: str, action: str, move msg: M) {
-    let style = v.style(surface(t, .Float))
+    let style = v.style(surface(t, .Float, RADIUS_CARD))
     v.row(key, ui.Box { w: ui.Sizing.fixed(SIZE_TOAST), style, align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X4, SPACE_X3) }) { mut v =>
         mark(mut v, t, "mark", state)
         v.col("text", ui.Box {}) { mut v =>
             label(mut v, t, "title", title, TEXT_UI_STRONG, t.ink)
-            if !detail.is_empty() { v.text_box("detail", detail, .Fill, .Hug, v.style(ui.Style { color: .Some(t.ink2), font: t.font(TEXT_UI) })) }
+            if !detail.is_empty() { v.text_box("detail", detail, .Fill, ui.Sizing.fixed(t.font(TEXT_UI).line_height), v.style(ui.Style { color: .Some(t.ink2), font: t.font(TEXT_UI) })) }
         }
         button(mut v, t, "action", action, msg.clone(), Button { tone: .Quiet })
     }
@@ -149,4 +193,13 @@ pub fn palette_results<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, res
         }
         if selected < count { v.key(.Enter, ui.Mods {}, pick(selected)) }
     }
+}
+
+// Resolve from the container that owns the palette, including any virtual scope.
+pub fn palette_focus(parent: ui.Id, key: str) -> ui.Id {
+    parent.child(key).child("input").child("query")
+}
+
+pub fn composer_focus(parent: ui.Id, key: str) -> ui.Id {
+    parent.child(key).child("message")
 }
