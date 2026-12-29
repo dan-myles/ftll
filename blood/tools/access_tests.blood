@@ -9,7 +9,7 @@ priv layer Inspect: Router {
     }
 }
 
-priv fn invoke(db: ftll.store.Db, dir: str, machine: str, id: str, args: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl, Router } fails { ftll.store.Error } {
+priv fn invoke(db: ftll.store.Db, dir: str, machine: str, id: str, args: str) -> ftll.protocol.ToolResult needs { std.sys.Fs, std.sys.Env, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl, Router } fails { ftll.store.Error } {
     let call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: id.clone() }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "thread", arguments: args.clone() }
     uplink(db, dir, machine, call, 10)?
 }
@@ -26,6 +26,7 @@ test "link ownership precedes replay and command targets come from the typed act
         subjects.register(ftll.captain.subject())?
         subjects.register(ftll.chief.subject())?
         subjects.register(ftll.swarm.subject())?
+        subjects.register(ftll.scheduler.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         assert db.integer("SELECT version FROM schema_versions WHERE subject='tools'", [])? == 4
@@ -72,6 +73,17 @@ test "link ownership precedes replay and command targets come from the typed act
         assert questions(db)?.contains("Which project?")
         let _ = answer(db,"q:ask","project p",11)?
         assert uplink(db,dir,"m",question,12)?.text.contains("project p")
+        let timer = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "timer" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "project_hub", arguments: r#"{"action":"schedule_timer","in_minutes":5,"note":"Check the result","owner":"sibling"}"# }
+        assert uplink(db,dir,"m",timer,10000)?.text.contains("scheduled")
+        let .Some(timer_id) = db.optional("SELECT id FROM automations WHERE owner='t'",[])? else { fail ftll.store.Error.Invalid }
+        timer.request.value = "cancel"
+        timer.caller.value = "sibling"
+        timer.arguments = "{\"action\":\"cancel_timer\",\"timer\":\"$timer_id\"}"
+        assert uplink(db,dir,"m",timer,10001)?.text.contains("no such timer")
+        assert db.integer("SELECT count(*) FROM automations",[])? == 1
+        timer.request.value = "message"
+        timer.arguments = r#"{"action":"message_project","project":"other","subject":"hi","pm":true}"#
+        assert uplink(db,dir,"m",timer,10002)?.text.contains("orchestrator")
         let drawing = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "draw" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "canvas", arguments: r#"{"action":"apply","source":"clear","caller":"chief"}"# }
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('t','chief','test',1)")?
@@ -103,6 +115,7 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         subjects.register(ftll.captain.subject())?
         subjects.register(ftll.chief.subject())?
         subjects.register(ftll.swarm.subject())?
+        subjects.register(ftll.scheduler.subject())?
         let db = ftll.construct.open(":memory:", subjects)?
         defer ftll.store.close(move db)
         db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read','active',X'00',1)")?
@@ -111,7 +124,7 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         db.batch("UPDATE devices SET scopes='read,operate'")?
         assert handle(db, "", work, 2)?.contains("outside:d:r/rename")
         let approval = ftll.construct.Work.Command { request: "approve", device: .Some("d"), json: r#"{"kind":"command","command":"tool.call","tool":"queue","arguments":{"action":"answer","entry":"chief:1","answer":{"answer":"text","text":"Approve"}}}"# }
-        assert !handle(db,"",approval,2)?.contains("unexpected command")
+        assert handle(db,"",approval,2)?.contains("Only a person")
         db.batch("UPDATE devices SET status='revoked'")?
         assert (try handle(db, "", work, 3)).is_err()
         let result = rendered(r#"{"values":[{"password":"private","nested":{"apiKey":"private","token":null}}]}"#)?

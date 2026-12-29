@@ -1,6 +1,6 @@
 # Construct agent tools
 
-Register subject(), visual_subject(), canvas_subject(), and the captain, chief and swarm subjects. Pass canvas work to canvas_command(db, work, now)
+Register subject(), visual_subject(), canvas_subject(), and the captain, chief, swarm and scheduler subjects. Pass canvas work to canvas_command(db, work, now)
 and tool work to serve_work(dir, subjects, work, live), or provide your own Router and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Give uplink(db, dir, machine, call, now) the authenticated satellite machine.
 Provide Router.command with the construct's command dispatcher, which must
@@ -21,8 +21,9 @@ session or scopes from arguments.
 | tools/terminal.rs, devices.rs | | Missing. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |
 | visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
-| hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Scheduler triggers and automatic captain labels remain. |
-| hub/outbox.rs | hub | notify_user for project leads. Construct notices and other project_hub actions remain. |
+| hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Task moves call the scheduler. Automatic captain labels remain. |
+| hub/outbox.rs | hub | notify_user for project leads, timers in timers.blood and two-hop project messaging in federation.blood. Construct notices, grooming, bootstrap and dream triggers remain. |
+| hub/memory/tool.rs | dispatch | project_memory uses the construct handler after verifying the calling thread. Dream inputs and finish remain. |
 
 ## Human actions
 

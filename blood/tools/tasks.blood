@@ -35,7 +35,12 @@ priv struct TaskChange {
 priv fn task_key(c: TaskChange) -> Vec<ftll.store.Value> { [.Text(c.project.value.clone()),.Integer(c.seq.to_i64())] }
 priv fn task_actor(c: TaskChange) -> ftll.protocol.hub.board.Actor { .Agent { thread: c.thread.clone(), machine: c.machine.clone() } }
 
-priv fn board_event(db: ftll.store.Db, change: ftll.protocol.hub.board.Event, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn board_event(db: ftll.store.Db, change: ftll.protocol.hub.board.Event, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if change is .TaskMoved { project,seq,to,by: .Agent { thread,.. },.. } {
+        let state = to.name()
+        let revision = db.integer("SELECT coalesce(max(seq),0) FROM events",[])?
+        ftll.scheduler.on_change(db,ftll.scheduler.Change { project: project.value.clone(),actor: thread.value.clone(),origin: "board:${project.value}:$seq:$revision",kind: "task_changed",detail: state.clone(),reason: "Task #$seq moved to $state",context: "" },now)?
+    }
     let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(change))])?
 }
 

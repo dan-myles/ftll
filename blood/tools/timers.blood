@@ -1,0 +1,110 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct TimerInput {
+    note: str
+    name: str = ""
+    in_minutes: Option<u32> = .None
+    at: Option<str> = .None
+    every_minutes: Option<u32> = .None
+    daily_at: Option<str> = .None
+    weekdays: Vec<ftll.protocol.automation.Weekday> = []
+    timezone: str = ""
+    cancel_on: str = ""
+}
+
+@derive(std.Json)
+priv struct Timer {
+    timer: str
+    name: str
+    when: str
+    @std.Json(omit_empty) next: Option<str> = .None
+    @std.Json(omit_empty) cancel_on: Option<str> = .None
+    @std.Json(omit_empty) paused: Option<bool> = .None
+}
+
+priv fn schedule(args: TimerInput,local: str,now: i64) -> ftll.protocol.automation.Schedule fails { ftll.construct.Rejected } {
+    let n: u32 = 0
+    for given in [args.in_minutes.is_some(),args.at.is_some(),args.every_minutes.is_some(),args.daily_at.is_some()] { if given { n += 1 } }
+    if n!=1 { fail invalid("Give exactly one of `in_minutes`, `at`, `every_minutes` or `daily_at`.") }
+    let zone = if args.timezone.trim().is_empty() { local.clone() } else { args.timezone.clone() }
+    if args.in_minutes is .Some(minutes) {
+        let delta = std.num.max(minutes,1).to_i64()*60000
+        if now>9223372036854-delta { fail invalid("Timer is too far in the future.") }
+        let date = std.time.utc(std.time.Timestamp { ns: (now+delta)*1000000 })
+        return .Once { date: std.time.format_civil(date,"%Y-%m-%d"),time: std.time.format_civil(date,"%H:%M:%S"),timezone: "UTC" }
+    }
+    if args.at is .Some(at) {
+        let .Ok(parts) = try at.trim().replace("T"," ").split_once(" ") else { fail invalid("Use YYYY-MM-DD HH:MM.") }
+        return .Once { date: parts.before.clone(),time: parts.after.clone(),timezone: zone }
+    }
+    if args.every_minutes is .Some(minutes) { return .Interval { every_ms: minutes.to_u64()*60000 } }
+    .FixedTime { time: args.daily_at.clone() ?? "",weekdays: args.weekdays.clone(),timezone: zone }
+}
+
+priv fn timer_rows(db: ftll.store.Db,t: ftll.protocol.Thread,local: str,id: Option<str>) -> Vec<Timer> needs { ftll.store.Sqlite,std.sys.Fs } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let list: Vec<Timer> = []
+    for row in db.query("SELECT id,name,trigger,next_at,cancel_on,paused FROM automations WHERE owner=?1 AND project=?2 AND (?3 IS NULL OR id=?3) ORDER BY created,id",[.Text(t.id.value.clone()),.Text(t.project.value.clone()),ftll.captain.nullable(id)])? {
+        let .Ok(.Schedule { schedule: plan }) = try std.json.decode<ftll.protocol.automation.Trigger>(row[2].text()?) else { fail .Invalid }
+        let timer = Timer { timer: row[0].text()?,name: row[1].text()?,when: ftll.scheduler.words(plan) }
+        if row[5].integer()? != 0 { timer.paused = .Some(true) }
+        else if row[3] is .Integer(at) { timer.next = .Some(ftll.scheduler.when(plan,at,local)?) }
+        if row[4] is .Text(key) { timer.cancel_on = .Some(key.clone()) }
+        list.push(move timer)
+    }
+    list
+}
+
+priv fn timer_event(db: ftll.store.Db,change: ftll.protocol.automation.Event,now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(change))])?
+}
+
+priv fn timers(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite,std.sys.Random,std.sys.Env,std.sys.Fs,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let local = ftll.scheduler.local_zone()
+    if action=="list_timers" { return rendered("{\"timers\":${std.json.encode(timer_rows(db,t,local,.None)?)}}")? }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+    if chief(db,call.agent)? { active(db)? }
+    if action=="cancel_timer" {
+        let id = field(call.args,"timer")
+        let removed = db.execute("DELETE FROM automations WHERE id=?1 AND owner=?2 AND project=?3",[.Text(id.clone()),.Text(t.id.value.clone()),.Text(t.project.value.clone())])?
+        if removed!=0 { timer_event(db,.Deleted { automation: ftll.protocol.automation.AutomationId { value: id.clone() },reason: "cancelled by the agent that set it" },call.now)? }
+        let note = if removed==0 { ",\"note\":\"no such timer of yours now\"" } else { "" }
+        let saved = record_result(db,call,rendered("{\"cancelled\":${std.json.encode(id)}$note}")?)?
+        db.commit()?
+        return saved
+    }
+    let args = std.json.decode<TimerInput>(call.args.encode()) catch { _ => fail invalid("A timer needs a note and a schedule.") }
+    if args.note.trim().is_empty() || args.note.len()>32768 { fail invalid("Give 1 to 32768 bytes of note.") }
+    let cancel = args.cancel_on.trim()
+    if !cancel.is_empty() {
+        let .Ok(parts) = try cancel.split_once(":") else { fail invalid("Use an event like thread_finished:<thread>.") }
+        match parts.before {
+            "thread_finished" | "thread_completed" | "thread_failed" | "pr_changed" => ()
+            _ => fail invalid("Unknown cancellation event.")
+        }
+        if lookup(db,dir,parts.after)?.project != t.project { fail refused("No such thread in your project.") }
+    }
+    let plan = schedule(args,local,call.now)?
+    let next = ftll.scheduler.next_after(plan,call.now,call.now)?
+    let title = if args.name.trim().is_empty() { "Follow-up: ${clip(args.note.trim().split("\n")[0],60,"")}" } else { clip(args.name,120,"") }
+    let captain = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1",[.Text(t.id.value.clone())])?
+    let pm = db.integer("SELECT count(*) FROM hub_sessions WHERE thread=?1 AND project=?2",[.Text(t.id.value.clone()),.Text(t.project.value.clone())])? != 0
+    let target: ftll.protocol.automation.Action = if captain.is_some() || pm {
+        .WakeSwarm { hint: args.note.clone(),captain: if captain is .Some(id) { .Some(ftll.protocol.captain.CaptainId { value: id.clone() }) } else { .None } }
+    } else { .ContinueThread { thread: t.id.clone(),message: args.note.clone() } }
+    let draft = ftll.protocol.automation.Draft { name: title.clone(),trigger: .Schedule { schedule: plan },action: target }
+    draft.check() catch { e => fail invalid(e.message) }
+    if db.integer("SELECT count(*) FROM automations WHERE project=?1",[.Text(t.project.value.clone())])? >= 200 { fail invalid("A project holds at most 200 automations") }
+    let id = ftll.scheduler.id_for(call.request)?
+    let _ = db.execute("INSERT INTO automations(id,project,name,kind,trigger,action,owner,cancel_on,next_at,created,updated) VALUES(?1,?2,?3,'schedule',?4,?5,?6,?7,?8,?9,?9)",
+        [.Text(id.clone()),.Text(t.project.value.clone()),.Text(title.clone()),.Text(std.json.encode(draft.trigger)),.Text(std.json.encode(draft.action)),.Text(t.id.value.clone()),if cancel.is_empty() { .Null } else { .Text(cancel.clone()) },if next is .Some(ms) { .Integer(ms) } else { .Null },.Integer(call.now)])?
+    timer_event(db,.Created { automation: ftll.protocol.automation.AutomationId { value: id.clone() },project: t.project.clone(),name: title },call.now)?
+    let list = timer_rows(db,t,local,.Some(id))?
+    if list.is_empty() { fail .Invalid }
+    let saved = record_result(db,call,rendered("{\"scheduled\":${std.json.encode(list[0])},\"next\":\"Nothing to do until it fires: FTLL sends you the note then.\"}")?)?
+    db.commit()?
+    saved
+}

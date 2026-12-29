@@ -3,6 +3,7 @@ Package {
     ffi: Ffi {}
     deps: [
         Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.scheduler", caps: [.Fs], allow_ffi: true }
         Dep { name: "ftll.visual", caps: [.Scheduler], allow_ffi: true }
         Dep { name: "ftll.blobs" }
         Dep { name: "ftll.chart" }

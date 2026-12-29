@@ -1,0 +1,97 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct HubListing {
+    project: str
+    name: str
+    goal: Option<str>
+    orchestrator: Option<str>
+    accepts_messages: bool
+}
+
+@derive(std.Json)
+priv struct ProjectMessage {
+    project: str
+    subject: str
+    body: str = ""
+    dedupe: Option<str> = .None
+    reply_to: Option<u64> = .None
+}
+
+@derive(std.Json)
+priv struct Delivered {
+    delivered: bool
+    event: i64
+    hop: i64
+    note: str
+}
+
+priv fn project_name(db: ftll.store.Db,dir: str,id: str) -> str needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    for row in db.strings("SELECT log FROM mirrors ORDER BY log",[])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,row)?,row,false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(id)? is .Some(json) {
+            let value = std.json.Value.parse(json) catch { _ => fail .Invalid }
+            let name = field(value,"name")
+            if !name.is_empty() { return name }
+        }
+    }
+    id.clone()
+}
+
+priv fn hubs(db: ftll.store.Db,dir: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let list: Vec<HubListing> = []
+    for row in db.query("SELECT project,settings,pm FROM hubs WHERE enabled=1 ORDER BY project",[])? {
+        let id = row[0].text()?
+        let settings = std.json.decode<ftll.protocol.hub.project.Settings>(row[1].text()?) catch { _ => fail .Invalid }
+        let pm: Option<str> = if row[2] is .Text(thread) { .Some(thread.clone()) } else { .None }
+        list.push(HubListing { project: id.clone(),name: project_name(db,dir,id)?,goal: settings.goal.clone(),orchestrator: pm,accepts_messages: settings.accepts_messages() })
+    }
+    rendered("{\"hubs\":${std.json.encode(list)}}")?
+}
+
+priv fn federate(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let msg = std.json.decode<ProjectMessage>(call.args.encode()) catch { _ => fail invalid("Give a project and subject.") }
+    let subject = msg.subject.trim()
+    if subject.is_empty() || std.text.char_count(subject)>200 { fail invalid("`subject` is 1 to 200 characters.") }
+    if std.text.char_count(msg.body)>8000 { fail invalid("`body` is at most 8000 characters.") }
+    if msg.dedupe is .Some(value) && (value.trim().is_empty() || value.len()>200) { fail invalid("`dedupe` is 1 to 200 bytes.") }
+    let key = msg.dedupe.clone() ?? "request:${call.request}"
+    let sender = t.project.value
+    let target = msg.project
+    let name = project_name(db,dir,sender)?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.integer("SELECT count(*) FROM hubs h JOIN hub_sessions s ON s.project=h.project WHERE h.project=?1 AND h.enabled=1 AND s.thread=?2 AND s.machine=?3",[.Text(sender.clone()),.Text(t.id.value.clone()),.Text(machine_of(t)?)])? != 1 { fail refused("Only a swarm's orchestrator messages another project's.") }
+    if target==sender { fail invalid("That is your own project. Post on its Board, or message its threads with ftll_thread send.") }
+    if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+    let rows = db.query("SELECT inbox,hop FROM hub_messages WHERE sender=?1 AND target=?2 AND key=?3",[.Text(sender.clone()),.Text(target.clone()),.Text(key.clone())])?
+    if !rows.is_empty() {
+        let result = Delivered { delivered: false,event: rows[0][0].integer()?,hop: rows[0][1].integer()?,note: "Delivered before under this dedupe key; nothing new was sent." }
+        let saved = record_result(db,call,ftll.protocol.ToolResult.json(result))?
+        db.commit()?
+        return saved
+    }
+    let .Some(json) = db.optional("SELECT settings FROM hubs WHERE enabled=1 AND project=?1",[.Text(target.clone())])? else { fail invalid("Project $target has no swarm on. list_hubs has the ones that do.") }
+    let config = std.json.decode<ftll.protocol.hub.project.Settings>(json) catch { _ => fail .Invalid }
+    if !config.accepts_messages() { fail refused("Project $target doesn't take messages from other projects.") }
+    let depth = 1+db.integer("SELECT coalesce(max(m.hop),0) FROM hub_messages m JOIN hub_inbox i ON i.id=m.inbox WHERE i.project=?1 AND m.sender=?2 AND i.wake=(SELECT id FROM hub_wakes WHERE project=?1 AND state IN ('sending','sent') ORDER BY id DESC LIMIT 1)",[.Text(sender.clone()),.Text(target.clone())])?
+    if msg.reply_to is .Some(event) {
+        if event>std.i64.MAX.to_u64() { fail invalid("Invalid inbox event.") }
+        let reply = db.query("SELECT m.hop FROM hub_messages m JOIN hub_inbox i ON i.id=m.inbox WHERE i.project=?1 AND m.sender=?2 AND m.inbox=?3",[.Text(sender.clone()),.Text(target.clone()),.Integer(event.to_i64())])?
+        if reply.is_empty() { fail invalid("Inbox event $event isn't a message from $target to yours.") }
+        depth = std.num.max(depth,1+reply[0][0].integer()?)
+    }
+    if depth>2 { fail refused("This would be hop $depth between the two projects; a conversation goes 2 hops (a message and its answer). Settle it in your own project, or ask the user with notify_user.") }
+    let origin: Vec<str> = [sender.clone(),target.clone(),key.clone()]
+    let _ = db.execute("INSERT INTO hub_inbox(project,kind,summary,origin,at) VALUES(?1,'project_message',?2,?3,?4)",[.Text(target.clone()),.Text("$name wrote: $subject"),.Text("message:${std.json.encode(origin)}"),.Integer(call.now)])?
+    let event = db.rowid()
+    let answer = if depth<2 { "answer with project_hub message_project, project $sender, reply_to $event; that answer ends the exchange" } else { "this answers your message; the exchange ends here, so don't reply" }
+    let detail = "from project $sender (\"$name\"), hop $depth of 2; $answer. ${msg.body.trim()}"
+    let _ = db.execute("UPDATE hub_inbox SET detail=?2 WHERE id=?1",[.Integer(event),.Text(detail.trim())])?
+    let _ = db.execute("INSERT INTO hub_messages(sender,target,key,hop,inbox,at) VALUES(?1,?2,?3,?4,?5,?6)",[.Text(sender.clone()),.Text(target.clone()),.Text(key.clone()),.Integer(depth),.Integer(event),.Integer(call.now)])?
+    let result = Delivered { delivered: true,event,hop: depth,note: "It wakes that project's orchestrator; its answer, if any, comes to your inbox as a project_message." }
+    let saved = record_result(db,call,ftll.protocol.ToolResult.json(result))?
+    db.commit()?
+    saved
+}
