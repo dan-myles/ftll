@@ -35,21 +35,17 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
         ftll.design.button(mut v, t, "start", t.word("Start a batch"), .Construct(.Launch(.Open(project.clone(), owner.clone()))), ftll.design.Button { tone: .Primary })
     }
     if !page.creating && !app.construct.error.is_empty() && page.tab != 2 { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if page.tab == 1 && panel > 0.0 && !page.batch.is_empty() {
+        for batch in app.construct.hubs.batches {
+            if batch.id.value == page.batch && batch.of(project, owner) {
+                batch_workspace(app, mut v, batch, goal, crew)
+                return
+            }
+        }
+    }
     v.row("workspace", ui.Box { h: .Fill }) { mut v =>
         v.col("work", ui.Box { h: .Fill }) { mut v =>
-            v.row("tabs", ui.Box { pad: ui.Insets.xy(12.0, 0.0), align: .Center, gap: 8.0 }) { mut v =>
-                let tabs: Vec<u64> = [0, 3]
-                if owner is .Named { tabs.push(2) }
-                tabs.push(1)
-                if panel == 0.0 || page.tab == 4 { tabs.push(4) }
-                let labels = ["Chat", t.word("Batches"), t.word("Drive"), if owner is .Named { t.word("Issues") } else { t.word("Board") }, t.word("Overview")]
-                let values = [labels[i].clone() for i in tabs]
-                let active = for i in 0..tabs.len() { if tabs[i] == page.tab { break i } } else { 0 }
-                ftll.design.tabs(mut v, t, "pages", values, active, |i| .Construct(.Swarm(.Tab(tabs[i]))))
-                v.spacer("fill", .Fill, .Hug)
-                icon_button(mut v, t, "back", ftll.design.GLYPH_RAIL_SWARMS, t.word("All swarms"), .Construct(.Swarm(.Select(""))))
-            }
-            ftll.design.rule(mut v, t, "edge")
+            swarm_tabs(mut v, t, page, owner, panel)
             if page.tab == 0 && lead == .Some(app.thread.clone()) {
                 v.col("chat", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets.xy(24.0, 16.0) }) { mut v =>
                     transcript_view(app, mut v)
@@ -220,4 +216,20 @@ priv fn crew_tasks(mut v: ui.View<Msg>, t: ftll.design.Theme, board: ftll.protoc
             v.describe_click_label(if t.language == .Spanish { "Abrir ${lease.title}, que trabaja en ${task.title}" } else { "Open ${lease.title} working on ${task.title}" })
         }
     }
+}
+
+priv fn swarm_tabs(mut v: ui.View<Msg>, t: ftll.design.Theme, page: SwarmPage, owner: ftll.protocol.swarm.Owner, panel: f32) {
+    v.row("tabs", ui.Box { pad: ui.Insets.xy(12.0, 0.0), align: .Center, gap: 8.0 }) { mut v =>
+        let tabs: Vec<u64> = [0, 3]
+        if owner is .Named { tabs.push(2) }
+        tabs.push(1)
+        if panel == 0.0 || page.tab == 4 { tabs.push(4) }
+        let labels = ["Chat", t.word("Batches"), t.word("Drive"), if owner is .Named { t.word("Issues") } else { t.word("Board") }, t.word("Overview")]
+        let values = [labels[i].clone() for i in tabs]
+        let active = for i in 0..tabs.len() { if tabs[i] == page.tab { break i } } else { 0 }
+        ftll.design.tabs(mut v, t, "pages", values, active, |i| .Construct(.Swarm(.Tab(tabs[i]))))
+        v.spacer("fill", .Fill, .Hug)
+        icon_button(mut v, t, "back", ftll.design.GLYPH_RAIL_SWARMS, t.word("All swarms"), .Construct(.Swarm(.Select(""))))
+    }
+    ftll.design.rule(mut v, t, "edge")
 }

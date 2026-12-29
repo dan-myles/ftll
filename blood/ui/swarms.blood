@@ -2,7 +2,9 @@ namespace ftll.ui
 
 pub struct SwarmPage {
     editor: Option<CaptainEdit> = .None
+    all_results: bool = false
     group: u64 = 0
+    extra_repos: Vec<ftll.protocol.ProjectId> = []
     named: bool = false
     launch: Option<BatchForm> = .None
     board_feed: u64 = 0
@@ -33,6 +35,8 @@ pub struct SwarmPage {
 
 pub enum SwarmMsg {
     Named
+    Results
+    Attach(ftll.protocol.ProjectId)
     Group(u64)
     Filter(u64)
     Select(str)
@@ -62,6 +66,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
     app.construct.error = ""
     match move action {
         .Named => { app.construct.swarm.named = !app.construct.swarm.named; app.construct.swarm.filter = 0 }
+        .Results => app.construct.swarm.all_results = !app.construct.swarm.all_results
         .Group(i) => app.construct.swarm.group = i
         .Filter(i) => app.construct.swarm.filter = i
         .Select(id) => {
@@ -124,6 +129,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
         .Create => {
             app.construct.swarm.promote = .None
             app.construct.swarm.name = ""
+            app.construct.swarm.extra_repos.clear()
             app.construct.swarm.goal = PromptEditor {}
             app.construct.swarm.lead = .None
             app.construct.swarm.picking = false
@@ -138,7 +144,13 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
                 if p.id == app.project_id && swarm_home(p) { break p.id.value.clone() }
             } else { for candidate in app.construct.swarm.projects { if swarm_home(candidate) { break candidate.id.value.clone() } } else { "" } }
         }
+        .Attach(id) => {
+            let repos = [p.clone() for p in app.construct.swarm.extra_repos if p != id]
+            if repos.len() == app.construct.swarm.extra_repos.len() && id.value != app.construct.swarm.project { repos.push(move id) }
+            app.construct.swarm.extra_repos = move repos
+        }
         .Project(id) => {
+            app.construct.swarm.extra_repos = [p.clone() for p in app.construct.swarm.extra_repos if p.value != id]
             app.construct.swarm.picking = false
             if app.construct.swarm.project != id {
                 app.construct.swarm.machines.clear()
@@ -199,7 +211,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             if (try runs_on.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
             let command: ftll.protocol.captain.Command = if app.construct.swarm.promote is .Some(thread) {
                 .Promote { captain, thread: thread.clone(), name, settings, runs_on }
-            } else { .Create { captain, project, name, settings, runs_on } }
+            } else { .Create { captain, project, name, settings, runs_on, repositories: app.construct.swarm.extra_repos.clone() } }
             app.construct.swarm.creating_id = area_request(mut app, .Construct, .Captain(move command))
         }
         .Wake(captain) => { let _ = area_request(mut app, .Construct, .Captain(.Wake { captain })) }
@@ -375,6 +387,7 @@ priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protoc
 }
 
 priv fn open_batch(mut app: App, move id: str) {
+    app.construct.swarm.all_results = false
     app.construct.swarm.batch = move id
     app.construct.swarm.report = ""
     app.construct.swarm.report_requested = false

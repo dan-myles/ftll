@@ -6,7 +6,9 @@ pub struct BatchForm {
     repositories: Vec<ftll.protocol.ProjectId> = []
     machine: Option<ftll.protocol.MachineId> = .None
     title: str = ""
-    brief: str = ""
+    expanded: bool = false
+    repos_open: bool = false
+    routing_open: bool = false
     items: str = ""
     custom: bool = false
     briefs: Map<str,str> = Map.new()
@@ -25,7 +27,9 @@ pub enum LaunchMsg {
     Repo(ftll.protocol.ProjectId)
     Machine(Option<ftll.protocol.MachineId>)
     Title(str)
-    Brief(str)
+    Expand
+    Repositories
+    Routing
     Items(str)
     Custom
     Override(str, str)
@@ -55,6 +59,7 @@ priv fn batch_items(text: str) -> Vec<ftll.protocol.swarm.ItemSpec> {
 
 priv fn launch_update(mut app: App, move msg: LaunchMsg) {
     if msg is .Open(project, owner) {
+        app.construct.swarm.goal = PromptEditor {}
         app.construct.swarm.launch = .Some(BatchForm { project: project.clone(), repositories: [project.clone()], owner: owner.clone() })
         return
     }
@@ -62,7 +67,7 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
     if form.serial == 0 {
         match move msg {
             .Open | .Cancel => return
-            .Machine(id) => form.machine = move id
+            .Machine(id) => { form.machine = move id; form.routing_open = false }
             .Repo(id) => {
                 let next: Vec<ftll.protocol.ProjectId> = []
                 for project in form.repositories { if project != id { next.push(project.clone()) } }
@@ -71,7 +76,9 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                 form.machine = .None
             }
             .Title(value) => form.title = move value
-            .Brief(value) => form.brief = move value
+            .Expand => form.expanded = !form.expanded
+            .Repositories => form.repos_open = !form.repos_open
+            .Routing => form.routing_open = !form.routing_open
             .Items(value) => form.items = move value
             .Custom => form.custom = !form.custom
             .Override(key, value) => {
@@ -84,6 +91,10 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
             .Tries(i) => form.tries = i
             .Collect(i) => form.collect = i
             .Submit => {
+                if !app.construct.swarm.goal.marked.is_empty() {
+                    app.construct.swarm.launch = .Some(move form)
+                    return
+                }
                 let parallel: [u32; 5] = [1, 2, 4, 6, 8]
                 form.batch = "batch-${std.perf.now_ns()}"
                 let tasks = batch_tasks(app, form) catch {
@@ -95,7 +106,7 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                 }
                 let title = form.title.trim()
                 if title.is_empty() {
-                    let brief = form.brief.trim()
+                    let brief = app.construct.swarm.goal.doc.text().trim()
                     title = brief[0..brief.floor_char_boundary(std.num.min(brief.len(), ftll.protocol.swarm.MAX_TITLE))].clone()
                 }
                 let models: Vec<str> = []
@@ -105,7 +116,7 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                 let value = ftll.protocol.swarm.Launch {
                     models, stages,
                     batch: ftll.protocol.swarm.BatchId { value: form.batch.clone() }, owner: form.owner.clone(), project: form.project.clone(),
-                    title, brief: form.brief.trim(), items: move tasks, worktree: .Some(true),
+                    title, brief: app.construct.swarm.goal.doc.text().trim(), items: move tasks, worktree: .Some(true),
                     placement: if form.machine is .Some(machine) { .Machines { machines: [machine.clone()] } } else { .Any },
                     max_parallel: parallel[form.parallel], retry: ftll.protocol.swarm.Retry { attempts: form.tries.to_u32() + 1 },
                     collect: if form.collect == 0 { .None } else if form.collect == 1 { .Report } else { .Review }
@@ -138,10 +149,12 @@ priv fn launch_done(mut app: App, serial: u64, reason: str) {
     app.construct.swarm.launch = .None
 }
 
+priv fn launch_width(width: f32) -> f32 { (width - 32.0).clamp(220.0, 650.0) }
+
 priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
     let t = app.theme
     let height = (v.height() - 64.0).clamp(160.0, 672.0)
-    let width = (v.width() - 32.0).clamp(220.0, 640.0)
+    let width = launch_width(v.width())
     let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
     v.stack("launch", ui.Box { h: .Fill, style: scrim }) { mut v =>
         if form.serial == 0 {
@@ -157,12 +170,13 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
                     v.spacer("space", .Fill, .Hug)
                     if form.serial == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Cancel"), .Construct(.Launch(.Cancel))) }
                 }
-                v.scroll("settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v => launch_fields(app, mut v, form) }
+                v.scroll("settings", ui.Box { h: .Fill, gap: 14.0 }) { mut v => launch_fields(app, mut v, form) }
                 if !form.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", form.problem, t.failure) }
                 ftll.design.rule(mut v, t, "edge")
                 if form.serial == 0 {
                     v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
                         v.spacer("space", .Fill, .Hug)
+                        ftll.design.button(mut v, t, "options", if form.expanded { t.word("Fewer options") } else { t.word("More options") }, .Construct(.Launch(.Expand)), ftll.design.Button { tone: .Quiet })
                         ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Construct(.Launch(.Cancel)), ftll.design.Button { tone: .Quiet })
                         let title = if (try batch_tasks(app, form)) is .Ok(tasks) && !tasks.is_empty() { if t.language == .Spanish { "Iniciar ${tasks.len()} hilos" } else { "Start ${tasks.len()} threads" } } else { t.word("Start batch") }
                         ftll.design.button(mut v, t, "start", title, .Construct(.Launch(.Submit)), ftll.design.Button { tone: .Primary })
@@ -178,28 +192,55 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
     let owner = if form.owner is .Named { captain } {
         for cap in app.construct.hubs.captains { if cap.id == captain { break cap.name.clone() } } else { captain.value.clone() }
     } else { repo_label(app, form.project) }
-    ftll.design.row(mut v, t, "owner", owner, ftll.design.Row { selected: true })
-    ftll.design.label(mut v, t, "title", t.word("Title"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "name", t.word("Batch title"), form.title, |move text| .Construct(.Launch(.Title(move text))))
-    ftll.design.label(mut v, t, "items-label", t.word("Tasks per repo (optional)"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "items", t.word("Item name: input, next item: input"), form.items, |move text| .Construct(.Launch(.Items(move text))))
-    ftll.design.paragraph(mut v, t, "help", t.word("Separate tasks with commas. Leave this empty to run once per repository."), t.ink2)
-    ftll.design.label(mut v, t, "brief-label", t.word("Instructions for each repo"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "brief", t.word("Use {key} and {input} for each task"), form.brief, |move text| .Construct(.Launch(.Brief(move text))))
-    ftll.design.label(mut v, t, "tries", t.word("Tries each"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.segmented(mut v, t, "attempts", ["1", "2", "3"], form.tries, 200.0, |i| .Construct(.Launch(.Tries(i))))
-    ftll.design.label(mut v, t, "collection", t.word("When the batch finishes"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.segmented(mut v, t, "collect", [t.word("None"), t.word("Report"), t.word("Review")], form.collect, 280.0, |i| .Construct(.Launch(.Collect(i))))
+    let machines = batch_machines(app, form)
     let attached = batch_repositories(app, form)
-    if attached.len() > 1 {
-        ftll.design.label(mut v, t, "repos", t.word("Repositories"), ftll.design.TEXT_UI_STRONG, t.ink)
+    let wide = v.width() > 560.0
+    v.row("owner", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        v.col("name", ui.Box { h: .Fixed(44.0), justify: .Center, pad: ui.Insets.xy(12.0, 0.0),
+            style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+            ftll.design.label(mut v,t,"swarm",owner,ftll.design.TEXT_UI_STRONG,t.ink)
+        }
+        if wide {
+            let scope = if t.language == .Spanish { "${form.repositories.len()} repos · ${machines.len()} máquinas" }
+                else { "${form.repositories.len()} repos · ${machines.len()} machines" }
+            ftll.design.label(mut v,t,"scope",scope,ftll.design.TEXT_CAPTION,t.ink2)
+        }
+    }
+    if form.expanded {
+        v.row("settings", ui.Box { gap: 12.0 }) { mut v =>
+            v.col("name", ui.Box { gap: 8.0 }) { mut v =>
+                ftll.design.label(mut v, t, "title", t.word("Title"), ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.field(mut v, t, "name", t.word("Batch title"), form.title, |move text| .Construct(.Launch(.Title(move text))))
+            }
+            if wide { launch_tries(mut v,t,form.tries) }
+        }
+        if !wide { launch_tries(mut v,t,form.tries) }
+        ftll.design.label(mut v, t, "items-label", t.word("Tasks per repo (optional)"), ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.field(mut v, t, "items", t.word("Item name: input, next item: input"), form.items, |move text| .Construct(.Launch(.Items(move text))))
+        ftll.design.paragraph(mut v,t,"help",t.word("Separate tasks with commas. Leave this empty to run once per repository."),t.ink2,ftll.design.TEXT_CAPTION)
+    }
+    ftll.design.label(mut v, t, "repos", t.word("Repos"), ftll.design.TEXT_UI_STRONG, t.ink)
+    let names = ""
+    for id in form.repositories { if !names.is_empty() { names.push(", ") }; names.push(repo_label(app,id)) }
+    swarm_choice(mut v,t,"choose",if names.is_empty() { t.word("Choose a repository") } else { names },.Construct(.Launch(.Repositories)))
+    if form.repos_open {
         for id in attached {
             side_toggle(mut v, t, "repo-${id.value}", repo_label(app, id), form.repositories.contains(id), .Construct(.Launch(.Repo(id.clone()))))
         }
     }
-    let machines = batch_machines(app, form)
-    if !machines.is_empty() {
-        ftll.design.label(mut v, t, "machine", t.word("Run on"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.label(mut v, t, "brief-label", t.word("Instructions for each repo"), ftll.design.TEXT_UI_STRONG, t.ink)
+    swarm_goal(mut v,t,app.construct.swarm.goal,true)
+    v.row("routes", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("host", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.label(mut v,t,"machine",t.word("Routing"),ftll.design.TEXT_UI_STRONG,t.ink)
+            let label = if form.machine.is_some() { side_machine_name(app,form.machine) } else { t.word("Automatic across the fleet") }
+            if machines.is_empty() { ftll.design.label(mut v,t,"auto",label,ftll.design.TEXT_UI,t.ink2) }
+            else { swarm_choice(mut v,t,"host",label,.Construct(.Launch(.Routing))) }
+        }
+        if wide { launch_parallel(mut v,t,form.parallel) }
+    }
+    if !wide { launch_parallel(mut v,t,form.parallel) }
+    if form.routing_open {
         ftll.design.row(mut v, t, "any", t.word("Any eligible machine"), ftll.design.Row { selected: form.machine.is_none() })
         v.on_click(.Construct(.Launch(.Machine(.None))))
         for id in machines {
@@ -207,6 +248,10 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             v.on_click(.Construct(.Launch(.Machine(.Some(id.clone())))))
         }
     }
+    ftll.design.label(mut v,t,"collection",t.word("Collect results"),ftll.design.TEXT_UI_STRONG,t.ink)
+    ftll.design.segmented(mut v,t,"collect",[t.word("None"),t.word("Report"),t.word("Review")],form.collect,launch_width(v.width()) - 48.0,|i| .Construct(.Launch(.Collect(i))))
+    ftll.design.paragraph(mut v,t,"isolation",t.word("Each thread gets its own worktree."),t.ink2,ftll.design.TEXT_CAPTION)
+    if !form.expanded { return }
     ftll.design.button(mut v, t, "custom", if form.custom { t.word("Hide task settings") } else { t.word("Task settings") }, .Construct(.Launch(.Custom)))
     if form.custom {
         ftll.design.field(mut v, t, "models", t.word("Models, separated by commas"), form.models, |move text| .Construct(.Launch(.Models(move text))))
@@ -219,8 +264,20 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             }
         }
     }
-    ftll.design.label(mut v, t, "parallel", t.word("Agents at once"), ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.segmented(mut v, t, "workers", ["1", "2", "4", "6", "8"], form.parallel, 280.0, |i| .Construct(.Launch(.Parallel(i))))
+}
+
+priv fn launch_tries(mut v: ui.View<Msg>, t: ftll.design.Theme, tries: u64) {
+    v.col("retry", ui.Box { w: .Fixed(152.0), gap: 8.0 }) { mut v =>
+        ftll.design.label(mut v,t,"tries",t.word("Tries each"),ftll.design.TEXT_UI_STRONG,t.ink)
+        ftll.design.segmented(mut v,t,"attempts",["1","2","3"],tries,152.0,|i| .Construct(.Launch(.Tries(i))))
+    }
+}
+
+priv fn launch_parallel(mut v: ui.View<Msg>, t: ftll.design.Theme, parallel: u64) {
+    v.col("limit", ui.Box { w: .Fixed(182.0), gap: 8.0 }) { mut v =>
+        ftll.design.label(mut v,t,"parallel",t.word("Run at once"),ftll.design.TEXT_UI_STRONG,t.ink)
+        ftll.design.segmented(mut v,t,"workers",["1","2","4","6","8"],parallel,182.0,|i| .Construct(.Launch(.Parallel(i))))
+    }
 }
 
 // Batch routing can only narrow the access granted by the captain editor.

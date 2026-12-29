@@ -440,7 +440,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Resolve(id, retry) => resolve_delivery(mut app, id, retry)
         .Queue(id, action) => queue_action(mut app, id, action)
         .SwarmGoal(field, event) => {
-            if !app.construct.swarm.creating || app.construct.swarm.creating_id != 0 { return }
+            if (!app.construct.swarm.creating && app.construct.swarm.launch.is_none()) || app.construct.swarm.creating_id != 0 { return }
             if event.kind is .Down { cmds.focus(field) }
             editor_input(mut app.construct.swarm.goal, mut app.clipboard, app.transcript.host, move event)
         }

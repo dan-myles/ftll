@@ -19,6 +19,7 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
             project: app.project_id.clone(), state: .Waiting, runs_on: .Any, turns: 3, session_started_at: 0, created_at: 0 })
         if name == "named-create" {
             app.construct.swarm.creating = true
+            app.construct.swarm.extra_repos.push(app.construct.swarm.projects[1].id.clone())
             app.construct.swarm.name = "Desktop release"
             app.construct.swarm.goal.doc = ui.doc.Document.new("Prepare the next desktop release and report any blockers.", ui.doc.HistoryLimit {})
         }
@@ -29,12 +30,17 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
             app.construct.swarm.projects[1].name = "website"
             form.repositories.push(app.construct.swarm.projects[1].id.clone())
             form.title = "Rust toolchain upgrade"
-            form.brief = "Update the toolchain to the latest stable Rust release. Run the tests and open a pull request if they pass."
+            app.construct.swarm.selected = ""
+            app.construct.swarm.goal.doc = ui.doc.Document.new("Update the toolchain to the latest stable Rust release. Run the tests and open a pull request if they pass.", ui.doc.HistoryLimit {})
+            form.expanded = false
+            for p in mut app.construct.swarm.projects {
+                p.checkouts = [ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: m.clone() }, path: p.path.clone() } for m in ["studio", "this-mac"]]
+            }
             form.parallel = 3
             form.items = ""
         } else {
             form.title = "Move crates to edition 2024"
-            form.brief = "Move {key} to edition 2024 and fix what breaks"
+            app.construct.swarm.goal.doc = ui.doc.Document.new("Move {key} to edition 2024 and fix what breaks", ui.doc.HistoryLimit {})
             form.items = "ftll-store, ftll-link, ftll-mcp, ftll-ui, ftll-client"
             form.collect = if name == "batch-review" { 2 } else { 1 }
         }
@@ -42,6 +48,7 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
     } else {
         let finished = name.ends_with("-settled")
         let batch = app.construct.hubs.batches[0].clone()
+        app.now_ms = SAMPLE_TIME
         batch.items.clear()
         batch.title = "Move crates to edition 2024"
         batch.max_parallel = 4
@@ -59,12 +66,17 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
                 else if i == 5 { .Waiting } else if i < 9 { .Running } else { .Queued }
             let row = ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "ftll-$key", state, attempt: if i == 3 { 2 } else { 1 } }
             if state != .Queued {
+                row.started_at = .Some(batch.created_at + i.to_i64() * 7000)
+                if state == .Done || state == .Failed {
+                    row.ended_at = .Some(batch.created_at + 104000 + i.to_i64() * 8000)
+                    row.note = .Some(if state == .Done { "Moved ftll-$key to edition 2024. All tests pass." } else { "Its agent’s turn failed both times." })
+                }
                 row.machine = .Some(ftll.protocol.MachineId { value: if i % 2 == 0 { "studio" } else { "this-mac" } })
                 row.thread = .Some(ftll.protocol.ThreadId { value: "t-ftll-$key" })
             }
             batch.items.push(move row)
         }
-        if name != "batch-settled" {
+        if name == "batch-view" {
             app.construct.hubs.captains[0].name = "Rust upgrades"
             app.construct.hubs.captains[0].settings.goal = .Some("Move the workspace to Rust edition 2024")
         }

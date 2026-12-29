@@ -1,0 +1,121 @@
+namespace ftll.ui
+
+priv fn batch_workspace(app: App, mut v: ui.View<Msg>, b: ftll.protocol.swarm.Batch, goal: Option<str>,
+    crew: Vec<ftll.protocol.hub.project.Worker>) {
+    let t = app.theme.clone()
+    t.reduced_motion = true
+    let width = (app.construct.size.w * 0.33).min(290.0)
+    v.row("batch", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("summary", ui.Box { w: .Fixed(width), h: .Fill, gap: 18.0, pad: ui.Insets.all(22.0),
+            style: v.style(ui.Style { bg: .Some(t.panel) }) }) { mut v =>
+            if goal is .Some(text) && !text.is_empty() {
+                ftll.design.label(mut v,t,"goal",t.word("Goal"),ftll.design.TEXT_UI,t.ink2)
+                ftll.design.paragraph(mut v,t,"description",text,t.ink,ftll.design.TEXT_TITLE)
+            }
+            let running: u64 = 0
+            let waiting: u64 = 0
+            for worker in crew {
+                if worker.status == .Running { running += 1 }
+                if worker.status == .NeedsInput || worker.status == .NeedsApproval { waiting += 1 }
+            }
+            ftll.design.label(mut v,t,"crew", if t.language == .Spanish { "$running en curso · $waiting en espera" } else { "$running running · $waiting waiting" },ftll.design.TEXT_UI,t.ink2)
+            let counts: Map<str,u64> = Map.new()
+            let machines: Vec<ftll.protocol.MachineId> = []
+            for item in b.items {
+                if item.machine is .Some(id) {
+                    if !counts.contains(id.value) { machines.push(id.clone()) }
+                    let n = counts.lookup(id.value) ?? 0
+                    counts.insert(id.value.clone(), n + 1)
+                }
+            }
+            if !machines.is_empty() {
+                ftll.design.heading(mut v,t,"machines",t.word("Machines"))
+                for id in machines {
+                    let count = counts.lookup(id.value) ?? 0
+                    ftll.design.row(mut v,t,"host-${id.value}",side_machine_name(app,.Some(id.clone())),
+                        ftll.design.Row { meta: if t.language == .Spanish { "$count hilos" } else { "$count threads" } })
+                    ftll.design.rule(mut v,t,"edge-${id.value}")
+                }
+            }
+            ftll.design.heading(mut v,t,"list",t.word("Batches"))
+            for other in app.construct.hubs.batches {
+                if !other.of(b.project,b.owner) { continue }
+                ftll.design.row(mut v,t,other.id.value,other.title,ftll.design.Row { detail: batch_progress(other.rollup()), selected: other.id == b.id })
+                v.on_click(.Construct(.Swarm(.Batch(if other.id == b.id { "" } else { other.id.value.clone() }))))
+                v.describe_click_label(other.title)
+            }
+        }
+        v.col("detail",ui.Box { h: .Fill }) { mut v =>
+            swarm_tabs(mut v,t,app.construct.swarm,b.owner,width)
+            v.scroll("results-${b.id.value}",ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(18.0) }) { mut v =>
+                if app.construct.swarm.all_results {
+                    ftll.design.button(mut v,t,"latest",t.word("Latest results"),.Construct(.Swarm(.Results)))
+                    swarm_batches(app,mut v)
+                } else { batch_latest(app,mut v,t,b) }
+            }
+        }
+    }
+}
+
+priv fn batch_latest(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, b: ftll.protocol.swarm.Batch) {
+    let r = b.rollup()
+    let quiet = ftll.design.Button { tone: .Quiet }
+    v.row("heading",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        swarm_mark(mut v,t,if b.settled() { "Finished" } else { "Running" })
+        v.text_box("title",b.title,.Fill,.Fixed(48.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_HOME_HEAD), color: .Some(t.ink) }))
+        if !b.settled() { ftll.design.button(mut v,t,"cancel",t.word("Cancel batch"),.Construct(.Swarm(.CancelBatch(b.id.value.clone()))),quiet) }
+        ftll.design.button(mut v,t,"chat",t.word("Back to chat"),.Construct(.Swarm(.Tab(0))),quiet)
+    }
+    ftll.design.rule(mut v,t,"line")
+    let start = turn_time(b.created_at, app.zone_seconds)
+    let elapsed = elapsed_work(std.num.max(0,(b.ended_at ?? app.now_ms) - b.created_at))
+    let meta = if t.language == .Spanish { "Inicio $start · $elapsed · ${b.max_parallel} a la vez · hasta ${b.retry.attempts} intentos" }
+        else { "Started at $start · $elapsed elapsed · ${b.max_parallel} at a time · up to ${b.retry.attempts} tries" }
+    ftll.design.paragraph(mut v,t,"time",meta,t.ink2,ftll.design.TEXT_UI)
+    let progress = if t.language == .Spanish { "${r.landed()} de ${r.total()} finalizados · ${r.running} en curso · ${r.waiting} en espera · ${r.queued} en cola" }
+        else { "${r.landed()} of ${r.total()} landed · ${r.running} at work · ${r.waiting} waiting on you · ${r.queued} queued" }
+    ftll.design.paragraph(mut v,t,"progress",if b.settled() { batch_progress(r) } else { progress },t.ink,ftll.design.TEXT_UI_STRONG)
+    let recent: Vec<u64> = []
+    for i in 0..b.items.len() {
+        let item = b.items[i]
+        if item.state == .Waiting {
+            if item.thread is .Some(id) {
+                v.row("ask-$i",ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    ftll.design.label(mut v,t,"task",item.key,ftll.design.TEXT_UI_STRONG,t.signal)
+                    v.spacer("space",.Fill,.Hug)
+                    ftll.design.button(mut v,t,"review",t.word("Review"),.WatchThread(id.clone()),ftll.design.Button { tone: .Primary })
+                }
+                for ticket in app.construct.session.state.queue {
+                    if ticket.thread == item.thread { construct_pending(app,mut v,ticket); break }
+                }
+            }
+        } else if item.state != .Queued { recent.push(i) }
+    }
+    recent.sort_by { i,j =>
+        let a = b.items[i]
+        let z = b.items[j]
+        (z.ended_at ?? z.started_at ?? 0).cmp(a.ended_at ?? a.started_at ?? 0)
+    }
+    v.row("latest",ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v,t,"results",t.word("Latest results"),ftll.design.TEXT_UI_STRONG,t.ink)
+        v.spacer("space",.Fill,.Hug)
+        let all = if t.language == .Spanish { "Ver todos (${r.total()})" } else { "Show all ${r.total()}" }
+        ftll.design.button(mut v,t,"all",all,.Construct(.Swarm(.Results)),quiet)
+    }
+    for i in 0..std.num.min(6,recent.len()) {
+        let item = b.items[recent[i]]
+        ftll.design.rule(mut v,t,"line-$i")
+        v.row("item-${item.key}",ui.Box { gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.raised) }) }) { mut v =>
+            swarm_mark(mut v,t,match item.state { .Done => "Finished", .Failed => "Failed", .Canceled => "Canceled", _ => "Running" })
+            v.text_box("key",item.key,.Fill,.Fixed(22.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+            if item.machine.is_some() { ftll.design.label(mut v,t,"machine",side_machine_name(app,item.machine),ftll.design.TEXT_CAPTION,t.ink2) }
+            v.text_box("note",item.note ?? item.answer ?? item.state.name(),.Fill,.Fixed(22.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+            if item.started_at is .Some(at) { ftll.design.label(mut v,t,"elapsed",elapsed_work(std.num.max(0,(item.ended_at ?? app.now_ms) - at)),ftll.design.TEXT_CAPTION,t.ink2) }
+        }
+        if item.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label(item.key) }
+    }
+    if !app.construct.swarm.report.is_empty() {
+        ftll.design.heading(mut v,t,"report-title",t.word("Report"))
+        ftll.design.paragraph(mut v,t,"report",app.construct.swarm.report,t.ink)
+    }
+}

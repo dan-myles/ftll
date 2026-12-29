@@ -47,7 +47,6 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     item(mut app, .UserMessage { text: "What needs my attention before I leave?", attachments: [] })
     item(mut app, .AssistantMessage { text: "One decision is holding up the pairing fix. The agent on Iris wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.", streaming: false })
     app.construct.pause = name == "commander-pause"
-    app.construct.overview = name == "commander-memory" || name == "commander-activity"
     app.construct.tab = if name == "commander-memory" { 1 } else { 2 }
     if name == "commander-catch-up" {
         app.construct.brief = .Some(ftll.protocol.QueueBrief { from_: 0, to: 7200000,
@@ -63,11 +62,8 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
             proposals: [ftll.protocol.chief.Proposal { id: 11, run: 7, path: "memory/USER.md", text: "Check the desktop in light and dark mode before merging UI changes." }] })
     }
     if name == "commander-activity" {
-        app.construct.overview = true
         app.construct.activity.push(ftll.protocol.chief.Activity { action: "Suggested an idea", summary: "Keep pairing links open longer.", reason: "Two setup sessions timed out.", outcome: "Waiting for review", at_: 0, idea: .Some(1) })
-        if name == "commander-activity" {
-            app.construct.activity.push(ftll.protocol.chief.Activity { action: "Checked Forge", summary: "Started a clean desktop build.", reason: "The base image changed.", outcome: "Running", at_: 0 })
-        }
+        app.construct.activity.push(ftll.protocol.chief.Activity { action: "Checked Forge", summary: "Started a clean desktop build.", reason: "The base image changed.", outcome: "Running", at_: 0 })
     }
     .Some(move app)
 }
@@ -205,8 +201,9 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
             app.construct.swarm.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: "studio" }, path: "ftll" })
             app.construct.hubs.captains[0].repositories.push(ftll.protocol.ProjectId { value: "docs" })
             app.construct.swarm.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "docs" }, name: "Documentation", path: "docs", created_at: 0 })
+            app.construct.swarm.goal.doc = ui.doc.Document.new("Review {key} and report any gaps", ui.doc.HistoryLimit {})
             app.construct.swarm.launch = .Some(BatchForm { owner: .Named { captain: ftll.protocol.captain.CaptainId { value: "parity" } },
-                project: app.project_id.clone(), repositories: [app.project_id.clone()], custom: name == "named-swarm-tasks", title: "Check desktop parity", brief: "Review {key} and report any gaps", items: "palette, shortcuts, diff" })
+                project: app.project_id.clone(), repositories: [app.project_id.clone()], custom: name == "named-swarm-tasks", title: "Check desktop parity", expanded: true, items: "palette, shortcuts, diff" })
         }
         if name == "named-swarm-edit" {
             app.construct.swarm.tab = 2
