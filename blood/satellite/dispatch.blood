@@ -68,6 +68,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
     match call.command {
         .Core(.ThreadClear { thread }) => conversation(db,thread,.None)?
         .Core(.ThreadRewind { thread, item }) => conversation(db,thread,.Some(item.clone()))?
+        .Core(.ThreadLoginSet { thread, revision, selection }) => login_change(db,thread,revision,selection)?
         .Core(.ThreadConfigure { thread, model, variant }) => model_change(db,thread,model,variant)?
         .Core(.ModelList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Models)
         .Core(.SlashCommandList { project }) => .Catalog(project_record(db,project)?.path.clone(),.Commands)

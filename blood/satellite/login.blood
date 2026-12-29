@@ -1,0 +1,20 @@
+namespace ftll.satellite
+
+priv fn login_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, revision: u64, selection: ftll.protocol.credential.Selection)
+    -> Preparation needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    let login = thread.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }
+    if login.revision != revision { fail move_conflict("The login changed. Refresh the list and choose again.") }
+    if selection is .Pin(_) { fail move_conflict("This login is unavailable for the selected model on this machine.") }
+    if login.pin.is_some() {
+        freeze_ready(db,id)?
+        if revision == std.u64.MAX { fail move_conflict("Login revision exhausted") }
+        login.revision += 1
+        login.pin = .None
+    }
+    let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
+        fail move_conflict("This thread has no session")
+    }
+    let config = ftll.backend.SessionConfig { model: thread.model.clone(), variant: thread.variant.clone() }
+    .Configure(ModelChange { thread: move thread, session: ftll.backend.SessionId { value: move session }, config, login: .Some(move login) })
+}

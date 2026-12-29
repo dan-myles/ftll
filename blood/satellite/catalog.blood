@@ -32,6 +32,7 @@ pub struct ModelChange {
     thread: ftll.protocol.Thread
     session: ftll.backend.SessionId
     config: ftll.backend.SessionConfig
+    login: Option<ftll.protocol.credential.ThreadLogin> = .None
     notice: Option<ftll.protocol.TurnItemId> = .None
 }
 
@@ -41,7 +42,7 @@ priv fn model_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, model: Optio
     if model is .Some(name) && name.trim().starts_with("ftll-pin-") {
         fail ftll.protocol.RpcError.bad_request("Choose a public model and select its login separately.")
     }
-    if thread.login is .Some(login) && (login.revision > 0 || login.pin.is_some()) {
+    if thread.login is .Some(login) && login.pin.is_some() {
         fail unsupported_feature("Changing this model requires login verification")
     }
     let .Some(session) = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(thread.backend.clone())])? else {
@@ -54,6 +55,12 @@ priv fn model_change(db: ftll.store.Db, id: ftll.protocol.ThreadId, model: Optio
 priv fn configure_model(change: ModelChange) -> Prepared
     needs { ftll.backend.Backend, std.sys.Random, std.sys.Clock } fails { ftll.protocol.RpcError } {
     if change.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
+    if change.login is .Some(login) {
+        if change.thread.login is .Some(previous) && previous.pin.is_some() {
+            ftll.backend.Backend.configure(change.session,.Login { config: change.config.clone(), pin: login.pin.clone(), replay: false }) catch { _ => fail move_conflict("OpenCode did not confirm the login change") }
+        }
+        return .Configured(change.clone())
+    }
     let prepared = change.clone()
     prepared.notice = .Some(new_item_id() catch { _ => fail ftll.protocol.RpcError.internal("Cannot allocate a notice") })
     ftll.backend.Backend.configure(change.session,.Model(change.config.clone())) catch { e => fail backend_error(e) }
@@ -66,6 +73,23 @@ priv fn commit_model(db: ftll.store.Db, request: ftll.protocol.RequestId, change
         let id = change.thread.id
         let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(id.value.clone())]) catch { e => return .Err(.Store(e)) }
         if session != .Some(change.session.value.clone()) { return .Err(conflict("The session changed while configuring the model")) }
+        if change.login is .Some(login) {
+            let current = changing(db,id) catch {
+                ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+                e => return .Err(.Store(e))
+            }
+            if current.model != change.thread.model || std.json.encode(current.login) != std.json.encode(change.thread.login) {
+                return .Err(conflict("The login or model changed. Refresh the list and choose again."))
+            }
+            if current.login is .Some(old) && old.pin.is_some() {
+                freeze_ready(db,id) catch {
+                    ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+                    e => return .Err(.Store(e))
+                }
+                let _ = append_event(db,.ThreadLoginChanged { thread: id.clone(), login: login.clone() },now) catch { e => return .Err(.Store(e)) }
+            }
+            return .Ok(.Core(.Accepted))
+        }
         let next = db.next_ordinal(id.value) catch { e => return .Err(.Store(e)) }
         if next > 0 && change.thread.model is .Some(from) && change.config.model is .Some(to) && from != to && change.notice is .Some(notice) {
             let item = ftll.protocol.TurnItem { id: notice.clone(), thread: id.clone(), run: .None, ordinal: next.to_u64(),

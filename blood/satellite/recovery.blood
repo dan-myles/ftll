@@ -35,7 +35,7 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
             state.restore_send(session,send.run,send.message,send.prompt)?
             if !send.unconfirmed { continue }
             let thread = thread_record(db,binding.thread) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
-            if thread.login.is_some() || thread.sidebar.shelf == .Archived { continue }
+            if (thread.login is .Some(login) && login.pin.is_some()) || thread.sidebar.shelf == .Archived { continue }
             let project = project_record(db,thread.project) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
             let allowed: Option<()> = try check_prompt(project,thread,limit)
             if allowed.is_none() { continue }

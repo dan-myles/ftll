@@ -52,3 +52,26 @@ test "project relocation preserves item bytes but retires the old address and ba
         assert db.integer("SELECT ordinal FROM session_starts",[])? == 1
     }
 }
+
+test "a saved pin stays visible and can only be cleared at its current revision" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let id = ftll.protocol.ThreadId { value: "t1" }
+        let read = ftll.protocol.Command.Core(.ThreadLogins { thread: id.clone() })
+        let login = ftll.protocol.credential.ThreadLogin { revision: 0 }
+        assert is_read(db,1,read)? == .Some(answer(1,.Core(.ThreadLogins { current: login.clone(), choices: [] })))
+        login.revision = 4
+        login.pin = .Some(ftll.protocol.credential.Pin { account: ftll.protocol.credential.AccountId { value: "acc_a" }, version: 2 })
+        let _ = append_event(db,.ThreadLoginChanged { thread: id.clone(), login: login.clone() },2)?
+        let _ = append_event(db,.ThreadSessionBound { thread: id.clone(), backend: "opencode", session: "s", fresh: false },2)?
+        assert is_read(db,2,read)? == .Some(answer(2,.Core(.ThreadLogins { current: login.clone(), choices: [] })))
+        let stale: Option<Preparation> = try login_change(db,id,3,.Default)
+        assert stale.is_none()
+        let .Configure(change) = login_change(db,id,4,.Default)? else { fail ftll.store.Error.Invalid }
+        let _ = commit_model(db,ftll.protocol.RequestId { value: "clear" },change,3)?
+        let .Some(after) = thread_record(db,id)?.login else { fail ftll.store.Error.Invalid }
+        assert after.pin.is_none() && after.revision == 5
+    }
+}
