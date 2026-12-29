@@ -108,7 +108,10 @@ priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
     match p.page {
         .Usage => usage_view(p.services, t, mut v)
         .Updates => {
-            if p.services.update is .Some(status) { updates_view(p.connection, status, t, mut v) }
+            // A paired device can update its own app even when it may
+            // not administer the fleet or read update.status.
+            app_update_view(p.connection,t,mut v)
+            if p.services.update is .Some(status) { updates_view(status,t,mut v) }
         }
         .Tools => tools_view(p, t, mut v)
         _ => return false
@@ -146,24 +149,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
     }
 }
 
-priv fn updates_view(connection: Connection, status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let line = match status.phase {
-        .Idle => if status.available.is_some() { "Update available" } else if status.checked.is_some() { "Up to date" } else { "Not checked yet" }
-        .Checking => "Checking for updates"
-        .Downloading { version } => "Downloading $version"
-        .Waiting { running, builds, .. } => "Waiting for $running turns and $builds builds"
-        .Ready { version } => "Ready to install $version"
-        .Applying { version } => "Installing $version"
-        .Failed { error } => error.clone()
-    }
-    v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "status", "Construct ${status.current}", ftll.design.Row { detail: line.clone() })
-        if status.phase is .Ready && status.unsupported.is_none() {
-            ftll.design.button(mut v, t, "now", "Update now", .Preferences(.Service(.Update(.Now))))
-        } else if status.phase is .Idle || status.phase is .Failed {
-            ftll.design.button(mut v, t, "check", "Check now", .Preferences(.Service(.Update(.Check))))
-        }
-    }
+priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if connection.phase is .Upgrade { version,host: false,installing } {
         v.row("app-ready", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.row(mut v, t, "app-version", "FTLL $version for this Mac",
@@ -180,6 +166,26 @@ priv fn updates_view(connection: Connection, status: ftll.protocol.UpdateStatus,
             if offer.build.is_some() {
                 ftll.design.button(mut v, t, "app-restart", "Restart to update", link_msg(.MatchApp(true)))
             }
+        }
+    }
+}
+
+priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let line = match status.phase {
+        .Idle => if status.available.is_some() { "Update available" } else if status.checked.is_some() { "Up to date" } else { "Not checked yet" }
+        .Checking => "Checking for updates"
+        .Downloading { version } => "Downloading $version"
+        .Waiting { running, builds, .. } => "Waiting for $running turns and $builds builds"
+        .Ready { version } => "Ready to install $version"
+        .Applying { version } => "Installing $version"
+        .Failed { error } => error.clone()
+    }
+    v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.row(mut v, t, "status", "Construct ${status.current}", ftll.design.Row { detail: line.clone() })
+        if status.phase is .Ready && status.unsupported.is_none() {
+            ftll.design.button(mut v, t, "now", "Update now", .Preferences(.Service(.Update(.Now))))
+        } else if status.phase is .Idle || status.phase is .Failed {
+            ftll.design.button(mut v, t, "check", "Check now", .Preferences(.Service(.Update(.Check))))
         }
     }
     if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }
