@@ -66,3 +66,11 @@ any protocol command. Request takes an explicit request ID and delivery policy.
 Each returns Reply or Failed with the original window, thread and serial.
 Watch always requests a snapshot, including when a second window opens a
 thread. Automatic reconnect alone reuses the last cursor.
+
+The repeat-watch probe got two 20-item snapshots and a project list reply.
+One upload reset because the client closed its QUIC stream before the
+storage reply. After retaining that stream, five consecutive direct QUIC
+runs and one TLS run each got both snapshots, a command reply, and an
+exact 1,300,000-byte random blob round trip. Replacing the test Construct
+with a fresh identity at the same address produced “Construct certificate
+changed. Connection refused” in the live app.

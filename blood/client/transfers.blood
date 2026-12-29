@@ -93,7 +93,8 @@ priv fn flush_uploads(state: State, mut live: Session) needs { std.sys.Clock } f
             }
             if sender.offset == bytes.len() {
                 if live.lanes.end(lane, false)? is .Some(end) { live.outgoing.push(move end) }
-                continue
+                // Keep the stream alive until the storage reply. Closing it now can reset queued QUIC writes.
+                sender.ready = false
             }
         }
         live.uploads.insert(lane, move sender)
