@@ -122,7 +122,7 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
                 item.machine.route = report.route
                 item.backend = report.backend.clone()
             }
-            detect_host(mut host, report)
+            detect_host(mut host, report.labels, report.tools)
         }
         item.host = .Some(move host)
         list.push(move item)
@@ -132,21 +132,27 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
         devices: if admin { devices(db, listener)? } else { [] } }
 }
 
-priv fn detect_host(mut host: ftll.protocol.fleet.Host, report: MachineReport) {
+pub fn reported_host(values: ftll.protocol.settings.Values, id: ftll.protocol.MachineId, labels: Vec<ftll.protocol.fleet.Label>) -> ftll.protocol.fleet.Host {
+    let host = fleet_host(values, id, ftll.protocol.fleet.Activity {})
+    detect_host(mut host, labels, [])
+    host
+}
+
+priv fn detect_host(mut host: ftll.protocol.fleet.Host, labels: Vec<ftll.protocol.fleet.Label>, tools: Vec<ftll.protocol.fleet.ToolState>) {
     let found: Map<str, str> = Map.new()
-    for label in report.labels {
+    for label in labels {
         if !found.contains(label.key) { found.insert(label.key.clone(), label.value.clone() ?? "") }
         let known = for typed in host.labels { if typed.key == label.key { break true } } else { false }
         if !known { host.labels.push(ftll.protocol.fleet.Label { key: label.key.clone(), value: label.value.clone(), detected: .Some(true) }) }
     }
     host.labels.sort_by { a, b => std.text.cmp(a.key, b.key) }
     host.labels.truncate(ftll.protocol.fleet.MAX_LABELS)
-    if report.labels.is_empty() { return }
+    if labels.is_empty() { return }
     if host.roles.devices {
         if !found.contains("xcode") && !found.contains("android-sdk") { host.problems.push("Needs Xcode or the Android SDK to host devices") }
         if !found.contains("simlock") { host.problems.push("Simlock isn't installed") }
     }
-    host.capabilities = capabilities(host.roles, found, report.tools)
+    host.capabilities = capabilities(host.roles, found, tools)
 }
 
 priv fn switched(key: str, enabled: bool) -> ftll.protocol.fleet.Capability {
