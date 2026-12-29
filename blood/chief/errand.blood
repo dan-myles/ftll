@@ -9,7 +9,8 @@ priv fn admit(db: ftll.store.Db, dir: str, id: str, spec: ftll.protocol.chief.Er
     let machine = rows[0][1].text()?
     let roles = ftll.protocol.fleet.roles(ftll.construct.settings(db)?, ftll.protocol.MachineId { value: machine.clone() })
     if !roles.threads || roles.cordon == .Some(true) { fail ftll.captain.reject("conflict", "This machine is not taking threads") }
-    let running = active.to_u32()
+    let dreams = db.integer("SELECT count(*) FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.state IN ('starting','running')", [])?
+    let running = (active + dreams).to_u32()
     for worker in ftll.captain.crew(db, dir, "chief")? {
         if worker.status == .Running && db.integer("SELECT count(*) FROM chief_errands WHERE settled IS NULL AND thread=?1", [.Text(worker.thread.value.clone())])? == 0 { running += 1 }
     }

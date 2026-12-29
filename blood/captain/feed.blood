@@ -18,7 +18,8 @@ priv fn record(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, event: ft
         .ThreadDeleted { thread } => {
             let args: Vec<ftll.store.Value> = [.Text(thread.value.clone())]
             let _ = db.execute("UPDATE chief_errands SET state='deleted' WHERE thread=?1 AND settled IS NULL", args)?
-            let _ = db.execute("UPDATE captain_wakes SET pm=NULL WHERE pm=?1 AND state='sending'", args)?
+            let _ = db.execute("UPDATE captain_wakes SET pm=NULL,attempt=attempt+1 WHERE pm=?1 AND state='sending'", args)?
+            let _ = db.execute("UPDATE captain_wakes SET state='failed' WHERE pm=?1 AND state='sent'", args)?
             let _ = db.execute("UPDATE captains SET thread=NULL WHERE thread=?1", args)?
             return
         }
@@ -28,7 +29,9 @@ priv fn record(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, event: ft
     let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", args)?
     let owner = if leader.is_some() { leader.clone() } else { crew_of(db, thread)? }
     if event is .RunFinished { run, outcome_, .. } {
-        if owner == .Some("chief") || db.integer("SELECT EXISTS(SELECT 1 FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.thread=?1 UNION ALL SELECT 1 FROM chief_errands WHERE thread=?1 UNION ALL SELECT 1 FROM swarm_threads t JOIN swarm_batches b ON b.id=t.batch JOIN captain_sessions s ON s.thread=b.by WHERE t.thread=?1 AND s.captain='chief')", args)? != 0 {
+        let cleanup = db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? > 0 &&
+            db.integer("SELECT EXISTS(SELECT 1 FROM issues WHERE worker=?1)", args)? != 0
+        if cleanup || owner == .Some("chief") || db.integer("SELECT EXISTS(SELECT 1 FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.thread=?1 UNION ALL SELECT 1 FROM chief_errands WHERE thread=?1 UNION ALL SELECT 1 FROM swarm_threads t JOIN swarm_batches b ON b.id=t.batch JOIN captain_sessions s ON s.thread=b.by WHERE t.thread=?1 AND s.captain='chief')", args)? != 0 {
             charge(db, mirror, thread, run.value, now)?
         }
         if leader is .Some(id) {

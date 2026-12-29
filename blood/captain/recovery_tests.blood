@@ -54,5 +54,28 @@ test "replaying a claimed wake after dispatch joins one satellite request" {
         end_wake(db, "c", "r", .Failed { message: "late" }, 10)?
         assert wakes(db,"c")?[0].state == .Done
         assert db.integer("SELECT failures FROM captains", [])? == 0
+
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.create_dir_mode("$dir/mirrors", 448)?
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, true)?
+        defer ftll.store.close(move mirror)
+        db.batch("INSERT INTO captain_wakes(captain,pm,at,sources,events,churn,text,state) VALUES('c','pm',11,'[]',1,0,'check','sending')")?
+        assert send(db, "c", "pm", "m", 11)?
+        let queued = std.json.Value.parse(r#"{"reply":"message_queued","id":"q1"}"#)?
+        assert ftll.construct.delivered(db, "captain/c/wake/2/0", .Ok { reply: queued }, 12)?
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
+            INSERT INTO threads VALUES('pm','p',0,'{}');
+            INSERT INTO runs VALUES('later','pm','completed','{}');
+            INSERT INTO items VALUES('msg','pm','later',1,'completed','{"body":{"type":"user_message","text":"check"}}');
+            INSERT INTO events(at,thread,shell,json) VALUES(13,'pm',0,'{"event":"queue.removed","id":"q1"}'),
+                (13,'pm',1,'{"event":"run.started","run":{"id":"later"}}')"#)?
+        assert send(db, "c", "pm", "m", 14)?
+        end_wake(db, "c", "unrelated", .Failed { message: "late" }, 15)?
+        assert wakes(db,"c")?[0].state == .Sent
+        assert reconcile_sent(db, dir, "c", found, 16)?
+        assert wakes(db,"c")?[0].state == .Done
+        assert db.optional("SELECT run FROM captain_wakes WHERE id=2", [])? == .Some("later")
     }
 }

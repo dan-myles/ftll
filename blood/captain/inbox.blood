@@ -2,7 +2,9 @@ namespace ftll.captain
 
 priv fn end_wake(db: ftll.store.Db, project: str, run: str, result: ftll.protocol.RunOutcome, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let args: Vec<ftll.store.Value> = [.Text(project.clone())]
-    let rows = db.query("SELECT id FROM captain_wakes WHERE captain=?1 AND state='sent' AND (run=?2 OR run IS NULL) ORDER BY run IS NULL,id LIMIT 1", [.Text(project.clone()), .Text(run.clone())])?
+    let rows = db.query("SELECT w.id FROM captain_wakes w LEFT JOIN outbox o ON o.request='captain/'||w.captain||'/wake/'||w.id||'/'||w.attempt
+        WHERE w.captain=?1 AND w.state='sent' AND (w.run=?2 OR (w.run IS NULL AND json_extract(o.outcome,'$.reply.id') IS NULL))
+        ORDER BY w.run IS NULL,w.id LIMIT 1", [.Text(project.clone()), .Text(run.clone())])?
     if rows.is_empty() { return }
     let failures = db.integer("SELECT failures FROM captains WHERE id=?1", args)?
     let done = result is .Completed

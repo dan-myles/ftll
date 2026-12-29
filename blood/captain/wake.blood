@@ -135,17 +135,7 @@ priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
     if found.running && existing.is_none() { return }
     if send(db, id, pm, existing ?? found.machine.clone(), now)? { return }
     if found.running { return }
-    for sent in db.query("SELECT run FROM captain_wakes WHERE captain=?1 AND state='sent' LIMIT 1", args)? {
-        if sent[0] is .Text(run) {
-            let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, false)?
-            defer ftll.store.close(move mirror)
-            if mirror.optional("SELECT status FROM runs WHERE id=?1 AND status!='running'", [.Text(run.clone())])? is .Some(status) {
-                let result: ftll.protocol.RunOutcome = match status { "completed" => .Completed, "failed" => .Failed { message: "" }, _ => .Interrupted { reason: "" } }
-                end_wake(db, id, run, result, now)?
-            }
-        }
-        return
-    }
+    if reconcile_sent(db, dir, id, found, now)? { return }
     claim(db, dir, id, found, settings, now)?
 }
 
@@ -173,4 +163,37 @@ pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, st
         plan(db, dir, id, now)?
         db.commit()?
     }
+}
+
+// A queued delivery can finish before its outbox receipt reaches us. The
+// queue id identifies the removal and the matching prompt identifies its
+// run, even when another turn finished while the wake was waiting.
+priv fn reconcile_sent(db: ftll.store.Db, dir: str, id: str, found: Located, now: i64) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT w.id,w.run,w.text,json_extract(o.outcome,'$.reply.id') FROM captain_wakes w
+        LEFT JOIN outbox o ON o.request='captain/'||w.captain||'/wake/'||w.id||'/'||w.attempt
+        WHERE w.captain=?1 AND w.pm=?2 AND w.state='sent' ORDER BY w.id LIMIT 1",
+        [.Text(id.clone()), .Text(found.thread.id.value.clone())])?
+    if rows.is_empty() { return false }
+    let row = rows[0]
+    let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, false)?
+    defer ftll.store.close(move mirror)
+    let bound = optional(row[1])
+    if bound.is_none() && row[3] is .Text(queue_id) {
+        bound = mirror.optional("SELECT json_extract(e.json,'$.run.id') FROM events e WHERE e.thread=?1
+            AND e.seq>(SELECT max(seq) FROM events WHERE thread=?1 AND json_extract(json,'$.event')='queue.removed' AND json_extract(json,'$.id')=?2)
+            AND json_extract(e.json,'$.event')='run.started'
+            AND EXISTS(SELECT 1 FROM items WHERE thread=?1 AND run=json_extract(e.json,'$.run.id')
+                AND json_extract(json,'$.body.type')='user_message' AND json_extract(json,'$.body.text')=?3)
+            ORDER BY e.seq LIMIT 1", [.Text(found.thread.id.value.clone()), .Text(queue_id.clone()), row[2].clone()])?
+        if bound is .Some(run) {
+            let _ = db.execute("UPDATE captain_wakes SET run=?2 WHERE id=?1", [row[0].clone(), .Text(run.clone())])?
+        }
+    }
+    if bound is .Some(run) {
+        if mirror.optional("SELECT status FROM runs WHERE id=?1 AND status!='running'", [.Text(run.clone())])? is .Some(status) {
+            let result: ftll.protocol.RunOutcome = match status { "completed" => .Completed, "failed" => .Failed { message: "" }, _ => .Interrupted { reason: "" } }
+            end_wake(db, id, run, result, now)?
+        }
+    }
+    true
 }
