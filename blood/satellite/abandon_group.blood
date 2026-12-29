@@ -1,0 +1,57 @@
+namespace ftll.satellite
+
+// A crash can leave a group intent and any prefix of its worktrees before
+// the landing transaction. The import request identifies the private root.
+priv fn abandon_group(db: ftll.store.Db, data: str, transfer: str, thread: str)
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ftll.store.Sqlite }
+    fails { ftll.store.Error, ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
+    if db.thread(thread)?.is_some() || db.optional("SELECT thread FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])?.is_some() { return }
+    let tag = ftll.worktree.root_tag(ftll.protocol.RequestId { value: "move/$transfer/$thread" },true)
+    let root = resolve_project("$data/$WORKTREES")?
+    let home = "$root/.groups"
+    if !std.sys.Fs.exists("$home/$tag.json")? || resolve_project(home)? != home { return }
+    let path = "$home/$tag"
+    let guard = writer_lock(data,path)?
+    defer std.os.close_quiet(move guard)
+    if db.integer("SELECT EXISTS(SELECT 1 FROM threads WHERE json_extract(json,'$.workspace.path')=?1)",[.Text(path.clone())])? != 0 { return }
+    let fd = std.sys.Fs.open("$path.json",.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let raw = std.sys.Fs.read_regular_bounded_fd(fd,65536)?
+    let fields = std.json.decode_bytes<Vec<std.json.Value>>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    let branch = "ftll/group-${tag[0..16]}"
+    if fields.len() != 3 || fields[1].as_str() != .Some(branch.clone()) { return }
+    let layout = std.json.decode<Vec<ftll.protocol.Repository>>(std.json.encode(fields[0])) catch { _ => fail ftll.store.Error.Invalid }
+    let heads = std.json.decode<Vec<str>>(std.json.encode(fields[2])) catch { _ => fail ftll.store.Error.Invalid }
+    if layout.len() < 2 || layout.len() != heads.len() { return }
+    ftll.protocol.check_layout(layout[0].project,layout) catch { _ => fail ftll.store.Error.Invalid }
+    if std.sys.Fs.exists(path)? {
+        let projects: Vec<str> = []
+        for i in 0..layout.len() {
+            let member = layout[i]
+            let .Some(row) = db.project(member.project.value)? else { return }
+            let project = std.json.decode<ftll.protocol.Project>(row) catch { _ => fail ftll.store.Error.Invalid }
+            projects.push(project.path.clone())
+            let dir = "$path/${member.folder}"
+            if !std.sys.Fs.exists(dir)? { continue }
+            if resolve_project(dir)? != dir { return }
+            ftll.worktree.validate_workspace(project.path,dir)?
+            if move_git(dir,["symbolic-ref","HEAD"])? != "refs/heads/$branch" ||
+                ftll.worktree.revision(dir,"HEAD")? != heads[i] ||
+                !move_git(dir,["status","--porcelain","--ignored","--untracked-files=normal"])?.is_empty() { return }
+        }
+        // A missing member is normal on retry. Git rechecks cleanliness,
+        // and rmdir leaves any other files in the parent in place.
+        for i in 0..layout.len() {
+            let folder = layout[i].folder
+            let dir = "$path/$folder"
+            if std.sys.Fs.exists(dir)? { ftll.worktree.remove_worktree(projects[i],dir,false)? }
+            let parent = std.path.parent(folder) ?? ""
+            while !parent.is_empty() && parent != "." {
+                std.os.rmdir_bytes("$path/$parent") catch { std.os.Errno { .. } => break }
+                parent = std.path.parent(parent) ?? ""
+            }
+        }
+        std.os.rmdir_bytes(path)?
+    }
+    std.sys.Fs.remove("$path.json")?
+}

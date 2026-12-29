@@ -17,14 +17,14 @@ priv fn next_retirement(db: ftll.store.Db) -> Option<str> needs { ftll.store.Sql
 // returns, and never start deleting while an import is preparing its session.
 priv fn drain_retirements(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    if now < run.retire_due { return }
+    if now < run.retire_due || run.imports != 0 { return }
     if !run.removing_files && db.optional("SELECT value FROM meta WHERE key GLOB 'move-files:*' ORDER BY rowid LIMIT 1",[])? is .Some(raw) {
         let job = std.json.decode<MoveFiles>(raw) catch { _ => fail ftll.store.Error.Invalid }
         run.removing_files = queue.try_send(.RetireFiles(move job)).is_ok()
         if !run.removing_files { return }
     }
     if !run.agents { run.retire_due = std.i64.MAX; return }
-    if run.retiring || run.imports != 0 { return }
+    if run.retiring { return }
     let .Some(id) = next_retirement(db)? else { run.retire_due = std.i64.MAX; return }
     run.retiring = queue.try_send(.RetireSession(ftll.backend.SessionId { value: move id })).is_ok()
 }

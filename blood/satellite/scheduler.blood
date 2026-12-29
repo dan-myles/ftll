@@ -148,7 +148,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 }
             }
         }
-        if (run.retiring && pending.call.command is .Transfer(.Import { .. })) || run.draining == .Some(pending.thread.clone()) || run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
+        if ((run.retiring || run.removing_files) && pending.call.command is .Transfer(.Import { .. })) || run.draining == .Some(pending.thread.clone()) || run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
             run.waiting.push_back(move request)
             continue
         }

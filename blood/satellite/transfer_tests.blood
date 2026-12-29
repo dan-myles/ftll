@@ -170,13 +170,34 @@ test "group replay preserves checkpoint trees and refuses edits made after landi
         let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: members[0].project.clone(), workspace: .Some(ws.clone()),
             title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
         let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None, group: .Some(group.clone()) }
-        let first = unpack_group(blobs,file,base,targets,manifest,group)?
+        let home = "$base/$WORKTREES"
+        let first = unpack_group(blobs,file,home,targets,manifest,group)?
         assert ftll.worktree.capture_group(first.path,members)? == ftll.worktree.capture_group(ws.path,members)?
         assert move_git(targets[1],["rev-parse","refs/ftll/transfer/travel/history/0"])? == ftll.worktree.decode_trees(members,history)?[1]
-        assert unpack_group(blobs,file,base,targets,manifest,group)?.path == first.path
+        assert unpack_group(blobs,file,home,targets,manifest,group)?.path == first.path
         std.sys.write_text("${first.path}/q/a","later edit")?
-        let changed: Option<ftll.protocol.Workspace> = try unpack_group(blobs,file,base,targets,manifest,group)
+        let changed: Option<ftll.protocol.Workspace> = try unpack_group(blobs,file,home,targets,manifest,group)
         assert changed.is_none()
+        provide { ftll.store.Sqlite } {
+            let db = ftll.store.open("$base/$DATABASE",[satellite_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            for i in 0..members.len() {
+                let project = project_with_id(members[i].project,targets[i],1)
+                let _ = append_event(db,.ProjectAdded(move project),1)?
+            }
+            let abandon = move_call("abandon",.Abandon { thread: manifest.thread.id.clone(), transfer: "travel" })
+            assert commit_move(db,abandon,2)?.contains("accepted")
+            let .Some(raw) = db.optional("SELECT value FROM meta WHERE key='move-files:travel'",[])? else { fail ftll.store.Error.Invalid }
+            let files = std.json.decode<MoveFiles>(raw)?
+            retire_files(base,files)?
+            assert std.sys.Fs.read_text("${first.path}/q/a")? == "later edit"
+            let _ = move_git("${first.path}/q",["restore","a"])?
+            std.sys.Fs.remove("${first.path}/apps/p/new")?
+            ftll.worktree.remove_worktree(targets[1],"${first.path}/q",false)?
+            retire_files(base,files)?
+            retire_files(base,files)?
+            assert !std.sys.Fs.exists(first.path)? && !std.sys.Fs.exists("${first.path}.json")?
+        }
     }
 }
 

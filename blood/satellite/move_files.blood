@@ -6,6 +6,7 @@ priv struct MoveFiles {
     projects: Vec<str>
     checkout: Option<ftll.protocol.Workspace>
     thaw: bool
+    @std.Json(omit_empty) preparation: Option<str> = .None
 }
 
 // Decide ownership while the original thread is still present. Keep shared
@@ -47,10 +48,11 @@ priv fn forget_export(dir: str, transfer: str) needs { std.sys.Process, std.sys.
 priv fn retire_files(data: str, job: MoveFiles) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc, ftll.store.Sqlite }
     fails { ftll.store.Error, ftll.protocol.RpcError, ftll.worktree.Error, std.sys.IoError, std.os.Errno } {
     check_move_id(job.transfer)?
-    if job.projects.is_empty() { return }
     let db = ftll.store.connect("$data/$DATABASE",false)?
     defer ftll.store.close(move db)
     if db.integer("SELECT EXISTS(SELECT 1 FROM transfer_out WHERE transfer=?1)",[.Text(job.transfer.clone())])? != 0 { return }
+    if job.preparation is .Some(thread) { return abandon_group(db,data,job.transfer,thread)? }
+    if job.projects.is_empty() { return }
     if job.thaw {
         for dir in job.projects { forget_export(dir,job.transfer)? }
         return

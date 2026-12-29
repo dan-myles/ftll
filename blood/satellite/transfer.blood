@@ -85,6 +85,9 @@ priv fn change_move(db: ftll.store.Db, command: ftll.protocol.TransferCommand, a
                     retire_move(db,thread,at)?
                 }
                 let _ = db.execute("DELETE FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])?
+            } else if db.thread(thread.value)?.is_none() {
+                let cleanup = MoveFiles { transfer: transfer.clone(), projects: [], checkout: .None, thaw: false, preparation: .Some(thread.value.clone()) }
+                let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?1,?2)",[.Text("move-files:$transfer"),.Text(std.json.encode(cleanup))])?
             }
             // An import already preparing its files must also see this at commit.
             let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?1,?2)",[.Text("abandoned:$transfer"),.Text(thread.value.clone())])?
