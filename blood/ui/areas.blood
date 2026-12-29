@@ -17,6 +17,7 @@ pub struct Navigation {
 }
 
 pub enum AreaInput {
+    Import(u64, Option<SessionPreview>)
     Shell(ftll.protocol.ShellSnapshot)
     Sidebar(ftll.protocol.EventRecord)
     Thread(ftll.protocol.ThreadSnapshot)

@@ -1,0 +1,39 @@
+namespace ftll.desktop
+
+// The picker and the preview both belong to the originating window.
+// Only the local device worker gets the file path. Importing a preview
+// does not dispatch a command or grant the peer a file capability.
+priv fn choose_session(mut app: ftll.ui.App, id: u64, requests: std.sync.Channel<ftll.client.DeviceRequest>, live: bool) -> bool needs { ui.desktop.Host } {
+    let .Some(area) = app.area_pending.lookup(id) else { return false }
+    let reason = "Choose a session in a connected window"
+    if live {
+        let options = ui.desktop.OpenFileOptions { title: .Some("Choose a session file"), prompt: .Some("Preview") }
+        match try ui.desktop.open_files(options) {
+            .Ok(.Some(paths)) if !paths.is_empty() => {
+                if requests.try_send(.Session(area_origin(app, id), paths[0].clone())).is_ok() { return false }
+                reason = "Local file reader is busy"
+            }
+            .Err(_) => reason = "Could not open the file picker"
+            _ => {
+                let _ = app.area_pending.remove(id)
+                ftll.ui.area_receive(mut app, .Import(id, .None), .Some(area))
+                return true
+            }
+        }
+    }
+    let _ = app.area_pending.remove(id)
+    ftll.ui.area_receive(mut app, .Failed(id, reason), .Some(area))
+    true
+}
+
+priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> bool {
+    match move event {
+        .Session(origin, preview) => {
+            let ftll.client.Conversation { agent, path, messages, shortened } = move preview
+            let local = ftll.ui.SessionPreview { agent, path, messages, shortened }
+            area_result(mut desk, origin, .Import(origin.serial, .Some(move local)))
+        }
+        .Failed(origin, reason) => area_result(mut desk, origin, .Failed(origin.serial, move reason))
+        _ => false
+    }
+}

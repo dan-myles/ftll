@@ -26,10 +26,14 @@ pub fn main() -> u8 {
         defer updates.release()
         let installs = std.sync.Channel.new<ftll.client.Installation>(12)
         defer installs.release()
+        let requests = std.sync.Channel.new<ftll.client.DeviceRequest>(8)
+        defer requests.release()
+        let events = std.sync.Channel.new<ftll.client.DeviceEvent>(8)
+        defer events.release()
         let dark = !args.contains("--light")
         if !name.is_empty() {
             let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
-            provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs) }
+            provide { ftll.ui.Scripted } { return window(move scene, args, path, false, ops, updates, installs, requests, events) }
         }
         if args.contains("--pair-stdin") && args.contains("--run-here") { return 2 }
         if args.contains("--pair-stdin") {
@@ -46,11 +50,11 @@ pub fn main() -> u8 {
             ftll.client.choose(dir, ftll.client.Choice { role: .Commander }) catch { _ => { std.sys.Stdio.eprintln("Cannot save role"); return 2 } }
         }
         let config = provide { ftll.keychain.Security } { try ftll.client.launch() }
-        live_window(config, ops, updates, installs, dark, args, path)
+        live_window(config, ops, updates, installs, requests, events, dark, args, path)
     }
 }
 
-priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, dark: bool, args: Vec<str>, path: str) -> u8 needs {
+priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, dark: bool, args: Vec<str>, path: str) -> u8 needs {
     std.sys.Stdio, std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host
 } {
@@ -63,12 +67,19 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
                 _ => { let _ = updates.send(.Problem("Could not start the client")) }
             }
         }
+        let device = fork {
+            if config is .Ok(target) { ftll.client.device(target, requests, events) }
+            requests.close()
+        }
         let updater = fork {
             ftll.client.installer(installs, ops, updates)
         }
         result = provide { Live(ops.sink(), installs.sink()) } {
-            window(ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }, args, path, true, ops, updates, installs)
+            window(ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }, args, path, true, ops, updates, installs, requests, events)
         }
+        events.close()
+        requests.close()
+        std.tasks.Task.cancel(move device)
         updates.close()
         installs.close()
         ops.close()
@@ -78,7 +89,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     result
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -119,6 +130,10 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             for i in 0..desk.pages.len() {
                 desk.pages[i].state.now_ms = now
                 desk.pages[i].state.tomorrow_nine_ms = tomorrow
+            }
+            for _ in 0..8 {
+                let .Ok(event) = events.try_recv() else { break }
+                if device_event(mut desk, move event) { changed = true }
             }
             while !desk.abandoned.is_empty() {
                 let key = desk.abandoned[desk.abandoned.len() - 1]
@@ -192,7 +207,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
             }
             if !snap && studio_window(mut studios, mut r, mut desk.pages[i], info.h, root) { redraw = true }
-            if area_effects(mut desk.pages[i].state, mut desk.watching, ops, live) || redraw {
+            if area_effects(mut desk.pages[i].state, mut desk.watching, ops, requests, live) || redraw {
                 r.invalidate(id)
                 changed = true
             }

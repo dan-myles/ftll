@@ -1,6 +1,20 @@
 namespace ftll.ui
 
+pub struct SessionPreview {
+    agent: str
+    path: str
+    messages: Vec<ftll.protocol.TranscriptMessage>
+    shortened: bool
+}
+
+pub fn area_import(mut app: App, area: Area) -> u64 {
+    let serial = next_area(mut app, area)
+    app.area_ops.push(.Import(serial))
+    serial
+}
+
 pub enum AreaOp {
+    Import(u64)
     Command(u64, ftll.protocol.Command)
     Get(u64, ftll.protocol.BlobId)
     Put(u64, Vec<u8>)

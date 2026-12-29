@@ -23,7 +23,7 @@ priv fn stop_unused(mut watching: Map<ftll.client.Watch, Vec<u64>>, ops: std.syn
     }
 }
 
-priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, Vec<u64>>, ops: std.sync.Channel<ftll.client.Op>, live: bool) -> bool {
+priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, Vec<u64>>, ops: std.sync.Channel<ftll.client.Op>, requests: std.sync.Channel<ftll.client.DeviceRequest>, live: bool) -> bool needs { ui.desktop.Host } {
     if app.area_ops.is_empty() { return false }
     let pending = std.mem.replace(mut app.area_ops, [])
     let failed = false
@@ -34,6 +34,10 @@ priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, 
         }
         let follow = effect is .Follow
         let op: ftll.client.Op = match move effect {
+            .Import(serial) => {
+                if choose_session(mut app, serial, requests, live) { failed = true }
+                continue
+            }
             .Command(serial, cmd) => .Command(area_origin(app, serial), move cmd)
             .Get(serial, blob) => .Transfer(area_origin(app, serial), .Get(move blob))
             .Put(serial, bytes) => .Transfer(area_origin(app, serial), .Put(move bytes))
