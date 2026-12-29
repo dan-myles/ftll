@@ -1,0 +1,77 @@
+namespace ftll.opencode
+
+priv struct Shell {
+    pub key: str,
+    pub directory: str,
+    pub cursor: u64 = 0,
+    pub delay: u64 = 150,
+    pub due: u64 = 0,
+}
+
+priv fn watch_shell(mut t: Tracker, event: std.json.Value) {
+    let info = field(field(event, "data"), "info")
+    let id = string(info, "id")
+    let call_id = string(field(info, "metadata"), "callID")
+    let session = session_of(event)
+    if !is_segment(id) || !is_segment(call_id) || t.shells.contains(id) { return }
+    if session != t.root && !t.children.contains(session) { return }
+    let key = if session == t.root { "tool:$call_id" } else { "$session/tool:$call_id" }
+    t.shells.insert(id.clone(), Shell { key, directory: string(field(event, "location"), "directory") })
+}
+
+priv fn read_shell(c: Client, id: str, shell: Shell) -> (str, u64) needs { Network } fails { Error } {
+    let path = "shell/$id/output?cursor=${shell.cursor}"
+    if !shell.directory.is_empty() { path.push("&location%5Bdirectory%5D=${component(shell.directory)}") }
+    let result = field(call(c, .Get, path, "")?, "data")
+    let cursor = field(result, "cursor").as_u64() ?? shell.cursor
+    if cursor < shell.cursor { fail .Gap }
+    (string(result, "output"), cursor)
+}
+
+priv fn poll_shells(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+    needs { Network, ftll.backend.EventSink } {
+    let now = std.sys.Clock.now()
+    let pending = std.sync.Shared.with_mutex(shared) { mut state =>
+        let tasks: Vec<(str, str, Shell)> = []
+        for key in state.tracked.keys_view() {
+            if key.starts_with(RESTRICTED) != restricted { continue }
+            let .Some(t) = state.tracked.get_view(key) else { continue }
+            for id in t.shells.keys_view() {
+                if t.shells.lookup(id) is .Some(shell) && shell.due <= now { tasks.push((key.clone(), id.clone(), shell)) }
+            }
+        }
+        tasks
+    }
+    for (key, id, shell) in pending {
+        let read = try read_shell(c, id, shell)
+        std.sync.Shared.with_mutex(shared) { mut state =>
+            if state.tracked.remove(key) is .Some(t) {
+                if t.shells.remove(id) is .Some(current) {
+                    if current.key == shell.key && current.cursor == shell.cursor {
+                        if read is .Ok((output, cursor)) {
+                            if !output.is_empty() && cursor > current.cursor {
+                                emit(t, .TextDelta { key: current.key.clone(), text: output.clone() })
+                            }
+                            current.cursor = cursor
+                            current.delay = 150
+                        } else { current.delay = std.num.min(2000, current.delay * 2) }
+                        current.due = std.sys.Clock.now() + current.delay * 1000000
+                    }
+                    t.shells.insert(id.clone(), move current)
+                }
+                state.tracked.insert(key.clone(), move t)
+            }
+        }
+    }
+}
+
+pub fn shell_output(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool)
+    needs { Network, ftll.backend.EventSink } {
+    while !std.tasks.scope_cancelled() {
+        let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut state =>
+            if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
+        }
+        if api is .Some(c) { poll_shells(shared, c, restricted) }
+        std.sys.Clock.sleep(std.time.millis(150))
+    }
+}

@@ -185,21 +185,14 @@ priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     let stream = subscribe(c)?
     defer http.HttpStream.close(move stream)
     let parser = Decoder {}
+    let held = Held {}
     while !std.tasks.scope_cancelled() {
         let event = next_event(mut stream, mut parser)?
         if string(event, "type") == "server.connected" {
             reconcile_all(shared, c, restricted)?
             continue
         }
-        std.sync.Shared.with_mutex(shared) { mut s =>
-            for key in s.tracked.keys() {
-                if key.starts_with(RESTRICTED) != restricted { continue }
-                if s.tracked.remove(key) is .Some(t) {
-                    t.apply(event)
-                    s.tracked.insert(key.clone(), move t)
-                }
-            }
-        }
+        route_event(shared, c, restricted, mut held, event)?
     }
 }
 

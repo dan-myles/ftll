@@ -36,6 +36,7 @@ pub struct Tracker {
     priv steers: Set<str> = Set.new(),
     priv floor: Map<str, u64> = Map.new(),
     pub children: Map<str, str> = Map.new(),
+    priv shells: Map<str, Shell> = Map.new(),
     priv cards: Map<str, str> = Map.new(),
     priv open: Map<str, Request> = Map.new(),
     priv settled: Map<str, bool> = Map.new(),
@@ -58,6 +59,7 @@ priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { f
     t.delivered = false
     t.text.clear()
     t.tools.clear()
+    t.shells.clear()
 }
 
 priv fn item(t: Tracker, id: str, key: str, status: ftll.protocol.ItemStatus, move body: ftll.protocol.TurnItemBody)
@@ -168,6 +170,8 @@ pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend
     let data = field(event, "data")
     let form = field(data, "form")
     let id = if kind == "form.created" { string(form, "sessionID") } else { string(data, "sessionID") }
+    if kind == "shell.created" { watch_shell(mut t, event); return }
+    if kind == "shell.exited" { let _ = t.shells.remove(string(data, "id")); return }
     if kind == "session.created" {
         let parent = string(data, "parentID")
         if (parent == t.root || t.children.contains(parent)) && is_segment(id) {
@@ -239,6 +243,11 @@ pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend
             }
             tool_item(mut t, id, key, tool, data, status)
             if status == .Running { t.tools.insert(move full, move tool) }
+            else {
+                for shell in t.shells.keys() {
+                    if t.shells.get_view(shell) is .Some(watch) && watch.key == full { let _ = t.shells.remove(shell) }
+                }
+            }
         },
         _ => (),
     }

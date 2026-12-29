@@ -1,0 +1,51 @@
+namespace ftll.opencode
+
+priv fn stand_in(listener: std.os.Fd, expected: str, body: str)
+    needs { std.sys.Net, std.sys.Poll } fails { std.sys.IoError, Error } {
+    if !readable(listener.borrow().raw_fd(), 60000000000)? { fail Error.Gap }
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        if bytes.len() > 65536 || !readable(fd.borrow().raw_fd(), 60000000000)? { fail Error.Gap }
+        if std.sys.Net.recv_upto(fd, mut bytes, 8192)? == 0 { fail Error.Gap }
+        let request = bytes.to_str() ?? ""
+        if !request.contains("\r\n\r\n") { continue }
+        if !request.starts_with("$expected HTTP/1.1") { fail Error.Invalid }
+        if expected.ends_with("/prompt") && !request.contains("work") { continue }
+        break
+    }
+    std.sys.Net.send(fd, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body")?
+}
+
+priv fn replacement_requests(listener: std.os.Fd) needs { std.sys.Net, std.sys.Poll } fails { Error } {
+    let good = r#"{"version":"2.4.6"}"#
+    let changed = r#"{"version":"2.5.0"}"#
+    try {
+        stand_in(listener, "GET /api/info", good)?
+        stand_in(listener, "GET /api/info", changed)?
+        stand_in(listener, "GET /api/info", good)?
+        stand_in(listener, "GET /api/session/active", r#"{"data":{}}"#)?
+        stand_in(listener, "POST /api/session/ses_1/prompt", r#"{"data":{"id":"msg_1"}}"#)?
+    } catch { std.sys.IoError { .. } => fail Error.Transport, e => fail e }
+}
+
+test "a restart runs only the audited OpenCode version" {
+    provide { std.sys.Host, http.DnsLookup, std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let c = client(std.sys.Net.local_port(listener)?, "test")
+        scope {
+            let server = fork { replacement_requests(listener)? }
+            let result = try {
+                let _ = version(c)?
+                let denied = try send(c, "ses_1", "msg_0", ftll.backend.prompt("work"))
+                if !(denied is .Err(.Version)) { fail Error.Invalid }
+                send(c, "ses_1", "msg_1", ftll.backend.prompt("work"))?
+            }
+            let done = std.tasks.Task.join(move server)
+            result?
+            done?
+        }
+    }
+}

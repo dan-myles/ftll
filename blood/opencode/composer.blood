@@ -110,6 +110,7 @@ pub fn prompt_body(id: str, prompt: ftll.backend.Prompt) -> str fails { Error } 
 pub fn send(c: Client, session: str, id: str, prompt: ftll.backend.Prompt)
     needs { Network } fails { Error } {
     if !is_segment(session) || !is_segment(id) { fail .Invalid }
+    let _ = version(c)?
     if prompt.intent == .Start {
         let active = call(c, .Get, "session/active", "")?
         if (try field(active, "data").get(session)) is .Ok(_) { fail .Busy }

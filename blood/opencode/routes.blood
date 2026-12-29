@@ -1,0 +1,128 @@
+namespace ftll.opencode
+
+priv struct Queue {
+    pub events: std.VecDeque<str> = std.VecDeque.new(),
+    pub bytes: u64 = 0,
+    pub dropped: u64 = 0,
+}
+
+priv struct Held {
+    pub queues: Map<str, Queue> = Map.new(),
+    pub bytes: u64 = 0,
+}
+
+priv fn discard_oldest(mut queue: Queue) -> u64 {
+    let .Some(entry) = queue.events.pop_front() else { return 0 }
+    queue.bytes -= entry.len()
+    queue.dropped += 1
+    entry.len()
+}
+
+priv fn hold_event(mut h: Held, id: str, event: std.json.Value) fails { Error } {
+    if !h.queues.contains(id) && h.queues.len() >= 4096 { fail .Gap }
+    let q = h.queues.remove(id) ?? Queue {}
+    let text = event.encode()
+    if text.len() > 4194304 { q.dropped += 1 }
+    else {
+        q.bytes += text.len()
+        h.bytes += text.len()
+        q.events.push_back(move text)
+        while q.events.len() > 2000 || q.bytes > 8388608 { h.bytes -= discard_oldest(mut q) }
+    }
+    h.queues.insert(id.clone(), move q)
+    while h.bytes > 33554432 {
+        let largest = ""
+        let size: u64 = 0
+        for key in h.queues.keys_view() {
+            if h.queues.get_view(key) is .Some(queue) && queue.bytes > size {
+                largest = key.clone()
+                size = queue.bytes
+            }
+        }
+        let .Some(queue) = h.queues.remove(largest) else { fail .Gap }
+        h.bytes -= discard_oldest(mut queue)
+        h.queues.insert(move largest, move queue)
+    }
+}
+
+priv fn session_of(event: std.json.Value) -> str {
+    let data = field(event, "data")
+    match string(event, "type") {
+        "form.created" => string(field(data, "form"), "sessionID"),
+        "shell.created" => string(field(field(data, "info"), "metadata"), "sessionID"),
+        _ => string(data, "sessionID"),
+    }
+}
+
+priv fn owner(s: State, id: str, restricted: bool) -> Option<str> {
+    let key = if restricted { "$RESTRICTED$id" } else { id.clone() }
+    if s.tracked.contains(key) { return .Some(key) }
+    for name in s.tracked.keys_view() {
+        if name.starts_with(RESTRICTED) != restricted { continue }
+        if s.tracked.get_view(name) is .Some(t) && t.children.contains(id) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
+    mut held: Held, event: std.json.Value) needs { Network, ftll.backend.EventSink } fails { Error } {
+    let id = session_of(event)
+    if !is_segment(id) {
+        match string(event, "type") { "form.replied" | "permission.replied" | "form.cancelled" | "shell.exited" => (), _ => return }
+        std.sync.Shared.with_mutex(shared) { mut s =>
+            for key in s.tracked.keys() {
+                if key.starts_with(RESTRICTED) != restricted { continue }
+                if s.tracked.remove(key) is .Some(t) {
+                    t.apply(event)
+                    s.tracked.insert(key.clone(), move t)
+                }
+            }
+        }
+        return
+    }
+    let target = std.sync.Shared.with_mutex(shared) { mut s => owner(s, id, restricted) }
+    let trail: Vec<str> = []
+    if target is .None {
+        hold_event(mut held, id, event)?
+        let current = id.clone()
+        for _ in 0..64 {
+            if trail.contains(current) { fail .Gap }
+            trail.push(current.clone())
+            let parent = if current == id && string(event, "type") == "session.created" {
+                string(field(event, "data"), "parentID")
+            } else {
+                let info = call(c, .Get, path_for(current)?, "") catch {
+                    Error.Http(404) => { forget_queue(mut held, id); return },
+                    e => fail e,
+                }
+                string(field(info, "data"), "parentID")
+            }
+            if !is_segment(parent) { forget_queue(mut held, id); return }
+            target = std.sync.Shared.with_mutex(shared) { mut s => owner(s, parent, restricted) }
+            if target is .Some(_) { break }
+            current = move parent
+        }
+    }
+    let .Some(key) = target else { fail .Gap }
+    let queued = held.queues.remove(id)
+    if queued is .Some(q) {
+        held.bytes -= q.bytes
+        if q.dropped > 0 { fail .Gap }
+    }
+    std.sync.Shared.with_mutex(shared) { mut s =>
+        if s.tracked.remove(key) is .Some(t) {
+            for child in trail {
+                if !t.children.contains(child) { t.children.insert(child.clone(), "") }
+            }
+            if queued is .Some(queue) {
+                let events = queue.events.clone()
+                while events.pop_front() is .Some(text) { t.apply(std.json.Value.parse(text) ?? std.json.Value.Null) }
+            } else { t.apply(event) }
+            s.tracked.insert(key.clone(), move t)
+        }
+    }
+}
+
+priv fn forget_queue(mut held: Held, id: str) {
+    if held.queues.remove(id) is .Some(q) { held.bytes -= q.bytes }
+}
