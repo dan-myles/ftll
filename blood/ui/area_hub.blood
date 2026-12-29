@@ -386,14 +386,8 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             }
         }
         v.spacer("space", .Fill, .Hug)
-        if home {
-            ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Files, path: "inbox" }))
-        }
         if !home {
             ftll.design.button(mut v, t, "swarm", "Open swarm", .Navigate(Route { area: .Construct, path: "swarms/project/${app.hub.project.value}" }))
-        }
-        if home && !app.project_id.value.is_empty() {
-            ftll.design.button(mut v, t, "overview", "Project overview", .Hub(.Command(1)))
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")

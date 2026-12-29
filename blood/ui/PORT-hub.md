@@ -4,9 +4,9 @@ Relative to native/crates/ftll-ui/src. All entries still block cutover.
 
 | Rust | Blood | Coverage |
 | --- | --- | --- |
-| home.rs | home.blood | Partial. Activity ranked from the shared sidebar index, queue rows, swarm links, add project, thread selection and new thread. Connecting, retry and machine setup links. Missing first-contact timeout and per-machine totals. |
+| home.rs | home.blood | Partial. Activity ranked from the shared sidebar index, queue rows, swarm links, add project, thread selection and new thread. Connecting, retry and machine setup links. Per-machine counts and activity labels. Missing first-contact timeout. |
 | hub/mod.rs, hub/overview.rs, hub/keys.rs, hub/settings.rs | area_hub.blood | Partial. Independent project picker, goal, start, stop, agent messages, hub feed, project workers, pause, resume, wake, chat, swarm route and palette navigation. |
-| hub/scenes.rs | hub_scenes.blood | Partial. Home, overview, board, artifacts, activity, usage, memory and dreams. |
+| hub/scenes.rs | hub_scenes.blood | Partial. Home and Home review, overview, board, artifacts, activity, usage, memory and dreams. |
 | hub/board | hub_board.blood | Partial. Server paging, facets, sort, task detail with dependency and artifact links, user status changes by drag or button, create task, post, reply and review actions. Priority, labels, dependencies, artifact links and channels are editable at creation. Missing full keyboard shortcuts. |
 | hub/artifacts | hub_artifacts.blood, hub_reader.blood, hub_studio.blood, hub_bridge.blood | Partial. See below. |
 | hub/memory.rs, hub/memory | hub_memory.blood | Partial. File creation and sections, line editor, revision guard, habit and request actions. Revision browser with diff and guarded revert. Missing full multiline editor. |

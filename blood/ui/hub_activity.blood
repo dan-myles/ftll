@@ -81,22 +81,22 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
     let t = app.theme
     let now = app.now_ms
     let from = now - 900000
-    let marks: Vec<ui.Color> = []
-    for _ in 0..60 { marks.push(t.well) }
+    let marks: Vec<u64> = []
+    for _ in 0..60 { marks.push(0) }
     for wake in hub.wakes {
         if wake.at_ < from || wake.at_ > now || !wake.sources.contains(worker.thread) { continue }
-        marks[std.num.min(59, ((wake.at_ - from) / 15000).to_u64())] = t.ink3
+        marks[std.num.min(59, ((wake.at_ - from) / 15000).to_u64())] = 1
     }
     for entry in hub.pending {
         if entry.at_ < from || entry.at_ > now || entry.thread != .Some(worker.thread.clone()) { continue }
-        marks[std.num.min(59, ((entry.at_ - from) / 15000).to_u64())] = t.ink3
+        marks[std.num.min(59, ((entry.at_ - from) / 15000).to_u64())] = 1
     }
     if app.hub.activity.threads.lookup(worker.thread) is .Some(recent) {
         for run in recent.runs {
             let end = run.ended_at ?? (if run.status == .Running { now } else { from })
             if end <= from || run.started_at >= now { continue }
             let start = std.num.max(from, run.started_at)
-            let color = match run.status { .Running => t.live, .Completed => t.palette.chart_3, .Failed => t.failure, .Interrupted => t.ink3 }
+            let color: u64 = match run.status { .Running => 2, .Completed => 3, .Failed => 4, .Interrupted => 1 }
             let first = ((start - from) / 15000).to_u64()
             let last = ((std.num.min(now, end) - from + 14999) / 15000).to_u64()
             for i in first..last { marks[i] = color }
@@ -105,7 +105,17 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
     v.row(worker.thread.value, ui.Box { gap: ftll.design.SPACE_X3, align: .Center, h: .Fixed(34.0) }) { mut v =>
         v.text_box("name", worker.title, .Fixed(154.0), .Fixed(18.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
         v.row("track", ui.Box { h: .Fixed(12.0) }) { mut v =>
-            for i in 0..marks.len() { v.rect("tick-$i", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(marks[i]) }) }) }
+            let pad = if v.width() < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+            let unit = std.num.max(0.0, app.hub.width - pad * 2.0 - 154.0 - ftll.design.SPACE_X3) / 60.0
+            let colors = [t.well, t.ink3, t.live, t.palette.chart_3, t.failure]
+            let start: u64 = 0
+            while start < marks.len() {
+                let end = start + 1
+                while end < marks.len() && marks[end] == marks[start] { end += 1 }
+                let width = (end - start).to_f32() * unit
+                v.rect("span-$start", ui.Box { w: .Fixed(width), h: .Fill, style: v.style(ui.Style { bg: .Some(colors[marks[start]]) }) })
+                start = end
+            }
         }
     }
     v.on_click(.WatchThread(worker.thread.clone()))

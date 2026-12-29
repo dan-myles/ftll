@@ -1,14 +1,15 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
+    let home = name == "home" || name == "home-review"
     let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
     let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
-    if !extra.contains(name) && name != "home" && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
+    if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
     app.hub.project = app.project_id.clone()
     app.hub.name = app.project.clone()
-    app.nav.page = .Some(Route { area: .Hub, path: if name == "home" { "home" } else { "overview" } })
+    app.nav.page = .Some(Route { area: .Hub, path: if home { "home" } else { "overview" } })
     if name == "hub-automations" {
         app.hub.rules.creating = true
     }
@@ -29,6 +30,37 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             backend: "opencode", status: statuses[i], created_at: 0, updated_at: app.now_ms - ages[i] * 60000 })
         if i < 3 { hub.workers.push(ftll.protocol.hub.project.Worker { thread: id.clone(), title: names[i].clone(), status: statuses[i] }) }
         app.recent.push(names[i].clone())
+    }
+    if home {
+        let parity = ftll.protocol.ProjectId { value: "p-parity" }
+        let second = ftll.protocol.ProjectId { value: "p-frame" }
+        let toolkit = ftll.protocol.ProjectId { value: "p-rune" }
+        shell.projects.push(ftll.protocol.Project { id: parity.clone(), name: if name == "home" { "Parity" } else { "ftll swarm" }, path: "", created_at: 0 })
+        shell.projects.push(ftll.protocol.Project { id: second.clone(), name: "Frame budget", path: "", created_at: 0 })
+        shell.projects.push(ftll.protocol.Project { id: toolkit.clone(), name: "rune-kit", path: "", created_at: 0 })
+        shell.threads[2].project = toolkit.clone()
+        for title in ["Pixel status marks for the sidebar", "Stream replies into the transcript", "Wake the swarm after review", "Record the event log", "Measure idle frames", "Sync project memory", "Pin the release notes"] {
+            let i = shell.threads.len()
+            shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "thread-$i" }, title: title.clone(), project: project.clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: 1000000 - i.to_i64() * 60000 })
+        }
+        hub.project = parity.clone()
+        let other = hub.clone()
+        other.project = move second
+        other.workers[0].status = .Running
+        for i in 3..12 {
+            hub.workers.push(ftll.protocol.hub.project.Worker { thread: ftll.protocol.ThreadId { value: "worker-$i" }, title: "Review $i", status: .Idle })
+        }
+        app.hub.snapshot.hubs.push(hub.clone())
+        hub = move other
+        if name == "home-review" {
+            shell.threads[1].machine = .Some(ftll.protocol.MachineId { value: "studio" })
+            shell.threads[2].machine = .Some(ftll.protocol.MachineId { value: "forge" })
+            shell.threads[1].activity = .Some("Reading panel.rs")
+            shell.threads[2].activity = .Some("Running cargo test")
+            app.files.loaded = true
+            app.files.inbox.rows.push(Ticket { revision: 1, source: "scene", identity: "review", project: .Some(project.clone()), title: "ftll swarm", meta: "Which lands first, the protocol split or the event log? · ftll · this-mac", detail: "", ask: .Questions([]) })
+            app.files.inbox.rows.push(Ticket { revision: 2, source: "scene", identity: "approval", project: .Some(project.clone()), title: names[0].clone(), meta: "Run sqlx migrate run · ftll · studio", detail: "", ask: .Permit { once: "Allow once", always: [] } })
+        }
     }
     app.side.loaded = true
     app.side.list.load(shell)
@@ -73,6 +105,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     app.hub.snapshot.hubs.push(move hub)
     let hubs = app.hub.snapshot.clone()
     side_hubs(mut app.side, hubs)
+    if home { app.side.list.waiting = 2 }
     if name == "dream-settings" { dream_update(mut app, .Edit) }
     if name == "hub-settings" {
         app.nav.page = .Some(Route { area: .Hub, path: "overview" })

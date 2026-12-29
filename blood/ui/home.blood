@@ -6,6 +6,9 @@ priv struct HomeGroup {
 }
 
 priv struct HomeSummary {
+    machines: u64 = 0
+    listed: u64 = 0
+    projects: u64 = 0
     waiting: HomeGroup = HomeGroup {}
     running: HomeGroup = HomeGroup {}
     failed: HomeGroup = HomeGroup {}
@@ -23,17 +26,25 @@ priv fn HomeGroup.add(mut section: HomeGroup, list: SideList, slot: u64) {
 
 priv fn home_summary(list: SideList) -> HomeSummary {
     let result = HomeSummary {}
+    let machines: Map<ftll.protocol.MachineId, bool> = Map.new()
+    let unknown = false
+    for project in list.projects { if !project.sidebar.archived && !project.sidebar.scratch { result.projects += 1 } }
     for i in 0..list.rows.len() {
         let row = list.rows[i]
         if row.deleted || list.hidden.contains(row.data.id) || row.data.sidebar.shelf is .Archived { continue }
         if list.project_index.lookup(row.data.project) is .Some(p) && list.projects[p].sidebar.archived { continue }
+        result.listed += 1
         match row.data.status {
             .NeedsInput | .NeedsApproval => result.waiting.add(list, i)
-            .Running => result.running.add(list, i)
+            .Running => {
+                result.running.add(list, i)
+                if row.data.machine is .Some(id) { machines.insert(id.clone(), true) } else { unknown = true }
+            }
             .Failed => result.failed.add(list, i)
             _ => if !(row.data.sidebar.shelf is .Snoozed) { result.recent.add(list, i) }
         }
     }
+    if !unknown { result.machines = machines.len() }
     result
 }
 
@@ -61,7 +72,7 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
     v.col("section-$title", ui.Box {}) { mut v =>
         if !title.is_empty() {
             v.row("header", ui.Box { align: .Center }) { mut v =>
-                ftll.design.label(mut v, t, "title", title, ftll.design.FONT_HEADING, t.ink)
+                ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_HOME_SECTION, t.ink)
                 v.describe_heading()
                 v.spacer("space", .Fill, .Hug)
                 let count = if section.count == 1 { "1 thread" } else { "${section.count} threads" }
@@ -72,13 +83,17 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
             let thread = list.rows[slot].data
             let detail = thread.project.value.clone()
             if list.project_index.lookup(thread.project) is .Some(i) { detail = list.projects[i].name.clone() }
-            if thread.machine is .Some(machine) { detail.push(" · ${machine.value}") }
+            let age = hub_age(app.now_ms, thread.updated_at)
+            if thread.status == .Running {
+                if thread.activity is .Some(activity) { detail = activity.clone() }
+                if thread.machine is .Some(machine) { age = "${machine.value}  $age" }
+            }
             if thread.status is .NeedsApproval { detail.push(" · Waits for approval") }
             if thread.status is .NeedsInput { detail.push(" · Waits for input") }
             ftll.design.rule(mut v, t, "line-$slot")
             ftll.design.row(mut v, t, thread.id.value, thread.title, ftll.design.Row {
                 status: .Some(hub_status(thread.status)), detail: move detail, height: 64.0,
-                meta: hub_age(app.now_ms, thread.updated_at)
+                meta: move age
             })
             v.on_click(.WatchThread(thread.id.clone()))
             v.describe_click_label("Open ${thread.title}")
@@ -97,62 +112,81 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
         return
     }
     let summary = app.hub.home
-    let n = if app.files.loaded { app.files.inbox.rows.len() } else { summary.waiting.count }
+    let waiting: Vec<u64> = []
+    if !app.files.loaded {
+        for i in 0..app.hub.snapshot.hubs.len() {
+            let hub = app.hub.snapshot.hubs[i]
+            if !hub.enabled { continue }
+            let (state, _) = hub_standing(hub)
+            if state == .Waiting { waiting.push(i) }
+        }
+    }
+    let n = if app.files.loaded { app.files.inbox.rows.len() } else { summary.waiting.count + waiting.len() }
+    let decisions = waiting.is_empty() && for row in app.files.inbox.rows {
+        if row.ask is .Notice || row.ask is .Restricted { break false }
+    } else { true }
     let runs = summary.running.count
-    let title = if n > 1 { "$n items in your Inbox." } else if n == 1 { "1 item in your Inbox." }
+    let title = if n > 0 && decisions { if n == 1 { "One decision needs you." } else { "$n decisions need you." } }
+        else if n > 1 { "$n items in your Inbox." } else if n == 1 { "One item in your Inbox." }
         else if runs > 1 { "$runs agents working" } else if runs == 1 { "1 agent working" } else { "All quiet" }
-    let subtitle = if runs == 1 { "1 thread is running." } else if runs > 1 { "$runs threads are running." }
-        else if app.side.list.projects.is_empty() { "Add a project to start your first thread." } else { "No threads are running." }
-    v.row("hero", ui.Box { min_h: 112.0, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+    let thread_unit = if summary.listed == 1 { "thread" } else { "threads" }
+    let project_unit = if summary.projects == 1 { "project" } else { "projects" }
+    let subtitle = if summary.projects == 0 { "Add a project to start your first thread." }
+        else if runs == 0 || n == 0 { "${summary.listed} $thread_unit in ${summary.projects} $project_unit" }
+        else if runs == 1 { "One thread is running." }
+        else if summary.machines > 1 { "$runs threads are running across ${summary.machines} machines." }
+        else { "$runs threads are running." }
+    v.row("hero", ui.Box { min_h: 128.0, align: .Center, gap: ftll.design.SPACE_X6 }) { mut v =>
         if app.construct_mark is .Some(art) && v.width() >= 700.0 {
             ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL)
         }
         v.col("summary", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_HOME_HEAD, t.ink)
             v.describe_heading()
             ftll.design.label(mut v, t, "summary", subtitle, ftll.design.FONT_BODY, t.ink2)
         }
         if !app.project_id.value.is_empty() {
-            ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "new", "New thread", .Reset, ftll.design.Button { tone: .Primary, hint: "⌘N" })
         } else {
             ftll.design.button(mut v, t, "add", "Add project", .Side(.Show(.Add)), ftll.design.Button { tone: .Primary })
         }
     }
-    if app.files.loaded {
+    if n > 0 {
         v.col("requests", ui.Box {}) { mut v =>
-            for i in 0..std.num.min(n, 5) {
-                let row = app.files.inbox.rows[i]
-                ftll.design.rule(mut v, t, "rule-$i")
-                ftll.design.row(mut v, t, "request-${row.revision}", row.title, ftll.design.Row {
-                    detail: row.meta.clone(), status: .Some(.Waiting), height: 64.0
-                })
-                v.on_click(.Hub(.Ticket(row.revision)))
-                v.describe_click_label("Answer ${row.title}")
+            if app.files.loaded {
+                for i in 0..std.num.min(n, 5) {
+                    let row = app.files.inbox.rows[i]
+                    ftll.design.rule(mut v, t, "rule-$i")
+                    v.row("request-${row.revision}", ui.Box { align: .Center, min_h: 76.0 }) { mut v =>
+                        ftll.design.row(mut v, t, "item", row.title, ftll.design.Row {
+                            detail: row.meta.clone(), status: .Some(.Waiting), height: 64.0
+                        })
+                        v.on_click(.Hub(.Ticket(row.revision)))
+                        v.describe_click_label("Answer ${row.title}")
+                        ftll.design.button(mut v, t, "review", "Review", .Hub(.Ticket(row.revision)))
+                    }
+                }
+            } else {
+                for i in waiting {
+                    let hub = app.hub.snapshot.hubs[i]
+                    let .Some(p) = app.side.list.project_index.lookup(hub.project) else { continue }
+                    let name = app.side.list.projects[p].name
+                    let count = hub.board.waiting.to_u64()
+                    for worker in hub.workers { if worker.status is .NeedsInput || worker.status is .NeedsApproval { count += 1 } }
+                    ftll.design.rule(mut v, t, "line-$i")
+                    ftll.design.row(mut v, t, "swarm-$i", name, ftll.design.Row {
+                        detail: if count == 0 { "Swarm · Paused" } else { "Swarm · $count waiting on you" }, status: .Some(.Waiting), height: 64.0
+                    })
+                    v.on_click(.Hub(.Project(hub.project.clone())))
+                    v.describe_click_label("Open $name overview")
+                }
+                home_group(app, mut v, "", summary.waiting)
             }
-        }
-    } else { home_group(app, mut v, "", summary.waiting) }
-    home_group(app, mut v, "Running", summary.running)
-    home_group(app, mut v, "Failed", summary.failed)
-    v.col("swarms", ui.Box {}) { mut v =>
-        let shown: u64 = 0
-        for hub in app.hub.snapshot.hubs {
-            if !hub.enabled { continue }
-            let .Some(i) = app.side.list.project_index.lookup(hub.project) else { continue }
-            let project = app.side.list.projects[i]
-            if project.sidebar.archived { continue }
-            if shown == 0 {
-                ftll.design.label(mut v, t, "title", "Swarms", ftll.design.FONT_HEADING, t.ink)
-                v.describe_heading()
-            }
-            ftll.design.rule(mut v, t, "rule-$shown")
-            ftll.design.row(mut v, t, project.id.value, project.name, ftll.design.Row {
-                detail: hub.settings.goal.clone() ?? "", meta: if hub.paused { "Paused" } else { "${hub.metrics.tasks_open} open" }
-            })
-            v.on_click(.Hub(.Project(project.id.clone())))
-            v.describe_click_label("Open ${project.name} overview")
-            shown += 1
-            if shown == 5 { break }
+            ftll.design.rule(mut v, t, "end")
+            if n > 5 { ftll.design.button(mut v, t, "inbox", "Open inbox", .Navigate(Route { area: .Files, path: "inbox" })) }
         }
     }
+    home_group(app, mut v, "Running", summary.running)
+    home_group(app, mut v, "Failed", summary.failed)
     home_group(app, mut v, "Recent threads", summary.recent)
 }
