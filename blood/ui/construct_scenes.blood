@@ -327,7 +327,8 @@ pub fn sample_visual(mut app: App, name: str, move html: str, move bytes: Vec<u8
     entry.png = move bytes
     if name == "visual-expanded" { app.construct.visuals.expanded = .Some(1) }
     app.construct.visuals.rows.insert(1, move entry)
-    if table { item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false })
+    if table {
+        item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false })
         reply_footer(mut app.transcript,ftll.protocol.RunId { value: "r1" })
     }
     true

@@ -12,6 +12,7 @@ pub struct AgentVisual {
     png: Vec<u8> = []
     problem: str = ""
     source_open: bool = false
+    table: bool = false
 }
 
 pub struct Visuals {
@@ -55,7 +56,8 @@ priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem, live: bool = f
     if app.construct.visuals.rows.lookup(row) is .Some(old) && old.art is .Some(art) {
         app.construct.visuals.images.push(art.id)
     }
-    app.construct.visuals.rows.insert(row, AgentVisual { id: item.id.clone(), source })
+    let table = if source is .Html { html, .. } { std.text.ascii_lower_str(html).contains("<table") } else { false }
+    app.construct.visuals.rows.insert(row, AgentVisual { id: item.id.clone(), source, table })
 }
 
 priv fn visual_reset(mut app: App) {
@@ -134,6 +136,10 @@ priv fn visual_receive(mut app: App, serial: u64, input: AreaInput) -> bool {
     true
 }
 
+priv fn art_width(entry: AgentVisual,available: f32) -> f32 {
+    available.min(if entry.table { 692.0 } else { 755.0 })
+}
+
 priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
     for id in app.construct.visuals.images { window.release_image(id) }
@@ -176,7 +182,7 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
         let height: f32 = if entry.source_open { 300.0 }
             else if entry.counts.is_some() { 340.0 }
             else if entry.plot is .Some(plot) { plot.height.to_f32() + 80.0 }
-            else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(720.0) + 52.0 }
+            else if entry.art is .Some(art) { (art_width(entry,app.transcript.width) * art.aspect).min(720.0) + 84.0 }
             else { 160.0 }
         height += app.transcript.messages[row].blocks[0].layout.paragraph_gap
         if app.transcript.messages[row].blocks[0].layout.height != height {
@@ -193,23 +199,40 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
 priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual, height: f32) {
     let t = app.theme
     let chart = entry.plot.is_some() || entry.counts.is_some()
-    v.col("visual-$row", ui.Box { h: .Fixed(height), gap: if entry.counts.is_some() { 4.0 } else if chart { 24.0 } else { 8.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    let image = !entry.source_open && entry.art.is_some()
+    let width = if image { art_width(entry,app.transcript.width) } else { app.transcript.width }
+    v.col("visual-$row", ui.Box { w: .Fixed(width), h: .Fixed(height), gap: if entry.counts.is_some() { 4.0 } else if chart || image { 24.0 } else { 8.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if entry.art is .Some(art) && image {
+            v.col("preview",ui.Box { align: .Center }) { mut v =>
+                ftll.design.artwork(mut v,"image",art,width.min(720.0/art.aspect))
+            }
+        }
         v.row("actions", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "title", entry.source.title(), if chart { ftll.design.BRAND_SECTION } else { ftll.design.TEXT_UI_STRONG }, t.ink)
-            v.spacer("fill", .Fill, .Hug)
-            icon_button(mut v,t,"open",ftll.design.GLYPH_EXTERNAL_LINK,t.word("Open in browser"),.Construct(.Visual(.Open(row))))
+            if entry.table && image && width >= 320.0 {
+                ftll.design.button(mut v,t,"open",t.word("Open in browser"),.Construct(.Visual(.Open(row))))
+                v.spacer("fill",.Fill,.Hug)
+            } else {
+                let font = if chart { ftll.design.BRAND_SECTION } else { ftll.design.TEXT_UI_STRONG }
+                v.text_box("title",entry.source.title(),.Fill,.Hug,v.style(ui.Style { font: t.font(font),color: .Some(if image { t.ink2 } else { t.ink }) }))
+                icon_button(mut v,t,"open",ftll.design.GLYPH_EXTERNAL_LINK,t.word("Open in browser"),.Construct(.Visual(.Open(row))))
+            }
             icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,t.word("Copy source"),.Construct(.Visual(.Copy(row))))
             if app.construct.visuals.saving == 0 {
                 icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, t.word("Save PNG"), .Construct(.Visual(.Save(row))))
             }
-            icon_button(mut v,t,"source",ftll.design.GLYPH_FILE_TEXT,if entry.source_open { t.word("Preview") } else { t.word("Source") },.Construct(.Visual(.Source(row))))
+            if image && !entry.table && width >= 400.0 {
+                ftll.design.button(mut v,t,"source",t.word("View source"),.Construct(.Visual(.Source(row))))
+            } else {
+                icon_button(mut v,t,"source",ftll.design.GLYPH_FILE_TEXT,if entry.source_open { t.word("Preview") } else { t.word("Source") },.Construct(.Visual(.Source(row))))
+            }
             if !entry.source_open && (chart || entry.art.is_some()) {
                 icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,t.word("Expand"),.Construct(.Visual(.Expand(row))))
             }
-            if entry.counts is .Some(counts) && !counts.period.is_empty() {
+            if width >= 460.0 && entry.counts is .Some(counts) && !counts.period.is_empty() {
                 ftll.design.label(mut v,t,"period",counts.period,ftll.design.TEXT_TURN_META,t.ink2)
             }
         }
+        if image { return }
         if entry.source_open {
             let source = visual_source(entry.source)
             v.scroll("source", ui.Box { h: .Fill }) { mut v =>
@@ -217,7 +240,6 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             }
         } else if entry.counts is .Some(counts) { count_view(mut v, t, counts) }
         else if entry.plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
-        else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
         else if !entry.problem.is_empty() {
             ftll.design.paragraph(mut v, t, "problem", entry.problem, t.failure)
             if entry.source is .Html { .. } { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Construct(.Visual(.Retry(row)))) }

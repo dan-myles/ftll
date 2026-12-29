@@ -409,8 +409,15 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             machine_request(mut app, .Build(.Logs { build: move id, after }))
         }
         .ExpandDevice(id) => {
-            navigate(mut app, Route { area: .Machines, path: "devices" }, mut cmds)
-            cmds.send(.Machines(.Watch(move id)))
+            // Both views own the same active lease. Closing the panel through
+            // navigation would discard the subscription and the decoder.
+            if app.nav.panel is .Some(panel) && panel.area == .Machines && app.machines.thread_panel &&
+                app.machines.page == .Devices && app.machines.lease == id && app.nav.page.is_none() {
+                app.nav.panel = .None
+                app.nav.page = .Some(Route { area: .Machines, path: "devices" })
+                app.machines.thread_panel = false
+                app.machines.touching = false
+            }
         }
         .Watch(id) => {
             app.machines.touching = false
