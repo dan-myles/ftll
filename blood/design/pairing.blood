@@ -1,0 +1,233 @@
+namespace ftll.design
+
+pub const QR_MODULE: f32 = 4.0
+
+pub fn phrase<M>(mut v: ui.View<M>, t: Theme, key: str, text: str) {
+    let words = std.text.split_whitespace(text)
+    let p = t.palette
+    let style = v.style(ui.Style { bg: .Some(p.well), border: .Some(p.border), border_w: 1.0, radius: BRAND_RADIUS_PHRASE })
+    v.col(key, ui.Box { style }) { mut v =>
+        for y in 0..((words.len() + 2) / 3) {
+            if y > 0 { rule(mut v, t, "rule-$y") }
+            v.row_ix(y, ui.Box {}) { mut v =>
+                for i in (y * 3)..std.num.min(y * 3 + 3, words.len()) {
+                    v.row_ix(i, ui.Box { align: .Center, gap: SPACE_X2, pad: ui.Insets.xy(SPACE_X3, SIZE_LIST_MARGIN) }) { mut v =>
+                        label(mut v, t, "index", "${i+1}", TEXT_FIGURE, p.muted_foreground)
+                        label(mut v, t, "word", words[i], TEXT_READ, t.ink)
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn link_text<M>(mut v: ui.View<M>, t: Theme, key: str, link: str) {
+    let style = v.style(ui.Style { radius: RADIUS_CONTROL, bg: .Some(t.well), border: .Some(t.line), border_w: 1.0, clip_children: true })
+    v.col(key, ui.Box { style, pad: ui.Insets.xy(SPACE_X3, SPACE_X2), h: ui.Sizing.fixed(SIZE_FIELD) }) { mut v =>
+        paragraph(mut v, t, "link", link, t.ink2, TEXT_CODE)
+    }
+}
+
+// QR Model 2, byte mode, medium error correction. Table entries are indexed by version minus one.
+priv const PARITY: [u64; 40] = [10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,26,26,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28]
+priv const BLOCKS: [u64; 40] = [1,1,1,2,2,4,4,4,5,5,5,8,9,9,10,10,11,13,14,16,17,17,18,20,21,23,25,26,28,29,31,33,35,37,38,40,43,45,47,49]
+
+priv fn codewords(version: u64) -> u64 {
+    let bits = 64 + version * (128 + 16 * version)
+    if version > 1 {
+        let axes = version / 7 + 2
+        bits -= (25 * axes - 10) * axes - 55
+    }
+    if version >= 7 { bits -= 36 }
+    bits / 8
+}
+
+priv fn product(a: u8, b: u8) -> u8 {
+    let x = a.to_u32()
+    let y = b
+    let result: u32 = 0
+    while y != 0 {
+        if (y & 1) != 0 { result ^= x }
+        y = y >> 1
+        x = x << 1
+        if x >= 256 { x ^= 0x11d }
+    }
+    result.to_u8()
+}
+
+priv fn generator(n: u64) -> Vec<u8> {
+    let poly = Vec.filled<u8>(n + 1, 0)
+    poly[0] = 1
+    let root: u8 = 1
+    for degree in 0..n {
+        for k in 0..(degree + 1) {
+            let j = degree + 1 - k
+            poly[j] = poly[j] ^ product(poly[j-1], root)
+        }
+        root = product(root, 2)
+    }
+    move poly
+}
+
+priv fn interleave(bytes: [u8], version: u64) -> Vec<u8> {
+    let count = BLOCKS[version-1]
+    let n = PARITY[version-1]
+    let short = bytes.len() / count
+    let first_long = count - bytes.len() % count
+    let out = Vec.filled<u8>(codewords(version), 0)
+    let poly = generator(n)
+    let at: u64 = 0
+    for b in 0..count {
+        let len = short + (if b >= first_long { 1u64 } else { 0u64 })
+        let parity = Vec.filled<u8>(n, 0)
+        for i in 0..len {
+            let value = bytes[at]
+            at += 1
+            let index = if i == short { i * count + b - first_long } else { i * count + b }
+            out[index] = value
+            let factor = value ^ parity[0]
+            for j in 0..n {
+                let next: u8 = if j + 1 < n { parity[j+1] } else { 0 }
+                parity[j] = next ^ product(factor, poly[j+1])
+            }
+        }
+        for j in 0..n { out[bytes.len() + j * count + b] = parity[j] }
+    }
+    move out
+}
+
+priv fn distance(a: u64, b: u64) -> u64 { std.num.max(a, b) - std.num.min(a, b) }
+
+priv fn fixed_modules(version: u64, side: u64) -> Vec<u8> {
+    let grid = Vec.filled<u8>(side * side, 2)
+    for i in 0..side {
+        let bit = (1 - i % 2).to_u8()
+        grid[i * side + 6] = bit
+        grid[6 * side + i] = bit
+    }
+    for corner in 0..3 {
+        let left = if corner == 1 { side - 8 } else { 0u64 }
+        let top = if corner == 2 { side - 8 } else { 0u64 }
+        for y in 0..8 {
+            for x in 0..8 {
+                let d = std.num.max(distance(x, if left == 0 { 3 } else { 4 }), distance(y, if top == 0 { 3 } else { 4 }))
+                grid[(top + y) * side + left + x] = if d == 3 || d < 2 { 1 } else { 0 }
+            }
+        }
+    }
+    if version > 1 {
+        let n = version / 7 + 2
+        let step = if version == 32 { 26u64 } else { ((version * 4 + n * 2 + 1) / (n * 2 - 2)) * 2 }
+        for j in 0..n {
+            for i in 0..n {
+                if (j == 0 && (i == 0 || i == n-1)) || (j == n-1 && i == 0) { continue }
+                let cx = if i == 0 { 6u64 } else { side - 7 - (n - 1 - i) * step }
+                let cy = if j == 0 { 6u64 } else { side - 7 - (n - 1 - j) * step }
+                for y in 0..5 {
+                    for x in 0..5 {
+                        let d = std.num.max(distance(x, 2), distance(y, 2))
+                        grid[(cy + y - 2) * side + cx + x - 2] = if d == 1 { 0 } else { 1 }
+                    }
+                }
+            }
+        }
+    }
+    if version >= 7 {
+        let rem = version
+        for _i in 0..12 { rem = (rem << 1) ^ (if rem >= 2048 { 0x1f25u64 } else { 0u64 }) }
+        let encoded = (version << 12) | rem
+        for i in 0..18 {
+            let a = side - 11 + i % 3
+            let b = i / 3
+            let bit = ((encoded >> i) & 1).to_u8()
+            grid[b * side + a] = bit
+            grid[a * side + b] = bit
+        }
+    }
+    // Format information for medium correction and mask 0, including the fixed dark module.
+    for i in 0..15 {
+        let bit = ((0x5412u64 >> i) & 1).to_u8()
+        let x = if i <= 7 { 8u64 } else if i == 8 { 7u64 } else { 14 - i }
+        let y = if i < 6 { i } else if i == 6 { 7u64 } else { 8u64 }
+        grid[y * side + x] = bit
+        if i < 8 { grid[8 * side + side - 1 - i] = bit }
+        else { grid[(side - 15 + i) * side + 8] = bit }
+    }
+    grid[(side - 8) * side + 8] = 1
+    move grid
+}
+
+pub struct Qr { side: u64, modules: Vec<u8> }
+
+pub fn pairing_code(link: str) -> Option<Qr> {
+    let version: u64 = 1
+    let capacity: u64 = 0
+    while version <= 40 {
+        capacity = codewords(version) - PARITY[version-1] * BLOCKS[version-1]
+        if link.len() <= capacity - (if version < 10 { 2u64 } else { 3u64 }) { break }
+        version += 1
+    }
+    if version > 40 { return .None }
+    let bytes: Vec<u8> = []
+    let len = link.len()
+    if version < 10 { bytes.push((64 | (len >> 4)).to_u8()) }
+    else { bytes.push((64 | (len >> 12)).to_u8()); bytes.push(((len >> 4) & 255).to_u8()) }
+    let carry = ((len & 15) << 4).to_u8()
+    for i in 0..len {
+        let c = link.byte(i)
+        bytes.push(carry | (c >> 4))
+        carry = (c & 15) << 4
+    }
+    bytes.push(carry)
+    let pad = capacity - bytes.len()
+    for i in 0..pad { bytes.push(if i % 2 == 0 { 236 } else { 17 }) }
+    let data = interleave(bytes, version)
+    let side = 17 + 4 * version
+    let grid = fixed_modules(version, side)
+    let at: u64 = 0
+    let right = side - 1
+    let up = true
+    while right > 0 {
+        if right == 6 { right -= 1 }
+        for row in 0..side {
+            let y = if up { side - 1 - row } else { row }
+            for i in 0..2 {
+                let x = right - i
+                let pos = y * side + x
+                if grid[pos] != 2 { continue }
+                let bit: u8 = if at < data.len() * 8 { (data[at/8] >> (7 - at % 8).to_u8()) & 1 } else { 0 }
+                grid[pos] = bit ^ (if (x + y) % 2 == 0 { 1u8 } else { 0u8 })
+                at += 1
+            }
+        }
+        up = !up
+        if right < 2 { break }
+        right -= 2
+    }
+    .Some(Qr { side, modules: move grid })
+}
+
+pub fn qr<M>(mut v: ui.View<M>, t: Theme, key: str, code: Qr, pitch: f32 = QR_MODULE) {
+    let ink = if t.dark { t.base } else { t.ink }
+    let ground = if t.dark { t.ink } else { t.raised }
+    let n = code.side
+    let size = (n + 4).to_f32() * pitch
+    v.col(key, ui.Box { w: ui.Sizing.fixed(size), h: ui.Sizing.fixed(size), pad: ui.Insets.all(2.0 * pitch), style: v.style(ui.Style { bg: .Some(ground) }) }) { mut v =>
+        for y in 0..n {
+            v.row_ix(y, ui.Box { h: ui.Sizing.fixed(pitch) }) { mut v =>
+                let x: u64 = 0
+                let style = v.style(ui.Style { bg: .Some(ink) })
+                while x < n {
+                    let a = x
+                    let dark = code.modules[y*n+x] == 1
+                    x += 1
+                    while x < n && (code.modules[y*n+x] == 1) == dark { x += 1 }
+                    let width = ui.Sizing.fixed((x-a).to_f32() * pitch)
+                    if dark { v.rect("ink-$a", ui.Box { w: width, h: .Fill, style }) }
+                    else { v.spacer("space-$a", width, .Fill) }
+                }
+            }
+        }
+    }
+    v.describe_image(t.word("QR code of the pairing link"))
+}

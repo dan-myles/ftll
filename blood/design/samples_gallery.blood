@@ -6,6 +6,7 @@ priv fn landscapes(page: str) -> Vec<Landscape> {
         "onboarding/installing" | "perf/live" => [Landscape { width: 720, height: 120, seed: 2.0, glyphs: true }]
         "onboarding/providers" => [Landscape { width: 720, height: 120, seed: 5.0, glyphs: true }]
         "onboarding/answered" => [Landscape { width: 720, height: 150, seed: 9.0 }]
+        "gallery/dream" => [Landscape { width: 560, height: 56, seed: 3.0 }]
         "screen/settings" => [Landscape { width: 244, height: 76, seed: 3.0 }]
         "screen/thread-presence" => [Landscape { width: 460, height: 20, seed: 17.0, fade: 0.2 }]
         "screen/fleet-presence" => [Landscape { width: 1080, height: 64, seed: 11.0, glyphs: true }]

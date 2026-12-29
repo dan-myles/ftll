@@ -1,0 +1,106 @@
+namespace ftll.design
+
+pub struct BatchAgent {
+    pub key: str
+    pub status: Status
+    pub title: str
+    pub meta: str
+}
+
+pub struct Batch {
+    pub title: str
+    pub agents: Vec<BatchAgent>
+    pub landed: Vec<u64>
+    pub elapsed: str
+}
+
+pub fn batch_settled(b: Batch) -> bool {
+    for a in b.agents {
+        if a.status != .Done && a.status != .Failed && a.status != .Offline { return false }
+    }
+    true
+}
+
+pub fn batch<M>(mut v: ui.View<M>, t: Theme, key: str, b: Batch, width: f32) {
+    let n = b.agents.len()
+    let columns = std.num.max(1.0, (width - 2.0 * SPACE_X4 + SPACE_X1) / (SIZE_MARK + SPACE_X1)).to_u64()
+    let done: u64 = 0
+    let failed: u64 = 0
+    let canceled: u64 = 0
+    for a in b.agents {
+        match a.status {
+            .Done => done += 1
+            .Failed => failed += 1
+            .Offline => canceled += 1
+            _ => ()
+        }
+    }
+    let settled = done + failed + canceled == n
+    let es = t.language == .Spanish
+    let tally = if settled {
+        if es { "$n agentes · $done completados" } else if done == n { "$n agents · all done" } else { "$n agents · $done done" }
+    } else if es { "$done de $n completados" } else { "$done of $n done" }
+    if failed > 0 { tally.push(if es { " · $failed con error" } else { " · $failed failed" }) }
+    if canceled > 0 { tally.push(if es { " · $canceled cancelados" } else { " · $canceled canceled" }) }
+    let body = v.open_col(key, ui.Box { style: v.style(surface(t, .Flat, RADIUS_CARD)), gap: SPACE_X2, pad: ui.Insets.all(SPACE_X4) })
+    defer v.end(move body)
+    row(mut v, t, "head", b.title, Row { status: .Some(if settled { .Done } else { .Running }), indent: 0.0 })
+    for y in 0..((n + columns - 1) / columns) {
+        v.row_ix(y, ui.Box { gap: SPACE_X1 }) { mut v =>
+            for i in (y * columns)..std.num.min((y + 1) * columns, n) {
+                mark(mut v, t, b.agents[i].key, b.agents[i].status)
+            }
+        }
+    }
+    for i in 0..std.num.min(b.landed.len(), 3) {
+        let index = b.landed[i]
+        if index >= n { continue }
+        let agent = b.agents[index]
+        row(mut v, t, agent.key, agent.title, Row { status: .Some(agent.status), meta: agent.meta.clone(), height: SIZE_TOOL_LINE, indent: 0.0 })
+    }
+    label(mut v, t, "tally", "$tally · ${b.elapsed}", TEXT_FIGURE, t.ink2)
+}
+
+pub struct DreamStep {
+    pub status: Status
+    pub name: str
+    pub is_path: bool = true
+    pub meta: str
+}
+
+pub struct Dream {
+    pub head: str
+    pub sentence: str
+    pub plan: Vec<Status>
+    pub steps: Vec<DreamStep>
+}
+
+pub const DREAM_BAND: f32 = 56.0
+
+pub fn dream<M>(mut v: ui.View<M>, t: Theme, key: str, d: Dream, band: Art, width: f32) {
+    let done: u64 = 0
+    for s in d.plan { if s == .Done { done += 1 } }
+    v.col(key, ui.Box { w: ui.Sizing.fixed(width), style: v.style(surface(t, .Flat, RADIUS_CARD)) }) { mut v =>
+        artwork(mut v, "band", band, width, 0.8)
+        v.col("memory", ui.Box { gap: SPACE_X2, pad: ui.Insets.all(SPACE_X4) }) { mut v =>
+            v.row("progress", ui.Box { align: .Center, gap: SPACE_X3 }) { mut v =>
+                label(mut v, t, "head", d.head, TEXT_UI_STRONG, t.ink)
+                v.spacer("gap", .Fill, .Hug)
+                plan_bar(mut v, t, "plan", d.plan)
+                label(mut v, t, "count", "$done / ${d.plan.len()}", TEXT_FIGURE, t.ink3)
+            }
+            paragraph(mut v, t, "summary", d.sentence, t.ink2, TEXT_UI)
+            let end = d.steps.len()
+            let start = std.num.max(end, 3) - 3
+            for i in start..(start + 3) {
+                if i >= end { v.spacer("empty-$i", .Fill, ui.Sizing.fixed(SIZE_TOOL_LINE)); continue }
+                let step = d.steps[i]
+                v.row_ix(i, ui.Box { h: ui.Sizing.fixed(SIZE_TOOL_LINE), gap: SPACE_X2, align: .Center, style: v.style(ui.Style { fade_enter: !t.reduced_motion, transition: t.transition(SNAP) }) }) { mut v =>
+                    mark(mut v, t, "status", step.status)
+                    paragraph(mut v, t, "path", step.name, t.ink, if step.is_path { TEXT_CODE } else { TEXT_UI })
+                    label(mut v, t, "detail", step.meta, TEXT_FIGURE, t.ink3)
+                }
+            }
+        }
+    }
+}

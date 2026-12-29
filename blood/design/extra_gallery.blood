@@ -1,0 +1,33 @@
+namespace ftll.design
+
+priv const PAIRING_EXAMPLE: str = "https://example.invalid/ftll/pair/gallery"
+
+priv fn additional_gallery(mut v: ui.View<Event>, g: Gallery) {
+    let t = g.t
+    let w = SIZE_MEASURE_MIN
+    v.col("sample", ui.Box { w: ui.Sizing.fixed(w), gap: SPACE_X4, align: .Center }) { mut v =>
+        if g.page == "gallery/pairing" {
+            if g.code is .Some(code) { qr(mut v, t, "qr", code) }
+            phrase(mut v, t, "phrase", "atlas grove cabin river planet paper")
+            link_text(mut v, t, "link", PAIRING_EXAMPLE)
+        } else if g.page == "gallery/batch" {
+            let agents: Vec<BatchAgent> = []
+            for i in 0..24 {
+                let status: Status = if i == 7 { .Failed } else if i > 8 && g.checked { .Running } else { .Done }
+                agents.push(BatchAgent { key: "agent-$i", title: "Review file ${i+1}", status, meta: "forge · ${i+1}s" })
+            }
+            batch(mut v, t, "batch", Batch { title: "Review changes", agents: move agents, landed: if g.checked { [8, 7, 6] } else { [23, 22, 21] }, elapsed: "24s" }, w)
+            button(mut v, t, "toggle", if g.checked { "Finish" } else { "Restart" }, .Toggle)
+        } else if g.page == "gallery/dream" {
+            let state: Status = if g.checked { .Running } else { .Done }
+            let steps: Vec<DreamStep> = [
+                DreamStep { name: "Journal", is_path: false, meta: "Read", status: .Done },
+                DreamStep { name: "projects/ftll.md", meta: "Updated", status: .Done },
+                DreamStep { name: "releases.md", meta: if g.checked { "Updating" } else { "Updated" }, status: state }
+            ]
+            dream(mut v, t, "dream", Dream { head: if g.checked { "Dreaming" } else { "Dreamt 2m ago" },
+                sentence: "Consolidating project memory between sessions.", plan: [.Done, .Done, state], steps: move steps }, g.art[0], w)
+            button(mut v, t, "toggle", if g.checked { "Finish" } else { "Restart" }, .Toggle)
+        }
+    }
+}

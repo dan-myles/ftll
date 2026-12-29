@@ -161,3 +161,22 @@ ftll.design.composer_with(mut v, t, "draft", draft, { move s => Msg.Edit(move s)
 The dock takes a `Draft { value, hint, state }`. Supply attachments or queued messages
 in `above`, and the current picker labels in `choices`. The short `composer` call
 uses the same dock with an attach button and a machine label.
+
+## Pairing and swarm cards
+
+Prepare the QR code once when the link changes. Keep it private like the link.
+`pairing_code` returns `.None` above QR Model 2 capacity at medium error correction.
+The host handles copying, expiry and confirmation.
+
+```blood
+if code is .Some(matrix) { ftll.design.qr(mut v, t, "qr", matrix) }
+ftll.design.phrase(mut v, t, "phrase", words)
+ftll.design.link_text(mut v, t, "link", link)
+ftll.design.batch(mut v, t, "agents", batch, width)
+ftll.design.dream(mut v, t, "memory", dream, band, width)
+```
+
+`Batch.landed` holds the newest results first as indices into `agents`.
+`batch_settled(batch)` counts done, failed and cancelled agents as settled.
+Pass the latest three files in order in `Dream.steps` and all planned states in `Dream.plan`.
+Prepare a field at `DREAM_BAND` height and keep its last frame when the dream ends.
