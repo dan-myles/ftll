@@ -118,14 +118,18 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
     if !app.side.loaded {
         let failed = app.hub.timed_out || app.connection == "Disconnected"
         let title = if failed { "Can’t reach the Construct" } else if app.connection == "Connected" { "Loading your projects…" } else { "Connecting to the Construct…" }
-        if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL) }
-        ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
-        v.describe_heading()
-        if failed {
-            if app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", "Check that your Construct is online.", t.ink2) }
-            ftll.design.button(mut v, t, "retry", "Try again", .Hub(.Retry), ftll.design.Button { tone: .Primary })
+        v.col("contact", ui.Box { gap: ftll.design.SPACE_X5 }) { mut v =>
+            v.row("mark", ui.Box { h: .Fixed(ftll.design.SIZE_HOME_SYMBOL) }) { mut v =>
+                if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL) }
+            }
+            ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            if failed && app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", "Check that your Construct is online.", t.ink2) }
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                if failed { ftll.design.button(mut v, t, "retry", "Try again", .Hub(.Retry), ftll.design.Button { tone: .Primary }) }
+                ftll.design.button(mut v, t, "settings", "Machine settings", .Preferences(.Connection(.Settings(.Machines))))
+            }
         }
-        ftll.design.button(mut v, t, "settings", "Machine settings", .Preferences(.Connection(.Settings(.Machines))))
         return
     }
     let summary = app.hub.home

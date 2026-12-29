@@ -59,7 +59,10 @@ priv fn remember_event(mut cache: ActivityCache, event: ftll.protocol.Event, now
     let id = match event {
         .Core(.RunStarted { run }) => run.thread.clone()
         .Core(.RunFinished { thread, .. }) => thread.clone()
-        .Core(.ItemUpserted { item }) => item.thread.clone()
+        .Core(.ItemUpserted { item }) => match item.body {
+            .Tool | .CommandExecution | .FileChange => item.thread.clone()
+            _ => return
+        }
         _ => return
     }
     let .Some(recent) = cache.threads.remove(id) else { return }

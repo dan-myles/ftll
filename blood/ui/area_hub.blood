@@ -207,7 +207,8 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Close(_) => {
             app.hub.dream = DreamReview {}
             let feed = app.hub.rules.feed
-            if feed != 0 { area_unfollow(mut app, feed); app.hub.rules = ProjectRules {} }
+            if feed != 0 { area_unfollow(mut app, feed) }
+            app.hub.rules = ProjectRules {}
             reader_reset(mut app.hub)
             board_stop(mut app)
             app.hub.studio = StudioPage {}
@@ -294,6 +295,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.board.page = .Some(value.clone())
         }
         .Feed(id, .Plain(.Automations { value })) => if id == app.hub.rules.feed {
+            app.hub.rules.hook_base = value.hook_base.clone()
             app.hub.rules.timezone = value.timezone.clone()
             app.hub.rules.entries.clear()
             for rule in value.automations { if rule.project == app.hub.project { app.hub.rules.entries.push(rule.clone()) } }
@@ -308,7 +310,8 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.rules.pending = 0
             app.hub.rules.preview = .Some(preview.clone())
         }
-        .Reply(serial, .Automation(.Created { .. })) => if serial == app.hub.rules.pending {
+        .Reply(serial, .Automation(.Created { automation, secret })) => if serial != 0 && serial == app.hub.rules.pending {
+            if secret is .Some(token) { app.hub.rules.credential = .Some(HookCredential { id: automation.clone(), token: token.clone() }) }
             app.hub.rules.pending = 0
             app.hub.rules.creating = false
             app.hub.rules.name = ""
