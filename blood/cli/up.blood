@@ -70,12 +70,30 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let environment = std.sys.Env.snapshot()
     let tools = ftll.tools.runtime()
     defer ftll.tools.close(move tools)
-    provide { Startup, Bound(ports.sink(),move role,tools.share()), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
-        Routes(config,environment,routes,ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),ftll.gateway.runtime(),tools.share()),
-        Pages(config.data_dir,routes,environment,tools.share()) } {
-        ftll.construct.run_with_pages(config,move registry) catch {
-            ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
-            _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
+    let gateway = ftll.gateway.runtime()
+    defer ftll.gateway.close(move gateway)
+    let listeners = std.sync.Channel.new<std.os.Fd>(1)
+    defer std.sync.Channel.close_drain(move listeners) { move fd => std.sys.Net.close_quiet(move fd) }
+    scope {
+        let web = fork {
+            let received: Option<std.os.Fd> = try listeners.recv()
+            if move received is .Some(listener) {
+                defer std.sys.Net.close_quiet(move listener)
+                provide { std.sys.Env.Fixed(environment.clone()) } {
+                    let started: Option<()> = try ftll.gateway.start(gateway,config.data_dir)
+                    if started.is_none() { std.sys.Stdio.eprintln("ftll: Managed Executor unavailable") }
+                    ftll.gateway.serve(config.data_dir,listener)
+                }
+            }
+        }
+        defer std.tasks.Task.cancel(move web)
+        provide { Startup(listeners.sink()), Bound(ports.sink(),move role,tools.share()), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+            Routes(config,environment,routes,ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
+            Pages(config.data_dir,routes,environment,tools.share()) } {
+            ftll.construct.run_with_pages(config,move registry) catch {
+                ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
+                _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
+            }
         }
     }
     0
@@ -104,12 +122,24 @@ priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Co
     1
 }
 
-priv layer Startup: ftll.construct.Startup needs { ftll.feedback.Secrets, std.sys.Stdio } {
+priv layer Startup(move sender: std.sync.Sink<std.os.Fd>): ftll.construct.Startup needs { ftll.feedback.Secrets, std.sys.Stdio, std.sys.Net, ftll.link.OpenSsl } {
+    let listeners: std.sync.Sink<std.os.Fd> = move sender
+    defer release_listeners(move listeners)
     fn recover(db: ftll.store.Db, dir: str) fails { ftll.construct.Rejected } {
         ftll.repos.open_github(dir)?
         let skipped = ftll.vaults.migrate(db,dir) catch {
             _ => fail ftll.construct.Rejected { code: "internal", message: "Could not migrate the construct vault" }
         }
         if !skipped.is_empty() { std.sys.Stdio.eprintln("ftll: Could not migrate ${skipped.len()} secret references") }
+        let listener = ftll.gateway.bind(dir)?
+        match move listeners.send(move listener) {
+            .Ok(_) => ()
+            .Err(.Full { item }) | .Err(.Closed { item }) => {
+                std.sys.Net.close_quiet(move item)
+                fail ftll.construct.Rejected { code: "internal", message: "Cannot start the catalog gateway" }
+            }
+        }
     }
 }
+
+priv fn release_listeners(move listeners: std.sync.Sink<std.os.Fd>) { std.sync.Sink.release(move listeners) }

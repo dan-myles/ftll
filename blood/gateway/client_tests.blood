@@ -27,8 +27,22 @@ printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":
         assert reply.contains("echo") && reply.contains("Bearer") && !reply.contains("synthetic-test")
         let server = ftll.protocol.config.McpServer { name: "example",transport: .Local { command: command.clone(),env: env.clone(),cwd: .None },disabled: false,broker: [] }
         let _ = db.execute("INSERT INTO config_mcp VALUES('example',?1,1,1)",[.Text(std.json.encode(server))])?
+        let legacy = "0123456789abcdef0123456789abcdef0123456789abcdef"
+        let _ = db.execute("INSERT INTO catalog_exposed VALUES('example','','',?1,1)",[.Text(legacy.clone())])?
+        db.batch("PRAGMA wal_checkpoint(TRUNCATE)")?
+        let listener = bind(dir.path())?
+        defer std.sys.Net.close_quiet(move listener)
         let token = capability(db,dir.path(),"example",true)?
         defer token.zeroize()
+        assert token == legacy
+        for file in ["commander.sqlite","commander.sqlite-wal"] {
+            let raw = std.sys.Fs.read(dir.join(file)?)?
+            defer raw.zeroize()
+            if raw.len() < legacy.len() { continue }
+            for i in 0..=raw.len()-legacy.len() {
+                assert !std.bytes.eq(raw[i..i+legacy.len()],legacy)
+            }
+        }
         let saved = db.optional("SELECT token FROM catalog_exposed WHERE name='example'",[])? ?? ""
         assert saved == "vault:catalog/example"
         assert !std.json.encode(ftll.loadouts.exposures(db)?).contains("example")

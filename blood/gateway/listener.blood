@@ -46,7 +46,14 @@ pub fn bind(dir: str) -> std.os.Fd needs { Host,std.sys.Net } fails { ftll.const
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)
     let old = db.strings("SELECT name FROM catalog_exposed WHERE token NOT LIKE 'vault:%'",[]) catch { _ => fail failed() }
-    for name in old { let token = capability(db,dir,name,false)?; token.zeroize() }
+    if !old.is_empty() {
+        // Overwrite the old cells and retire pre-migration WAL frames before
+        // anyone can use the gateway or request a new backup.
+        db.batch("PRAGMA secure_delete=ON") catch { _ => fail failed() }
+        for name in old { let token = capability(db,dir,name,false)?; token.zeroize() }
+        let rows = db.query("PRAGMA wal_checkpoint(TRUNCATE)",[]) catch { _ => fail failed() }
+        if rows.len() != 1 || !(rows[0][0] is .Integer(0)) { fail failed() }
+    }
     let port = db.integer("SELECT coalesce(max(gateway_port),0) FROM catalog_meta",[]) catch { _ => fail failed() }
     let fd = std.sys.Net.listen(std.sys.SocketAddr.localhost(port.to_u16()),.{}) catch {
         _ => std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{}) catch { _ => fail failed() }
