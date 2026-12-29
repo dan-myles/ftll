@@ -1,0 +1,178 @@
+namespace ftll.protocol.config
+
+pub const MAX_NAME: u64 = 64
+pub const MAX_ITEMS: u64 = 512
+pub const MAX_LOADOUTS: u64 = 512
+pub const MAX_EXTENDS: u64 = 32
+pub const MAX_PATTERNS: u64 = 128
+pub const MAX_TEXT: u64 = 262144
+pub const MAX_SKILL_FILES: u64 = 1024
+pub const MAX_SKILL_BYTES: u64 = 67108864
+pub const MAX_PATH: u64 = 512
+pub const MAX_ENTRIES: u64 = 128
+pub const MAX_VALUE: u64 = 16384
+pub const MAX_SECRET: u64 = 65536
+pub const MAX_SECRETS: u64 = 1024
+pub const DEADBOLT: str = "deadbolt://"
+
+pub struct Invalid { pub message: str }
+
+pub fn is_name(name: str) -> bool {
+    !name.is_empty() && name.len() <= MAX_NAME && std.text.is_ascii_alnum(name.byte(0)) && ftll.protocol.is_plain(name)
+}
+
+priv fn token(name: str, dash: bool) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '_' && !(dash && b == '-') { return false }
+    }
+    true
+}
+
+pub fn is_secret_name(name: str) -> bool {
+    token(name, false) && !std.text.is_ascii_digit(name.byte(0))
+}
+
+pub fn is_deadbolt_ref(reference: str) -> bool {
+    if !reference.starts_with(DEADBOLT) || reference.len() > MAX_VALUE { return false }
+    let parts = reference[DEADBOLT.len()..reference.len()].clone().split("/")
+    if parts.len() < 2 || parts.len() > 3 { return false }
+    for part in parts {
+        if part.is_empty() || part.starts_with(".") { return false }
+        for c in part.chars() {
+            if !std.text.is_alphanumeric(c) && c != ' ' && c != '.' && c != '_' && c != '-' && c != '@' && c != '+' { return false }
+        }
+    }
+    true
+}
+
+pub fn Route.validate(route: Route) fails { Invalid } {
+    if !token(route.alias, true) { fail Invalid { message: "Invalid route alias" } }
+    let url = route.url.clone()
+    let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1") || url.starts_with("http://[::1]")
+    if !(local || url.starts_with("https://")) || url.contains(",") { fail Invalid { message: "Use HTTPS or a loopback URL" } }
+    if !is_deadbolt_ref(route.token) { fail Invalid { message: "A route requires a deadbolt reference" } }
+    if !is_secret_name(route.env) || !is_secret_name(route.base_env.clone() ?? "_") { fail Invalid { message: "Invalid variable name" } }
+    let parts = route.methods.clone()
+    parts.append_cloned(route.prefixes)
+    if route.header is .Some(h) { parts.push(h.clone()) }
+    for part in parts {
+        if part.is_empty() || part.len() > MAX_VALUE || part.contains(",") || part.contains("=") {
+            fail Invalid { message: "Invalid header, method or prefix" }
+        }
+    }
+}
+
+priv fn check_values(values: Map<str, str>, headers: bool) fails { Invalid } {
+    if values.len() > MAX_ENTRIES { fail Invalid { message: "Too many entries" } }
+    for key in values.keys_view() {
+        if !(if headers { token(key, true) } else { is_secret_name(key) }) { fail Invalid { message: "Invalid name" } }
+        let .Some(value) = values.lookup(key) else { continue }
+        if value.len() > MAX_VALUE || value.contains("\n") || value.contains("\r") { fail Invalid { message: "Invalid value" } }
+        if value.starts_with("secret:") && std.text.split_whitespace(value).len() == 1 && !is_secret_name(value[7..value.len()]) {
+            fail Invalid { message: "Invalid secret name" }
+        }
+        let chunks = value.split("{secret:")
+        for i in 1..chunks.len() {
+            let end = chunks[i].find("}") ?? 0
+            if !is_secret_name(chunks[i][0..end]) { fail Invalid { message: "Invalid secret name" } }
+        }
+    }
+}
+
+pub fn McpServer.validate(server: McpServer) fails { Invalid } {
+    if !is_name(server.name) { fail Invalid { message: "Invalid server name" } }
+    match server.transport {
+        .Local { command, env, cwd } => {
+            if command.is_empty() || command[0].trim().is_empty() || command.len() > MAX_ENTRIES {
+                fail Invalid { message: "Invalid local command" }
+            }
+            if (cwd.clone() ?? "").len() > MAX_VALUE { fail Invalid { message: "Working folder is too long" } }
+            check_values(env, false)?
+        },
+        .Remote { url, headers } => {
+            if !url.starts_with("http://") && !url.starts_with("https://") { fail Invalid { message: "Expected an HTTP or HTTPS URL" } }
+            check_values(headers, true)?
+        },
+        .Executor => (),
+    }
+    if server.broker.len() > MAX_ENTRIES || (!server.broker.is_empty() && !(server.transport is .Local { .. })) {
+        fail Invalid { message: "Only local commands support broker routes" }
+    }
+    for route in server.broker { route.validate()? }
+}
+
+priv fn is_model(model: str) -> bool {
+    let slash = model.find("/") ?? 0
+    if slash == 0 || slash + 1 == model.len() || model.len() > MAX_NAME * 4 { return false }
+    for c in model.chars() { if std.text.is_whitespace(c) { return false } }
+    true
+}
+
+pub fn Skill.validate(skill: Skill) fails { Invalid } {
+    if skill.files.len() > MAX_SKILL_FILES || (skill.description.clone() ?? "").len() > MAX_TEXT {
+        fail Invalid { message: "Skill exceeds its size limits" }
+    }
+    let paths: Set<str> = Set.new()
+    let total: u64 = 0
+    for file in skill.files {
+        if file.path.len() > MAX_PATH || file.path.contains("\\") || file.path.contains("\0") {
+            fail Invalid { message: "Expected a relative path" }
+        }
+        for part in file.path.split("/") {
+            if part.is_empty() || part == "." || part == ".." { fail Invalid { message: "Expected a relative path" } }
+        }
+        if !paths.insert(file.path.clone()) { fail Invalid { message: "File is listed twice" } }
+        if file.size > MAX_SKILL_BYTES - total { fail Invalid { message: "Skill is too large" } }
+        total += file.size
+    }
+    if !paths.contains("SKILL.md") { fail Invalid { message: "A skill needs a SKILL.md" } }
+}
+
+pub fn Item.validate(item: Item) fails { Invalid } {
+    let reference = item.reference()
+    let colon = reference.find(":") ?? 0
+    if !is_name(reference[colon + 1..reference.len()]) { fail Invalid { message: "Invalid item name" } }
+    match item {
+        .Mcp(server) => server.validate()?,
+        .Skill(skill) => skill.validate()?,
+        .Agent(agent) => {
+            if agent.prompt.len() > MAX_TEXT || (agent.description.clone() ?? "").len() > MAX_TEXT { fail Invalid { message: "Agent text is too long" } }
+            if agent.model is .Some(m) { if !is_model(m) { fail Invalid { message: "Expected provider/model" } } }
+            if agent.permissions.is_some() { fail Invalid { message: "FTLL's approvals decide every permission" } }
+        },
+        .Rule(rule) => { if rule.text.len() > MAX_TEXT { fail Invalid { message: "Rule is too long" } } },
+        .McpRef(_) => (),
+        .Setting(setting) => {
+            let text = setting.value.as_str() ?? ""
+            match setting.name {
+                "model" => { if !is_model(text) { fail Invalid { message: "Expected provider/model" } } },
+                "default_agent" => { if !is_name(text) { fail Invalid { message: "Invalid agent name" } } },
+                "permissions" => fail Invalid { message: "FTLL's approvals decide every permission" },
+                _ => fail Invalid { message: "Settings are model, default_agent" },
+            }
+        },
+    }
+}
+
+pub fn Loadout.validate(loadout: Loadout) fails { Invalid } {
+    if !is_name(loadout.name) || loadout.description.len() > MAX_TEXT || loadout.items.len() > MAX_ITEMS || loadout.extends.len() > MAX_EXTENDS {
+        fail Invalid { message: "Invalid loadout name or size" }
+    }
+    for parent in loadout.extends {
+        if !is_name(parent) { fail Invalid { message: "Invalid parent name" } }
+        if parent == loadout.name { fail Invalid { message: "A loadout can't extend itself" } }
+    }
+    for patterns in [loadout.include.clone(), loadout.exclude.clone()] {
+        if patterns.len() > MAX_PATTERNS { fail Invalid { message: "Too many patterns" } }
+        for pattern in patterns {
+            if pattern.is_empty() || pattern.len() > MAX_NAME * 2 { fail Invalid { message: "Invalid pattern" } }
+        }
+    }
+    let seen: Set<str> = Set.new()
+    for item in loadout.items {
+        item.validate()?
+        if !seen.insert(item.reference()) { fail Invalid { message: "Item appears twice" } }
+    }
+}

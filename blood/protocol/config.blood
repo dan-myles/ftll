@@ -1,0 +1,598 @@
+namespace ftll.protocol.config
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(transparent)
+pub struct Rev {
+    pub value: u64,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Kind {
+    Mcp,
+    Skill,
+    Agent,
+    Rule,
+    Setting,
+}
+
+pub enum Item {
+    Mcp(McpServer),
+    Skill(Skill),
+    Agent(Agent),
+    Rule(Rule),
+    Setting(Setting),
+    McpRef(McpRef),
+}
+
+impl std.Json for Item {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, r#"{"kind":"#)
+        let payload = match x {
+            .Mcp(v) => { std.json.put_str(mut out, mut at, "mcp"); std.json.encode(v) },
+            .Skill(v) => { std.json.put_str(mut out, mut at, "skill"); std.json.encode(v) },
+            .Agent(v) => { std.json.put_str(mut out, mut at, "agent"); std.json.encode(v) },
+            .Rule(v) => { std.json.put_str(mut out, mut at, "rule"); std.json.encode(v) },
+            .Setting(v) => { std.json.put_str(mut out, mut at, "setting"); std.json.encode(v) },
+            .McpRef(v) => { std.json.put_str(mut out, mut at, "mcp_ref"); std.json.encode(v) },
+        }
+        std.json.put(mut out, mut at, ",")
+        std.json.put(mut out, mut at, payload[1..payload.len()])
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Item.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let kind = std.json.Cursor.new(raw).field("kind")?.as_str()?
+        match kind {
+            "mcp" => .Mcp(std.json.decode<McpServer>(raw)?),
+            "skill" => .Skill(std.json.decode<Skill>(raw)?),
+            "agent" => .Agent(std.json.decode<Agent>(raw)?),
+            "rule" => .Rule(std.json.decode<Rule>(raw)?),
+            "setting" => .Setting(std.json.decode<Setting>(raw)?),
+            "mcp_ref" => .McpRef(std.json.decode<McpRef>(raw)?),
+            _ => fail std.json.Bad { at: at, expected: "item kind", found: .Str },
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Item", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct McpRef {
+    pub name: str,
+}
+
+@derive(std.Json)
+pub struct Catalogued {
+    pub server: McpServer,
+    pub revision: Rev,
+    pub updated_at: i64,
+    @std.Json(omit_empty) pub used_by: Vec<str> = [],
+}
+
+pub struct McpServer {
+    pub name: str,
+    pub transport: Transport,
+    pub disabled: bool,
+    pub broker: Vec<Route>,
+}
+
+@derive(std.Json)
+priv struct McpServerFields {
+    name: str,
+    @std.Json(omit_empty) disabled: Option<bool>,
+    @std.Json(omit_empty) broker: Vec<Route> = [],
+}
+
+impl std.Json for McpServer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, r#"{"name":"#)
+        std.Json.to_json(x.name, mut out, mut at)
+        let nested = std.json.encode(x.transport)
+        std.json.put(mut out, mut at, ",")
+        std.json.put(mut out, mut at, nested[1..nested.len() - 1])
+        if x.disabled {
+            std.json.put(mut out, mut at, r#","disabled":"#)
+            std.Json.to_json(x.disabled, mut out, mut at)
+        }
+        if !x.broker.is_empty() {
+            std.json.put(mut out, mut at, r#","broker":"#)
+            std.Json.to_json(x.broker, mut out, mut at)
+        }
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        McpServer.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let fields: McpServerFields = std.Json.from_json_at(bytes, mut at, depth)?
+        let pos = start
+        let nested: Transport = std.Json.from_json_at(bytes, mut pos, depth)?
+        McpServer {
+            name: fields.name.clone(),
+            transport: move nested,
+            disabled: fields.disabled ?? false,
+            broker: fields.broker.clone(),
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "McpServer", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+pub struct Route {
+    pub alias: str,
+    pub url: str,
+    pub token: str,
+    pub env: str,
+    @std.Json(omit_empty) pub header: Option<str>,
+    @std.Json(omit_empty) pub base_env: Option<str>,
+    @std.Json(omit_empty) pub methods: Vec<str> = [],
+    @std.Json(omit_empty) pub prefixes: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum Transport {
+    Local {
+        command: Vec<str>,
+        @std.Json(omit_empty) env: Map<str, str> = Map.new(),
+        @std.Json(omit_empty) cwd: Option<str>,
+    },
+    Remote {
+        url: str,
+        @std.Json(omit_empty) headers: Map<str, str> = Map.new(),
+    },
+    Executor,
+}
+
+@derive(std.Json)
+pub struct Skill {
+    pub name: str,
+    @std.Json(omit_empty) pub description: Option<str>,
+    pub files: Vec<SkillFile>,
+}
+
+@derive(std.Json)
+pub struct SkillFile {
+    pub path: str,
+    pub blob: ftll.protocol.BlobId,
+    pub size: u64,
+    @std.Json(omit_empty) pub executable: Option<bool>,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum AgentMode {
+    Subagent,
+    Primary,
+    All,
+}
+
+@derive(std.Json)
+pub struct Agent {
+    pub name: str,
+    @std.Json(omit_empty) pub description: Option<str>,
+    pub prompt: str,
+    pub mode: AgentMode = .Subagent,
+    @std.Json(omit_empty) pub model: Option<str>,
+    @std.Json(omit_empty) pub permissions: Option<std.json.Value>,
+}
+
+@derive(std.Json)
+pub struct Rule {
+    pub name: str,
+    pub text: str,
+}
+
+@derive(std.Json)
+pub struct Setting {
+    pub name: str,
+    pub value: std.json.Value,
+}
+
+@derive(std.Json)
+@std.Json(tag: "store", rename_all: "snake_case")
+pub enum SecretRef {
+    Ftll {
+        name: str,
+    },
+    Deadbolt {
+        name: str,
+    },
+}
+
+@derive(std.Json)
+pub struct Loadout {
+    pub name: str,
+    @std.Json(omit_empty) pub description: str = "",
+    @std.Json(omit_empty) pub extends: Vec<str> = [],
+    @std.Json(omit_empty) pub include: Vec<str> = [],
+    @std.Json(omit_empty) pub exclude: Vec<str> = [],
+    @std.Json(omit_empty) pub items: Vec<Item> = [],
+}
+
+@derive(std.Json)
+pub struct Saved {
+    pub loadout: Loadout,
+    pub revision: Rev,
+    pub updated_at: i64,
+    @std.Json(omit_empty) pub assigned: Vec<Scope> = [],
+}
+
+@derive(std.Json)
+pub struct Summary {
+    pub name: str,
+    @std.Json(omit_empty) pub description: str = "",
+    @std.Json(omit_empty) pub extends: Vec<str> = [],
+    pub items: Map<str, u32>,
+    @std.Json(omit_empty) pub assigned: Vec<Scope> = [],
+    pub revision: Rev,
+}
+
+@derive(std.Json)
+@std.Json(tag: "scope", rename_all: "snake_case")
+pub enum Scope {
+    Global,
+    Project {
+        project: ftll.protocol.ProjectId,
+    },
+    Machine {
+        machine: ftll.protocol.MachineId,
+    },
+}
+
+pub struct Assignment {
+    pub loadout: str,
+    pub scope: Scope,
+}
+
+@derive(std.Json)
+priv struct AssignmentFields {
+    loadout: str,
+}
+
+impl std.Json for Assignment {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, r#"{"loadout":"#)
+        std.Json.to_json(x.loadout, mut out, mut at)
+        let nested = std.json.encode(x.scope)
+        std.json.put(mut out, mut at, ",")
+        std.json.put(mut out, mut at, nested[1..nested.len() - 1])
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        Assignment.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let fields: AssignmentFields = std.Json.from_json_at(bytes, mut at, depth)?
+        let pos = start
+        let nested: Scope = std.Json.from_json_at(bytes, mut pos, depth)?
+        Assignment {
+            loadout: fields.loadout.clone(),
+            scope: move nested,
+        }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Assignment", found: .Missing }
+    }
+}
+
+@derive(std.Json, Copy)
+@std.Json(tag: "expect", rename_all: "snake_case")
+pub enum Expect {
+    New,
+    At {
+        revision: Rev,
+    },
+    Any,
+}
+
+@derive(std.Json)
+pub struct Resolved {
+    pub item: Item,
+    pub loadout: str,
+    pub defined_in: str,
+    pub scope: Scope,
+}
+
+@derive(std.Json)
+pub struct Effective {
+    pub items: Vec<Resolved>,
+    pub applied: Vec<Assignment>,
+    @std.Json(omit_empty) pub overridden: Vec<str> = [],
+    @std.Json(omit_empty) pub missing_secrets: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct Secrets {
+    pub value: Map<str, SecretValue>,
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct SecretValue {
+    pub value: str,
+}
+
+@derive(std.Json)
+pub struct Bundle {
+    pub rev: Rev,
+    pub hash: str,
+    pub items: Vec<Item>,
+    pub secrets: Secrets = Secrets { value: Map.new() },
+    @std.Json(omit_empty) pub force: Option<bool>,
+    @std.Json(omit_empty) pub settings: Option<ftll.protocol.settings.MachineSettings>,
+}
+
+@derive(std.Json, Copy)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum Took {
+    Live,
+    Restarted,
+    RestartWaiting {
+        runs: u32,
+    },
+    NoBackend,
+}
+
+@derive(std.Json)
+pub struct MachineState {
+    pub machine: ftll.protocol.MachineId,
+    pub online: bool,
+    pub wanted: Rev,
+    pub wanted_hash: str,
+    @std.Json(omit_empty) pub applied: Option<Rev>,
+    @std.Json(omit_empty) pub applied_hash: Option<str>,
+    @std.Json(omit_empty) pub applied_at: Option<i64>,
+    @std.Json(omit_empty) pub took: Option<Took>,
+    @std.Json(omit_empty) pub deadbolt: Option<str>,
+    pub in_sync: bool,
+    @std.Json(omit_empty) pub error: Option<str>,
+    @std.Json(omit_empty) pub error_at: Option<i64>,
+    pub items: Map<str, u32>,
+}
+
+@derive(std.Json)
+pub struct SecretInfo {
+    pub name: str,
+    pub created_at: i64,
+    pub updated_at: i64,
+    @std.Json(omit_empty) pub used_by: Vec<str> = [],
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "config.loadout_list")
+    LoadoutList,
+    @std.Json(rename: "config.loadout_get")
+    LoadoutGet {
+        name: str,
+    },
+    @std.Json(rename: "config.loadout_put")
+    LoadoutPut {
+        loadout: Loadout,
+        expect: Expect = .Any,
+    },
+    @std.Json(rename: "config.loadout_delete")
+    LoadoutDelete {
+        name: str,
+    },
+    @std.Json(rename: "config.assign")
+    Assign {
+        assignment: Assignment,
+    },
+    @std.Json(rename: "config.unassign")
+    Unassign {
+        assignment: Assignment,
+    },
+    @std.Json(rename: "config.resolve")
+    Resolve {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+        @std.Json(omit_empty) project: Option<ftll.protocol.ProjectId>,
+    },
+    @std.Json(rename: "config.status")
+    Status,
+    @std.Json(rename: "config.sync")
+    Sync {
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId>,
+    },
+    @std.Json(rename: "config.secret_set")
+    SecretSet {
+        name: str,
+        value: SecretValue,
+    },
+    @std.Json(rename: "config.secret_list")
+    SecretList,
+    @std.Json(rename: "config.secret_remove")
+    SecretRemove {
+        name: str,
+    },
+    @std.Json(rename: "config.apply")
+    Apply {
+        bundle: Bundle,
+    },
+    @std.Json(rename: "config.mcp_list")
+    McpList,
+    @std.Json(rename: "config.mcp_get")
+    McpGet {
+        name: str,
+    },
+    @std.Json(rename: "config.mcp_put")
+    McpPut {
+        server: McpServer,
+        expect: Expect = .Any,
+    },
+    @std.Json(rename: "config.mcp_delete")
+    McpDelete {
+        name: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "config.loadouts")
+    Loadouts {
+        loadouts: Vec<Summary>,
+    },
+    @std.Json(rename: "config.loadout")
+    Loadout {
+        saved: Saved,
+    },
+    @std.Json(rename: "config.changed")
+    Changed {
+        rev: Rev,
+        changed: bool,
+    },
+    @std.Json(rename: "config.effective")
+    Effective {
+        effective: Effective,
+    },
+    @std.Json(rename: "config.status")
+    Status {
+        rev: Rev,
+        machines: Vec<MachineState>,
+    },
+    @std.Json(rename: "config.synced")
+    Synced {
+        pushed: Vec<ftll.protocol.MachineId>,
+        offline: Vec<ftll.protocol.MachineId>,
+    },
+    @std.Json(rename: "config.secrets")
+    Secrets {
+        secrets: Vec<SecretInfo>,
+    },
+    @std.Json(rename: "config.mcp_servers")
+    McpServers {
+        servers: Vec<Catalogued>,
+    },
+    @std.Json(rename: "config.mcp_server")
+    McpServer {
+        entry: Catalogued,
+    },
+    @std.Json(rename: "config.applied")
+    Applied {
+        rev: Rev,
+        hash: str,
+        took: Took,
+        @std.Json(omit_empty) deadbolt: Option<str>,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "config.loadout_saved")
+    LoadoutSaved {
+        loadout: Loadout,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.loadout_deleted")
+    LoadoutDeleted {
+        name: str,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.assigned")
+    Assigned {
+        assignment: Assignment,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.unassigned")
+    Unassigned {
+        assignment: Assignment,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.secret_set")
+    SecretSet {
+        name: str,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.secret_removed")
+    SecretRemoved {
+        name: str,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.mcp_saved")
+    McpSaved {
+        server: McpServer,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.mcp_deleted")
+    McpDeleted {
+        name: str,
+        rev: Rev,
+    },
+    @std.Json(rename: "config.applied")
+    Applied {
+        machine: ftll.protocol.MachineId,
+        rev: Rev,
+        hash: str,
+        took: Took,
+        @std.Json(omit_empty) deadbolt: Option<str>,
+    },
+    @std.Json(rename: "config.apply_failed")
+    ApplyFailed {
+        machine: ftll.protocol.MachineId,
+        rev: Rev,
+        hash: str,
+        error: str,
+    },
+}
+
+pub fn Item.reference(item: Item) -> str {
+    match item {
+        .Mcp(v) => "mcp:${v.name}",
+        .Skill(v) => "skill:${v.name}",
+        .Agent(v) => "agent:${v.name}",
+        .Rule(v) => "rule:${v.name}",
+        .Setting(v) => "setting:${v.name}",
+        .McpRef(v) => "mcp:${v.name}",
+    }
+}
+
+impl Show for SecretValue {
+    fn show(x: Self, mut s: str) { s.push("SecretValue(${x.value.len()} bytes)") }
+}
+
+impl Show for Secrets {
+    fn show(x: Self, mut s: str) { s.push("Secrets(${x.value.len()} entries)") }
+}
+
+impl Show for Bundle {
+    fn show(x: Self, mut s: str) { s.push("Bundle(r${x.rev.value}, ${x.secrets})") }
+}
+
+impl Show for Command {
+    fn show(_x: Self, mut s: str) { s.push("Config command (redacted)") }
+}
+
+pub fn SecretValue.expose(secret: SecretValue) -> view str { secret.value }
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .LoadoutList | .LoadoutGet { .. } | .Resolve { .. } | .Status | .SecretList | .McpList | .McpGet { .. } => false,
+        _ => true,
+    }
+}
+
+pub fn Scope.rank(scope: Scope) -> u8 {
+    match scope { .Global => 0, .Project { .. } => 1, .Machine { .. } => 2 }
+}

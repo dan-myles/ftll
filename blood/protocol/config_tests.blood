@@ -1,0 +1,37 @@
+namespace ftll.protocol.config
+
+test "loadouts refuse duplicate items, cycles, escaping files and permission overrides" {
+    let item = std.json.decode<Item>(r#"{"kind":"mcp","name":"github","type":"local","command":["npx","server"]}"#)?
+    let base = Loadout { name: "base", items: [item.clone()] }
+    base.validate()?
+    base.items.push(move item)
+    assert((try base.validate()).is_err())
+    base.items.clear()
+    base.extends.push("base")
+    assert((try base.validate()).is_err())
+    assert((try Loadout { name: "../etc" }.validate()).is_err())
+    let skill = std.json.decode<Item>(r#"{"kind":"skill","name":"pdf","files":[{"path":"SKILL.md","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1}]}"#)?
+    skill.validate()?
+    for path in ["../SKILL.md", "/SKILL.md", "README.md"] {
+        let bad = std.json.decode<Item>(std.json.encode(skill).replace("SKILL.md", path))?
+        assert((try bad.validate()).is_err())
+    }
+    let model = std.json.decode<Item>(r#"{"kind":"setting","name":"model","value":"opencode/big-pickle"}"#)?
+    model.validate()?
+    for bad in [r#"{"kind":"setting","name":"model","value":"big-pickle"}"#,
+        r#"{"kind":"setting","name":"theme","value":"dark"}"#,
+        r#"{"kind":"setting","name":"permissions","value":[{"action":"*"}]}"#] {
+        let setting = std.json.decode<Item>(bad)?
+        assert((try setting.validate()).is_err())
+    }
+}
+
+test "config commands sit flat and hide secret values" {
+    let set = std.json.decode<Command>(r#"{"command":"config.secret_set","name":"TOKEN","value":"example"}"#)?
+    assert(set.changes())
+    assert(!std.text.show(set).contains("example"))
+    let bundle = std.json.decode<Bundle>(r#"{"rev":3,"hash":"h","items":[],"secrets":{"TOKEN":"example"}}"#)?
+    assert(!std.text.show(bundle).contains("example"))
+    let assigned = r#"{"event":"config.assigned","assignment":{"loadout":"base","scope":"machine","machine":"studio"},"rev":2}"#
+    assert(std.json.encode(std.json.decode<Event>(assigned)?) == assigned)
+}

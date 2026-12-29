@@ -1,0 +1,65 @@
+namespace ftll.protocol.config
+
+test "serde config Command" {
+    for line in [
+        r#"{"command":"config.loadout_list"}"#,
+        r#"{"command":"config.loadout_get","name":"example"}"#,
+        r#"{"command":"config.loadout_put","loadout":{"name":"example"},"expect":{"expect":"any"}}"#,
+        r#"{"command":"config.loadout_delete","name":"example"}"#,
+        r#"{"command":"config.assign","assignment":{"loadout":"example","scope":"global"}}"#,
+        r#"{"command":"config.unassign","assignment":{"loadout":"example","scope":"global"}}"#,
+        r#"{"command":"config.resolve"}"#,
+        r#"{"command":"config.status"}"#,
+        r#"{"command":"config.sync"}"#,
+        r#"{"command":"config.secret_set","name":"example","value":"example"}"#,
+        r#"{"command":"config.secret_list"}"#,
+        r#"{"command":"config.secret_remove","name":"example"}"#,
+        r#"{"command":"config.apply","bundle":{"rev":1,"hash":"example","items":[],"secrets":{}}}"#,
+        r#"{"command":"config.mcp_list"}"#,
+        r#"{"command":"config.mcp_get","name":"example"}"#,
+        r#"{"command":"config.mcp_put","server":{"name":"example","type":"local","command":[]},"expect":{"expect":"any"}}"#,
+        r#"{"command":"config.mcp_delete","name":"example"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde config Reply" {
+    for line in [
+        r#"{"reply":"config.loadouts","loadouts":[]}"#,
+        r#"{"reply":"config.loadout","saved":{"loadout":{"name":"example"},"revision":1,"updated_at":1}}"#,
+        r#"{"reply":"config.changed","rev":1,"changed":true}"#,
+        r#"{"reply":"config.effective","effective":{"items":[],"applied":[]}}"#,
+        r#"{"reply":"config.status","rev":1,"machines":[]}"#,
+        r#"{"reply":"config.synced","pushed":[],"offline":[]}"#,
+        r#"{"reply":"config.secrets","secrets":[]}"#,
+        r#"{"reply":"config.mcp_servers","servers":[]}"#,
+        r#"{"reply":"config.mcp_server","entry":{"server":{"name":"example","type":"local","command":[]},"revision":1,"updated_at":1}}"#,
+        r#"{"reply":"config.applied","rev":1,"hash":"example","took":{"state":"live"}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde config Event" {
+    for line in [
+        r#"{"event":"config.loadout_saved","loadout":{"name":"example"},"rev":1}"#,
+        r#"{"event":"config.loadout_deleted","name":"example","rev":1}"#,
+        r#"{"event":"config.assigned","assignment":{"loadout":"example","scope":"global"},"rev":1}"#,
+        r#"{"event":"config.unassigned","assignment":{"loadout":"example","scope":"global"},"rev":1}"#,
+        r#"{"event":"config.secret_set","name":"example","rev":1}"#,
+        r#"{"event":"config.secret_removed","name":"example","rev":1}"#,
+        r#"{"event":"config.mcp_saved","server":{"name":"example","type":"local","command":[]},"rev":1}"#,
+        r#"{"event":"config.mcp_deleted","name":"example","rev":1}"#,
+        r#"{"event":"config.applied","machine":"sample","rev":1,"hash":"example","took":{"state":"live"}}"#,
+        r#"{"event":"config.apply_failed","machine":"sample","rev":1,"hash":"example","error":"example"}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
