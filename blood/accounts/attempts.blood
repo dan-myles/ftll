@@ -12,6 +12,7 @@ priv struct Attempt {
 
 pub struct Session {
     priv pending: Vec<Attempt>
+    priv changed: bool = false
     priv retry: Map<str,Retry> = Map.new()
 }
 

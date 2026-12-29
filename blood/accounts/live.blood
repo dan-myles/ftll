@@ -202,10 +202,12 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, mov
         }
         _ => fail unavailable()
     }
-    let incomplete = false
-    for machine in live.online()? {
-        if (try update_machine(state,db,dir,live,machine,refresh == .Some(machine.clone()))).is_err() { incomplete = true }
+    // The committed reply describes the construct. A satellite may be
+    // offline or running without a provider backend. Reconcile independently
+    // so one such peer cannot turn a successful write into an RPC error.
+    std.sync.Shared.with_mutex(state) { mut session =>
+        session.changed = true
+        if refresh is .Some(machine) { session.retry.insert(machine.clone(),Retry { next: 0,delay: 0 }) }
     }
-    if incomplete && refresh.is_none() { fail unavailable() }
     move response
 }

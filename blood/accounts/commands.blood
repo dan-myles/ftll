@@ -6,6 +6,8 @@ priv fn edit(db: ftll.store.Db, command: ftll.protocol.credential.Command, id: s
         if row.id.value != id { continue }
         match command {
             .Activate { on_, .. } => {
+                let _ = db.execute("DELETE FROM credential_machines WHERE account IN (SELECT id FROM credentials WHERE integration=?1) AND json_extract(state,'$.state')='applied'",[.Text(row.integration.clone())])?
+                let _ = db.execute("DELETE FROM credential_pushed",[])?
                 let target = ""
                 if on_ is .Machine { machine } {
                     known(db,machine)?
@@ -15,7 +17,10 @@ priv fn edit(db: ftll.store.Db, command: ftll.protocol.credential.Command, id: s
                 let _ = db.execute("INSERT OR REPLACE INTO credential_active(integration,machine,account) VALUES(?1,?2,?3)",[.Text(row.integration.clone()),.Text(move target),.Text(id.clone())])?
             }
             .Rename { label, .. } => {
-                let _ = db.execute("UPDATE credentials SET label=?2,updated_at=?3 WHERE id=?1 AND label<>?2",[.Text(id.clone()),.Text(label.trim().clone()),.Integer(now)])?
+                let saved = db.execute("UPDATE credentials SET label=?2,updated_at=?3 WHERE id=?1 AND label<>?2",[.Text(id.clone()),.Text(label.trim().clone()),.Integer(now)])?
+                if saved > 0 {
+                    let _ = db.execute("DELETE FROM credential_machines WHERE account=?1 AND json_extract(state,'$.state')='applied'",[.Text(id.clone())])?
+                }
             }
             .SetMachines { scope, .. } => {
                 check_scope(db,scope)?
