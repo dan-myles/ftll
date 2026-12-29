@@ -69,6 +69,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             if desk.store.seq is .Some(seq) && seq >= record.seq { return }
             desk.store.apply(record)
             if record.event is .Core(.ThreadDeleted { thread }) {
+                prompt_forget(mut desk.prompts, desk.drafts.peer, thread)
                 for i in 0..desk.pages.len() { deleted(mut desk.pages[i].state, thread) }
             }
             broadcast(mut desk, .Sidebar(move record))

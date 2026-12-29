@@ -78,6 +78,7 @@ priv fn mac_busy(desk: Desktop) -> bool {
 }
 
 priv fn mac_blocked(desk: Desktop) -> bool {
+    if !desk.prompts.waiting.is_empty() || !desk.prompts.queue.is_empty() { return true }
     if desk.pages.len() != 1 || desk.remembered.writing.is_some() { return true }
     for page in desk.pages {
         let app = page.state

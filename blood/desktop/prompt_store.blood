@@ -1,0 +1,233 @@
+namespace ftll.desktop
+
+// One version chain per editor. An edit during a write waits for that
+// write's receipt, even if the window has since gone away.
+@derive(Eq, Hash)
+priv struct PromptOwner {
+    window: u64
+    key: ftll.client.PromptKey
+}
+
+priv struct PromptSlot {
+    version: str = ""
+    value: ftll.client.Prompt = ftll.client.Prompt {}
+    pending: bool = false
+    dirty: bool = false
+    saving: bool = false
+    retried: bool = false
+    due: u64 = 0
+    alternatives: Vec<ftll.client.PromptCopy> = []
+}
+
+priv struct PromptStore {
+    next: u64 = 0
+    active: Map<u64, PromptOwner> = Map.new()
+    slots: Map<PromptOwner, PromptSlot> = Map.new()
+    waiting: Map<u64, PromptOwner> = Map.new()
+    queue: Vec<ftll.client.PromptJob> = []
+}
+
+priv fn prompt_owner(page: Page, scope: str) -> Option<PromptOwner> {
+    if scope.is_empty() { return .None }
+    let app = page.state
+    let key = ftll.client.PromptKey { scope: scope.clone(), thread: app.thread.value.clone() }
+    if key.thread.is_empty() {
+        if app.project_id.value.is_empty() || app.nav.page.is_some() { return .None }
+        key.project = app.project_id.value.clone()
+    }
+    .Some(PromptOwner { window: page.id, key })
+}
+
+priv fn prompt_equal(app: ftll.ui.App, value: ftll.client.Prompt) -> bool {
+    if app.editing.is_some() {
+        if value.draft != app.saved_draft { return false }
+    } else if value.draft != app.draft { return false }
+    if value.files != app.attachments || value.quote != app.quote { return false }
+    if app.conversations.get_view(app.thread) is .Some(local) {
+        return value.conversation is .Some(s) && s == local.text
+    }
+    value.conversation.is_none()
+}
+
+priv fn prompt_value(app: ftll.ui.App) -> ftll.client.Prompt {
+    let value = ftll.client.Prompt {
+        draft: if app.editing.is_some() { app.saved_draft.clone() } else { app.draft.clone() },
+        quote: app.quote.clone(), files: app.attachments.clone()
+    }
+    if app.conversations.get_view(app.thread) is .Some(local) { value.conversation = .Some(local.text.clone()) }
+    move value
+}
+
+priv fn prompt_restore(mut app: ftll.ui.App, value: ftll.client.Prompt) {
+    app.prompts.revision += 1
+    app.prompts.recall = .None
+    if app.editing.is_some() { app.saved_draft = value.draft.clone() }
+    else { app.draft = value.draft.clone() }
+    app.quote = value.quote.clone()
+    app.attachments = value.files.clone()
+    let _ = app.conversations.remove(app.thread)
+    if value.conversation is .Some(text) {
+        let thread = app.thread.clone()
+        let _ = ftll.ui.attach_conversation(mut app, thread, text.clone())
+    }
+}
+
+priv fn prompt_write(mut store: PromptStore, owner: PromptOwner, mut slot: PromptSlot) {
+    if !slot.dirty || slot.pending { return }
+    store.next += 1
+    slot.pending = true
+    slot.saving = true
+    slot.dirty = false
+    store.waiting.insert(store.next, owner.clone())
+    store.queue.push(.Save(store.next, owner.key.clone(), slot.version.clone(), slot.value.clone()))
+}
+
+priv fn prompt_leave(mut store: PromptStore, window: u64) {
+    let .Some(owner) = store.active.remove(window) else { return }
+    let .Some(slot) = store.slots.remove(owner) else { return }
+    prompt_write(mut store, owner, mut slot)
+    if slot.pending { store.slots.insert(move owner, move slot) }
+}
+
+priv fn prompt_observe(mut store: PromptStore, mut page: Page, scope: str, now: u64) {
+    if store.active.get_view(page.id) is .Some(current) && current.key.scope == scope && current.key.thread == page.state.thread.value &&
+        (!current.key.thread.is_empty() || (current.key.project == page.state.project_id.value && page.state.nav.page.is_none())) &&
+        store.slots.get_view(current) is .Some(known) && !page.state.next_copy && (!known.dirty || known.pending || now < known.due) &&
+        prompt_equal(page.state, known.value) { return }
+    let next = prompt_owner(page, scope)
+    let entering = store.active.get_cloned(page.id) != next
+    if entering {
+        prompt_leave(mut store, page.id)
+        page.state.recovered = 0
+        page.state.next_copy = false
+        if next is .Some(owner) {
+            store.active.insert(page.id, owner.clone())
+            if !store.slots.contains(owner) {
+                store.next += 1
+                store.slots.insert(owner.clone(), PromptSlot { pending: true })
+                store.waiting.insert(store.next, owner.clone())
+                store.queue.push(.Load(store.next, owner.key.clone()))
+            }
+        }
+    }
+    let .Some(owner) = next else { return }
+    let .Some(slot) = store.slots.remove(owner) else { return }
+    // A quick return to a project can beat the write receipt. Its empty
+    // editor is a new view of the pending draft, not a request to erase it.
+    if entering && slot.saving && !prompt_equal(page.state, slot.value) && prompt_equal(page.state, ftll.client.Prompt {}) {
+        prompt_restore(mut page.state, slot.value)
+    }
+    if !prompt_equal(page.state, slot.value) {
+        slot.retried = false
+        slot.value = prompt_value(page.state)
+        slot.dirty = true
+        slot.due = now + 350000000
+        if slot.value == (ftll.client.Prompt {}) { slot.due = now }
+    }
+    if page.state.pending_submit.is_some() || page.state.editing.is_some() { page.state.next_copy = false }
+    if page.state.next_copy && !slot.pending && !slot.dirty {
+        page.state.next_copy = false
+        if (try slot.alternatives.pop()).ok() is .Some(copy) {
+            if !slot.version.is_empty() {
+                slot.alternatives.push(ftll.client.PromptCopy { version: slot.version.clone(), value: slot.value.clone() })
+                let last = slot.alternatives.len() - 1
+                while last > 0 {
+                    slot.alternatives.swap(last - 1, last)
+                    last -= 1
+                }
+            }
+            slot.value = move copy.value
+            slot.version = move copy.version
+            prompt_restore(mut page.state, slot.value)
+        }
+    }
+    page.state.recovered = slot.alternatives.len()
+    if now >= slot.due { prompt_write(mut store, owner, mut slot) }
+    store.slots.insert(move owner, move slot)
+}
+
+priv fn prompt_done(mut desk: Desktop, move result: ftll.client.PromptResult) needs { std.sys.Stdio } {
+    let ticket = match result { .Loaded(n, _) | .Saved(n, _) | .Failed(n, _) => n }
+    let .Some(owner) = desk.prompts.waiting.remove(ticket) else {
+        if result is .Failed { std.sys.Stdio.eprintln("FTLL could not delete a saved prompt") }
+        return
+    }
+    let .Some(slot) = desk.prompts.slots.remove(owner) else { return }
+    slot.pending = false
+    let saving = std.mem.replace(mut slot.saving, false)
+    let active = desk.prompts.active.get_cloned(owner.window) == .Some(owner.clone())
+    match move result {
+        .Saved(_, version) => slot.version = move version
+        .Loaded(_, copies) => {
+            if active {
+                for i in 0..desk.pages.len() {
+                    if desk.pages[i].id != owner.window { continue }
+                    if !copies.is_empty() && (slot.value == copies[0].value || (!slot.dirty && slot.value == (ftll.client.Prompt {}) && desk.pages[i].state.pending_submit.is_none())) {
+                        let newest = copies.remove(0) catch { std.NotFound {} => break }
+                        slot.version = move newest.version
+                        slot.value = move newest.value
+                        slot.dirty = false
+                        if !prompt_equal(desk.pages[i].state, slot.value) { prompt_restore(mut desk.pages[i].state, slot.value) }
+                    }
+                    slot.alternatives = move copies
+                    desk.pages[i].state.recovered = slot.alternatives.len()
+                    break
+                }
+            }
+        }
+        .Failed(_, reason) => {
+            // Retry a failed write once, preserving its expected version.
+            // A newer edit already has its own write scheduled.
+            if saving && !slot.retried && !slot.dirty {
+                slot.retried = true
+                slot.dirty = true
+                prompt_write(mut desk.prompts, owner, mut slot)
+                desk.prompts.slots.insert(move owner, move slot)
+                return
+            }
+            if saving { slot.retried = false }
+            std.sys.Stdio.eprintln("FTLL could not recover or save a prompt")
+            for i in 0..desk.pages.len() {
+                if active && desk.pages[i].id == owner.window { desk.pages[i].state.problem = reason.clone() }
+            }
+        }
+    }
+    if !active { prompt_write(mut desk.prompts, owner, mut slot) }
+    if active || slot.pending { desk.prompts.slots.insert(move owner, move slot) }
+}
+
+priv fn prompt_forget(mut store: PromptStore, scope: str, thread: ftll.protocol.ThreadId) {
+    if scope.is_empty() { return }
+    let key = ftll.client.PromptKey { scope: scope.clone(), thread: thread.value.clone() }
+    for owner in store.slots.keys() {
+        if owner.key != key { continue }
+        let _ = store.slots.remove(owner)
+        if store.active.get_cloned(owner.window) == .Some(owner.clone()) { let _ = store.active.remove(owner.window) }
+    }
+    store.next += 1
+    store.queue.push(.Delete(store.next, move key))
+}
+
+priv fn prompt_turn(mut desk: Desktop, jobs: std.sync.Channel<ftll.client.PromptJob>, answers: std.sync.Channel<ftll.client.PromptResult>, flush: bool) -> bool needs { std.sys.Clock, std.sys.Stdio } {
+    let now = std.sys.Clock.now()
+    let changed = false
+    for i in 0..desk.pages.len() {
+        let switching = desk.pages[i].state.next_copy
+        prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, now)
+        if switching && !desk.pages[i].state.next_copy { changed = true }
+        if flush { prompt_leave(mut desk.prompts, desk.pages[i].id) }
+    }
+    loop {
+        let queue = std.mem.replace(mut desk.prompts.queue, [])
+        for job in move queue {
+            if jobs.try_send(move job).is_err() { std.sys.Stdio.eprintln("FTLL draft worker stopped"); return false }
+        }
+        if flush && !desk.prompts.waiting.is_empty() {
+            let .Ok(reply) = answers.recv_timeout(2000000000) else { std.sys.Stdio.eprintln("FTLL draft save timed out"); break }
+            prompt_done(mut desk, move reply)
+        } else if answers.try_recv() is .Ok(reply) { prompt_done(mut desk, move reply) }
+        else { break }
+        changed = true
+    }
+    changed
+}

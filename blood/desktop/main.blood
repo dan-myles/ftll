@@ -235,6 +235,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
     defer checkpoints.release()
     let restored = std.sync.Channel.new<DraftReceipt>(16)
     defer restored.release()
+    let prompt_jobs = std.sync.Channel.unbounded<ftll.client.PromptJob>()
+    defer prompt_jobs.release()
+    let prompt_results = std.sync.Channel.unbounded<ftll.client.PromptResult>()
+    defer prompt_results.release()
+    let prompt_dir = if live && path.is_empty() { ftll.client.root() ?? "" } else { "" }
     let draft_dir = if live && ftll.client.root() is .Some(base) { "$base/file-drafts" } else { "" }
     let root = design_assets()
     let result: u8 = 2
@@ -247,7 +252,14 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
         let artist = fork { illustrations(root, illustrations_in, illustrations_out) }
         let painter = fork { pictures(jobs, ready) }
         let checkpoint = fork { draft_worker(draft_dir, checkpoints, restored) }
-        result = run_window(root, checkpoints, restored, move app, args, path, wake, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        let prompts = fork {
+            if !prompt_dir.is_empty() { ftll.client.prompt_worker(prompt_dir, prompt_jobs, prompt_results) }
+            else { prompt_jobs.close() }
+        }
+        result = run_window(root, prompt_jobs, prompt_results, checkpoints, restored, move app, args, path, wake, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        prompt_jobs.close()
+        std.tasks.Task.join_ok(move prompts)
+        prompt_results.close()
         checkpoints.close()
         restored.close()
         std.tasks.Task.join_ok(move checkpoint)
@@ -272,7 +284,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
     result
 }
 
-priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJob>, prompt_results: std.sync.Channel<ftll.client.PromptResult>, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -313,6 +325,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
     defer {
         if live {
+            if !snap && !desk.removed { let _ = prompt_turn(mut desk, prompt_jobs, prompt_results, true) }
             if desk.discard_files { desk.pages.clear() }
             final_drafts(desk, checkpoints)
         }
@@ -432,6 +445,8 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
             for _ in 0..128 {
                 let .Ok(update) = updates.try_recv() else { break }
                 if update is .Connected(true) && desk.established {
+                    if !snap { let _ = prompt_turn(mut desk, prompt_jobs, prompt_results, false) }
+                    for page in desk.pages { prompt_leave(mut desk.prompts, page.id) }
                     final_drafts(desk, checkpoints)
                     desk.drafts = DraftStore { epoch: desk.drafts.epoch }
                 }
@@ -464,6 +479,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 }
                 changed = true
             }
+            if !snap && !desk.removed && prompt_turn(mut desk, prompt_jobs, prompt_results, false) { changed = true }
             if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
             if desk.drafts.writing { polling = true }
             if desk.store.seq.is_some() && std.mem.replace(mut target, .None) is .Some(id) {

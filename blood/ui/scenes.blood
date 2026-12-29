@@ -166,6 +166,12 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         composer_login_scene(mut app, name)
         return .Some(move app)
     }
+    if name == "composer-recovered" {
+        composer_scene(mut app, "composer-idle")
+        app.draft = "Check the latest build before publishing."
+        app.recovered = 1
+        return .Some(move app)
+    }
     if name == "composer-undelivered" || name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "composer-queue-slot" || name == "composer-queue-paused" || name == "composer-queue-returned" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)

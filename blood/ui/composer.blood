@@ -128,6 +128,7 @@ priv fn queue_height(app: App) -> f32 {
 
 priv fn context_height(app: App) -> f32 {
     let n = app.attachments.len()
+    if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
     if !app.problem.is_empty() { n += 1 }
@@ -144,6 +145,16 @@ priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: s
 
 priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    if app.recovered > 0 {
+        v.row("recovery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
+            let title = if app.recovered == 1 { "Another saved draft" } else { "${app.recovered} other saved drafts" }
+            ftll.design.label(mut v, t, "count", title, ftll.design.TEXT_UI, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            if app.editing.is_none() && app.pending_submit.is_none() {
+                ftll.design.button(mut v, t, "next", "Switch draft", .NextCopy, ftll.design.Button { tone: .Quiet })
+            }
+        }
+    }
     if !app.problem.is_empty() { context_row(mut v, t, "problem", app.problem, .Dismiss) }
     if app.editing.is_some() { context_row(mut v, t, "editing", "Editing queued message", .CancelEdit) }
     if !app.quote.is_empty() { context_row(mut v, t, "quote", app.quote, .ClearQuote) }

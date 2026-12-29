@@ -18,6 +18,7 @@ priv struct Page {
 priv struct Desktop {
     updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
+    prompts: PromptStore = PromptStore {}
     drafts: DraftStore = DraftStore {}
     discard_files: bool = false
     wake: Option<i32> = .None
@@ -184,6 +185,8 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if desk.pages[i].id != id { continue }
                 stop_synth(mut desk.pages[i])
                 ftll.ui.close_preferences(mut desk.pages[i].state)
+                prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, 0)
+                prompt_leave(mut desk.prompts, id)
                 ftll.ui.leave_areas(mut desk.pages[i].state)
                 for effect in desk.pages[i].state.area_ops {
                     if effect is .Unfollow(key) { desk.abandoned.push(key) }

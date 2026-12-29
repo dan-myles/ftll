@@ -60,6 +60,8 @@ pub struct App {
     clearing: Vec<ftll.protocol.QueuedId> = []
     editing: Option<ftll.protocol.QueuedId> = .None
     serial: u64 = 0
+    next_copy: bool = false
+    recovered: u64 = 0
     saved_draft: str = ""
     quote: str = ""
     problem: str = ""
@@ -141,6 +143,7 @@ pub enum Msg {
     PickMove(bool)
     ModelQuery(str)
     PickModel(u64)
+    NextCopy
     CopyPrompt
     CancelPrompt
     OpenPrompt
@@ -361,6 +364,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if n > 0 { app.models.selected = (app.models.selected + (if back { n - 1 } else { 1 })) % n }
         }
         .ModelQuery(text) => { app.models.query = move text; filter_models(mut app.models) }
+        .NextCopy => if app.editing.is_none() && app.pending_submit.is_none() { app.next_copy = true }
         .CopyPrompt => copy_prompt_link(mut app)
         .CancelPrompt => { app.review = .None; app.creating = .None }
         .OpenPrompt => { if app.review is .Some(draft) { let value = draft.prompt.clone(); create_thread(mut app, value) } }
