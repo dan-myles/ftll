@@ -45,9 +45,9 @@ priv fn map_nodes(f: ftll.protocol.machine.Fleet, s: MachinesArea) -> Vec<FleetN
         let you = f.you == .Some(d.id.clone())
         let node = FleetNode { label: d.name.clone(), role: if you { "You are here · Viewer" } else { "Viewer" }, rank: if you { 4 } else { 3 }, online: d.links > 0, icon: 4 }
         if you { viewer = true }
-        if s.flows is .Some(flows) {
+        // A traffic sample can outlive the last authenticated connection.
+        if node.online && s.flows is .Some(flows) {
             node.link = flows.link(if you { .Viewer } else { .App(d.id.clone()) })
-            node.online = node.link.is_some()
         }
         nodes.push(move node)
     }

@@ -24,6 +24,7 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         v.scroll("page-$current-${s.selected}", ui.Box { h: .Fill }) { mut v =>
             v.col("content", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
                 if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
+                if !s.receipt.is_empty() { ftll.design.paragraph(mut v,t,"receipt",s.receipt,t.ink2) }
                 if s.pending != 0 { ftll.design.label(mut v, t, "pending", "Waiting for the Construct…", ftll.design.TEXT_UI, t.ink2) }
                 if app.connection == "Disconnected" {
                     ftll.design.paragraph(mut v, t, "offline", "Lost the connection to the Construct. Check your network while FTLL reconnects.", t.ink2)
@@ -47,7 +48,15 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
         }
         if s.change is .Some(c) {
             v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
-                ftll.design.paragraph(mut v,t,"detail",c.detail,t.ink,ftll.design.TEXT_READ)
+                let detail = c.detail.clone()
+                if c.command is .Machine(.DeviceRevoke { device }) && s.fleet is .Some(f) {
+                    for d in f.devices {
+                        if d.id != device || d.status != .Active { continue }
+                        if d.links == 1 { detail.push(" This closes 1 active link.") }
+                        else if d.links > 1 { detail.push(" This closes all ${d.links} active links.") }
+                    }
+                }
+                ftll.design.paragraph(mut v,t,"detail",detail,t.ink,ftll.design.TEXT_READ)
             }
             ftll.design.rule(mut v,t,"line")
             v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -122,7 +131,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     for d in f.devices {
         if d.status != .Active || d.role != .Client { continue }
         v.row("client-${d.id.value}", ui.Box { align: .Center }) { mut v =>
-            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { "Client" } else if d.links == 1 { "Client · 1 link" } else { "Client · ${d.links} links" } })
+            ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { "Client · Offline" } else if d.links == 1 { "Client · 1 link" } else { "Client · ${d.links} links" } })
             if f.admin && f.you != .Some(d.id.clone()) {
                 ask_machine(mut v, t, "disconnect", "Disconnect", "Disconnect ${d.name}?", "This revokes access. The client must pair again to reconnect.", .Machine(.DeviceRevoke { device: d.id.clone() }))
             }
@@ -278,7 +287,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     for d in f.devices {
         if d.role == .Satellite && d.name == m.name && d.status == .Active {
-            ask_machine(mut v, t, "disconnect", "Disconnect", "Disconnect $name?", "Revoking this machine’s access stops its connection. Its threads will be unavailable until it pairs again. Files remain on the machine.", .Machine(.DeviceRevoke { device: d.id.clone() }))
+            ask_machine(mut v, t, "disconnect", "Disconnect", "Disconnect $name?", "This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine.", .Machine(.DeviceRevoke { device: d.id.clone() }))
             break
         }
     }

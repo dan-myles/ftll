@@ -24,7 +24,7 @@ authoritative for roles, device access, leases, builds and rentals.
 
 Run the desktop with --scene and --snap under a temporary HOME and
 FTLL_DATA_DIR with FTLL_KEYCHAIN=file. Use machines, machines-map,
-machines-map-quiet, machines-satellite, machines-ssh-failed, machines-pair,
+machines-map-quiet, machines-disconnect, machines-satellite, machines-ssh-failed, machines-pair,
 machines-versions, fleet-builds, fleet-devices, fleet-devices-live, fleet-devices-preview, fleet-device-focus, boat,
 boat-add, boat-review or boat-confirm. Boat review shows rental terms.
 Boat confirm deletes a stopped mock machine. The rental scenes use a mock provider. Scripted
@@ -43,7 +43,9 @@ client, including a nonempty fleet. The same check passed with the Blood
 Construct. Both returned a satellite pairing link that rendered as a QR code.
 Only the Rust check queried update status. Identical flow reports can be
 suppressed, so the last rates stand until a new sample or disconnection.
-A separate headless probe checked quiet and hidden redraws, late frames,
+A scripted acknowledgement for a client with two links removed its map activity
+before the next fleet report. A later traffic sample could not restore it.
+The same probe checked a zero-link update, quiet and hidden redraws, late frames,
 independent streams, focus, expiry, touches and HID input. The Blood satellite
 still needs to supply Simlock screen and input lanes for live mirrors. Mock rental checks
 covered cancellation, single submission, rejection, a changing monthly cap

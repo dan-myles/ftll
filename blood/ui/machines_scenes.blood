@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview", "machines-approve", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat-review", "boat", "state-machines-loading", "state-no-machines"]
+    let names: Vec<str> = ["machines", "machines-map", "machines-map-quiet", "machines-satellite", "machines-ssh", "machines-pair", "machines-versions", "fleet-builds", "fleet-devices", "fleet-device-focus", "fleet-devices-live", "fleet-devices-preview", "machines-approve", "machines-disconnect", "machines-diverged", "machines-ssh-failed", "machines-rename", "boat-add", "boat-confirm", "boat-review", "boat", "state-machines-loading", "state-no-machines"]
     if !names.contains(name) { return .None }
     let .Some(app) = side_area_scene("sidebar", dark) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
@@ -72,6 +72,12 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     f.activity = .Some(move activity)
     if name == "machines" || name == "machines-approve" {
         f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "build" }, name: "build-box", role: .Satellite, status: .Pending, created: 0, phrase: .Some("cedar banjo atlas cliff amber cloud") })
+    }
+    if name == "machines-disconnect" {
+        let id = ftll.protocol.machine.DeviceId { value: "viewer" }
+        f.devices.push(ftll.protocol.machine.Device { id: id.clone(), name: "MacBook", role: .Client, status: .Active, created: 0, links: 2 })
+        f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "tablet" }, name: "iPad", role: .Client, status: .Active, created: 0 })
+        app.machines.change = .Some(MachineChange { action: "Disconnect", title: "Disconnect MacBook?", detail: "This revokes access. The client must pair again to reconnect.", command: .Machine(.DeviceRevoke { device: move id }) })
     }
     if name == "machines-rename" { app.machines.page = .Rename; app.machines.selected = "studio" }
     if name == "machines-diverged" { f.machines[1].machine.diverged = .Some(ftll.protocol.machine.Diverged { mirrored: ftll.protocol.Seq { value: 120 }, reason: "The machine log changed. Review its history before rebuilding the mirror." }) }

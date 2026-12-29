@@ -48,6 +48,7 @@ pub struct MachinesArea {
     rental: RentForm = RentForm {}
     edit: str = ""
     error: str = ""
+    receipt: str = ""
     change: Option<MachineChange> = .None
     report: Option<ftll.protocol.machine.Diagnosis> = .None
     versions: Option<ftll.protocol.UpdateStatus> = .None
@@ -108,6 +109,7 @@ pub enum MachinesMsg {
 priv fn machine_request(mut app: App, move command: ftll.protocol.Command) {
     if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
     app.machines.error = ""
+    app.machines.receipt = ""
     app.machines.renaming = command is .Machine(.Rename { .. })
     let serial = area_request(mut app, .Machines, move command)
     app.machines.pending = serial
@@ -141,6 +143,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     app.machines.change = .None
     app.machines.edit = ""
     app.machines.error = ""
+    app.machines.receipt = ""
     app.machines.pairing = .None
     app.machines.code = .None
     if page != .Rename { app.machines.selected = "" }
@@ -429,6 +432,19 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                     if app.machines.selected == machine.value && app.machines.fleet is .Some(f) && f.admin {
                         app.machines.credentials.insert(machine.value.clone(), credentials.clone())
                     }
+                }
+                .Core(.Revoked { device, closed }) => {
+                    // The acknowledgement may precede the next fleet snapshot.
+                    let fleet = std.mem.replace(mut app.machines.fleet,.None)
+                    if fleet is .Some(f) {
+                        f.devices.retain { d => d.id != device.id }
+                        app.machines.fleet = .Some(move f)
+                    }
+                    refresh_motion(mut app.machines)
+                    app.machines.receipt = if device.status == .Pending { "Denied the pairing request from ${device.name}." }
+                        else if closed == 0 { "Revoked access for ${device.name}. No links were open." }
+                        else if closed == 1 { "Revoked access for ${device.name} and closed 1 link." }
+                        else { "Revoked access for ${device.name} and closed $closed links." }
                 }
                 .Core(.Diagnosis { diagnosis }) => app.machines.report = .Some(diagnosis.clone())
                 .Core(.Pairing { pairing }) => {
