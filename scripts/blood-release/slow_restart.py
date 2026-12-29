@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 from automatic import Model
 from rehearse import connect, request, wait_for, wire
@@ -28,7 +29,7 @@ class RestartModel(Model):
             pass
 
 
-def exercise(stack, home, binary, opencode, pinned):
+def exercise(stack, home, binary, opencode, pinned, late, retry):
     data = home / "data"
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), RestartModel))
     server.started = threading.Event()
@@ -99,8 +100,8 @@ def exercise(stack, home, binary, opencode, pinned):
     slow = home / "slow"
     slow.write_text(f"""#!{sys.executable}
 import os, socket, sys
-if not os.path.exists({str(home / "released")!r}):
-    with socket.create_connection({gate.getsockname()!r}, timeout=20) as sock:
+if sys.argv[1:2] == ["serve"] and not os.path.exists({str(home / "released")!r}):
+    with socket.create_connection({gate.getsockname()!r}, timeout=165) as sock:
         if sock.recv(1) != b'1':
             sys.exit(1)
 os.execv({str(opencode)!r}, [{str(opencode)!r}, *sys.argv[1:]])
@@ -108,6 +109,19 @@ os.execv({str(opencode)!r}, [{str(opencode)!r}, *sys.argv[1:]])
     slow.chmod(0o700)
     _, (client, stream, machine, _) = start(slow)
     sockets = [stack.enter_context(gate.accept()[0]) for _ in range(2)]
+    if retry:
+        # Fail both launches. The supervisors must try again without Setup.
+        for sock in sockets:
+            sock.sendall(b"0")
+        sockets = [stack.enter_context(gate.accept()[0]) for _ in range(2)]
+        print("Both supervisors retried automatically", flush=True)
+    if late:
+        # Keep both servers blocked past the old two 60-second boot waits.
+        # Process the Construct's pings so the connection stays live.
+        deadline = time.monotonic() + 121
+        while time.monotonic() < deadline:
+            wire["receive"](client, stream, include_ping=True)
+        print("Still connected after two minutes", flush=True)
     call("setup.doctor", machine=machine)
     request(client, stream, 11, "turn", kind="subscribe_thread", thread=thread)
     (home / "released").touch()
@@ -149,8 +163,10 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("opencode", type=Path)
     parser.add_argument("--pinned", action="store_true")
+    parser.add_argument("--late", action="store_true", help="hold the replacement for over two minutes")
+    parser.add_argument("--retry", action="store_true", help="fail both initial launches")
     args = parser.parse_args()
     signal.signal(signal.SIGALRM, wire["timeout"])
-    signal.alarm(180)
+    signal.alarm(340 if args.late else 180)
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
-        exercise(stack, Path(folder).resolve(), args.binary.resolve(), args.opencode.resolve(), args.pinned)
+        exercise(stack, Path(folder).resolve(), args.binary.resolve(), args.opencode.resolve(), args.pinned, args.late, args.retry)

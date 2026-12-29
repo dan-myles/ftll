@@ -8,7 +8,6 @@ pub struct State {
     priv restricted_stream: bool = false,
     pub boot_failed: bool = false,
     pub boot_attempt: u64 = 0,
-    pub native_ready: bool = false,
     pub native_published: u64 = 0,
     pub restricted_published: u64 = 0,
     pub synchronized: u64 = 0,

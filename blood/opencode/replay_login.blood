@@ -18,6 +18,17 @@ pub fn State.await_login(mut s: State, session: ftll.backend.SessionId, thread: 
     }
 }
 
+// The Construct cannot apply credentials until both streams are ready.
+// Charge the login timeout only after the scheduler can accept delivery.
+pub fn State.resume_logins(mut s: State, now: u64) {
+    for key in s.logins.keys() {
+        if s.logins.get_view(key) is .Some(.Waiting(thread,_)) {
+            let owner = thread.clone()
+            s.logins.insert(key.clone(),.Waiting(move owner,now+30000000000))
+        }
+    }
+}
+
 pub fn State.pending_logins(s: State) -> Map<str,ftll.protocol.Thread> {
     let waiting: Map<str,ftll.protocol.Thread> = Map.new()
     for key in s.logins.keys_view() {
@@ -35,7 +46,7 @@ pub fn State.confirm_login(mut s: State, key: str, config: Option<ftll.backend.S
 }
 
 priv fn replay_ready(s: State, key: str, now: u64) -> bool {
-    if s.logins.get_view(key) is .Some(.Waiting(_,until)) { return now >= until }
+    if s.logins.get_view(key) is .Some(.Waiting(_,until)) { return !s.deferred && now >= until }
     true
 }
 

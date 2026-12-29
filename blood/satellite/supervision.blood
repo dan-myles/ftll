@@ -11,11 +11,11 @@ priv fn server_config(program: str, loadout: Loadout, project_config: bool) -> f
 }
 
 priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, pidfile: str)
+    runtime: Vec<str>, ready: view std.sync.Channel<bool>, pidfile: str)
     needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, ftll.backend.EventSink } {
     let first = true
     let reported = false
-    let delay: i64 = 250
+    let delay: i64 = 1000
     while !std.tasks.scope_cancelled() {
         let attempt = std.sync.Shared.with_mutex(shared) { mut state => state.boot_attempt }
         let started = std.sys.Clock.now()
@@ -26,17 +26,15 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             match move recovered {
                 .Ok(adopted) => {
                     defer ftll.opencode.Adopted.close(move adopted)
-                    publish_client(shared,config,adopted.api,ready,first,reported,generation)?
-                    first = false
+                    publish_client(shared,config,adopted.api,ready,mut first,generation)?
                     ftll.opencode.watch_client(shared,adopted.api,adopted.pid,!config.project_config,generation)?
                 }
                 .Err(_) => {
-                    let server = ftll.opencode.launch_server(next,runtime)?
+                    let server = ftll.opencode.launch_server(next,runtime,180000000000)?
                     defer ftll.opencode.stop(move server)
                     server.arm(next,pidfile)?
                     defer { server.unhold() ?? () }
-                    publish_client(shared,config,server.api,ready,first,reported,generation)?
-                    first = false
+                    publish_client(shared,config,server.api,ready,mut first,generation)?
                     ftll.opencode.watch_client(shared,server.api,server.pid,!config.project_config,generation)?
                 }
             }
@@ -44,10 +42,11 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         if first && result.is_err() {
             std.sync.Shared.with_mutex(shared) { mut state => state.boot_failed = true }
             if !reported {
-                if ready.send(.Err(.Startup)) is .Err(_) { return }
+                if ready.send(false) is .Err(_) { return }
                 reported = true
             }
-            if !wait_repair(shared,attempt) { return }
+            if !wait_repair(shared,attempt,delay) { return }
+            delay = std.num.min(delay*2,30000)
             continue
         }
         // A changed binary can fail its version check after an agent
@@ -60,22 +59,32 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
 }
 
 priv fn publish_client(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    client: ftll.opencode.Client, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, first: bool, reported: bool, generation: u64)
+    client: ftll.opencode.Client, ready: view std.sync.Channel<bool>, mut first: bool, generation: u64)
     needs { ftll.opencode.Network, std.sys.Random, std.sys.TlsRoots } fails { ftll.opencode.Error } {
-    std.sync.Shared.with_mutex(shared) { mut state =>
+    let booting = std.sync.Shared.with_mutex(shared) { mut state =>
         if config.project_config {
             state.normal = client.clone()
-            state.native_ready = true
             state.native_published = generation
         } else {
             state.restricted = .Some(client.clone())
             state.restricted_published = generation
         }
+        !state.accounts_ready
     }
     if first {
-        if !reported && ready.send(.Ok(())) is .Err(_) { fail .Startup }
+        if ready.send(true) is .Err(_) { fail .Startup }
+        first = false
+    }
+    if booting {
+        // The first server can exit while its peer is still launching.
+        // Revalidate it without counting a replacement as a third arrival.
+        let check = std.sys.Clock.now()+5000000000
         while (std.sync.Shared.with_mutex(shared) { mut state => !state.accounts_ready }) {
             if std.tasks.scope_cancelled() { fail .Startup }
+            if std.sys.Clock.now() >= check {
+                let _ = ftll.opencode.version(client)?
+                check = std.sys.Clock.now()+5000000000
+            }
             std.sys.Clock.sleep(std.time.millis(100))
         }
         return
@@ -101,7 +110,7 @@ priv fn publish_client(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode
 }
 
 priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, dir: str, env: std.sys.EnvMap)
+    runtime: Vec<str>, ready: view std.sync.Channel<bool>, dir: str, env: std.sys.EnvMap)
     needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, ftll.backend.EventSink } {
     let name = if config.project_config { OPENCODE_PIDFILE } else { OPENCODE_RESTRICTED_PIDFILE }
     provide { std.sys.Env.Fixed(env.clone()) } {
@@ -113,14 +122,31 @@ priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.Sta
 // the app from opening its history and checking Setup. Publish readiness
 // only after both authenticated clients share the same accounts.
 priv fn finish_boot(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>,
-    ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, jobs: view std.sync.Sink<ReadJob>)
+    ready: view std.sync.Channel<bool>, jobs: view std.sync.Sink<ReadJob>)
     needs { ftll.opencode.Network, std.sys.Random, std.sys.TlsRoots } {
-    let started = true
-    for _ in 0..2 {
-        if !(ready.recv_timeout(60000000000) is .Ok(.Ok(_))) { started = false }
+    // Each supervisor publishes success exactly once, even if its first
+    // launch failed. Keep listening after making Setup available for repair.
+    let clients: u64 = 0
+    let failed = false
+    while clients < 2 {
+        let .Ok(started) = try ready.recv() else { return }
+        if started { clients += 1 }
+        else if !failed {
+            if jobs.send(.Done(.Booted(false))) is .Err(_) { return }
+            failed = true
+        }
     }
-    let available = started && release_servers(shared)
-    let _ = jobs.send(.Done(.Booted(available)))
+    while !std.tasks.scope_cancelled() {
+        if release_servers(shared) {
+            let _ = jobs.send(.Done(.Booted(true)))
+            return
+        }
+        if !failed {
+            if jobs.send(.Done(.Booted(false))) is .Err(_) { return }
+            failed = true
+        }
+        std.sys.Clock.sleep(std.time.seconds(1))
+    }
 }
 
 pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move initial: ftll.opencode.State,
@@ -194,7 +220,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     }
     let runtime = ftll.opencode.inherited()
     let context = std.sys.Env.snapshot()
-    let ready = std.sync.Channel.new<Result<(),ftll.opencode.Error>>(2)
+    let ready = std.sync.Channel.new<bool>(2)
     defer std.sync.Channel.release(move ready)
     let jobs = listener.events()
     defer std.sync.Sink.release(move jobs)

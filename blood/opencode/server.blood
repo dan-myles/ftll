@@ -34,7 +34,7 @@ pub fn inherited() -> Vec<str> needs { std.sys.Env } {
     env
 }
 
-pub fn launch_server(config: ServerConfig, runtime: Vec<str>) -> Server
+pub fn launch_server(config: ServerConfig, runtime: Vec<str>, timeout_ns: u64 = 30000000000) -> Server
     needs { Network, std.sys.Process, std.sys.Random } fails { Error } {
     let home = config.home
     if !home.starts_with("/") || home == "/" || config.port == 0 { fail .Invalid }
@@ -82,7 +82,7 @@ pub fn launch_server(config: ServerConfig, runtime: Vec<str>) -> Server
     loop {
         let ended = process.try_wait() catch { _ => fail .Startup }
         if ended is .Some(_) { fail .Startup }
-        if std.sys.Clock.now() - began > 30000000000 { fail .Startup }
+        if std.tasks.scope_cancelled() || std.sys.Clock.now() - began > timeout_ns { fail .Startup }
         let _ = version(api) catch {
             Error.Transport | Error.Http(503) => {
                 std.sys.Clock.sleep(std.time.millis(50))
