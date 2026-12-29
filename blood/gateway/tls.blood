@@ -1,0 +1,146 @@
+namespace ftll.gateway
+
+// One provider per HTTP request. Reuse ftll.link's OpenSSL client with
+// verification enabled, including system trust roots and the DNS name.
+pub shareable extern service Https {
+    priv fn open(fd: i32, name: [u8], pinned: i32, mut no_roots: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_relay"
+    priv fn free(p: std.ffi.MutPtr<u8>) = "ftll_ssl_free"
+    priv fn step(p: std.ffi.MutPtr<u8>) -> i32 = "ftll_ssl_step"
+    priv fn read(p: std.ffi.MutPtr<u8>, mut into: [u8]) -> i32 = "ftll_ssl_read"
+    priv fn write(p: std.ffi.MutPtr<u8>, data: [u8]) -> i32 = "ftll_ssl_write"
+}
+
+priv struct Connection {
+    fd: i32
+    ssl: std.ffi.MutPtr<u8>
+    host: str
+    ready: bool = false
+}
+
+priv fn tls_error() -> http.ClientError {
+    .Request { method: .Get,url: "",kind: .Tls { kind: .Handshake,detail: "Secure connection failed" } }
+}
+
+priv fn wait_for_io(fd: i32, code: i32, until: u64) -> bool needs { std.os.Libc,std.sys.Clock } fails { http.ClientError } {
+    let events = match code { -2 => std.os.POLLIN, -3 => std.os.POLLOUT, _ => fail tls_error() }
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= until { return false }
+        let ms = std.num.min((until-now-1)/1000000+1,2147483647)
+        let n = std.os.term_poll(fd,events,ms.to_i32())
+        if n > 0 { return true }
+        if n < 0 && n != -std.os.EINTR { fail tls_error() }
+    }
+}
+
+priv fn socket_tls(raw: u64, config: http.TlsConnectConfig) -> Connection needs { std.sys.Net,Https } fails { http.ClientError } {
+    if raw > std.i32.MAX.to_u64() { fail tls_error() }
+    let fd = std.os.from_raw(raw.to_i32())
+    defer { let _ = std.os.into_raw(move fd) }
+    std.sys.Net.set_nonblocking(fd,true) catch { _ => fail tls_error() }
+    let no_roots: i32 = 0
+    let .Some(ssl) = Https.open(raw.to_i32(),config.server_name,0,mut no_roots) else { fail tls_error() }
+    Connection { fd: raw.to_i32(),ssl,host: config.server_name.clone() }
+}
+
+priv fn handshake(c: Connection, timeout: Option<u64>) -> bool needs { Https,std.os.Libc,std.sys.Clock } fails { http.ClientError } {
+    let until = std.sys.Clock.now().saturating_add(timeout.clone() ?? 60000000000)
+    loop {
+        let code = Https.step(c.ssl)
+        if code == 1 { return true }
+        if !wait_for_io(c.fd,code,until)? { return false }
+    }
+}
+
+priv fn shutdown_tls(mut active: Option<Connection>) needs { Https,std.sys.Net } {
+    if active is .Some(c) {
+        Https.free(c.ssl)
+        std.sys.Net.close_quiet(std.os.from_raw(c.fd))
+        active = .None
+    }
+}
+
+priv fn dispose(state: std.sync.Shared<std.sync.Mutex<Option<Connection>>>) needs { Https,std.sys.Net } {
+    std.sync.Shared.with_mutex(state) { mut active => shutdown_tls(mut active) }
+}
+
+priv layer Verified: http.Tls needs { Https,std.os.Libc,std.sys.Net,std.sys.Clock } {
+    let cap: http.TlsMintCap = http.TlsIssuer.next()
+    let state: std.sync.Shared<std.sync.Mutex<Option<Connection>>> = std.sync.Shared.new_mutex<Option<Connection>>(.None)
+    defer dispose(state)
+
+    fn connect(raw: u64, config: http.TlsConnectConfig) -> http.TlsOpened fails { http.ClientError } {
+        let c = socket_tls(raw,config)?
+        errdefer Https.free(c.ssl)
+        c.ready = handshake(c,.Some(if config.timeout_ms == 0 { 60000000000 } else { config.timeout_ms*1000000 }))?
+        if !c.ready { fail tls_error() }
+        std.sync.Shared.with_mutex(state) { mut active =>
+            if active.is_some() { fail tls_error() }
+            active = .Some(c.clone())
+        }
+        http.TlsOpened { stream: http.TlsStream.mint(cap,1,1),alpn: .Http11 }
+    }
+
+    fn connect_start(raw: u64, config: http.TlsConnectConfig) -> http.TlsStream fails { http.ClientError } {
+        std.sync.Shared.with_mutex(state) { mut active =>
+            if active.is_some() { fail tls_error() }
+            active = .Some(socket_tls(raw,config)?)
+        }
+        http.TlsStream.mint(cap,1,1)
+    }
+
+    fn handshake_within(s: http.TlsStream, timeout: Option<u64>) -> Option<http.TlsAlpn> fails { http.ClientError } {
+        if http.TlsStream.parts(cap,s).is_none() { fail tls_error() }
+        std.sync.Shared.with_mutex(state) { mut active =>
+            let .Some(c) = active else { fail tls_error() }
+            let ok = handshake(c,timeout)?
+            if ok { active = .Some(Connection { fd: c.fd,ssl: c.ssl,host: c.host.clone(),ready: true }) }
+            if ok { Option.Some(http.TlsAlpn.Http11) } else { .None }
+        }
+    }
+
+    fn read_within(s: http.TlsStream, limit: u64, timeout: Option<u64>) -> Option<Vec<u8>> fails { http.ClientError } {
+        if http.TlsStream.parts(cap,s).is_none() { fail tls_error() }
+        let until = std.sys.Clock.now().saturating_add(timeout.clone() ?? 60000000000)
+        std.sync.Shared.with_mutex(state) { mut active =>
+            let .Some(c) = active else { fail tls_error() }
+            if !c.ready { fail tls_error() }
+            let buf = Vec.zeroed_u8(std.num.min(limit,65536))
+            loop {
+                let code = Https.read(c.ssl,mut buf)
+                if code >= 0 { buf.truncate(code.to_u64()); break Option.Some(move buf) }
+                if !wait_for_io(c.fd,code,until)? { break Option.None }
+            }
+        }
+    }
+
+    fn write_some_within(s: http.TlsStream, data: [u8], timeout: Option<u64>) -> Option<u64> fails { http.ClientError } {
+        if http.TlsStream.parts(cap,s).is_none() { fail tls_error() }
+        let until = std.sys.Clock.now().saturating_add(timeout.clone() ?? 60000000000)
+        std.sync.Shared.with_mutex(state) { mut active =>
+            let .Some(c) = active else { fail tls_error() }
+            if !c.ready { fail tls_error() }
+            if data.len() == 0 { return Option.Some(0u64) }
+            loop {
+                let code = Https.write(c.ssl,data)
+                if code > 0 { break Option.Some(code.to_u64()) }
+                if !wait_for_io(c.fd,code,until)? { break Option.None }
+            }
+        }
+    }
+
+    fn peer_info(s: http.TlsStream) -> http.TlsPeerInfo fails { http.ClientError } {
+        if http.TlsStream.parts(cap,s).is_none() { fail tls_error() }
+        std.sync.Shared.with_mutex(state) { mut active =>
+            let .Some(c) = active else { fail tls_error() }
+            if !c.ready { fail tls_error() }
+            http.TlsPeerInfo { server_name: c.host.clone(),alpn: .Http11 }
+        }
+    }
+
+    fn close(move s: http.TlsStream) {
+        if http.TlsStream.unpack(cap,move s).is_some() {
+            std.sync.Shared.with_mutex(state) { mut active => shutdown_tls(mut active) }
+        }
+    }
+}

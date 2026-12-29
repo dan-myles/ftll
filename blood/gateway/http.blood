@@ -1,0 +1,81 @@
+namespace ftll.gateway
+
+pub bundle Network = { Https,std.os.Libc,std.sys.Net,std.sys.Poll,std.sys.Dns,std.sys.Clock }
+
+priv fn check_url(url: str) -> bool fails { ftll.construct.Rejected } {
+    let parsed = http.parse_url(url) catch { _ => fail invalid("Invalid MCP URL") }
+    let local = parsed.host == "127.0.0.1" || parsed.host == "::1" || parsed.host == "localhost"
+    if !local && !url.starts_with("https://") { fail invalid("Remote servers require HTTPS") }
+    local
+}
+
+priv fn answer(mut stream: http.HttpStream, id: u64) -> std.json.Value
+    needs { http.Tls,std.sys.Net,std.sys.Poll,std.sys.Clock } fails { ftll.construct.Rejected } {
+    if id == 0 { return .Null }
+    if stream.header("content-type") is .Some(kind) && kind.starts_with("text/event-stream") {
+        let parser = http.SseParser.new()
+        loop {
+            let event = stream.next_sse(mut parser) catch { _ => fail backend() }
+            let .Some(frame) = move event else { fail backend() }
+            defer frame.data.zeroize()
+            let .Ok(msg) = try std.json.Value.parse(frame.data) else { continue }
+            if msg.get_view("id") is .Some(n) && n.as_u64() == .Some(id) {
+                let .Some(result) = msg.get_view("result") else { fail backend() }
+                return result.to_owned()
+            }
+        }
+    }
+    let bytes = stream.read_all_bytes() catch { _ => fail backend() }
+    defer bytes.zeroize()
+    let msg = std.json.Value.parse_bytes(bytes) catch { _ => fail backend() }
+    let .Some(n) = msg.get_view("id") else { fail backend() }
+    if n.as_u64() != .Some(id) { fail backend() }
+    let .Some(result) = msg.get_view("result") else { fail backend() }
+    result.to_owned()
+}
+
+priv fn post(url: str, headers: Map<str,str>, mut session: str, body: str, id: u64)
+    -> std.json.Value needs { Network } fails { ftll.construct.Rejected } {
+    let local = check_url(url)?
+    let req = http.ClientRequest.new(.Post,url).with_json_body(body).with_timeout(http.ClientTimeout { connect_ms: 5000,total_ms: 60000 })
+    req = req.with_header("accept","application/json, text/event-stream") catch { _ => fail backend() }
+    req = req.with_header("mcp-protocol-version","2025-06-18") catch { _ => fail backend() }
+    if !session.is_empty() { req = req.with_header("mcp-session-id",session) catch { _ => fail backend() } }
+    for key in headers.keys_view() {
+        let .Some(value) = headers.get_view(key) else { fail backend() }
+        req = req.with_header(key,value) catch { _ => fail invalid("Invalid MCP header") }
+    }
+    defer http.internal.zeroize_client_request(mut req)
+    provide { Verified,http.DnsLookup } {
+        let stream = http.HttpStream.open(req,http.StreamConfig { allow_http: local,allow_private_ips: local,max_body_bytes: .Some(ANSWER_LIMIT) }) catch { _ => fail backend() }
+        defer http.HttpStream.close(move stream)
+        if !stream.is_ok() { fail backend() }
+        if stream.header("mcp-session-id") is .Some(new_id) { session.zeroize(); session = move new_id }
+        answer(mut stream,id)?
+    }
+}
+
+priv fn wipe_headers(move headers: Map<str,str>) {
+    for key in headers.keys() { if headers.remove(key) is .Some(text) { text.zeroize() } }
+}
+
+priv fn remote_test(db: ftll.store.Db, dir: str, url: str, headers: Map<str,str>)
+    -> ftll.protocol.catalog.Reply needs { Host,Network } fails { ftll.construct.Rejected } {
+    let _ = check_url(url)?
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    defer wipe_strings(move values)
+    let resolved: Map<str,str> = Map.new()
+    defer wipe_headers(move resolved)
+    for key in headers.keys_view() {
+        let .Some(template) = headers.get_view(key) else { fail backend() }
+        resolved.insert(key.clone(),substitute(db,dir,template,mut names,mut values)?)
+    }
+    let session = ""
+    defer session.zeroize()
+    let _ = post(url,resolved,mut session,INITIALIZE,1)?
+    let _ = post(url,resolved,mut session,INITIALIZED,0)?
+    let list = post(url,resolved,mut session,LIST_TOOLS,2)?
+    if !session.is_empty() { values.push(session.clone()) }
+    tools(list,values)
+}

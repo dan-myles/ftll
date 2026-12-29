@@ -1,0 +1,96 @@
+namespace ftll.gateway
+
+test "catalog masks a child echo and refuses a scoped secret before launch" {
+    provide { std.sys.Host, ftll.secrets.Sodium, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.loadouts.subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let _ = ftll.vaults.change(db,vault,"create","KEY",.None,.Set { value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
+        let env: Map<str,str> = Map.new()
+        env.insert("AUTH","Bearer {secret:KEY}")
+        let responder = r#"read -r init
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r ready
+read -r list
+printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"%s"}]}}\n' "$AUTH"
+"#
+        let command: Vec<str> = ["/bin/sh","-c",move responder]
+        let result = local_test(db,dir.path(),command,env,.None)?
+        let reply = std.json.encode(result)
+        assert reply.contains("echo") && reply.contains("Bearer") && !reply.contains("synthetic-test")
+        let _ = ftll.vaults.change(db,vault,"narrow","KEY",.Some(1),.Scope(ftll.protocol.secret.Scope { machines: ["other"] }),2)?
+        assert (try local_test(db,dir.path(),command,env,.None)).is_err()
+    }
+}
+
+test "MCP requires authenticated TLS outside loopback and rejects a self-signed listener" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, Https,std.tasks.PoolTasks } {
+        assert (try check_url("http://127.0.0.1.attacker.example/")).is_err()
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let number = std.sys.Net.local_port(listener)?
+        let identity = ftll.link.ServerIdentity.generate()?
+        scope {
+            let server = fork {
+                assert (wait_for_io(listener.borrow().raw_fd(),-2,std.sys.Clock.now()+60000000000) ?? false)
+                let fd = std.sys.Net.accept(listener)?
+                defer std.sys.Net.close_quiet(move fd)
+                let attempt: Option<ftll.link.Stream> = try ftll.link.Stream.server_tls(fd,identity)
+                if move attempt is .Some(stream) { ftll.link.Stream.close(move stream); assert false }
+            }
+            let session = ""
+            assert (try post("https://127.0.0.1:$number/mcp",Map.new(),mut session,INITIALIZE,1)).is_err()
+            std.tasks.Task.join(move server)?
+        }
+    }
+}
+
+test "catalog carries the negotiated session on initialized and tools list and selects matching SSE id" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, Https,std.tasks.PoolTasks } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let number = std.sys.Net.local_port(listener)?
+        scope {
+            let server = fork {
+                for step in 0..3 {
+                    let until = std.sys.Clock.now()+60000000000
+                    assert wait_for_io(listener.borrow().raw_fd(),-2,until) catch { _ => fail ftll.link.LinkError.Timeout }
+                    let fd = std.sys.Net.accept(listener) catch { _ => fail ftll.link.LinkError.Closed }
+                    defer std.sys.Net.close_quiet(move fd)
+                    let channel = ftll.link.Stream.socket(fd) catch { _ => fail ftll.link.LinkError.Closed }
+                    defer ftll.link.Stream.close(move channel)
+                    let header = ""
+                    while !header.ends_with("\r\n\r\n") {
+                        let byte = channel.read_exact(1,until)?
+                        header.push_scalar(byte[0].to_u32())
+                        assert header.len() < 4096
+                    }
+                    if step > 0 { assert header.contains("mcp-session-id: synthetic-session") }
+                    let expected = match step { 0 => INITIALIZE,1 => INITIALIZED,_ => LIST_TOOLS }
+                    assert std.bytes.eq(channel.read_exact(expected.len(),until)?,expected)
+                    let json = r#"{"jsonrpc":"2.0","id":1,"result":{}}"#
+                    let sse = "data: $json\n\ndata: {\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[]}}\n\n"
+                    let body = match step { 0 => json.clone(),1 => "",_ => sse.clone() }
+                    let kind = if step == 2 { "text/event-stream" } else { "application/json" }
+                    channel.write("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nMcp-Session-Id: synthetic-session\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body",until)?
+                }
+            }
+            let session = ""
+            let url = "http://127.0.0.1:$number/mcp"
+            let result = try {
+                let _ = post(url,Map.new(),mut session,INITIALIZE,1)?
+                let _ = post(url,Map.new(),mut session,INITIALIZED,0)?
+                let listed = post(url,Map.new(),mut session,LIST_TOOLS,2)?
+                assert listed.get_view("tools").is_some()
+            }
+            std.tasks.Task.join(move server)?
+            result?
+        }
+    }
+}

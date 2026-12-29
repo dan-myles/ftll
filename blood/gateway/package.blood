@@ -1,0 +1,16 @@
+Package {
+    name: "ftll.gateway"
+    ffi: Ffi { symbols: ["ftll_ssl_*"] }
+    test_caps: [.Fs,.Clock,.Random,.Env,.Process,.Net,.Scheduler]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "ftll.protocol", allow_ffi: true }
+        Dep { name: "ftll.loadouts", allow_ffi: true }
+        Dep { name: "ftll.link", allow_ffi: true }
+        Dep { name: "ftll.construct", allow_ffi: true }
+        Dep { name: "ftll.secrets", allow_ffi: true }
+        Dep { name: "ftll.store", allow_ffi: true }
+        Dep { name: "ftll.keychain", allow_ffi: true }
+        Dep { name: "ftll.vaults", allow_ffi: true }
+    ]
+}
