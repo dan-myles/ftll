@@ -57,7 +57,6 @@ priv struct Scheduler {
     delivering: Set<ftll.protocol.ThreadId> = Set.new()
     restoring: Set<ftll.protocol.ThreadId> = Set.new()
     probing: bool = false
-    booting: bool = false
     agents: bool = false
     draining: Option<ftll.protocol.ThreadId> = .None
     active: u64 = 0
@@ -147,12 +146,6 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         if run.active >= 16 || (run.restarting && run.agents) { return }
         let .Some(request) = run.waiting.pop_front() else { break }
         let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
-        // Requests that use OpenCode keep their original order and IDs.
-        // Project, file and diagnostic requests do not wait for it.
-        if run.booting && waits_for_boot(pending.call.command) {
-            run.waiting.push_back(move request)
-            continue
-        }
         if pending.call.command is .Core(.MessageSend { .. }) || pending.call.command is .Core(.RunInterrupt { .. }) {
             if run.state.inflight.get_view(pending.thread) is .Some(owner) && run.pending.get_view(owner) is .Some(task) &&
                 task.call.command is .Repos(.Autopilot { work }) && !(work is .Bind { .. } || work is .Receipt { .. }) {
@@ -181,7 +174,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         // The Construct can flush its outbox before OpenCode has reported
         // which runs survived. An ordinary queue stops on interruption, so
         // admitting a new send behind a stale run would strand the message.
-        if run.agents && pending.call.command is .Core(.MessageSend) && run.recovering.contains(pending.thread) {
+        if pending.call.command is .Core(.MessageSend) && run.recovering.contains(pending.thread) {
             run.waiting.push_back(move request)
             continue
         }
@@ -302,7 +295,6 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             e => fail e
         }
         if pending.call.command is .Transfer(.Import { .. }) { run.imports += 1 }
-        if run.booting && task is .Doctor(machine,binary,_) { task = .Doctor(machine.clone(),binary.clone(),true) }
         if task is .Suggest(thread,_,_,_) { let _ = run.suggesting.insert(thread.id.clone()) }
         if task is .Repair(_) {
             if run.agents && (run.active != 0 || run.draining.is_some() || !run.delivering.is_empty() || holding_update(db,now)? != 0) {
@@ -412,10 +404,6 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             if tree is .Some(value) { save_capture(db,job,value)? }
         }
         .Staged(_,_) => fail ftll.store.Error.Invalid
-        .Booted(available) => {
-            run.booting = false
-            if available { enable_agents(mut run,queue) }
-        }
         .Reloaded(success) => report_restart(mut run,listener,success)?
         .RetiredFiles(transfer) => {
             run.removing_files = false
@@ -524,7 +512,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 (entry.call.command is .Setup(.Fix { .. }) || entry.call.command is .Update(.Opencode { .. })) {
                 run.restarting = false
                 let answer: Result<ftll.protocol.Reply,ftll.protocol.RpcError> = match result {
-                    .Ok(.Repaired(reply)) => { enable_agents(mut run,queue); .Ok(reply.clone()) }
+                    .Ok(.Repaired(reply)) => { run.agents = true; .Ok(reply.clone()) }
                     .Err(error) => .Err(error.clone())
                     _ => fail ftll.store.Error.Invalid
                 }

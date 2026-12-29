@@ -15,7 +15,7 @@ pub enum Preparation {
     Interrupt(ftll.backend.SessionId,ftll.protocol.RunId)
     Build(Option<FileRoot>,ftll.protocol.BuildCommand)
     Repair(Repair)
-    Doctor(ftll.protocol.MachineId,Option<str>,bool)
+    Doctor(ftll.protocol.MachineId,Option<str>)
     Diagnose(DiagnosisCommand,ftll.protocol.MachineId)
     Catalog(str,Catalog)
     Search(FileRoot,ftll.protocol.FilesCommand)
@@ -258,7 +258,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
         .Build(root,command) => .Build(build_request(data,root,command)?)
         .Suggest(_,_,_,_) => fail unsupported_feature("Suggestions need a session worker")
         .Repair(_) => fail unsupported_feature("Agent repair needs the supervisor")
-        .Doctor(machine,binary,starting) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary,starting) }))
+        .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
         .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)
         .Catalog(path,request) => .Catalog(catalog(path,request) catch { e => fail backend_error(e) })
         .Search(root,command) => {
