@@ -1,0 +1,68 @@
+namespace ftll.client
+
+// The fixture is compiled only by check-release.sh, with a fresh test key.
+test "a refused client installs only its Construct’s signed release" {
+    provide { std.sys.Host, std.os.Libc, std.tasks.PoolTasks, ftll.link.OpenSsl, ftll.release.Verify } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let api = "http://127.0.0.1:${std.sys.Net.local_port(listener)?}"
+        let tmp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move tmp) ?? () }
+        let app = "${tmp.path()}/Viewer.app"
+        std.sys.Fs.make_dir_all(app)?
+        std.sys.write_text("$app/old", "old")?
+        let refusal = ftll.protocol.Refusal { code: .Version, reason: "upgrade", software: .Some("ftll 99.0.0") }
+        let .Some(.App(version)) = skew(refusal) else { fail ftll.release.Error.NoRelease }
+        scope {
+            let server = fork {
+                for mode in ["bad", "changed", "good", "good"] {
+                    let release = ftll.release.Release { tag_name: "v99.0.0" }
+                    for file in ["SHA256SUMS", "SHA256SUMS.minisig", ftll.release.APP_ASSET] {
+                        release.assets.push(ftll.release.Asset { name: file.clone(), browser_download_url: "$api/$mode/$file", size: (std.sys.Fs.lstat(file) catch { _ => fail ftll.link.LinkError.Closed }).len })
+                    }
+                    for file in ["releases/tags/v99.0.0", "SHA256SUMS", "SHA256SUMS.minisig", ftll.release.APP_ASSET] {
+                        if mode == "bad" && file == ftll.release.APP_ASSET { break }
+                        assert std.os.term_poll(listener.borrow().raw_fd(), std.os.POLLIN, 60000) > 0
+                        let fd = std.sys.Net.accept(listener) catch { _ => fail ftll.link.LinkError.Closed }
+                        defer std.sys.Net.close_quiet(move fd)
+                        let stream = ftll.link.Stream.socket(fd) catch { _ => fail ftll.link.LinkError.Closed }
+                        defer ftll.link.Stream.close(move stream)
+                        let until = std.sys.Clock.now() + 60000000000
+                        let header = ""
+                        while !header.ends_with("\r\n\r\n") {
+                            header.push_scalar(stream.read_exact(1, until)?[0].to_u32())
+                            assert header.len() < 4096
+                        }
+                        assert header.starts_with("GET /$mode/$file ")
+                        let body = if file.starts_with("releases/") { std.bytes.of_str(std.json.encode(release)) }
+                            else if mode == "bad" && file.ends_with(".minisig") { std.bytes.of_str("invalid") }
+                            else if mode == "changed" && file == ftll.release.APP_ASSET { std.bytes.of_str("changed") }
+                            else { (std.sys.Fs.read_regular_bounded_nofollow(file, 65536) catch { _ => fail ftll.link.LinkError.Closed }).into_vec() }
+                        stream.write("HTTP/1.1 200 OK\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n", until)?
+                        stream.write(body, until)?
+                    }
+                }
+            }
+            let result: Option<()> = try {
+                for mode in ["bad", "changed"] {
+                    let _ = download_app("$api/$mode", version, app) catch {
+                        ftll.release.Error.BadSignature => { assert mode == "bad"; continue }
+                        ftll.release.Error.Tampered => { assert mode == "changed"; continue }
+                        _ => ?
+                    }
+                    assert false
+                }
+                let first = download_app("$api/good", version, app)?
+                let failed = false
+                install_release(move first, |_| false) catch { ftll.release.Error.Unpack => failed = true, _ => ? }
+                assert failed && std.sys.Fs.exists("$app/old")?
+                let staged = download_app("$api/good", version, app)?
+                assert std.sys.Fs.exists("$app/old")?
+                install_release(move staged, |_| true)?
+                assert std.sys.Fs.exists("$app.prev/old")? && std.sys.Fs.exists("$app/Contents/MacOS/ftll")?
+            }
+            std.tasks.Task.join(move server)?
+            assert result.is_some()
+        }
+    }
+}

@@ -18,7 +18,7 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and a local Construct relay verified, public n0 unverified |
-| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. Authenticated relay upgrade and path changes. Public n0 and live path migration unverified |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backups stream into private staging files. Link metadata, ping latency and forced reconnect. Authenticated relay upgrade, path changes and QUIC reconnect after wake or interface change. Public n0, wake and live path migration unverified |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Shell and selected thread. Views.apply in feeds.blood folds ancillary views. Host now routes Git, area feeds and media, aggregate Views is optional |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -32,8 +32,8 @@ rows block cutover.
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
 
-MachineKey uses an in-memory Fs adapter for base32 keychain values.
-needs ftll.release: signed application fixture for a fake release server. The client tests use a temporary ditto archive to check version, build, tamper refusal, rollback and replacement.
+MachineKey.from_seed takes the decoded keychain value directly.
+Run blood/client/fixtures/check-release.sh on macOS with minisign to test the signed download. It creates a disposable workspace and a new test key for each run.
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
 needs ftll.ui: async device replies and setup. The desktop preferences service handles release consent. Separate live area commands handle Construct settings.
 
@@ -100,14 +100,14 @@ that terminal’s frames. The desktop shortcut Terminal still uses one default
 pane per thread. Two simultaneous explicit terminals on the same Rust
 thread over QUIC each returned their own distinct marker.
 
-Six checked-in client tests passed. In a separate temporary workspace
-the same six and a seventh test ran against a loopback fake release API.
+Seven checked-in client tests passed, including split packet recovery.
+In a separate temporary workspace an additional test ran against a
+loopback fake release API.
 The copy of ftll.release had a freshly generated minisign public key in
 place of its production public key. The verifier was otherwise unchanged.
 The client requested the exact v99.0.0 tag, refused a bad signature and
 a changed archive, rolled back on launch failure and retained the verified
-archive until consent. No real app was opened or replaced. The test-only
-trust root and server are not part of the shipped workspace.
+archive until consent. No real app was opened or replaced. Only the temporary workspace compiles the test server and trusts its key.
 
 Installation.Prepare stages a local release without consent. A matching
 fleet offer adopts that stage. Op.Reconnect requests a fresh connection.

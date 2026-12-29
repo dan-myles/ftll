@@ -450,7 +450,11 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Net } fails { ftll.link.LinkError } {
+    let network: Option<ftll.link.NetworkWatch> = .None
+    if conn.is_some() {
+        if (try ftll.link.NetworkWatch.start()) is .Ok(watch) { network = .Some(move watch) }
+    }
     let readers = Readers { control }
     let pipes = Vec.new_linear<Pipe>()
     defer close_pipes(move pipes)
@@ -467,6 +471,10 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     while !out.is_closed() {
         let now = std.sys.Clock.now()
         if now >= idle { fail .Timeout }
+        if std.mem.replace(mut network, .None) is .Some(watch) {
+            if watch.changed() ?? true { fail .Closed }
+            network = .Some(move watch)
+        }
         if paths is .Some(tracker) && tracker.change() is .Some(path) {
             let next = route_of(path)
             if info.route != .Some(next) {
