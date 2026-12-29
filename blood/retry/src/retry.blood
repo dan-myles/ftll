@@ -1,0 +1,44 @@
+namespace ftll.retry
+
+@derive(Copy, Eq, Show)
+pub struct Backoff {
+    pub first_ms: u64,
+    pub max_ms: u64,
+}
+
+pub fn Backoff.standard() -> Backoff {
+    Backoff { first_ms: 200, max_ms: 10000 }
+}
+
+pub fn Backoff.ceiling(this: Backoff, attempt: u32) -> u64 {
+    let factor: u64 = if attempt >= 32 { 4294967295 } else { 1 << attempt.to_u64() }
+    if this.first_ms > this.max_ms / factor { return this.max_ms }
+    this.first_ms * factor
+}
+
+pub fn Backoff.delay_ns(this: Backoff, attempt: u32, unit: f64) -> u64 {
+    let ms = this.ceiling(attempt)
+    let ns = std.num.min(ms, std.u64.MAX / 1000000) * 1000000
+    let half = ns / 2
+    half + (half.to_f64() * std.num.clamp(unit, 0.0, 1.0) + 0.5).to_u64()
+}
+
+@derive(Copy, Eq, Show)
+pub struct Retry {
+    priv backoff: Backoff,
+    priv attempt: u32,
+}
+
+pub fn Retry.new(backoff: Backoff) -> Retry {
+    Retry { backoff, attempt: 0 }
+}
+
+pub fn Retry.next_wait_ms(mut this: Retry) -> u64 {
+    let wait = this.backoff.ceiling(this.attempt)
+    if this.attempt < 32 { this.attempt += 1 }
+    wait
+}
+
+pub fn Retry.reset(mut this: Retry) {
+    this.attempt = 0
+}

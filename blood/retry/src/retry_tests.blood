@@ -1,0 +1,14 @@
+namespace ftll.retry
+
+test "retries saturate, spread over the upper half and reset after success" {
+    let schedule = Backoff.standard()
+    let retry = Retry.new(schedule)
+    assert retry.next_wait_ms() == 200
+    assert retry.next_wait_ms() == 400
+    assert schedule.delay_ns(1, 0.25) == 250000000
+    assert schedule.ceiling(32) == 10000
+    let huge = Backoff { first_ms: std.u64.MAX, max_ms: 9000 }
+    assert huge.ceiling(31) == 9000
+    retry.reset()
+    assert retry.next_wait_ms() == 200
+}
