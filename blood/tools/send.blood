@@ -145,8 +145,8 @@ priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
     if input.brief.trim().is_empty() || input.brief.len() > 32768 { fail invalid("Give 1 to 32768 bytes of brief.") }
     let pin: Option<ftll.protocol.credential.Pin> = .None
     if call.agent is .Thread(caller) {
-        if input.project is .Some(p) && p != caller.project { fail refused("You can only launch threads in your own project (${caller.project.value}), not ${p.value}.") }
-        input.project = .Some(caller.project.clone())
+        if input.project is .Some(p) && p != caller.project && !chief(db,call.agent)? { fail refused("You can only launch threads in your own project (${caller.project.value}), not ${p.value}.") }
+        if input.project.is_none() { input.project = .Some(caller.project.clone()) }
         if input.runtime_mode is .Some(mode) && rank(mode) > rank(caller.runtime_mode) {
             fail refused("A thread you launch may not do more without asking than you may: pick your own runtime mode or a stricter one.")
         }
@@ -161,6 +161,7 @@ priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
     let title: Option<str> = if input.title is .Some(s) && !s.trim().is_empty() { .Some(clip(s,120,"")) } else { .None }
     let workspace: ftll.protocol.WorkspaceChoice = if input.worktree { .NewWorktree { base: input.base.clone() } } else { .Local }
     let create = ftll.protocol.placement.Command.ThreadCreate { project: project.clone(), title, model: input.model.clone(), workspace, on_: .Machine { machine: ftll.protocol.MachineId { value: machine.clone() } } }
+    if chief(db,call.agent)? { reserve_child(db,dir,call)? }
     let json = Router.command("${call.request}/create", .Placement(move create))?
     let .Ok(.Thread { thread: child }) = try std.json.decode<ftll.protocol.CoreReply>(json) else { fail invalid("Invalid thread creation reply.") }
     if child.project != project || child.id.value == agent_key(call.agent) { fail refused("Invalid child thread.") }

@@ -10,13 +10,13 @@ session or scopes from arguments.
 
 | ftll-commander/src | Blood | Remaining work |
 | --- | --- | --- |
-| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Concurrent claims, mirror wait and chief exceptions remain. |
+| tools/mod.rs, access.rs, agent.rs | subject, dispatch, access, commands, rows | Four SQL steps, typed targets, device and thread authorization, scoped replay of command results, nested redaction. Chief decision requests, pauses and targeted audit are wired. Concurrent claims and mirror wait remain. |
 | tools/outside.rs | dispatch | Paired tool.call. HTTP bearer listener and stdio host remain. |
 | tools/ask.rs | ask | Durable questions, oldest-first reads, idempotent answers and events. Returns pending immediately. Wake and Inbox projection remain. |
 | tools/ask/private.rs | | Missing. Secret answers fail closed. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. live.blood routes through destination and Live.request, with a separate registry connection per call. Local commands need their registered handlers. Stream actions and remaining typed reads missing. |
-| tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Transfer, offline reconciliation, chief budgets and wake-driven waits remain. |
+| tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Chief launches reserve tokens. Transfer, offline reconciliation, reservation release and wake-driven waits remain. |
 | chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
 | tools/terminal.rs, devices.rs | | Missing. |
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. Transcript feed, subscriptions and act remain. |

@@ -90,9 +90,10 @@ priv fn list(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResul
         }
     } else {
         if scope != "project" && scope != "all" { fail invalid("Unknown thread scope.") }
+        let all = scope=="all" && chief(db,call.agent)?
         for t in ftll.construct.shell_snapshot(db, dir)?.threads {
             if t.sidebar.shelf == .Archived || t.machine.is_none() { continue }
-            if call.agent is .Thread(c) && t.project != c.project { continue }
+            if !all && call.agent is .Thread(c) && t.project != c.project { continue }
             let mirror = store_of(db, dir, t)?
             defer ftll.store.close(move mirror)
             threads.push(summary(db, mirror, key, t, false)?)
@@ -212,8 +213,9 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
         let query = field(call.args,"query")
         if query.trim().is_empty() || query.len() > 32768 { fail invalid("Give 1 to 32768 bytes of query.") }
         let hits: Vec<ftll.protocol.SearchHit> = []
+        let all = chief(db,call.agent)?
         for hit in ftll.construct.search(db,dir,query,count(call.args,"limit",20,100).to_u32())? {
-            if call.agent is .Thread(caller) && caller.project != hit.project { continue }
+            if !all && call.agent is .Thread(caller) && caller.project != hit.project { continue }
             hits.push(hit.clone())
         }
         return ftll.protocol.ToolResult.json(Hits { hits })
@@ -227,6 +229,7 @@ priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> f
         return read(mirror,t,call.args)?
     }
     operate(call.agent)?
+    if chief(db,call.agent)? { active(db)? }
     if receipt(db,call)? is .Some(saved) { return saved.clone() }
     if action == "send" || action == "steer" {
         return keep(db,call,send(db,dir,call,id,action == "steer")?)?

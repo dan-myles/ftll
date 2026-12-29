@@ -63,6 +63,7 @@ priv fn reach(db: ftll.store.Db, agent: Agent, thread: ftll.protocol.Thread, wri
         }
         return
     }
+    if ftll.chief.is_chief(db,caller.id.value)? { if write { active(db)? }; return }
     if thread.id == caller.id || (!write && thread.project == caller.project) { return }
     let parent = db.optional("SELECT parent FROM tool_children WHERE thread=?1 AND project=?2", [.Text(thread.id.value.clone()), .Text(thread.project.value.clone())])?
     if parent == .Some(caller.id.value.clone()) { return }
@@ -71,6 +72,13 @@ priv fn reach(db: ftll.store.Db, agent: Agent, thread: ftll.protocol.Thread, wri
 }
 
 priv fn protect(command: ftll.protocol.Command, value: std.json.Value, tag: str) fails { ftll.construct.Rejected } {
+    match tag {
+        "memory.habit_add" | "memory.habit_edit" | "dream.stop" | "board.review_changes" | "board.review_grant"
+        | "hub.pause" | "autopilot.candidate" | "autopilot.configure" | "autopilot.pause_all"
+        | "feedback.cleanup" | "chief.review" | "chief.undo_idea" | "device.approve" | "device.pair"
+        | "approval.respond" | "tool.secret_answer" => fail refused("Only a person can make this decision.")
+        _ => ()
+    }
     if command is .Captain(c) && c.changes_repositories() { fail refused("Only a person can change a swarm’s repositories.") }
     if tag == "captain.drive_write" && field(value, "captain") == ftll.protocol.chief.ID {
         let path = field(value, "path")
@@ -86,7 +94,8 @@ priv fn protect(command: ftll.protocol.Command, value: std.json.Value, tag: str)
     if tag == "tool.answer" && !field(value, "question").starts_with("q:") { fail refused("Only a person can answer this decision.") }
 }
 
-priv fn allow(db: ftll.store.Db, dir: str, agent: Agent, command: ftll.protocol.Command) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+priv fn allow(db: ftll.store.Db, dir: str, call: Call, command: ftll.protocol.Command) -> bool needs { ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let agent = call.agent
     let value = std.json.Value.parse(std.json.encode(ftll.protocol.Request.Command(command.clone()))) catch { _ => fail .Invalid }
     let name = field(value, "command")
     protect(command, value, name)?
@@ -97,12 +106,24 @@ priv fn allow(db: ftll.store.Db, dir: str, agent: Agent, command: ftll.protocol.
         return write
     }
     let .Thread(caller) = agent else { fail .Invalid }
-    if scope == "admin" { fail refused("`$name` changes FTLL for the whole fleet, which only the user (or an agent on a device they gave the admin scope) can do. Ask the user with ask_user if it is needed.") }
     match name {
         "thread.move_project" | "thread.login_set" | "approval.respond" | "question.respond"
         | "thread.runtime_mode.set" | "thread.grant.revoke" | "project.trust.set" | "files.open"
         | "queue.answer" | "tool.answer" | "tool.questions" => fail refused("`$name` is the user's to decide, not an agent's. Ask the user with ask_user if it is needed.")
         _ => ()
+    }
+    let construct = chief(db,agent)?
+    if construct && write && ftll.chief.needs_asking(name,scope=="admin") { approval(db,call,command,name)? }
+    if scope == "admin" { fail refused("`$name` changes FTLL for the whole fleet, which only the user (or an agent on a device they gave the admin scope) can do. Ask the user with ask_user if it is needed.") }
+    if construct {
+        if !write { return false }
+        active(db)?
+        let target = match command.target() {
+            .Thread(thread) => thread.value.clone()
+            .Project(project) => project.value.clone()
+            _ => fail refused("`$name` acts on the whole fleet; Construct asks the user for that instead.")
+        }
+        ftll.chief.audit(db,ftll.chief.Audit { request: call.request.clone(), action: name.clone(),target: .Some(target),outcome: "allowed" },call.now)?
     }
     match command.target() {
         .Thread(id) => {
@@ -114,7 +135,7 @@ priv fn allow(db: ftll.store.Db, dir: str, agent: Agent, command: ftll.protocol.
             }
             reach(db, agent, lookup(db, dir, id.value)?, write)?
         }
-        .Project(project) => if project != caller.project { fail refused("This project is outside what this thread may change.") }
+        .Project(project) => if !construct && project != caller.project { fail refused("This project is outside what this thread may change.") }
         .Fleet | .Commander => if write || name.starts_with("captain.") { fail refused("This action is outside what this thread may change.") }
         _ => fail refused("This action is outside what this thread may change.")
     }

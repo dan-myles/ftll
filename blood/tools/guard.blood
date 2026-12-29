@@ -1,0 +1,38 @@
+namespace ftll.tools
+
+priv fn chief(db: ftll.store.Db,agent: Agent) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if agent is .Thread(t) { return ftll.chief.is_chief(db,t.id.value)? }
+    false
+}
+
+priv fn active(db: ftll.store.Db) needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    if ftll.chief.paused(db)? is .Some(why) { fail refused("Construct is paused ($why); it starts and changes nothing until a person resumes it.") }
+}
+
+priv fn approval(db: ftll.store.Db,call: Call,cmd: ftll.protocol.Command,name: str) needs { ftll.store.Sqlite,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Thread(t) = call.agent else { fail .Invalid }
+    let .Some(value) = call.args.get_view("decision_card") else { fail refused("Before asking for approval, supply a question and explain Approve and Decline.") }
+    let card = std.json.decode<ftll.protocol.Decision>(value.encode()) catch { _ => fail invalid("Invalid decision card.") }
+    card.check(.None,["Approve","Decline"]) catch { e => fail invalid(e.message) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    active(db)?
+    let id = ftll.chief.ask(db,call.request,t.id.value,cmd,card,card.context,call.now)?
+    ftll.chief.audit(db,ftll.chief.Audit { request: call.request.clone(),action: name.clone(),outcome: "asked the user (decision $id)" },call.now)?
+    db.commit()?
+    fail refused("Asked the user: `$name` is theirs to approve (decision chief:$id). It shows them the exact command and your reason. You'll hear their answer as an inbox event; don't ask again.")
+}
+
+priv fn reserve_child(db: ftll.store.Db,dir: str,call: Call) needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    active(db)?
+    let running: u32 = 0
+    for row in db.query("SELECT thread FROM tool_children WHERE parent IN (SELECT thread FROM captain_sessions WHERE captain='chief') UNION SELECT thread FROM chief_errands WHERE settled IS NULL AND thread IS NOT NULL",[])? {
+        let child: Option<ftll.protocol.Thread> = try lookup(db,dir,row[0].text()?)
+        if child is .Some(t) && t.status == .Running { running += 1 }
+        if running>=6 { break }
+    }
+    ftll.chief.reserve(db,"${call.request}/create",.Threads(1),running,call.now)?
+    db.commit()?
+}

@@ -53,6 +53,11 @@ test "link ownership precedes replay and command targets come from the typed act
         let drawing = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "draw" }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "canvas", arguments: r#"{"action":"apply","source":"clear","caller":"chief"}"# }
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('t','chief','test',1)")?
+        let decision = invoke(db,dir,"m","danger",r#"{"action":"delete","thread":"sibling","decision_card":{"question":"Remove this?","context":"Requested cleanup","links":[{"kind":"source","label":"thread"}],"options":[{"label":"Approve","consequence":"Delete it"},{"label":"Decline","consequence":"Keep it"}],"why_human":"Cannot be undone"}}"#)?
+        assert decision.error == .Some(true) && decision.text.contains("Asked the user")
+        assert db.integer("SELECT count(*) FROM chief_decisions WHERE state='waiting'",[])? == 1
+        db.batch("INSERT INTO chief(id,paused,created,updated) VALUES(1,1,1,1)")?
+        assert invoke(db,dir,"m","paused",r#"{"action":"rename","thread":"sibling","title":"bad"}"#)?.text.contains("paused")
         let drawn = uplink(db,dir,"m",drawing,10)?
         assert drawn.error.is_none() && drawn.text.contains("revision")
         assert uplink(db,dir,"m",drawing,10)? == drawn
@@ -82,6 +87,8 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         assert handle(db, "", work, 1)?.contains("operate")
         db.batch("UPDATE devices SET scopes='read,operate'")?
         assert handle(db, "", work, 2)?.contains("outside:d:r/rename")
+        let approval = ftll.construct.Work.Command { request: "approve", device: .Some("d"), json: r#"{"kind":"command","command":"tool.call","tool":"queue","arguments":{"action":"answer","entry":"chief:1","answer":{"answer":"text","text":"Approve"}}}"# }
+        assert !handle(db,"",approval,2)?.contains("unexpected command")
         db.batch("UPDATE devices SET status='revoked'")?
         assert (try handle(db, "", work, 3)).is_err()
         let result = rendered(r#"{"values":[{"password":"private","nested":{"apiKey":"private","token":null}}]}"#)?

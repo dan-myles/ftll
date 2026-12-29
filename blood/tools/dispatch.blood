@@ -45,7 +45,7 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
     let action = field(call.args, "action")
     if row(call.tool, action) is .Some(spec) {
         let cmd = build(spec, call.args)?
-        let changes = allow(db, dir, call.agent, cmd)?
+        let changes = allow(db, dir, call, cmd)?
         if receipt(db, call)? is .Some(saved) { return saved.clone() }
         let json = match cmd {
             .Tool(.Questions) => questions(db)?
