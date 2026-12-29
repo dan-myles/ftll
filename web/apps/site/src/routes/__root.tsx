@@ -20,7 +20,7 @@ export const Route = createRootRoute({
       {
         as: "font",
         crossOrigin: "anonymous",
-        href: "/fonts/geist.woff2",
+        href: "/fonts/geist-pixel.woff2",
         rel: "preload",
         type: "font/woff2",
       },

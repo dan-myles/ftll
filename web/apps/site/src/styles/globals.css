@@ -2,7 +2,7 @@
 
 @source "../**/*.{ts,tsx}";
 
-/* A black page, whatever the visitor's appearance: the band is the light. */
+/* A black page, whatever the visitor's appearance: the film is the light. */
 
 @font-face {
   font-display: swap;
@@ -19,6 +19,14 @@
   font-family: "Geist Fallback";
   size-adjust: 107%;
   src: local("Arial"), local("Helvetica Neue"), local("Roboto");
+}
+
+@font-face {
+  font-display: swap;
+  font-family: "Geist Pixel";
+  font-style: normal;
+  font-weight: 400;
+  src: url("/fonts/geist-pixel.woff2") format("woff2");
 }
 
 :root {
@@ -43,31 +51,34 @@
 }
 
 @layer components {
-  .band {
+  .film {
     height: 100%;
     inset: 0;
     opacity: 0;
     position: fixed;
     touch-action: none;
-    transition: opacity 1400ms cubic-bezier(0.2, 0, 0, 1);
+    cursor: pointer;
+    transition: opacity 600ms cubic-bezier(0.2, 0, 0, 1);
     width: 100%;
   }
 
-  .band[data-live] {
+  .film[data-live] {
     opacity: 1;
   }
 
   .coming {
-    font-size: clamp(1.125rem, 0.95rem + 0.6vw, 1.5rem);
-    font-weight: 500;
-    letter-spacing: -0.022em;
-    line-height: 1.2;
-    margin-bottom: max(8svh, 3rem);
+    background: #000;
+    font-family: "Geist Pixel", var(--font-sans);
+    padding: 0.125rem 0.625rem;
+    font-size: 1.125rem;
+    line-height: 1.5rem;
+    margin-bottom: max(6svh, 2.25rem);
+    pointer-events: none;
     position: relative;
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .band {
+    .film {
       transition: none;
     }
   }

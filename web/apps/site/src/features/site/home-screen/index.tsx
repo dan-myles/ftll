@@ -1,11 +1,13 @@
-import { Band } from "./band/index.tsx"
+import { Film } from "./film/index.tsx"
 
-/** The landing page: the band, and one line. */
+/** The landing page: a short film on a loop, and one line. */
 export function HomeScreen() {
   return (
-    <main className="grid min-h-svh place-items-end justify-center">
-      <Band />
-      <h1 className="coming">Something is coming.</h1>
+    <main className="grid min-h-svh content-end justify-items-center">
+      <Film />
+      <h1 className="coming">
+        <span className="sr-only">FTLL. </span>Something is coming
+      </h1>
     </main>
   )
 }
