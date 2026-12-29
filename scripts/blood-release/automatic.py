@@ -13,7 +13,7 @@ import subprocess
 import tempfile
 import threading
 
-from rehearse import Handler, LINUX, connect, login_opencode, offer, request, test_build, wait_for, wire
+from rehearse import Handler, LINUX, connect, login_opencode, offer, request, signing_key, test_build, wait_for, wire
 
 
 class Model(Handler):
@@ -37,9 +37,7 @@ class Model(Handler):
 
 
 def build(home, missing=False):
-    subprocess.run(["minisign", "-G", "-W", "-p", "key.pub", "-s", "key.sec"],
-                   cwd=home, check=True, stdout=subprocess.DEVNULL)
-    public = (home / "key.pub").read_text().splitlines()[-1]
+    public = signing_key(home)
     for number in range(98, 99 if missing else 102):
         dest = home / str(number)
         dest.mkdir()

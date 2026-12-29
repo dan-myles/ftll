@@ -80,13 +80,24 @@ def test_build(home, tag, public, broken=False):
     return src
 
 
+def signing_key(home):
+    # Minisign 2 defaults to a different key type. Ubuntu 24.04 ships the
+    # Ed25519-only version, which predates the -E option.
+    help_text = subprocess.run(["minisign", "-h"], capture_output=True, text=True)
+    options = ["-E"] if "SLH-DSA" in help_text.stdout + help_text.stderr else []
+    subprocess.run(["minisign", "-G", *options, "-W", "-p", "key.pub", "-s", "key.sec"],
+                   cwd=home, check=True, stdout=subprocess.DEVNULL)
+    public = (home / "key.pub").read_text().splitlines()[-1]
+    if len(public) != 56 or not public.startswith("RW"):
+        raise RuntimeError("Expected a disposable Ed25519 public key")
+    return public
+
+
 def publish(stack, home, dist, tag):
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
     server.visible = False
     api = f"http://127.0.0.1:{server.server_port}"
-    subprocess.run(["minisign", "-G", "-E", "-W", "-p", "key.pub", "-s", "key.sec"],
-                   cwd=home, check=True, stdout=subprocess.DEVNULL)
-    public = (home / "key.pub").read_text().splitlines()[-1]
+    public = signing_key(home)
     if dist is None:
         dist = test_build(home, tag, public)
     offer(server, api, home, dist, tag)
