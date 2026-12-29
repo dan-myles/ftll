@@ -39,7 +39,7 @@ pub struct Palette {
     open: bool = false
     query: str = ""
     selected: u64 = 0
-    commands: Vec<Command> = []
+    commands: Vec<Option<Command>> = []
     titles: Vec<str> = []
     details: Vec<ftll.design.PaletteItem> = []
 }
@@ -51,12 +51,20 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
-    if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "panel.toggle", title: "Open last panel", command: .RecallPanel }) }
+    if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "panel.toggle", title: "Open last panel", command: .RecallPanel, opt: true, chord: 'b', shortcut: "⌥⌘B" }) }
     let connection = app.preferences.connection
     if !connection.updating && connection.offer is .Some(offer) && offer.build.is_some() && (connection.phase is .Connected || connection.phase is .Back) {
         entries.push(CommandEntry { id: "app.restartToUpdate", title: "Restart to update", command: .RestartUpdate })
     }
     area_commands(app, mut entries)
+    for i in 0..entries.len() {
+        if entries[i].id == "files.tree" && !app.thread.value.is_empty() {
+            entries[i].opt = true
+            entries[i].chord = 'f'
+            entries[i].shortcut = "⌥⌘F"
+        }
+        entries[i].id = saved_action(entries[i].id)
+    }
     if app.nav.page.is_none() && !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
         entries.push(CommandEntry { id: "composer.pickModel", title: "Choose a model", command: .Model, chord: 'm', shift: true, shortcut: "⇧⌘M" })
@@ -82,6 +90,44 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
     move entries
 }
 
+// Both the keybindings file and window recents use the same action IDs.
+// Accept the early Blood names on input and write the shared names.
+priv fn saved_action(id: str) -> str {
+    match id {
+        "files.tree" => "files.toggle"
+        "files.goto" => "filePicker.toggle"
+        "files.grep" => "projectSearch.toggle"
+        "panel.toggle" => "rightPanel.toggle"
+        "git.changes" => "diff.toggle"
+        "side.search" => "view.search"
+        "side.inbox" => "view.inbox"
+        "side.pin" => "thread.pin"
+        "side.settle" => "thread.settle"
+        "side.shelve" => "thread.archive"
+        "side.project" => "project.add"
+        "machines.open" => "machines.show"
+        "app.restartToUpdate" => "app.update"
+        _ => id.clone()
+    }
+}
+
+priv fn recent_thread(app: App, key: str) -> Option<u64> {
+    if !key.starts_with("thread:") { return .None }
+    let s = app.side.list
+    let i = s.index.lookup(ftll.protocol.ThreadId { value: key[7..key.len()].clone() })?
+    let row = s.rows[i]
+    if row.deleted || row.data.sidebar.shelf is .Archived { return .None }
+    if s.project_index.lookup(row.data.project) is .Some(at) && s.projects[at].sidebar.archived { return .None }
+    .Some(i)
+}
+
+priv fn palette_action(mut p: Palette, entry: CommandEntry) {
+    p.keys.push("action:${entry.id}")
+    p.titles.push(entry.title.clone())
+    p.commands.push(.Some(entry.command))
+    p.details.push(ftll.design.PaletteItem { shortcut: entry.shortcut.clone() })
+}
+
 priv fn palette_search(mut app: App, query: str) {
     let entries = commands(app)
     for group in setting_groups() {
@@ -96,21 +142,26 @@ priv fn palette_search(mut app: App, query: str) {
     let order: Vec<u64> = []
     if needle.is_empty() {
         for key in app.window_prefs.recents {
-            for i in 0..entries.len() {
-                if key == "action:${entries[i].id}" && !order.contains(i) { order.push(i); break }
+            if key.starts_with("action:") {
+                let id = saved_action(key[7..key.len()].clone())
+                for i in 0..entries.len() {
+                    if id == entries[i].id && !order.contains(i) {
+                        palette_action(mut p,entries[i])
+                        order.push(i)
+                        break
+                    }
+                }
+            } else if !query.starts_with(">") && !p.keys.contains(key) && recent_thread(app,key) is .Some(i) {
+                let row = app.side.list.rows[i].data
+                p.keys.push(key.clone())
+                p.titles.push(row.title.clone())
+                p.commands.push(.None)
+                p.details.push(ftll.design.PaletteItem { meta: "Thread" })
             }
         }
-        for i in 0..entries.len() { if !order.contains(i) { order.push(i) } }
-    }
-    else {
-        for hit in matcher.rank_lines(needle, titles, entries.len(), .Fuzzy) { order.push(hit.index) }
-    }
-    for i in order {
-        let entry = entries[i]
-        p.keys.push("action:${entry.id}")
-        p.titles.push(entry.title.clone())
-        p.commands.push(entry.command)
-        p.details.push(ftll.design.PaletteItem { shortcut: entry.shortcut.clone() })
+        for i in 0..entries.len() { if !order.contains(i) { palette_action(mut p,entries[i]) } }
+    } else {
+        for hit in matcher.rank_lines(needle, titles, entries.len(), .Fuzzy) { palette_action(mut p,entries[hit.index]) }
     }
     app.palette = move p
 }
@@ -157,7 +208,12 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
         app.window_prefs.recents = move recent
         app.window_prefs.picked = true
     }
+    let thread: Option<u64> = if command.is_none() { recent_thread(app,app.palette.keys[index]) } else { .None }
     app.palette = Palette {}
+    let .Some(command) = command else {
+        if thread is .Some(i) { side_visit(mut app,i,true,mut cmds) }
+        return
+    }
     if command == .Quit { cmds.quit(); return }
     cmds.send(command_message(command, root))
 }

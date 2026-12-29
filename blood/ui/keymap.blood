@@ -158,6 +158,7 @@ priv fn parse_rule(value: std.json.Value) -> Option<KeyRule> {
     let remove = id.starts_with("-")
     if remove { id = id[1..id.len()].clone() }
     if id.is_empty() { return .None }
+    id = saved_action(id)
     let c = Clause { text: if clause is .Null { "" } else { clause.as_str()? } }
     if !c.text.is_empty() && (!c.expr(0, 0) || c.pos != c.text.len()) { return .None }
     if remove && key is .Null { return .Some(KeyRule { id, remove, chord: .None, label: "", condition: [] }) }
