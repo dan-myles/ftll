@@ -56,6 +56,25 @@ git add package.lock
 git rebase --continue
 ```
 
+## Headless Linux
+
+Run `scripts/blood-linux.sh` on x86_64 or arm64 Linux to check and test the
+headless packages. The script selects the native OpenSSL and libsodium
+archives in a temporary workspace. Blood 0.0.26 selects library directories
+by OS only, and LLD rejects an archive for the wrong architecture.
+
+For a single command, pass Blood arguments to the script. Use an absolute
+output path to keep a binary after the temporary workspace is removed.
+
+```sh
+scripts/blood-linux.sh test blood/terminals
+scripts/blood-linux.sh build ftll.opencode_smoke.main -o "$PWD/opencode-smoke"
+```
+
+Start **Blood Linux** manually in GitHub Actions to run both architectures
+on Ubuntu 24.04. It also runs a live `opencode/big-pickle` session through
+the OpenCode driver in a fresh home, without repository credentials.
+
 ## Protocol API
 
 Use `ftll.protocol.Command.Core(CoreCommand.ProjectList)` for a core command

@@ -120,10 +120,9 @@ cc -mmacosx-version-min=15.0 -Ivendor/include tests/roots.c quic.c \
 ```
 
 On Linux use the matching vendor directory and omit the framework and
-deployment flags. Both Linux targets cross-linked on macOS. They were
-not run on Linux. GNU ld skips incompatible library directories. As in
-`ftll.secrets`, for LLD on Linux arm64 select only `vendor/aarch64` in
-the Linux `lib_dirs` before building. The test uses an in-memory trust store to check a valid
+deployment flags. For the Blood tests, run `scripts/blood-linux.sh test blood/link`
+from the repository root to select the native archives for LLD on x86_64
+and arm64. The C test uses an in-memory trust store to check a valid
 certificate and specific failures for untrusted, wrong-host and expired
 certificates.
 

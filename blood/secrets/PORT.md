@@ -44,7 +44,6 @@ run the following for x86_64 and aarch64, setting arch to each in turn.
 zig build -j4 -Dtarget=$arch-linux-gnu -Doptimize=ReleaseFast -Dtest=false -Dshared=false --prefix ../$arch
 ```
 
-Copy each lib/libsodium.a into vendor/$arch as libftllsodium.a. Linux expects
-GNU ld to skip incompatible archives. With LLD on arm64, select the aarch64
-library directory alone before building. Both archives were cross-linked
-individually on macOS. Linux execution is unverified.
+Copy each lib/libsodium.a into vendor/$arch as libftllsodium.a.
+Run `scripts/blood-linux.sh test blood/secrets` from the repository root.
+The script selects the native archive for LLD on x86_64 and arm64.
