@@ -40,7 +40,7 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
         v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
             icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, "Files", file_msg(.Folder(b.dir.clone())))
-            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, "Go to file", file_msg(.Find))
+            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, "Go to file", .Files(.Command(3)))
             icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, "Search in files", file_msg(.Grep))
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close files", .CloseArea(place))
@@ -57,14 +57,10 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
                 ftll.design.paragraph(mut v, t, "path", if b.dir.is_empty() { app.project.clone() } else { b.dir.clone() }, t.ink, ftll.design.TEXT_UI_STRONG)
             }
         } else {
-            v.field("query", if b.mode == .Find { "Go to file" } else { "Search in files" }, b.query,
+            v.field("query", "Search in files", b.query,
                 ui.FieldSpec { style: v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), bg: .Some(t.well), color: .Some(t.ink) }) },
                 { move text => file_msg(.Query(move text)) })
-            if b.mode == .Find && !b.rows.is_empty() {
-                v.on_key(.Enter, ui.Mods {}, file_msg(.Pick(b.revision, b.selection)))
-                v.on_key(.Down, ui.Mods {}, file_msg(.Highlight(b.revision, (b.selection + 1) % b.rows.len())))
-                v.on_key(.Up, ui.Mods {}, file_msg(.Highlight(b.revision, (b.selection + b.rows.len() - 1) % b.rows.len())))
-            } else { v.on_key(.Enter, ui.Mods {}, file_msg(.Search(b.revision))) }
+            v.on_key(.Enter, ui.Mods {}, file_msg(.Search(b.revision)))
             if b.mode == .Grep {
                 v.row("options", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     ftll.design.button(mut v, t, "regex", ".*", file_msg(.Regex), ftll.design.Button { tone: if b.regex { .Primary } else { .Secondary } })
@@ -83,7 +79,7 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
                 let file = b.rows[n]
                 ftll.design.row(mut v, t, "row-${b.revision}-$n", file.label, ftll.design.Row {
                     glyph: if file.directory { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT },
-                    selected: b.mode == .Find && b.selection == n, detail: file.detail.clone(), height
+                    detail: file.detail.clone(), height
                 })
                 v.on_click(file_msg(.Pick(b.revision, n)))
             }
@@ -167,11 +163,19 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
     let first = first_row(b.offset, d.lines.len())
     let height = ftll.design.SIZE_ROW
     let last = std.num.min(d.lines.len(), first + (v.height() / height).to_u64() + 2)
+    if d.active is .Some(i) && i < d.lines.len() {
+        v.row("line-tools", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "current", "Line ${i + 1}", ftll.design.TEXT_UI, t.ink2)
+            v.spacer("fill", .Fill, .Hug)
+            icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", file_msg(.Insert(id, d.generation, i)))
+            icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", file_msg(.Remove(id, d.generation, i)))
+        }
+    }
     let key = v.scope_id()
     v.col("draft-$id-${d.generation}", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>
         for i in first..last {
             v.row_ix(i, ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
-                v.text_box("line", "${i + 1}", .Fixed(ftll.design.SIZE_BAR), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
+                v.text_box("line", "${i + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
                 let spec = ui.FieldSpec { h: .Fixed(height), style: v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink), bg: .Some(t.well) }) }
                 if d.active == .Some(i) {
                     v.text_field("edit", "", d.field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
@@ -180,8 +184,6 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
                     v.text_field("edit", "", field, spec, { move edit => file_msg(.Input(id, d.generation, i, key, .Some(move edit))) })
                 }
                 v.on_key(.Enter, ui.Mods {}, file_msg(.Input(id, d.generation, i, key, .None)))
-                icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", file_msg(.Insert(id, d.generation, i)))
-                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", file_msg(.Remove(id, d.generation, i)))
             }
         }
     }
@@ -214,7 +216,7 @@ priv fn code_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, path
             syntax.lex_line(mut lexer, line, mut spans)
             v.row_ix(n, ui.Box { h: .Fixed(height), gap: ftll.design.SPACE_X2, style: clip }) { mut v =>
                 let ink = if n + 1 == target.to_u64() { t.action } else { t.ink3 }
-                v.text_box("number", "${n + 1}", .Fixed(ftll.design.SIZE_BAR), .Fixed(height), v.style(ui.Style { color: .Some(ink), font }))
+                v.text_box("number", "${n + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { color: .Some(ink), font }))
                 v.col("tokens", ui.Box { h: .Fixed(height), style: clip }) { mut v =>
                     let x = (at - start).to_f32() * cell - left
                     for span in spans {

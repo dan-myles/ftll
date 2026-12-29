@@ -10,14 +10,14 @@ priv struct Overview {
 }
 
 @derive(Copy)
-pub enum OverviewAction { Toggle, Dismiss(i64), Pause, Resume }
+pub enum OverviewAction { Toggle, Dismiss(i64), Pause(i64), Resume }
 
 priv fn queue_overview(mut app: App, action: OverviewAction) {
     if action is .Toggle { app.files.overview.open = !app.files.overview.open; return }
     if app.files.overview.pending.is_some() { return }
     let command: ftll.protocol.QueueCommand = match action {
         .Dismiss(time) if app.files.overview.brief is .Some(brief) && brief.to == time => .BriefDismiss
-        .Pause if app.now_ms > 0 => .Pause { until: .Some(app.now_ms + 3600000) }
+        .Pause(hours) if app.now_ms > 0 && (hours == 1 || hours == 4 || hours == 24) => .Pause { until: .Some(app.now_ms + hours * 3600000) }
         .Resume => .Pause {}
         _ => return
     }

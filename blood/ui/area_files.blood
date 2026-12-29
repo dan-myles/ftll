@@ -12,6 +12,7 @@ pub struct FilesArea {
     lookup: ThreadLookup = ThreadLookup {}
     image_serial: Option<u64> = .None
     picture: Option<ftll.design.Art> = .None
+    finder: Browser = Browser {}
     browser: Browser = Browser {}
     revision: u64 = 0
     inline: Requests = Requests {}
@@ -33,6 +34,7 @@ pub enum FilesMsg {
     Permission(str, PermissionAction)
     Feedback(FeedbackAction)
     Script(u64, ScriptAction)
+    Locate(u64, LocateAction)
     Browse(FileAction)
     Lookup(LookupAction)
     Answer(bool, u64, DecisionAction)
@@ -112,7 +114,9 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Script(rev, action) => script_action(mut app, rev, action, mut cmds)
         .Command(5) => cmds.send(.Navigate(Route { area: .Files, path: "search" }))
         .Lookup(action) => lookup_update(mut app, move action, mut cmds)
-        .Command(code) if code >= 2 => cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: if code == 3 { "goto" } else if code == 4 { "grep" } else { "files" } }))
+        .Locate(id, action) => locate(mut app, id, move action, mut cmds)
+        .Command(3) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "goto" }))
+        .Command(code) if code >= 2 => cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: if code == 4 { "grep" } else { "files" } }))
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
         .Open(route) => {
@@ -136,9 +140,9 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
                 script_action(mut app, rev, .Refresh, mut cmds)
                 return
             }
-            if route.path == "search" || route.path == "config" { return }
+            if route.path == "search" || route.path == "config" || route.path == "result" { return }
             if route.path == "inbox" { follow_inbox(mut app) }
-            else if route.path == "goto" { browse(mut app, .Find, mut cmds) }
+            else if route.path == "goto" { open_finder(mut app, mut cmds) }
             else if route.path == "grep" { browse(mut app, .Grep, mut cmds) }
             else if app.files.browser.scope.is_none() || app.files.browser.scope != .Some(browser_scope(app)) {
                 browse(mut app, .Folder(""), mut cmds)
@@ -146,7 +150,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         }
         .Close(.Page) => clear_private(mut app.files.private_reply)
         .Close(.Panel) => stop_grep(mut app)
-        .Close(.Sheet) => { app.files.recovery.confirm = .None; close_trust(mut app) }
+        .Close(.Sheet) => { app.files.finder = Browser {}; app.files.recovery.confirm = .None; close_trust(mut app) }
         .Close(_) => ()
         .Answer(inbox, revision, action) => {
             if inbox && (action is .Select || action is .Next) { clear_private(mut app.files.private_reply) }
@@ -160,6 +164,7 @@ priv fn files_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "recover" { recovery_view(app, mut v); return }
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "trust" { trust_view(app, mut v); return }
     if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "permissions" { permissions_view(app, mut v); return }
+    if place == .Sheet && app.nav.sheet is .Some(sheet) && sheet.path == "goto" { finder_view(app, mut v); return }
     if place == .Sheet { script_view(app, mut v); return }
     if place == .Page && app.nav.page is .Some(page) && page.path == "search" { thread_lookup_view(app, mut v); return }
     if place == .Page { inbox_view(app, mut v) } else { browser_view(app, mut v, place) }
@@ -212,6 +217,8 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         }
         .Feed(id, .Plain(.Queue { value })) if app.files.feed == .Some(id) => {
             refresh_inbox(mut app.files.inbox, mut app.files.revision, value.entries)
+            let total = value.total.to_u64()
+            app.files.inbox.omitted = if total > value.entries.len() { total - value.entries.len() } else { 0 }
             reconcile_inline(mut app.files)
             share_pending(mut app.files)
             app.files.overview.brief = value.brief.clone()
@@ -231,6 +238,15 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         .AnswerFile(id, file) => {
             let _ = finish_file(mut app.files.inline, id, file, "")
             let _ = finish_file(mut app.files.inbox, id, file, "")
+        }
+        .Failed(id, reason) if app.files.finder.request == .Some(id) => {
+            app.files.finder.request = .None
+            app.files.finder.status = reason.clone()
+        }
+        .Reply(id, reply) if app.files.finder.request == .Some(id) => {
+            app.files.finder.request = .None
+            app.files.finder.status = ""
+            browser_reply(mut app.files.finder, id, reply)
         }
         .Failed(id, reason) => {
             if finish_file(mut app.files.inline, id, .None, reason) || finish_file(mut app.files.inbox, id, .None, reason) { return }

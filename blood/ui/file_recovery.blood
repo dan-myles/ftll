@@ -16,6 +16,7 @@ pub struct FileRecovery {
 pub enum RecoveryAction { Copy, Discard, Keep }
 
 pub fn files_before_peer_reset(mut app: App) -> Option<FileRecovery> {
+    app.serial = std.num.max(app.serial, app.files.revision)
     clear_private(mut app.files.private_reply)
     let saved = std.mem.replace(mut app.files.recovery, FileRecovery {})
     saved.confirm = .None
@@ -27,6 +28,7 @@ pub fn files_before_peer_reset(mut app: App) -> Option<FileRecovery> {
 }
 
 pub fn files_after_peer_reset(mut app: App, move recovery: Option<FileRecovery>) {
+    app.files.revision = app.serial
     let .Some(saved) = move recovery else { return }
     app.files.recovery = move saved
     app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "recover" })

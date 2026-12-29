@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-@derive(Copy, Eq) priv enum BrowserMode { Folder, Find, Grep, Document }
+@derive(Copy, Eq) priv enum BrowserMode { Folder, Grep, Document }
 
 priv struct FileDraft {
     lines: Vec<str>
@@ -59,7 +59,6 @@ priv struct Browser {
 pub enum FileAction {
     Config(ftll.protocol.ThreadId, str)
     Folder(str)
-    Find
     Grep
     Query(str)
     Regex
@@ -69,7 +68,6 @@ pub enum FileAction {
     Offset(u64, u64, f32)
     Disk(u64, u64, f32)
     Preview(u64)
-    Highlight(u64, u64)
     Pick(u64, u64)
     Edit(u64)
     Line(u64, u64, u64, str)
@@ -114,13 +112,6 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         if rev == app.files.browser.revision { app.files.browser.offset = offset; app.files.browser.left = left }
         return
     }
-    if action is .Highlight(rev, n) {
-        if rev == app.files.browser.revision && n < app.files.browser.rows.len() {
-            app.files.browser.selection = n
-            if n < app.files.browser.offset || n >= app.files.browser.offset + 8 { app.files.browser.offset = n }
-        }
-        return
-    }
     if action is .Stop {
         stop_grep(mut app)
         app.files.browser.status = "Search stopped"
@@ -136,7 +127,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         stop_grep(mut app)
         let rev = app.files.browser.revision + 1
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
-        if !(action is .Folder || action is .Grep || action is .Find || action is .Config) { return }
+        if !(action is .Folder || action is .Grep || action is .Config) { return }
     }
     if action is .Input(serial, gen, n, key, edit) {
         file_input(mut app, serial, gen, n, key, edit, mut cmds)
@@ -165,7 +156,6 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         }
     }
     stop_grep(mut app)
-    let find = action is .Find
     match move action {
         .Config(thread, path) if thread == app.thread && ftll.protocol.config_files().contains(path) => {
             browser_reset(mut app.files.browser, .Folder)
@@ -179,15 +169,14 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
             app.files.browser.dir = dir.clone()
             file_query(mut app, .List { scope, dir })
         }
-        .Find | .Grep => {
-            browser_reset(mut app.files.browser, if find { .Find } else { .Grep })
+        .Grep => {
+            browser_reset(mut app.files.browser, .Grep)
             app.files.browser.query = ""
         }
         .Query(text) => {
             let mode = app.files.browser.mode
             browser_reset(mut app.files.browser, mode)
             app.files.browser.query = move text
-            if mode is .Find { cmds.after(std.time.millis(90), .Files(.Browse(.Search(app.files.browser.revision)))) }
         }
         .Regex => app.files.browser.regex = !app.files.browser.regex
         .Case => app.files.browser.sensitive = !app.files.browser.sensitive
@@ -196,8 +185,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
             if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.browser.status = "Search is too long"; return }
             let mode = app.files.browser.mode
             browser_reset(mut app.files.browser, mode)
-            if mode is .Find { file_query(mut app, .Find { scope, query, limit: ftll.protocol.MAX_FOUND }) }
-            else if mode is .Grep && !query.is_empty() {
+            if mode is .Grep && !query.is_empty() {
                 let pattern = ftll.protocol.GrepQuery { pattern: query, regex: .Some(app.files.browser.regex), case_sensitive: .Some(app.files.browser.sensitive) }
                 let id = area_follow(mut app, .Files, .SubscribeGrep { scope, query: pattern })
                 app.files.browser.grep = .Some(id)
@@ -336,7 +324,12 @@ priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
             if truncated == .Some(true) { b.status = "Showing the first ${entries.len()} entries" }
         }
         .Workspace(.Found { matches, indexed, complete }) => {
-            for hit in matches { b.rows.push(FileRow { path: hit.path.clone(), label: hit.path.clone(), directory: hit.directory == .Some(true) }) }
+            for hit in matches {
+                let (label, detail) = if (try std.text.rsplit_once(hit.path, "/")) is .Ok(pair) {
+                    (pair.after.clone(), pair.before.clone())
+                } else { (hit.path.clone(), "") }
+                b.rows.push(FileRow { path: hit.path.clone(), label, detail, directory: hit.directory == .Some(true) })
+            }
             if !complete { b.status = "Partial results · $indexed files indexed" }
             else if matches.is_empty() { b.status = "No matching files" }
         }

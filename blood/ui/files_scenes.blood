@@ -140,17 +140,20 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
         app.files.browser.pending_path = "README.md"
         browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "README.md", hash: "opened", size: text.len(), body: .Text { text } } }))
         edit_document(mut app, .Preview(1))
-    } else if name == "files-tree" {
+    } else if name == "files-tree" || name == "files-goto" {
         let entries: Vec<ftll.protocol.FilesEntry> = []
         for dir in ["assets", "blood", "docs", "native", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
         for file in ["AGENTS.md", "Cargo.lock", "Cargo.toml", "README.md"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }
         browser_reply(mut app.files.browser, 1, .Workspace(.Entries { dir: "", entries }))
-    } else if name == "files-goto" {
-        app.files.browser.mode = .Find
-        app.files.browser.query = "files"
-        browser_reply(mut app.files.browser, 1, .Workspace(.Found { matches: [
+        if name == "files-tree" { return .Some(move app) }
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "goto" })
+        app.files.finder = Browser { scope: .Some(browser_scope(app)), query: "files" }
+        browser_reply(mut app.files.finder, 1, .Workspace(.Found { matches: [
             ftll.protocol.FileMatch { path: "blood/ui/files.blood" }, ftll.protocol.FileMatch { path: "blood/protocol/files.blood" },
-            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/mod.rs" }], indexed: 4000, complete: true }))
+            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/mod.rs" },
+            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/view.rs" },
+            ftll.protocol.FileMatch { path: "native/crates/ftll-satellite/src/files/index.rs" },
+            ftll.protocol.FileMatch { path: "native/crates/ftll-satellite/src/files/grep.rs" }], indexed: 4000, complete: true }))
     } else if name == "files-search" {
         app.files.browser.mode = .Grep
         app.files.browser.query = "FilesScope"

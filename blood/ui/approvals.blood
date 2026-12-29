@@ -38,6 +38,7 @@ priv struct Ticket {
 }
 
 priv struct Requests {
+    omitted: u64 = 0
     rows: Vec<Ticket> = []
     selected: Option<u64> = .None
     notice: str = ""

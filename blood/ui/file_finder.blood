@@ -1,0 +1,116 @@
+namespace ftll.ui
+
+pub enum LocateAction {
+    Query(str)
+    Search
+    Choose(u64)
+    Scroll(u64)
+    Open(u64)
+}
+
+priv fn open_finder(mut app: App, mut cmds: ui.Cmds<Msg>) {
+    app.serial += 1
+    app.files.finder = Browser { scope: .Some(browser_scope(app)), revision: app.serial }
+    cmds.focus(ui.key("page").child("layers").child("area-overlay").child("center").child("content").child("input").child("query"))
+    cmds.send(.Files(.Locate(app.serial, .Search)))
+}
+
+priv fn locate(mut app: App, id: u64, move action: LocateAction, mut cmds: ui.Cmds<Msg>) {
+    if !(app.nav.sheet is .Some(route) && route.area == .Files && route.path == "goto") { return }
+    if app.files.finder.scope != .Some(browser_scope(app)) || id != app.files.finder.revision { return }
+    match move action {
+        .Query(text) => {
+            app.serial += 1
+            app.files.finder = Browser { scope: .Some(browser_scope(app)), revision: app.serial, query: text.clone() }
+            cmds.after(std.time.millis(90), .Files(.Locate(app.serial, .Search)))
+        }
+        .Search => {
+            let query = app.files.finder.query.clone()
+            if query.len() > ftll.protocol.MAX_FILE_QUERY { app.files.finder.status = "Search is too long"; return }
+            let scope = browser_scope(app)
+            let serial = area_request(mut app, .Files, .Files(.Find { scope, query, limit: ftll.protocol.MAX_FOUND }))
+            app.files.finder.request = .Some(serial)
+            app.files.finder.status = "Searching…"
+        }
+        .Choose(n) if n < app.files.finder.rows.len() => {
+            app.files.finder.selection = n
+            if n < app.files.finder.offset { app.files.finder.offset = n }
+            if n >= app.files.finder.offset + 6 { app.files.finder.offset = n - 5 }
+        }
+        .Scroll(n) if n < app.files.finder.rows.len() => {
+            app.files.finder.offset = n
+            if app.files.finder.selection < n { app.files.finder.selection = n }
+            if app.files.finder.selection >= n + 6 { app.files.finder.selection = n + 5 }
+        }
+        .Open(n) if n < app.files.finder.rows.len() => {
+            if app.files.browser.doc is .Some(d) && d.draft.is_some() {
+                app.files.finder.status = "Save or discard your draft first."
+                return
+            }
+            let hit = app.files.finder.rows[n].clone()
+            stop_grep(mut app)
+            let scope = browser_scope(app)
+            let revision = app.files.browser.revision + 1
+            app.files.browser = Browser { scope: .Some(scope.clone()), revision }
+            if hit.directory { browse(mut app, .Folder(hit.path), mut cmds) }
+            else {
+                app.files.browser.pending_path = hit.path.clone()
+                file_query(mut app, .Read { scope, path: hit.path })
+            }
+            app.files.finder = Browser {}
+            cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: "result" }))
+        }
+        _ => ()
+    }
+}
+
+priv fn finder_view(app: App, mut v: ui.View<Msg>) {
+    let b = app.files.finder
+    let t = app.theme
+    let id = b.revision
+    let count = b.rows.len()
+    v.row("input", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.icon(mut v, "search", ftll.design.GLYPH_SEARCH, t.ink2)
+        v.field("query", "Search files and folders", b.query,
+            ui.FieldSpec { style: v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_READ_STRONG), color: .Some(t.ink) }) },
+            { move text => .Files(.Locate(id, .Query(move text))) })
+        if count > 0 {
+            v.on_key(.Enter, ui.Mods {}, .Files(.Locate(id, .Open(b.selection))))
+            v.on_key(.Down, ui.Mods {}, .Files(.Locate(id, .Choose((b.selection + 1) % count))))
+            v.on_key(.Up, ui.Mods {}, .Files(.Locate(id, .Choose((b.selection + count - 1) % count))))
+        }
+        if !b.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, "Clear search", .Files(.Locate(id, .Query("")))) }
+        ftll.design.key_cap(mut v, t, "esc", "esc")
+        v.on_click(.CloseArea(.Sheet))
+    }
+    ftll.design.rule(mut v, t, "top")
+    let first = b.offset
+    let height = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X3
+    v.col("results", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for n in first..std.num.min(count, first + 6) {
+            let row = b.rows[n]
+            ftll.design.row(mut v, t, "hit-$id-$n", row.label, ftll.design.Row {
+                glyph: if row.directory { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT },
+                selected: b.selection == n, detail: row.detail.clone(), height
+            })
+            v.on_click(.Files(.Locate(id, .Open(n))))
+        }
+    }
+    v.on_input { move e =>
+        if e.kind is .Wheel { dy, .. } && count > 6 && dy != 0.0 {
+            let n = std.num.clamp(first.to_f32() + (if dy > 0.0 { std.num.max(1.0, dy / height) } else { std.num.min(-1.0, dy / height) }), 0.0, (count - 6).to_f32()).to_u64()
+            return .Send(.Files(.Locate(id, .Scroll(n))))
+        }
+        .Pass
+    }
+    ftll.design.rule(mut v, t, "bottom")
+    v.row("keys", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2), gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.key_cap(mut v, t, "enter", "↵")
+        ftll.design.label(mut v, t, "open", "Open", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.key_cap(mut v, t, "arrows", "↑↓")
+        ftll.design.label(mut v, t, "choose", "Choose", ftll.design.TEXT_UI, t.ink2)
+        v.spacer("fill", .Fill, .Hug)
+        let status = if !b.status.is_empty() { b.status.clone() } else if count == 1 { "1 result" } else { "$count results" }
+        ftll.design.label(mut v, t, "count", status, ftll.design.TEXT_FIGURE, t.ink2)
+    }
+}
