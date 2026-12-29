@@ -48,3 +48,21 @@ test "access edits retain scope on creation and refuse a stale policy revision" 
         assert p.vault.access.scope.machines.contains("studio")
     }
 }
+
+test "a sign-in code is bound to the current attempt and wiped on submit or cancellation" {
+    provide { Scripted } {
+        let p = Preferences { page: .Accounts }
+        login_scene(mut p, "settings-sign-in-paste")
+        vault_update(mut p, .Input("unused"))
+        login_update(mut p, .Cancel)
+        assert p.vault.bytes.is_empty() && p.login.wait.is_none()
+        vault_update(mut p, .Save)
+        assert p.accounts.is_empty()
+        login_scene(mut p, "settings-sign-in-paste")
+        vault_update(mut p, .Input("unused"))
+        vault_update(mut p, .Save)
+        assert p.login.done && p.vault.bytes.is_empty() && p.login.wait.is_none()
+        vault_update(mut p, .Save)
+        assert p.accounts.len() == 1
+    }
+}

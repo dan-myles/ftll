@@ -37,7 +37,7 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
 priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View<Msg>) {
     let t = ftll.design.setup_theme(theme)
     let ob = p.setup
-    if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
+    if p.login.listing { v.key(.Escape, ui.Mods {}, login_msg(.Cancel)) } else if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
     let width = v.width()
     let height = v.height()
     let column = if ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
@@ -198,7 +198,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         }
     }
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
-    if p.vault.open { return }
+    if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {

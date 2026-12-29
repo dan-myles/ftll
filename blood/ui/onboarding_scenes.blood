@@ -100,6 +100,10 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 if name != "ob-agent-checking" { ob.report = .Some(example_report(name)) }
                 if name == "ob-agent-fixing" { ob.busy = "Installing OpenCode" }
             }
+            "ob-accounts-chatgpt" | "ob-accounts-browser" => {
+                ob.step = .Accounts
+                login_scene(mut app.preferences, name)
+            }
             "ob-accounts" | "ob-accounts-key" | "ob-accounts-choose" | "ob-accounts-more" | "ob-account-usage" => {
                 ob.step = .Accounts
                 if name == "ob-accounts-key" || name == "ob-accounts-more" {

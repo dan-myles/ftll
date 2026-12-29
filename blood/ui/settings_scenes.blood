@@ -2,6 +2,24 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Provider(.List { .. }) => .Provider(.Catalog { catalog: sample_providers() })
+        .Account(.SignIn { integration, method, .. }) => .Provider(.SignIn { sign_in: example_login(integration, method == "paste") })
+        .Provider(.SignInWait { attempt, provider, .. }) | .Provider(.SignInCode { attempt, provider, .. }) => {
+            let .Some(flow) = state.login.wait else { fail Unavailable { reason: "No sign-in pending." } }
+            if flow.attempt != attempt || provider != flow.provider { fail Unavailable { reason: "This request expired." } }
+            .Provider(.SignInState { state: .Complete })
+        }
+        .Account(.List) => {
+            let accounts = state.accounts.clone()
+            if state.login.done {
+                let id = "login-${accounts.len()}"
+                let label = if state.vault.label.is_empty() { state.login.provider.clone() } else { state.vault.label.clone() }
+                let active = for a in accounts { if a.integration == state.login.provider { break false } } else { true }
+                accounts.push(sample_account(id, state.login.provider, label, .Oauth, active))
+            }
+            .Accounts(move accounts)
+        }
+        .Provider(.SignInCancel { .. }) => .Completed
         .Hub(.Enable { project, .. }) => .Hub(.Enabled { project: project.clone() })
         .Hub(.Disable { project }) => .Hub(.Disabled { project: project.clone() })
         .Hub(.Configure { project, settings }) => .Hub(.Configured { project: project.clone(), settings: settings.clone() })
@@ -93,6 +111,7 @@ priv fn sample_secret(name: str, label: str, owner: str) -> ftll.protocol.secret
 
 priv fn vault_scene(mut p: Preferences, name: str) -> bool {
     match name {
+        "settings-subscriptions" | "settings-accounts-codex" | "settings-sign-in-code" | "settings-sign-in-paste" | "settings-sign-in-failed" | "settings-sign-in-done" |
         "settings-account-usage" | "settings-accounts" | "settings-accounts-empty" | "settings-accounts-key" => {
             p.page = .Accounts
             if name != "settings-accounts-empty" {
@@ -119,6 +138,9 @@ priv fn vault_scene(mut p: Preferences, name: str) -> bool {
         _ => return false
     }
     p.refresh_rows()
+    if name.starts_with("settings-sign-in-") || name == "settings-accounts-codex" || name == "settings-subscriptions" {
+        login_scene(mut p, name)
+    }
     if name == "settings-secrets-access" { provide { Scripted } { vault_update(mut p, .Access("DEPLOY")) } }
     if name == "settings-account-usage" { p.allowance = sample_allowance(p.accounts) }
     if name == "settings-accounts-key" || name == "settings-secrets-add" {
@@ -190,4 +212,32 @@ priv fn sample_allowance(accounts: Vec<ftll.protocol.credential.Account>) -> Vec
         ftll.protocol.credential.Meter { window: .Rolling, reading: .Allowance { percent: 42, limited: false } },
         ftll.protocol.credential.Meter { window: .Weekly, reading: .Allowance { percent: 19, limited: false } }
     ] } for a in accounts if a.kind == .Oauth]
+}
+
+priv fn sample_providers() -> ftll.protocol.provider.Catalog {
+    let providers: Vec<ftll.protocol.provider.Provider> = []
+    for name in ["OpenCode", "GitHub Copilot", "Codex", "Poe"] {
+        let id = match name { "GitHub Copilot" => "github-copilot", "Codex" => "openai", _ => std.text.lower(name) }
+        providers.push(ftll.protocol.provider.Provider { id, name: name.clone(), ready: false, disabled: .None,
+            methods: [ftll.protocol.provider.Method { id: .Some("device"), kind: .Oauth, label: "Sign in with $name", startable: .Some(true) }] })
+    }
+    ftll.protocol.provider.Catalog { machine: ftll.protocol.MachineId { value: "Iris" }, harness: "OpenCode", server: .Managed, default_model: .None, providers }
+}
+
+priv fn example_login(provider: str, paste: bool) -> ftll.protocol.provider.SignIn {
+    ftll.protocol.provider.SignIn { machine: ftll.protocol.MachineId { value: "Iris" }, provider: provider.clone(), attempt: "scripted",
+        instructions: "", url: "", code: .None, paste: .Some(paste), expires_at: 0 }
+}
+
+priv fn login_scene(mut p: Preferences, name: str) {
+    provide { Scripted } {
+        login_update(mut p, .List)
+        if name == "settings-subscriptions" { return }
+        login_update(mut p, .Choose("openai", if name == "settings-sign-in-paste" { "paste" } else { "device" }))
+        p.vault.label = "Work"
+        if name == "settings-accounts-codex" { return }
+        login_update(mut p, .Start)
+        if name == "settings-sign-in-done" { login_update(mut p, .Wait) }
+        if name == "settings-sign-in-failed" { sign_in_result(mut p, .Provider(.SignInState { state: .Expired })) }
+    }
 }
