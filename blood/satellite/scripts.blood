@@ -36,6 +36,11 @@ priv fn script_config(root: FileRoot) -> Option<ftll.protocol.RepoConfig>
     }
 }
 
+priv fn script_trust_prompt(file: str, names: Vec<str>) -> ftll.protocol.RpcError {
+    let named = std.text.join(names,", ")
+    ftll.protocol.RpcError { code: .Untrusted, message: "This repository's $file runs scripts on this machine: $named. They run once you trust this folder." }
+}
+
 priv fn prepare_script(plan: ScriptPlan, now: i64) -> ScriptResult
     needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
     let thread = plan.thread
@@ -64,7 +69,7 @@ priv fn prepare_script(plan: ScriptPlan, now: i64) -> ScriptResult
             if plan.project.trust == .WithoutProjectConfig {
                 fail move_conflict("You chose to run this project without its own config, so FTLL won't run its scripts.")
             }
-            if !trusted { fail ftll.protocol.RpcError { code: .Untrusted, message: "Trust this folder to run ${script.name} (${script.command}) from ${config.file}." } }
+            if !trusted { fail script_trust_prompt(config.file,["${script.name} (${script.command})"]) }
             let launch = ftll.scripts.launch(script,trusted,.User,now) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid script command") }
             .Start(plan.clone(),move launch)
         }

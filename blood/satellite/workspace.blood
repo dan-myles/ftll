@@ -24,10 +24,13 @@ priv fn setup_allowed(path: str, project: ftll.protocol.Project)
     defer root.close_quiet()
     let config: Option<Option<ftll.protocol.RepoConfig>> = try ftll.scripts.load(root)
     if config is .Some(.Some(cfg)) {
+        let names: Vec<str> = []
         for script in cfg.scripts {
             if !script.run_on_worktree_create { continue }
-            fail ftll.protocol.RpcError { code: .Untrusted, message: "This project runs setup scripts when creating worktrees. Choose whether to trust it first." }
+            names.push("${script.name} (${script.command})")
+            if names.len() == 3 { break }
         }
+        if !names.is_empty() { fail script_trust_prompt(cfg.file,names) }
     }
 }
 

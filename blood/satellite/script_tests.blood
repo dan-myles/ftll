@@ -24,6 +24,15 @@ test "Automatic scripts lose their authority when trust or the checkout changes"
         db.batch("UPDATE projects SET json=json_set(json,'$.trust','undecided')")?
         assert !still_current(db,setup)? && !still_current(db,settle)?
         assert upkeep_plan(db,id,true)?.is_none()
+        let project = project_record(db,ftll.protocol.ProjectId { value: "p1" })?
+        let warned = false
+        setup_allowed(dir,project) catch {
+            ftll.protocol.RpcError { code,message } => {
+                warned = code == .Untrusted && message.contains("ftll.json") && message.contains("Build (make)")
+            }
+            e => fail e
+        }
+        assert warned
         db.batch("UPDATE projects SET json=json_set(json,'$.trust','trusted'); UPDATE threads SET json=json_remove(json,'$.workspace')")?
         assert !still_current(db,setup)? && !still_current(db,settle)?
     }
