@@ -15,7 +15,10 @@ priv fn open_chief(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sql
                 let _ = db.execute("UPDATE chief SET project=?1,updated=?2 WHERE id=1", [.Text(project.clone()), .Integer(now)])?
                 let _ = ftll.captain.dispatch(db, "chief/project-thread", host, .ThreadDelete { thread: thread.id.clone() }, now)?
             }
-            _ => fail ftll.captain.reject("unreachable", "Construct could not create its scratch project")
+            _ => {
+                if ftll.captain.retry_delivery(db, "chief/project", now)? { return }
+                fail ftll.captain.reject("unreachable", "Construct could not create its scratch project")
+            }
         }
     }
     if db.integer("SELECT count(*) FROM captains WHERE id='chief'", [])? == 0 {

@@ -72,12 +72,41 @@ pub fn audit(db: ftll.store.Db, entry: Audit, now: i64) needs { ftll.store.Sqlit
     let _ = db.execute("DELETE FROM chief_audit WHERE at<?1", [.Integer(now - 7776000000)])?
 }
 
+// A hard pause cancels cleanup items in the pause transaction. The swarm
+// worker settles the report and retires late deliveries after a restart.
+pub fn cancel_items(db: ftll.store.Db, batch: ftll.protocol.swarm.BatchId, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(batch.value.clone()), .Integer(now)]
+    let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE sent=0 AND state='queued' AND request IN (SELECT request FROM swarm_sent WHERE batch=?1)", args)?
+    let _ = db.execute("UPDATE swarm_threads SET retired=?2 WHERE retired IS NULL AND thread IN (SELECT thread FROM swarm_items WHERE batch=?1 AND state IN ('starting','running','waiting'))", args)?
+    let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE sent=0 AND state='queued' AND request IN (SELECT 'swarm/'||batch||'/'||idx||'/'||attempt||'/brief' FROM swarm_items WHERE batch=?1 AND state='starting')", args)?
+    let changed = db.execute("UPDATE swarm_items SET state='canceled',ended=?2,note=coalesce(note,'canceled') WHERE batch=?1 AND state IN ('queued','starting','running','waiting')", args)?
+    if changed == 0 { return }
+    ftll.captain.emit(db, now, std.json.encode(ftll.protocol.swarm.Event.Canceled { batch: batch.clone() }))?
+}
+
+// The satellite rejects stale leases by epoch. Replacing the delivery
+// invalidates the old epoch even when pause and resume happen in one tick.
+priv fn reschedule(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='autopilot'", [])? == 0 { return }
+    db.batch("WITH current AS (
+        SELECT json_extract(job,'$.binding.machine') machine,thread,json_extract(job,'$.binding') binding,
+            json_extract(job,'$.generation') generation,coalesce(json_extract(job,'$.paused'),0)
+            OR EXISTS(SELECT 1 FROM chief WHERE paused=1) OR EXISTS(SELECT 1 FROM autopilot_policy WHERE repo='' AND enabled=1) paused
+        FROM autopilot WHERE active=1)
+        INSERT OR REPLACE INTO autopilot_delivery(machine,thread,binding,generation,active,paused,due)
+        SELECT machine,thread,binding,generation,1,paused,0 FROM current c WHERE NOT EXISTS(
+            SELECT 1 FROM autopilot_delivery d WHERE d.machine=c.machine AND d.thread=c.thread
+            AND d.generation=c.generation AND d.active=1 AND d.paused=c.paused)")?
+    let _ = db.execute("UPDATE autopilot SET due=?1,revision=revision+1 WHERE active=1 AND due IS NOT NULL", [.Integer(now)])?
+}
+
 priv fn control(db: ftll.store.Db, dir: str, request: str, pause: bool, until: Option<i64>, stop: bool, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     if db.integer("SELECT EXISTS(SELECT 1 FROM chief_audit WHERE request=?1 AND action IN ('chief.pause','chief.resume'))", [.Text(request.clone())])? != 0 { return }
     if until is .Some(at) && at <= now { fail ftll.captain.reject("bad_request", "Choose a future time to resume Construct") }
     let timer: ftll.store.Value = if until is .Some(deadline) { .Integer(deadline) } else { .Null }
     let _ = db.execute("UPDATE chief SET paused=?1,pause_reason=CASE WHEN ?1 THEN 'a person paused it' END,resume_at=?2,updated=?3 WHERE id=1", [.Integer(if pause { 1 } else { 0 }), timer, .Integer(now)])?
-    audit(db, Audit { request: request.clone(), action: if pause { "chief.pause" } else { "chief.resume" }, outcome: "done" }, now)?
+    reschedule(db, now)?
+    audit(db, Audit { request: request.clone(), action: if pause { "chief.pause" } else { "chief.resume" }, outcome: if stop { "paused, its running work stopped" } else { "done" } }, now)?
     if pause {
         // No satellite has seen these commands. Keep the claims so resuming
         // can issue them again. An uncertain send must keep its receipt.
@@ -94,6 +123,11 @@ priv fn control(db: ftll.store.Db, dir: str, request: str, pause: bool, until: O
         }
     }
     if !stop { return }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? != 0 {
+        for id in db.strings("SELECT i.batch FROM issues i JOIN swarm_batches b ON b.id=i.batch WHERE b.state='running'", [])? {
+            cancel_items(db, ftll.protocol.swarm.BatchId { value: id.clone() }, now)?
+        }
+    }
     for row in db.query("SELECT log,machine FROM ${ftll.captain.CURRENT_LOGS}", [])? {
         let log = row[0].text()?
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
@@ -111,6 +145,7 @@ priv fn due(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftl
     for row in db.query("SELECT resume_at FROM chief WHERE paused=1 AND resume_at<=?1", [.Integer(now)])? {
         let at = row[0].integer()?
         let _ = db.execute("UPDATE chief SET paused=0,pause_reason=NULL,resume_at=NULL,updated=?1 WHERE paused=1 AND resume_at=?2", [.Integer(now), .Integer(at)])?
+        reschedule(db, now)?
         audit(db, Audit { request: "chief/resume/$at", action: "chief.resume", outcome: "The scheduled pause ended." }, now)?
     }
     if paused(db)?.is_some() || db.integer("SELECT count(*) FROM captains WHERE id='chief'", [])? == 0 { return }

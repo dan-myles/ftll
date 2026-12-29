@@ -70,12 +70,7 @@ pub fn settle(db: ftll.store.Db, batch: ftll.protocol.swarm.BatchId, now: i64) n
 priv fn cancel(db: ftll.store.Db, batch: ftll.protocol.swarm.BatchId, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let .Some(state) = db.optional("SELECT state FROM swarm_batches WHERE id=?1", [.Text(batch.value.clone())])? else { fail ftll.captain.reject("not_found", "Unknown batch") }
     if state != "running" { return }
-    let args: Vec<ftll.store.Value> = [.Text(batch.value.clone()), .Integer(now)]
-    let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE sent=0 AND state='queued' AND request IN (SELECT request FROM swarm_sent WHERE batch=?1)", args)?
-    let _ = db.execute("UPDATE swarm_threads SET retired=?2 WHERE retired IS NULL AND thread IN (SELECT thread FROM swarm_items WHERE batch=?1 AND state IN ('starting','running','waiting'))", args)?
-    let _ = db.execute("UPDATE outbox SET state='expired',finished_at=?2 WHERE sent=0 AND state='queued' AND request IN (SELECT 'swarm/'||batch||'/'||idx||'/'||attempt||'/brief' FROM swarm_items WHERE batch=?1 AND state='starting')", args)?
-    let _ = db.execute("UPDATE swarm_items SET state='canceled',ended=?2,note=coalesce(note,'canceled') WHERE batch=?1 AND state IN ('queued','starting','running','waiting')", args)?
-    ftll.captain.emit(db, now, std.json.encode(ftll.protocol.swarm.Event.Canceled { batch: batch.clone() }))?
+    ftll.chief.cancel_items(db, batch, now)?
     settle(db, batch, now)?
 }
 

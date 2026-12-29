@@ -17,7 +17,12 @@ test "control replay, stale proposal and a refused errand survive later changes"
         db.batch("INSERT INTO captain_wakes(captain,pm,at,sources,events,churn,text,state) VALUES('chief','leader',3,'[]',1,0,'hello','sending')")?
         let _ = ftll.captain.dispatch(db, "captain/chief/wake/1/0", "m", .MessageSend { thread: ftll.protocol.ThreadId { value: "leader" }, text: "hello" }, 3)?
         assert ftll.construct.outbox_waiting(db, "m")? == 1
+        db.batch(r#"CREATE TABLE autopilot(thread TEXT,job TEXT,active INTEGER,revision INTEGER,due INTEGER);
+            CREATE TABLE autopilot_policy(repo TEXT,enabled INTEGER);
+            CREATE TABLE autopilot_delivery(epoch INTEGER PRIMARY KEY AUTOINCREMENT,machine TEXT,thread TEXT,binding TEXT,generation TEXT,active INTEGER,paused INTEGER,due INTEGER,UNIQUE(machine,thread));
+            INSERT INTO autopilot VALUES('pr','{"binding":{"machine":"m","thread":"pr"},"generation":"gen"}',1,0,99)"#)?
         let _ = command(db, "", "timer", .PauseUntil { until: 20 }, 4)?
+        assert db.integer("SELECT epoch FROM autopilot_delivery WHERE paused=1 AND due=0", [])? == 1
         assert ftll.construct.outbox_waiting(db, "m")? == 0
         assert db.integer("SELECT count(*) FROM captain_wakes WHERE state='sending'", [])? == 1
         let _ = command(db, "", "hold", .Pause {}, 5)?
@@ -30,6 +35,7 @@ test "control replay, stale proposal and a refused errand survive later changes"
         assert (try { let _ = start(db, "", "job", job, 300009)?; false } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? })
         tick(db, "", 300010)?
         tick(db, "", 300011)?
+        assert db.integer("SELECT epoch FROM autopilot_delivery WHERE paused=0 AND due=0", [])? == 2
         assert db.integer("SELECT count(*) FROM captain_inbox", [])? == 1
         assert db.integer("SELECT count(*) FROM chief_errands", [])? == 0
         db.batch("INSERT INTO chief_proposals(run,path,text) VALUES(1,'AGENTS.md','more')")?
