@@ -9,6 +9,7 @@ pub fn main() -> u8 {
             "--help" | "-h" | "help" => print_line(USAGE)
             "--version" | "-V" | "version" => print_line("ftll ${ftll.link.VERSION}")
             "tools" => tools(rest)
+            "path" => path_command(rest)
             "call" => {
                 call(parse("call",rest)?) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: ftll call TOOL ['{json arguments}'] [--agent NAME] [--port N] [--data-dir D]"); 2 }

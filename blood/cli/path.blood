@@ -1,0 +1,174 @@
+namespace ftll.cli
+
+priv const PATH_HELP: str = r#"ftll path install [--dir DIR] [--no-profile] [--json] | uninstall [--dir DIR] [--json] | status [--dir DIR] [--json]
+  install    write DIR/ftll (default ~/.local/bin), which runs this ftll, and put DIR on the shell's PATH
+  uninstall  remove what install wrote: the shim and the profile line
+  status     whether the command is installed, where it points, and whether DIR is on PATH"#
+priv const PROFILE_MARK: str = "# Added by FTLL (ftll path install)"
+
+@derive(std.Json)
+priv struct PathReport {
+    shim: str
+    installed: bool
+    runs: Option<str>
+    on_path: bool
+    @std.Json(omit_empty) profile: Option<str> = .None
+    @std.Json(omit_empty) next: Option<str> = .None
+}
+
+priv fn path_usage(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("ftll path: $message\n$PATH_HELP")
+    2
+}
+
+priv fn path_error(json: bool, message: str) -> u8 needs { std.sys.Stdio } {
+    if json { let _ = print_line("{\"error\":${std.json.encode(message)}}") }
+    else { std.sys.Stdio.eprintln("ftll path: $message") }
+    1
+}
+
+priv fn path_command(args: [str]) -> u8 needs { std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let action = ""
+    let json = false
+    let profile = true
+    let folder: Option<str> = .None
+    let i: u64 = 0
+    while i < args.len() {
+        let word = args[i]
+        i += 1
+        match word {
+            "--json" => json = true
+            "--no-profile" => profile = false
+            "--dir" => {
+                if i == args.len() { return path_usage("--dir needs a folder") }
+                folder = .Some(args[i].clone())
+                i += 1
+            }
+            "help" | "--help" | "-h" => return print_line(PATH_HELP)
+            "install" | "uninstall" | "status" if action.is_empty() => action = word.clone()
+            _ => return path_usage("unknown argument $word")
+        }
+    }
+    let .Some(home) = std.sys.Env.var("HOME") else { return path_error(json,"HOME is not set") }
+    let dir = folder ?? "$home/.local/bin"
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    let report = edit_path(action,home,dir,shell,profile) catch {
+        Usage { message } => return path_error(json,message)
+        std.sys.IoError { .. } | std.Malformed { .. } => return path_error(json,"could not access $dir/ftll or the shell profile")
+    }
+    if json { return print_line(std.json.encode(report)) }
+    let output = if report.runs is .Some(exe) { "${report.shim} runs $exe" } else { "${report.shim} is not installed" }
+    if report.profile is .Some(file) { output.push("\nchanged $file") }
+    if report.next is .Some(step) { output.push("\n$step") }
+    print_line(output)
+}
+
+priv fn login_path(shell: str) -> str needs { std.sys.Process } {
+    let command = std.sys.command(if shell.is_empty() { "/bin/sh" } else { shell.clone() })
+    command.args = ["-l","-i"]
+    if shell.ends_with("/zsh") || shell == "zsh" { command.args.push("+m") }
+    command.args.push("-c")
+    command.args.push(r#"printf '__FTLL_PATH__%s__FTLL_PATH__' "$PATH""#)
+    command.timeout_ns = 5000000000
+    let output: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(out) = output else { return "" }
+    let parts = out.stdout.split("__FTLL_PATH__")
+    if parts.len() >= 3 { parts[1].trim() } else { "" }
+}
+
+priv fn in_path(dir: str, path: str) -> bool needs { std.sys.Fs } {
+    let want = std.sys.Fs.resolve(dir) ?? dir.clone()
+    for part in path.split(":") {
+        if !part.is_empty() && (std.sys.Fs.resolve(part) ?? part.clone()) == want { return true }
+    }
+    false
+}
+
+priv fn shim_text(exe: str) -> str {
+    let quoted = std.text.replace(exe,"'","'\"'\"'")
+    let template = r#"#!/bin/sh
+# Written by FTLL (ftll path install): runs the ftll inside the FTLL app.
+exe='@EXE@'
+if [ ! -x "$exe" ]; then
+  echo "ftll: FTLL has moved or been removed ($exe). Open FTLL and install the command again (palette: Install the ftll command)." >&2
+  exit 127
+fi
+exec "$exe" "$@"
+"#
+    std.text.replace(template,"@EXE@",quoted)
+}
+
+priv fn shim_target(path: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return .None }
+    if info.kind != .File || info.len > 65536 { return .None }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if !text.contains("Written by FTLL (ftll path install)") { return .None }
+    for line in text.lines() {
+        if line.starts_with("exe='") && line.ends_with("'") && line.len() >= 6 {
+            return .Some(std.text.replace(line[5..line.len()-1].clone(),"'\"'\"'","'"))
+        }
+    }
+    .None
+}
+
+priv fn publish(path: str, text: str, mode: u32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path,mode)?
+    file.write_all(std.bytes.of_str(text)) catch { e => { std.sys.AtomicFile.abort(move file); fail e } }
+    std.sys.AtomicFile.commit_durable(move file,.Stable)?
+}
+
+priv fn edit_path(action: str, home: str, dir: str, shell: str, profile: bool) -> PathReport
+    needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.Malformed, Usage } {
+    let exe = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+    let shim = std.path.join(dir,"ftll")
+    let itself = (std.sys.Fs.resolve(shim) ?? "") == exe
+    let runs: Option<str> = if itself { .Some(exe.clone()) } else { shim_target(shim) }
+    let result = PathReport { shim: shim.clone(), installed: runs.is_some(), runs: move runs, on_path: in_path(dir,login_path(shell)) }
+    let fish = "$home/.config/fish/conf.d/ftll.fish"
+    if action == "uninstall" {
+        if !itself && result.installed {
+            std.sys.Fs.remove(shim)?
+            result.runs = .None
+            result.installed = false
+        }
+        for path in ["$home/.zshrc","$home/.bash_profile","$home/.bashrc","$home/.profile",fish.clone()] {
+            let text = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+            if !text.contains(PROFILE_MARK) { continue }
+            let kept = ""
+            for line in text.lines() { if !line.contains(PROFILE_MARK) { kept.push("$line\n") } }
+            std.sys.Fs.write(std.sys.Fs.resolve(path)?,std.bytes.of_str(kept))?
+            result.profile = .Some(path.clone())
+        }
+    }
+    if action != "install" { return move result }
+    if !result.installed && (try std.sys.Fs.lstat(shim)).is_ok() {
+        fail Usage { message: "$shim is already there and FTLL didn't write it; remove it or pass --dir" }
+    }
+    if !itself {
+        std.sys.Fs.make_dir_all(dir)?
+        publish(shim,shim_text(exe),0o755)?
+        result.installed = true
+        result.runs = .Some(exe.clone())
+    }
+    if result.on_path { return move result }
+    if !profile {
+        result.next = .Some("Add $dir to your PATH to use `ftll`.")
+        return move result
+    }
+    let path = if shell.ends_with("/zsh") || shell == "zsh" { "$home/.zshrc" }
+        else if shell.ends_with("/fish") || shell == "fish" { fish.clone() }
+        else if shell.ends_with("/bash") || shell == "bash" { if std.os.target() == .MacOs { "$home/.bash_profile" } else { "$home/.bashrc" } }
+        else { "$home/.profile" }
+    let text = if std.sys.Fs.exists(path)? { std.sys.Fs.read_text(path)? } else { "" }
+    if !text.contains(PROFILE_MARK) {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? home.clone())?
+        if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+        let quoted = std.text.replace(std.text.replace(std.text.replace(std.text.replace(dir,"\\","\\\\"),"\"","\\\""),"$","\\$"),"`","\\`")
+        let line = if path == fish { r#"fish_add_path "@DIR@""# } else { r#"export PATH="@DIR@:$PATH""# }
+        text.push("${std.text.replace(line,"@DIR@",quoted)}  $PROFILE_MARK\n")
+        std.sys.Fs.write(std.sys.Fs.resolve(path)?,std.bytes.of_str(text))?
+        result.profile = .Some(path.clone())
+    }
+    result.next = .Some("Open a new terminal to use `ftll`.")
+    move result
+}

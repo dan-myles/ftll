@@ -23,3 +23,6 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   help.blood lists the full reference interface, including pending commands.
 - service/, update.rs, doctor/ and other commands are missing.
   Do not install this build over an existing service.
+- path.rs and shell_path.rs, path.blood implements path install, status
+  and uninstall with a login shell PATH check, marked profile entries and
+  a shim. OpenCode discovery through this PATH is still missing.
