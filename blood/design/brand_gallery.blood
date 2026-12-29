@@ -12,13 +12,18 @@ priv fn artwork_names(page: str) -> Vec<str> {
     }
 }
 
-priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.WindowHost, std.sys.Fs } {
+// Resolve all filesystem, image and print work before opening a live window.
+priv struct PreparedArt {
+    images: Vec<image.Image> = []
+    strand: Option<image.Image> = .None
+}
+
+priv fn load_art(mut prepared: PreparedArt, mut g: Gallery) -> bool needs { std.sys.Fs } {
     let root = "blood/design/assets"
     for spec in landscapes(g.page) {
         let initial = if g.page == "perf/hero-reveal" && !g.headless { Landscape { reveal: 0.0, ..spec } } else { spec }
         let .Some(pixels) = landscape_print(g.t, initial) else { return false }
-        let .Some(art) = upload(mut sh, pixels) else { return false }
-        g.art.push(art)
+        prepared.images.push(move pixels)
     }
     let names = artwork_names(g.page)
     if g.page.starts_with("backdrop/sky/") {
@@ -26,8 +31,7 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         let frost: Frost = if g.page.ends_with("soft") { .Soft } else if g.page.ends_with("grain") { .Grain } else { .Pixel }
         for mode in modes {
             let .Some(pixels) = sky_print(g.t, mode, SIZE_SIDEBAR.to_u32(), 720, frost) else { return false }
-            let .Some(art) = upload(mut sh, pixels) else { return false }
-            g.art.push(art)
+            prepared.images.push(move pixels)
         }
         names = ["brand/wordmark-small", if g.t.dark { "station/dark-strip" } else { "station/light-strip" }]
     }
@@ -36,37 +40,38 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         let link = tour.link()
         if !link.is_empty() {
             let .Ok(data) = try std.sys.Fs.read("$root/links/$link.webp") else { return false }
+            g.animation = data.clone()
             let .Some(animation) = flow(move data) else { return false }
             if !animation.advance() { return false }
-            g.strand = upload(mut sh, animation.frame)
-            if g.strand is .None { return false }
+            prepared.strand = .Some(move animation.frame)
         }
     }
-    if g.page == "gallery/network" || g.page == "gallery/connect" {
-        let link = if g.page == "gallery/network" { "radial" } else { "fleet" }
+    if g.page == "gallery/network" || g.page == "gallery/connect" || g.page == "gallery/header" {
+        let link = if g.page == "gallery/header" { "header" } else if g.page == "gallery/network" { "radial" } else { "fleet" }
         let .Ok(bytes) = try std.sys.Fs.read("$root/links/$link.webp") else { return false }
+        g.animation = bytes.clone()
         let .Some(animation) = flow(move bytes) else { return false }
         if !animation.advance() { return false }
-        let .Some(frame) = upload(mut sh, animation.frame) else { return false }
-        g.art.push(frame)
+        prepared.images.push(move animation.frame)
+        if g.page == "gallery/header" { prepared.images.push(connection_dots(g.t)); return true }
         names = ["brand/construct", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-terminal", "onboarding/particle-mac"]
     }
     if g.page == "gallery/glass" {
         let .Some(pixels) = wallpaper(g.t.dark, 720, 450) else { return false }
-        let .Some(art) = upload(mut sh, pixels) else { return false }
-        g.art.push(art)
+        prepared.images.push(move pixels)
     }
     if g.page.starts_with("brand/") && names.is_empty() && g.page != "brand/type" {
         let seconds: f32 = match g.page { "brand/wind" => 0.1, "brand/storm" => 0.4, "brand/swirl" => 0.65, "brand/coalesce" => 0.95, _ => BRAND_LAUNCH_SECONDS }
         let .Ok(bytes) = try std.sys.Fs.read("$root/brand/sand.bin") else { return false }
-        let .Some(field) = upload(mut sh, sand(bytes, if !g.headless && g.page == "brand/launch" { 0.0 } else { seconds })) else { return false }
-        g.art.push(field)
+        let field = sand(bytes, if !g.headless && g.page == "brand/launch" { 0.0 } else { seconds })
+        if g.page == "brand/launch" { g.animation = move bytes }
+        prepared.images.push(move field)
         names.push("brand/wordmark")
     }
     if is_screen(g.page) || onboarding_page(g.page) { names.push("brand/wordmark-small") }
     if g.page == "pixel/brand/mark" || g.page == "dither/mark/rest" || g.page == "dither/specimen" { names.push("brand/wordmark-small") }
     if g.page == "backdrop/photo" || g.page == "gallery/busy" || g.page == "gallery/chrome" {
-        names.push(if g.t.dark { "backdrop/pillars" } else { "backdrop/sounion-sunset" })
+        names.push(if g.t.dark { DARK_DEFAULT.clone() } else { LIGHT_DEFAULT.clone() })
         names.push("brand/wordmark-small")
     }
     for name in names {
@@ -77,8 +82,23 @@ priv fn prepare_art(mut sh: ui.Window, mut g: Gallery) -> bool needs { ui.Window
         if name.starts_with("backdrop/") {
             let .Some(print) = photo_print(pixels, g.t.dark, SIZE_SIDEBAR.to_u32()) else { return false }
             on_photo(mut g.sidebar, print)
+            if g.page == "gallery/busy" {
+                g.sheet = g.sidebar.row_ground
+                g.sidebar.row_ground = ui.Color.clear()
+            }
             pixels = move print
         }
+        prepared.images.push(move pixels)
+    }
+    true
+}
+
+priv fn install_art(mut sh: ui.Window, mut g: Gallery, move prepared: PreparedArt) -> bool needs { ui.WindowHost } {
+    if prepared.strand is .Some(img) {
+        g.strand = upload(mut sh, img)
+        if g.strand is .None { return false }
+    }
+    for pixels in prepared.images {
         let .Some(art) = upload(mut sh, pixels) else { return false }
         g.art.push(art)
     }
@@ -167,10 +187,14 @@ priv fn busy_gallery(mut v: ui.View<Event>, g: Gallery) {
                 if g.headless { traffic_lights(mut v, "lights") }
                 v.spacer("inset", .Hug, ui.Sizing.fixed(SPACE_X6))
                 artwork(mut v, "word", g.art[1], 60.0)
-                v.spacer("gap", .Hug, ui.Sizing.fixed(SPACE_X6))
-                for i in 0..16 {
-                    row(mut v, g.sidebar, "row-$i", if i % 2 == 0 { "Outbox delivery" } else { "Terminal over the protocol" },
-                        Row { selected: g.selected == i, status: .Some(if i % 4 == 0 { .Running } else { .Done }), meta: "${i+1}m" })
+                v.col("sheet", ui.Box { h: .Fill }) { mut v =>
+                    sheet_fade(mut v, "fade", g.sheet)
+                    v.col("list", ui.Box { h: .Fill, gap: SPACE_X1, style: v.style(ui.Style { bg: .Some(g.sheet) }) }) { mut v =>
+                        for i in 0..16 {
+                            row(mut v, g.sidebar, "row-$i", if i % 2 == 0 { "Outbox delivery" } else { "Terminal over the protocol" },
+                                Row { selected: g.selected == i, status: .Some(if i % 4 == 0 { .Running } else { .Done }), meta: "${i+1}m" })
+                        }
+                    }
                 }
             }
         }

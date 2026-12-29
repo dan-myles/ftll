@@ -11,6 +11,7 @@ pub fn glass_panel(t: Theme, glass: Glass, emulated: bool, radius: f32 = RADIUS_
         .Clear => if t.dark { ui.Color { r: 0.00583200, g: 0.00583200, b: 0.00583200, a: 0.84 } } else { ui.Color { r: 0.97594666, g: 0.96991076, b: 0.95763014, a: 0.82 } }
     }
     ui.Style { bg: .Some(if solid { t.panel } else { tint }), vibrancy: !solid && !emulated,
+        overlay: emulated && !solid, blocks_input: false,
         frost: if solid || !emulated { 0.0 } else if glass == .Clear { 1.0 } else { 0.625 },
         ..surface(t, .Pane, radius) }
 }

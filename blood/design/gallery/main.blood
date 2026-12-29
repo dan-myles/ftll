@@ -1,5 +1,10 @@
 namespace ftll.gallery
 
+// Darwin process time includes the renderer and worker threads.
+priv shareable extern service ProcessClock {
+    fn nanos(clock: u32) -> u64 = "clock_gettime_nsec_np"
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } { ftll.design.run_gallery() }
+    provide { ProcessClock, std.sys.Host, std.tasks.PoolTasks, ui.WindowHost } { ftll.design.run_gallery() { clock => ProcessClock.nanos(clock) } }
 }

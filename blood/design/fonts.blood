@@ -107,3 +107,6 @@ pub const SETUP_HEADING: ui.Font = ui.Font { size_pt: 44.0, line_height: 48.0, t
 pub const SETUP_GREETING: ui.Font = ui.Font { size_pt: 56.0, line_height: 60.0, trim_line_height: false, face: 35, explicit_face: true, letter_spacing: -2.52 }
 
 pub const TOUR_TITLE: ui.Font = ui.Font { size_pt: 40.0, line_height: 44.0, trim_line_height: false, face: 35, explicit_face: true, letter_spacing: -1.2 }
+pub const SETUP_CHOICE_TITLE: ui.Font = ui.Font { size_pt: 18.0, line_height: 24.0, letter_spacing: -0.18, ..FONT_UI_STRONG }
+pub const SETUP_TAG: ui.Font = ui.Font { size_pt: 13.0, line_height: 18.0, ..FONT_BODY }
+pub const SETUP_DETAIL: ui.Font = ui.Font { size_pt: 14.0, line_height: 21.0, ..FONT_BODY }

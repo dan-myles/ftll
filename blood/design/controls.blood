@@ -48,7 +48,7 @@ pub fn Theme.interactive(t: Theme, fill: ui.Color, look: Look) -> ui.Style {
         bg: .Some(bg), hover_bg: if look == .Rest { .Some(hover) } else { .None },
         pressed_bg: if look == .Rest { .Some(pressed) } else { .None },
         opacity: if look == .Disabled { 0.4 } else { 1.0 },
-        border_w: if look == .Focus { 2.0 } else { 0.0 },
+        border_w: if look == .Focus { FOCUS_WIDTH } else { 0.0 },
         border: .Some(t.ink.with_alpha(TINT_FOCUS)), animate: !t.reduced_motion, transition: t.transition(PRESS)
     }
 }
@@ -102,7 +102,7 @@ pub fn field<M>(mut v: ui.View<M>, t: Theme, key: str, hint: str, value: str, se
     let focus = state == .Focus
     let edge = if invalid { t.failure.with_alpha(TINT_INVALID) } else if focus { t.ink.with_alpha(TINT_FOCUS) } else { t.line }
     let style = v.style(ui.Style { bg: .Some(t.well), color: .Some(t.ink), font: t.font(TEXT_UI),
-        pad: ui.Insets.xy(SPACE_X3, 0.0), radius: RADIUS_CONTROL, border: .Some(edge), border_w: if invalid || focus { 2.0 } else { 1.0 } })
+        pad: ui.Insets.xy(SPACE_X3, 0.0), radius: RADIUS_CONTROL, border: .Some(edge), border_w: if invalid || focus { FOCUS_WIDTH } else { 1.0 } })
     v.field(key, hint, value, ui.FieldSpec { style, h: ui.Sizing.fixed(SIZE_FIELD) }, send)
 }
 

@@ -64,7 +64,8 @@ Only the snapshot host needs filesystem access.
 
 Pass `--measure` instead of `--snap` to time 120 forced frames and count non-idle frames
 over 120 more ticks after two seconds of settling. This measures host step and submission,
-excluding PNG encoding. It does not measure display latency.
+excluding PNG encoding. Darwin process CPU time counts all threads. Wall time
+includes scheduling delays. Neither measures display latency.
 
 ## Panels and overlays
 
@@ -240,7 +241,8 @@ The gallery includes all 15 illustrations under `tour/` at 910 by 900.
 
 ## Illustrated sidebars
 
-For a generated sky, prepare `sky_print(t, .Nebula, width, height, .Pixel)` on
+Round the visible height up with `sky_height(points)` and keep the texture
+bottom-aligned until the size bucket, theme or material changes. For a generated sky, prepare `sky_print(t, .Nebula, width, height, .Pixel)` on
 a worker and upload the result once. The other skies are `.Horizon`, `.Rise`
 and `.Streaks`. Choose `.Soft` or `.Grain` for a less pronounced dot pattern.
 On glass mix `ink3` toward `ink2` by 0.85 as in the sky gallery. Use
@@ -265,3 +267,44 @@ ftll.design.segmented_progress(mut v, t, "build", percent, .Some(tick))
 ```
 
 Omit the tick for measured target progress. See `gallery/plan`.
+
+## Setup and connection header
+
+Upload `onboarding/faint-lorenz.png` for the background. Upload the result of
+`connection_dots(t)` once per palette and use `links/header.png` for a still
+strand. A visible sweep can replace it with frames from `links/header.webp`
+when motion is enabled. See `gallery/header` and `gallery/chrome`.
+
+```blood
+let setup = ftll.design.setup_theme(t)
+ftll.design.setup_world(mut v, setup, "world", size, world)
+ftll.design.connection_field(mut v, setup, "field", 288.0, dots, .Some(strand))
+ftll.design.choice(mut v, setup, "machine", option, "Online", selected, Msg.Select)
+ftll.design.setup_primary(mut v, setup, "next", "Continue", Msg.Next,
+    ftll.design.SetupButton { enabled, hint: true })
+```
+
+For one continuous wash behind a sidebar list, save `t.row_ground` after
+`on_photo`, then clear that field in the list theme. Put
+`sheet_fade(mut v, "fade", wash)` above the column and use the wash as the
+column background. The busy gallery prepares this once when loading the photo.
+
+## Shared colours
+
+Read indexed terminal colours with `t.terminal(index)`, default colours with
+`terminal_palette(t)` and dim ink with `terminal_dim(t, ink)`. The code view
+uses `code_row(t)`, `code_branch(t)` and the style from `code_approval(t)`.
+For charts, use `t.series(index)`. Export the CSS variables for the visual
+renderer with `css_tokens(t)` or the gallery command below.
+
+```sh
+blood run ftll.gallery.main -- --css --theme dark
+```
+
+For a narrow inspector, put the following over the main content in a stack
+when `room(width).panel` is absent and the panel is open. Escape and clicks
+on the scrim send the supplied dismissal message.
+
+```blood
+ftll.design.side_overlay(mut v, t, "inspector", Msg.ClosePanel) { mut v => panel(mut v) }
+```

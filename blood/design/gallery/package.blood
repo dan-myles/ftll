@@ -1,6 +1,7 @@
 Package {
     name: "ftll.gallery"
     caps: [.Fs, .Env, .Stdio, .Clock, .Scheduler]
+    ffi: Ffi { symbols: ["clock_gettime_nsec_np"] }
     deps: [
         Dep { name: "ftll.design", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

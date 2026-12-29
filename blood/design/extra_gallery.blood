@@ -109,6 +109,7 @@ priv fn materials_gallery(mut v: ui.View<Event>, g: Gallery) {
                         machine_sample(mut v, t, 1)
                         choice(mut v, t, "local", Choice { title: "Run on Iris", detail: "Use the local machine" }, "Online", g.checked, .Toggle)
                         choice(mut v, t, "remote", Choice { title: "Run on forge", detail: "Use the remote machine" }, "Online", !g.checked, .Toggle)
+                        setup_primary(mut v, t, "continue", "Continue", .Toggle, SetupButton { hint: true })
                     }
             })
     } else {

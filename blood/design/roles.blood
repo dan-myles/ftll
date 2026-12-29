@@ -114,3 +114,32 @@ pub fn Theme.series(t: Theme, i: u64) -> ui.Color {
         _ => t.ink3
     }
 }
+
+@derive(Copy) pub struct TerminalPalette {
+    pub ground: ui.Color
+    pub foreground: ui.Color
+    pub cursor: ui.Color
+    pub selection: ui.Color
+}
+
+pub fn terminal_palette(t: Theme) -> TerminalPalette {
+    TerminalPalette { ground: t.base, foreground: t.palette.foreground, cursor: t.palette.foreground, selection: t.palette.live.with_alpha(0.30) }
+}
+
+pub fn terminal_dim(t: Theme, ink: ui.Color) -> ui.Color {
+    ink.mix_srgb(t.base, 0.45)
+}
+
+pub fn code_row(t: Theme) -> ui.Color {
+    ui.Color.from_rgb(if t.dark { 0x292624 } else { 0xeaddd3 }, 1.0)
+}
+
+pub fn code_branch(t: Theme) -> ui.Color {
+    ui.Color.from_rgb(if t.dark { 0xc49d84 } else { 0x804326 }, 1.0)
+}
+
+pub fn code_approval(t: Theme) -> ui.Style {
+    ui.Style { bg: .Some(ui.Color.from_rgb(if t.dark { 0x1b1918 } else { 0xfcf3ec }, 1.0)),
+        border: .Some(ui.Color.from_rgb(if t.dark { 0x734f38 } else { 0xc3977b }, 1.0)), border_w: 1.0,
+        radius: 10.0, pad: ui.Insets { top: 13.0, bottom: 17.0, left: SPACE_X4, right: SPACE_X4 } }
+}

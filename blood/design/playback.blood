@@ -5,7 +5,7 @@ priv struct Picture { pixels: image.Image, delay: u64, number: u64 }
 
 priv fn produce(queue: std.sync.Channel<Picture>, page: str, dark: bool, bytes: [u8]) {
     let period = (1000.0 / MOTION_LIVE_FPS).to_u64()
-    if page == "gallery/network" || page == "gallery/connect" {
+    if !bytes.is_empty() && page != "brand/launch" {
         let .Some(animation) = flow(bytes.to_vec()) else { return }
         let i: u64 = 0
         while animation.advance() {
@@ -31,6 +31,15 @@ priv fn produce(queue: std.sync.Channel<Picture>, page: str, dark: bool, bytes: 
         if page != "gallery/dream" && time >= duration { return }
         i += 1
     }
+}
+
+priv fn replace_frame(mut sh: ui.Window, mut g: Gallery, img: image.Image) -> bool needs { ui.WindowHost } {
+    let art = if g.strand is .Some(link) { link } else { g.art[0] }
+    let id = sh.replace_image(art.id, img.pixels, img.w.to_u64(), img.h.to_u64())
+    if id.is_none() { return false }
+    if g.strand is .Some(_) { g.strand = .Some(Art { id, aspect: art.aspect }) }
+    else { g.art[0].id = id }
+    true
 }
 
 priv fn play(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, bytes: [u8]) needs { std.tasks.Tasks, ui.WindowHost, std.sys.Clock } {
@@ -59,10 +68,7 @@ priv fn play(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, byte
             if now >= due {
                 match move queue.try_recv() {
                     .Ok(frame) => {
-                        let img = frame.pixels
-                        let id = sh.replace_image(g.art[0].id, img.pixels, img.w.to_u64(), img.h.to_u64())
-                        if id.is_none() { break }
-                        g.art[0].id = id
+                        if !replace_frame(mut sh, mut g, frame.pixels) { break }
                         g.tick = frame.number
                         scene.invalidate()
                         due = now + frame.delay * 1000000
@@ -102,9 +108,7 @@ priv fn picture_at(mut sh: ui.Window, mut g: Gallery, bytes: [u8], number: u64) 
         for i in 0..(number+1) {
             let .Ok(frame) = try queue.recv() else { break }
             if i == number {
-                let img = frame.pixels
-                let id = sh.replace_image(g.art[0].id, img.pixels, img.w.to_u64(), img.h.to_u64())
-                if !id.is_none() { g.art[0].id = id; found = true }
+                found = replace_frame(mut sh, mut g, frame.pixels)
             }
         }
     }

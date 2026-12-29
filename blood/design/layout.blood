@@ -71,7 +71,7 @@ pub fn window_frame<M>(mut v: ui.View<M>, t: Theme, key: str, look: WindowLook, 
     let outer = v.open_col(key, ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(bg), clip_children: true }) })
     defer v.end(move outer)
     if l {
-        let bar = v.open_row("top", ui.Box { h: ui.Sizing.fixed(SIZE_BAR), align: .Center })
+        let bar = v.open_row("top", ui.Box { h: ui.Sizing.fixed(L_BAR), align: .Center, gap: SPACE_X4 })
         if look.headless { traffic_lights(mut v, "lights") }
         else { v.spacer("clear", ui.Sizing.fixed(TITLE_INSET), .Hug) }
         if look.title == .Bar { title(mut v) }
@@ -105,4 +105,19 @@ pub fn window_frame<M>(mut v: ui.View<M>, t: Theme, key: str, look: WindowLook, 
     defer v.end(move surface)
     if !l || look.title == .Content { title(mut v) }
     main(mut v)
+}
+
+// Use in a stack above the main content when room(width).panel is absent.
+pub fn side_overlay<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, move dismiss: M, body: |mut ui.View<M>| -> ()) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.base.with_alpha(0.82)),
+        fade_enter: !t.reduced_motion, fade_exit: !t.reduced_motion, transition: t.transition(FLOAT_IN) })
+    let panel = v.style(ui.Style { clip_children: true, transition: t.transition(GLIDE), ..surface(t, .Float) })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, dismiss.clone())
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(dismiss.clone())
+        v.row("position", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { top: OVERLAY_TOP, right: SPACE_X2, bottom: SPACE_X2 } }) { mut v =>
+            v.col("panel", ui.Box { w: ui.Sizing.fixed(SIZE_PANEL_MIN), h: .Fill, style: panel }, body)
+        }
+    }
 }

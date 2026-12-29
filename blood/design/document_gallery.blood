@@ -10,10 +10,12 @@ priv fn code_sample(mut v: ui.View<Event>, t: Theme, key: str, lines: [str], dif
             let added = diff && line.starts_with("+")
             let removed = diff && line.starts_with("-")
             let ink = if line.starts_with("@@") { t.ink3 } else { t.ink }
-            let fill = if added { t.add_bg } else if removed { t.del_bg } else { ui.Color.clear() }
+            let fill = if added { over(t.add_bg, t.well) } else if removed { over(t.del_bg, t.well) } else { ui.Color.clear() }
             let style = v.style(ui.Style { bg: .Some(fill) })
             v.row_ix(i, ui.Box { pad: ui.Insets.xy(SPACE_X3, 0.0), style }) { mut v =>
-                paragraph(mut v, t, "line", line, ink, TEXT_CODE)
+                let font = t.font(TEXT_CODE)
+                let width = v.measure_text(line, font) + SPACE_X1
+                v.text_box("line", line, ui.Sizing.fixed(width), ui.Sizing.fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
             }
         }
     }

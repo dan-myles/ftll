@@ -112,7 +112,8 @@ pub fn backdrop<M>(mut v: ui.View<M>, t: Theme, key: str, texture: ui.ImageId, s
 }
 
 pub fn luminance(ink: ui.Color) -> f32 {
-    0.2126 * ink.r + 0.7152 * ink.g + 0.0722 * ink.b
+    let c = ui.Color.srgb(ui.linear_to_srgb_u8(ink.r), ui.linear_to_srgb_u8(ink.g), ui.linear_to_srgb_u8(ink.b), 1.0)
+    0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 }
 
 pub fn contrast(a: ui.Color, b: ui.Color) -> f32 {
@@ -150,4 +151,22 @@ pub fn on_photo(mut t: Theme, print: image.Image) {
             return
         }
     }
+}
+
+pub fn sheet_fade<M>(mut v: ui.View<M>, key: str, wash: ui.Color) {
+    if wash.a == 0.0 { return }
+    let fade = ui.Gradient { from: wash.with_alpha(0.0), to: wash, vertical: true }
+    v.rect(key, ui.Box { w: .Fill, h: ui.Sizing.fixed(SHEET_FADE), style: v.style(ui.Style { gradient: .Some(fade) }) })
+}
+
+pub const DARK_DEFAULT: str = "backdrop/pillars"
+pub const LIGHT_DEFAULT: str = "backdrop/sounion-sunset"
+pub const FROST: Frost = Frost.Pixel
+pub const HEIGHT_STEP: u32 = 128
+pub const BACKDROP_PX: f32 = 1.0
+
+// Cache by this height and bottom-align the texture while the window resizes.
+pub fn sky_height(points: u32) -> u32 {
+    let h = std.num.min(points, 4096)
+    ((h + HEIGHT_STEP - 1) / HEIGHT_STEP) * HEIGHT_STEP
 }

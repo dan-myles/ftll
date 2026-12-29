@@ -25,10 +25,9 @@ pub fn symbol_asset(size: f32) -> str {
 }
 
 pub fn traffic_lights<M>(mut v: ui.View<M>, key: str) {
-    let colors: [u32; 3] = [0xff5f57, 0xfebc2e, 0x28c840]
     v.row(key, ui.Box { w: .Hug, gap: TRAFFIC_PITCH - SIZE_GLYPH, pad: ui.Insets { top: 18.0, left: SPACE_X5 } }) { mut v =>
         for i in 0..3 {
-            let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(colors[i], 1.0)), border_w: 0.5, border: .Some(ui.Color.from_rgb(0, 0.18)), radius: SIZE_GLYPH / 2.0 })
+            let style = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(TRAFFIC_LIGHT_COLOURS[i], 1.0)), border_w: 0.5, border: .Some(ui.Color.from_rgb(0, 0.18)), radius: SIZE_GLYPH / 2.0 })
             v.rect("light-$i", ui.Box { w: ui.Sizing.fixed(SIZE_GLYPH), h: ui.Sizing.fixed(SIZE_GLYPH), style })
         }
     }
@@ -107,8 +106,7 @@ pub fn sand(grains: [u8], seconds: f32) -> image.Image {
 }
 
 pub fn chrome_horizon(mut source: image.Image, t: Theme, phase: u64) {
-    let offsets: [u64; 8] = [0, 1, 2, 3, 4, 3, 2, 1]
-    let offset = if t.reduced_motion || phase >= 8 { 0 } else { offsets[phase] * 2 }
+    let offset = if t.reduced_motion || phase >= 8 { 0 } else { CHROME_HORIZON[phase] * 2 }
     let w = source.w.to_u64()
     let h = source.h.to_u64()
     if w == 0 || h == 0 || w * h > 64000000 || source.pixels.len() != w * h * 4 { return }

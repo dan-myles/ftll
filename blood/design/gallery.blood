@@ -1,15 +1,18 @@
 namespace ftll.design
 
-priv enum Event { Answer, Toggle, Select(u64), Edit(str), Input(u64, str), Action }
+priv enum Event { Answer, Toggle, Panel, Select(u64), Edit(str), Input(u64, str), Action }
 priv struct Gallery {
     t: Theme
     sidebar: Theme
+    sheet: ui.Color = ui.Color.clear()
     art: Vec<Art> = []
     strand: Option<Art> = .None
+    animation: Vec<u8> = []
     code: Option<Qr> = .None
     page: str
     checked: bool = true
     headless: bool = false
+    panel_open: bool = false
     pending: bool = true
     started: bool = false
     tick: u64 = 12
@@ -21,6 +24,7 @@ priv struct Gallery {
 priv fn update(mut g: Gallery, move msg: Event, move cmds: ui.Cmds<Event>) -> ui.Cmds<Event> {
     match move msg {
         .Answer => g.pending = false
+        .Panel => g.panel_open = !g.panel_open
         .Toggle => g.checked = !g.checked
         .Select(i) => { g.selected = i; if g.page.starts_with("dock/question/") { g.value = "" } }
         .Edit(value) => { g.value = move value; if g.page.contains("palette") { g.selected = 0 } else if g.page.starts_with("dock/question/") { g.selected = 2 } }
@@ -131,6 +135,7 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
             let size = ui.Size.new(v.width(), v.height())
             let _ = tour_picture(mut v, setup_theme(g.t), "tour", tour, size, "MacBook Pro", g.art, g.strand)
         }
+        else if g.page == "gallery/header" { connection_field(mut v, g.t, "header", 288.0, g.art[1], .Some(g.art[0])) }
         else if g.page == "gallery/network" || g.page == "gallery/connect" { diagram_gallery(mut v, g) }
         else if g.page == "gallery/chrome" || g.page == "gallery/glass" || g.page == "gallery/cover" { materials_gallery(mut v, g) }
         else if g.page.starts_with("gallery/") { additional_gallery(mut v, g) }
@@ -144,9 +149,10 @@ priv fn draw(g: Gallery, mut v: ui.View<Event>) {
     }
 }
 
-pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+pub fn run_gallery(clock: |u32| -> u64) -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
     let args = std.os.args()
     let sample: Option<u64> = .None
+    let export_css = false
     let bench = false
     let path = ""
     let page = "control/button/rest"
@@ -159,6 +165,7 @@ pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, 
             for name in pages() { std.sys.Stdio.write_out("$name\n") ?? () }
             return 0
         }
+        if args[i] == "--css" { export_css = true; i += 1; continue }
         if args[i] == "--measure" { bench = true; i += 1; continue }
         if i + 1 >= args.len() { return 2 }
         match args[i] {
@@ -184,6 +191,10 @@ pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, 
         }
         i += 2
     }
+    if export_css {
+        if (try std.sys.Stdio.write_out(css_tokens(theme(dark)))).is_err() { return 5 }
+        return 0
+    }
     if !pages().contains(page) { std.sys.Stdio.eprintln("Unknown scene $page"); return 2 }
     let selected: u64 = if page.ends_with("/middle") || page.ends_with("/nested") { 2 } else if page.ends_with("/last") { 3 } else if page == "control/segmented/rest" { 1 } else { 0 }
     let value = if page == "float/palette/open" { "out" } else if page == "float/palette/filtered" { "sqlx" }
@@ -196,29 +207,26 @@ pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, 
     }
     if page.starts_with("dock/composer/") { value = if page.ends_with("typing") { "Wire the answer through to the captain and add a test that" } else { "" } }
     let checked = !page.ends_with("collapsed")
-    let g = Gallery { checked, headless: !path.is_empty() || bench, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
+    let g = Gallery { checked, panel_open: page == "screen/thread-narrow-panel", headless: !path.is_empty() || bench, sidebar: theme(dark), t: theme(dark), page: move page, selected, value: move value }
     if g.page == "gallery/pairing" { g.code = pairing_code(PAIRING_EXAMPLE); if g.code is .None { return 6 } }
     let w = width.to_f32()
     let h = height.to_f32()
+    let prepared = PreparedArt {}
+    if !load_art(mut prepared, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
     let mode: ui.SurfaceMode = if path.is_empty() && !bench { .Standard {} } else { .Headless {} }
     let sh = ui.Window.open(w, h, "FTLL gallery", g.t.mode(), mode)
     if !sh.is_open() { std.sys.Stdio.eprintln("Window unavailable"); return 3 }
     defer sh.close()
     if !install(mut sh, "blood/design/assets") { std.sys.Stdio.eprintln("Font registration failed"); return 4 }
-    if !prepare_art(mut sh, mut g) { std.sys.Stdio.eprintln("Cannot load gallery artwork"); return 6 }
+    if !install_art(mut sh, mut g, move prepared) { std.sys.Stdio.eprintln("Cannot upload gallery artwork"); return 6 }
     let scene = ui.Scene.open<Event>(256, w, h)
-    if bench { measure(mut sh, mut scene, mut g); return 0 }
+    if bench { measure(mut sh, mut scene, mut g, clock); return 0 }
     if sample is .Some(n) {
         if path.is_empty() { return 2 }
         advance_gallery(mut g, n)
     }
-    if (path.is_empty() || sample is .Some(_)) && (g.page == "brand/launch" || g.page == "perf/hero-reveal" || g.page == "gallery/dream" || g.page == "gallery/network" || g.page == "gallery/connect") {
-        let source = match g.page { "brand/launch" => "brand/sand.bin", "gallery/network" => "links/radial.webp", "gallery/connect" => "links/fleet.webp", _ => "" }
-        let bytes: Vec<u8> = []
-        if !source.is_empty() {
-            let .Ok(data) = try std.sys.Fs.read("blood/design/assets/$source") else { return 6 }
-            bytes = move data
-        }
+    if (path.is_empty() || sample is .Some(_)) && (!g.animation.is_empty() || g.page == "perf/hero-reveal" || g.page == "gallery/dream") {
+        let bytes = std.mem.replace(mut g.animation, [])
         if sample is .Some(n) {
             if !picture_at(mut sh, mut g, bytes, n) { return 6 }
             if !snap(mut sh, mut scene, g, path, draw) { return 5 }
@@ -231,10 +239,11 @@ pub fn run_gallery() -> u8 needs { std.tasks.Tasks, ui.WindowHost, std.sys.Env, 
 }
 
 
-priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
+priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, clock: |u32| -> u64) needs { ui.WindowHost, std.sys.Clock, std.sys.Stdio } {
     let count: u64 = 120
     let drawn: u64 = 0
     let start = std.sys.Clock.now()
+    let cpu_start = clock(12)
     for i in 0..count {
         g.selected = i % 4
         scene.invalidate()
@@ -245,6 +254,7 @@ priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) n
             drawn += 1
         }
     }
+    let cpu = clock(12) - cpu_start
     let elapsed = std.sys.Clock.now() - start
     let idle: u64 = 0
     for i in count..(count + 240) {
@@ -255,7 +265,7 @@ priv fn measure(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery) n
             if i >= count + 120 { idle += 1 }
         }
     }
-    std.sys.Stdio.eprintln("$drawn frames, ${elapsed / count} ns per step, $idle draws in 120 idle ticks")
+    std.sys.Stdio.eprintln("$drawn frames, ${elapsed / count} ns wall and ${cpu / count} ns CPU per step, $idle draws in 120 idle ticks")
 }
 
 priv fn layer(mut v: ui.View<Event>, g: Gallery) {

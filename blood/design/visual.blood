@@ -1,0 +1,60 @@
+namespace ftll.design
+
+// Keep the visual renderer independent of ui. Export the snapshot when tokens change.
+pub fn css_colour(c: ui.Color) -> str {
+    let r = ui.linear_to_srgb_u8(c.r)
+    let g = ui.linear_to_srgb_u8(c.g)
+    let b = ui.linear_to_srgb_u8(c.b)
+    if c.a < 0.999 {
+        let a = (std.num.clamp(c.a, 0.0, 1.0) * 1000.0 + 0.5).to_u64()
+        return "rgba($r, $g, $b, 0.${a / 100}${a / 10 % 10}${a % 10})"
+    }
+    let s = "#"
+    let hex = "0123456789abcdef"
+    for channel in [r,g,b] {
+        std.text.push_char(mut s, std.text.Char(hex.byte(channel.to_u64() / 16).to_u32()))
+        std.text.push_char(mut s, std.text.Char(hex.byte(channel.to_u64() % 16).to_u32()))
+    }
+    move s
+}
+
+priv fn css_px(value: f32) -> str {
+    let sign = if value < 0.0 { "-" } else { "" }
+    let n = (std.f32.abs(value)*100.0+0.5).to_u64()
+    let whole = n/100
+    let fraction = n%100
+    if fraction == 0 { "$sign${whole}px" }
+    else if fraction%10 == 0 { "$sign$whole.${fraction/10}px" }
+    else { "$sign$whole.${fraction/10}${fraction%10}px" }
+}
+
+pub fn css_tokens(t: Theme) -> str {
+    let s = ":root {\n"
+    let names: [str; 11] = ["ground","well","bubble","line","line-strong","ink","ink2","ink3","live","ok","fail"]
+    let inks: [ui.Color; 11] = [t.raised,t.well,t.bubble,t.line,t.line_strong,t.ink,t.ink2,t.ink3,t.live,t.ok,t.failure]
+    for i in 0..names.len() { s.push("  --${names[i]}: ${css_colour(inks[i])};\n") }
+    for i in [9u64,10,8] {
+        s.push("  --${names[i]}-wash: ${css_colour(inks[i].with_alpha(TINT_WASH))};\n")
+        s.push("  --${names[i]}-edge: ${css_colour(inks[i].with_alpha(TINT_EDGE))};\n")
+    }
+    for i in 0..4 { s.push("  --series-${i+1}: ${css_colour(t.series(i))};\n") }
+    s.push("  --series-other: ${css_colour(t.ink3)};\n")
+    let roles: [str; 6] = ["ui","read","title","figure","code","display"]
+    let fonts: [ui.Font; 6] = [TEXT_UI,TEXT_READ,TEXT_TITLE,TEXT_FIGURE,TEXT_CODE,TEXT_DISPLAY]
+    let weights: [u64; 6] = [470,430,610,400,400,640]
+    for i in 0..6 {
+        let role = roles[i]
+        let font = fonts[i]
+        s.push("  --size-$role: ${css_px(font.size_pt)};\n")
+        s.push("  --line-$role: ${css_px(font.line_height)};\n")
+        s.push("  --weight-$role: ${weights[i]};\n")
+        s.push("  --tracking-$role: ${css_px(font.letter_spacing)};\n")
+    }
+    s.push("  --radius-chip: ${css_px(RADIUS_CHIP)};\n")
+    s.push("  --radius-control: ${css_px(RADIUS_CONTROL)};\n")
+    s.push("  --radius-card: ${css_px(RADIUS_CARD)};\n")
+    let spaces: [f32; 6] = [SPACE_X1,SPACE_X2,SPACE_X3,SPACE_X4,SPACE_X5,SPACE_X6]
+    for i in 0..6 { s.push("  --space-${i+1}: ${css_px(spaces[i])};\n") }
+    s.push("}\n")
+    move s
+}

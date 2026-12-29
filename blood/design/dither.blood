@@ -42,7 +42,7 @@ pub fn progress<M>(mut v: ui.View<M>, t: Theme, key: str, width: f32, value: f32
 
 pub fn thinking<M>(mut v: ui.View<M>, t: Theme, key: str, tick: u64) {
     let head: f32 = if t.reduced_motion { 11.0 } else { (tick % 29).to_f32() - 3.0 }
-    v.canvas_static(key, ui.Size.new(SIZE_PIXEL * 23.0, SIZE_MARK)) { mut ctx =>
+    v.canvas_static(key, ui.Size.new(SIZE_THINKING_WIDTH, SIZE_THINKING_HEIGHT)) { mut ctx =>
         for i in 0..12 {
             let x = i.to_f32() * 2.0
             let h = std.num.max(0.0, 2.5 - std.f32.abs(x - head) * 0.5)
@@ -67,13 +67,13 @@ pub fn pixel_mark<M>(mut v: ui.View<M>, t: Theme, key: str, pitch: f32) {
         "##........##....######..######",
         "##........##....######..######"
     ]
-    v.canvas_static(key, ui.Size.new(pitch * 30.0, pitch * 9.0)) { mut ctx =>
+    v.canvas_static(key, ui.Size.new(pitch * MARK_WAKE_FROM.to_f32(), pitch * 9.0)) { mut ctx =>
         for y in 0..9 {
             let x: u64 = 0
-            while x < 30 {
+            while x < MARK_WAKE_FROM {
                 if rows[y].byte(x) != 35 { x += 1; continue }
                 let start = x
-                while x < 30 && rows[y].byte(x) == 35 { x += 1 }
+                while x < MARK_WAKE_FROM && rows[y].byte(x) == 35 { x += 1 }
                 dot(mut ctx, start.to_f32() * pitch, y.to_f32() * pitch, (x - start).to_f32() * pitch, pitch, t.ink)
             }
         }

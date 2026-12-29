@@ -140,7 +140,7 @@ pub fn sky_print(t: Theme, mode: Sky, width: u32, height: u32, frost: Frost = .P
     }
     let base = if t.dark { t.base } else { t.panel }
     let ground: [f32; 3] = [base.r,base.g,base.b]
-    let ink = luminance(t.ink3)*0.15+luminance(t.ink2)*0.85
+    let ink = luminance(t.ink3.mix_srgb(t.ink2,0.85))
     let bound = if t.dark { (ink+0.05)/4.75-0.05 } else { (std.num.min(ink,luminance(t.ink2))+0.05)*4.75-0.05 }
     let out = Vec.filled<u8>(w*h*4,255)
     for i in 0..(w*h) {
