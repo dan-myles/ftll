@@ -322,3 +322,17 @@ pub struct Thread {
     @std.Json(omit_empty) pub login: Option<ftll.protocol.credential.ThreadLogin> = .None,
     @std.Json(omit_empty) pub group: Option<str> = .None,
 }
+
+@derive(std.Json)
+pub struct Project {
+    pub id: ProjectId,
+    pub name: str,
+    pub path: str,
+    pub created_at: i64,
+    pub sidebar: ProjectSidebar = ProjectSidebar {},
+    @std.Json(omit_empty) pub checkouts: Vec<ftll.protocol.placement.Checkout> = [],
+    pub trust: ProjectTrust = .Undecided,
+    @std.Json(omit_empty) pub git: Option<bool> = .None,
+    @std.Json(omit_empty) pub remote: Option<str> = .None,
+    @std.Json(omit_empty) pub repo: Option<RepoKey> = .None,
+}

@@ -3,6 +3,9 @@ namespace ftll.protocol
 @derive(std.Json)
 @std.Json(tag: "event")
 pub enum CoreEvent {
+    @std.Json(rename: "project.added") ProjectAdded {
+        project: Project,
+    },
     @std.Json(rename: "thread.created") ThreadCreated {
         thread: Thread,
     },
@@ -25,6 +28,9 @@ pub enum CoreEvent {
         thread: ThreadId,
         item: TurnItemId,
         text: str,
+    },
+    @std.Json(rename: "project.updated") ProjectUpdated {
+        project: Project,
     },
     @std.Json(rename: "thread.titled") ThreadTitled {
         thread: ThreadId,
@@ -201,6 +207,7 @@ pub enum CoreEvent {
 pub enum Event {
     Core(CoreEvent),
     Machine(ftll.protocol.machine.Event),
+    Placement(ftll.protocol.placement.Event),
     Config(ftll.protocol.config.Event),
     Hub(ftll.protocol.hub.Event),
     Automation(ftll.protocol.automation.Event),
@@ -210,6 +217,7 @@ pub enum Event {
     Tool(ToolEvent),
     Executor(ftll.protocol.executor.Event),
     Catalog(ftll.protocol.catalog.Event),
+    Queue(QueueEvent),
     Transfer(TransferEvent),
 }
 
@@ -218,6 +226,7 @@ impl std.Json for Event {
         match x {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Machine(value) => std.Json.to_json(value, mut out, mut at),
+            .Placement(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
             .Hub(value) => std.Json.to_json(value, mut out, mut at),
             .Automation(value) => std.Json.to_json(value, mut out, mut at),
@@ -227,6 +236,7 @@ impl std.Json for Event {
             .Tool(value) => std.Json.to_json(value, mut out, mut at),
             .Executor(value) => std.Json.to_json(value, mut out, mut at),
             .Catalog(value) => std.Json.to_json(value, mut out, mut at),
+            .Queue(value) => std.Json.to_json(value, mut out, mut at),
             .Transfer(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
@@ -237,6 +247,7 @@ impl std.Json for Event {
 
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.machine.Event>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
+        if read_variant<ftll.protocol.placement.Event>(bytes, mut at, depth) is .Some(value) { return .Placement(move value) }
         if read_variant<ftll.protocol.config.Event>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         if read_variant<ftll.protocol.hub.Event>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
         if read_variant<ftll.protocol.automation.Event>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
@@ -246,6 +257,7 @@ impl std.Json for Event {
         if read_variant<ToolEvent>(bytes, mut at, depth) is .Some(value) { return .Tool(move value) }
         if read_variant<ftll.protocol.executor.Event>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
         if read_variant<ftll.protocol.catalog.Event>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
+        if read_variant<QueueEvent>(bytes, mut at, depth) is .Some(value) { return .Queue(move value) }
         if read_variant<TransferEvent>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }

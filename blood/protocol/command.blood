@@ -292,6 +292,7 @@ pub enum CoreCommand {
 pub enum Command {
     Core(CoreCommand),
     Machine(ftll.protocol.machine.Command),
+    Placement(ftll.protocol.placement.Command),
     Config(ftll.protocol.config.Command),
     Hub(ftll.protocol.hub.Command),
     Automation(ftll.protocol.automation.Command),
@@ -312,10 +313,12 @@ pub enum Command {
     Secret(ftll.protocol.secret.Command),
     Feedback(ftll.protocol.feedback.Command),
     Chief(ftll.protocol.chief.Command),
+    Canvas(ftll.protocol.canvas.Command),
     Autopilot(ftll.protocol.autopilot.Command),
     Update(UpdateCommand),
     Visual(VisualCommand),
     Artifact(ftll.protocol.hub.artifact.Command),
+    Repo(RepoCommand),
     Dream(ftll.protocol.hub.dream.Command),
     Backup(ftll.protocol.backup.Command),
     Transfer(TransferCommand),
@@ -331,6 +334,7 @@ impl std.Json for Command {
         match x {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Machine(value) => std.Json.to_json(value, mut out, mut at),
+            .Placement(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
             .Hub(value) => std.Json.to_json(value, mut out, mut at),
             .Automation(value) => std.Json.to_json(value, mut out, mut at),
@@ -351,10 +355,12 @@ impl std.Json for Command {
             .Secret(value) => std.Json.to_json(value, mut out, mut at),
             .Feedback(value) => std.Json.to_json(value, mut out, mut at),
             .Chief(value) => std.Json.to_json(value, mut out, mut at),
+            .Canvas(value) => std.Json.to_json(value, mut out, mut at),
             .Autopilot(value) => std.Json.to_json(value, mut out, mut at),
             .Update(value) => std.Json.to_json(value, mut out, mut at),
             .Visual(value) => std.Json.to_json(value, mut out, mut at),
             .Artifact(value) => std.Json.to_json(value, mut out, mut at),
+            .Repo(value) => std.Json.to_json(value, mut out, mut at),
             .Dream(value) => std.Json.to_json(value, mut out, mut at),
             .Backup(value) => std.Json.to_json(value, mut out, mut at),
             .Transfer(value) => std.Json.to_json(value, mut out, mut at),
@@ -372,6 +378,7 @@ impl std.Json for Command {
 
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.machine.Command>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
+        if read_variant<ftll.protocol.placement.Command>(bytes, mut at, depth) is .Some(value) { return .Placement(move value) }
         if read_variant<ftll.protocol.config.Command>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         if read_variant<ftll.protocol.hub.Command>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
         if read_variant<ftll.protocol.automation.Command>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
@@ -392,10 +399,12 @@ impl std.Json for Command {
         if read_variant<ftll.protocol.secret.Command>(bytes, mut at, depth) is .Some(value) { return .Secret(move value) }
         if read_variant<ftll.protocol.feedback.Command>(bytes, mut at, depth) is .Some(value) { return .Feedback(move value) }
         if read_variant<ftll.protocol.chief.Command>(bytes, mut at, depth) is .Some(value) { return .Chief(move value) }
+        if read_variant<ftll.protocol.canvas.Command>(bytes, mut at, depth) is .Some(value) { return .Canvas(move value) }
         if read_variant<ftll.protocol.autopilot.Command>(bytes, mut at, depth) is .Some(value) { return .Autopilot(move value) }
         if read_variant<UpdateCommand>(bytes, mut at, depth) is .Some(value) { return .Update(move value) }
         if read_variant<VisualCommand>(bytes, mut at, depth) is .Some(value) { return .Visual(move value) }
         if read_variant<ftll.protocol.hub.artifact.Command>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
+        if read_variant<RepoCommand>(bytes, mut at, depth) is .Some(value) { return .Repo(move value) }
         if read_variant<ftll.protocol.hub.dream.Command>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
         if read_variant<ftll.protocol.backup.Command>(bytes, mut at, depth) is .Some(value) { return .Backup(move value) }
         if read_variant<TransferCommand>(bytes, mut at, depth) is .Some(value) { return .Transfer(move value) }
@@ -418,6 +427,12 @@ pub enum CoreReply {
     ThreadLogins {
         current: ftll.protocol.credential.ThreadLogin,
         choices: Vec<ftll.protocol.credential.LoginChoice>,
+    },
+    Project {
+        project: Project,
+    },
+    Projects {
+        projects: Vec<Project>,
     },
     Thread {
         thread: Thread,
@@ -562,9 +577,11 @@ pub enum Reply {
     Secret(ftll.protocol.secret.Reply),
     Feedback(ftll.protocol.feedback.Reply),
     Chief(ftll.protocol.chief.Reply),
+    Canvas(ftll.protocol.canvas.Reply),
     Autopilot(ftll.protocol.autopilot.Reply),
     Visual(VisualReply),
     Artifact(ftll.protocol.hub.artifact.Reply),
+    Repo(RepoReply),
     Dream(ftll.protocol.hub.dream.Reply),
     Captain(ftll.protocol.captain.Reply),
     Backup(ftll.protocol.backup.Reply),
@@ -593,9 +610,11 @@ impl std.Json for Reply {
             .Secret(value) => std.Json.to_json(value, mut out, mut at),
             .Feedback(value) => std.Json.to_json(value, mut out, mut at),
             .Chief(value) => std.Json.to_json(value, mut out, mut at),
+            .Canvas(value) => std.Json.to_json(value, mut out, mut at),
             .Autopilot(value) => std.Json.to_json(value, mut out, mut at),
             .Visual(value) => std.Json.to_json(value, mut out, mut at),
             .Artifact(value) => std.Json.to_json(value, mut out, mut at),
+            .Repo(value) => std.Json.to_json(value, mut out, mut at),
             .Dream(value) => std.Json.to_json(value, mut out, mut at),
             .Captain(value) => std.Json.to_json(value, mut out, mut at),
             .Backup(value) => std.Json.to_json(value, mut out, mut at),
@@ -626,9 +645,11 @@ impl std.Json for Reply {
         if read_variant<ftll.protocol.secret.Reply>(bytes, mut at, depth) is .Some(value) { return .Secret(move value) }
         if read_variant<ftll.protocol.feedback.Reply>(bytes, mut at, depth) is .Some(value) { return .Feedback(move value) }
         if read_variant<ftll.protocol.chief.Reply>(bytes, mut at, depth) is .Some(value) { return .Chief(move value) }
+        if read_variant<ftll.protocol.canvas.Reply>(bytes, mut at, depth) is .Some(value) { return .Canvas(move value) }
         if read_variant<ftll.protocol.autopilot.Reply>(bytes, mut at, depth) is .Some(value) { return .Autopilot(move value) }
         if read_variant<VisualReply>(bytes, mut at, depth) is .Some(value) { return .Visual(move value) }
         if read_variant<ftll.protocol.hub.artifact.Reply>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
+        if read_variant<RepoReply>(bytes, mut at, depth) is .Some(value) { return .Repo(move value) }
         if read_variant<ftll.protocol.hub.dream.Reply>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
         if read_variant<ftll.protocol.captain.Reply>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
         if read_variant<ftll.protocol.backup.Reply>(bytes, mut at, depth) is .Some(value) { return .Backup(move value) }
@@ -648,7 +669,8 @@ impl std.Json for Reply {
 }
 
 pub fn Command.is_machine_command(command: Command) -> bool {
-    command is .Core(_) || command is .Files(_)
+    command is .Core(_) || command is .Files(_) || command is .Update(_)
+        || command is .Repo(_) || command is .Pulls(_) || command is .Issues(_)
 }
 
 test "subject commands share the core tag" {

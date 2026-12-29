@@ -1,0 +1,15 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+pub struct ShellSnapshot {
+    pub seq: Seq,
+    pub projects: Vec<Project>,
+    pub threads: Vec<Thread>,
+    pub default_runtime_mode: RuntimeMode = .ApprovalRequired,
+    @std.Json(omit_empty) pub agents: Vec<ThreadId> = [],
+}
+
+test "legacy shell snapshots require approval by default" {
+    let shell = decode<ShellSnapshot>(r#"{"seq":0,"projects":[],"threads":[]}"#)?
+    assert(shell.default_runtime_mode == .ApprovalRequired)
+}

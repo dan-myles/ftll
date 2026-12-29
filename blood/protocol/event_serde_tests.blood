@@ -2,15 +2,19 @@ namespace ftll.protocol
 
 test "Rust Event fixtures round trip" {
     for line in [
+        r#"{"event":"queue.answered","entry":"sample","answer":{"answer":"approval","decision":"once"}}"#,
+        r#"{"event":"queue.paused","until":null}"#,
         r#"{"event":"tool.asked","question":{"id":"sample","thread":"sample","machine":"sample","project":"sample","text":"sample","asked_at":1}}"#,
         r#"{"event":"tool.answered","question":"sample","answer":"sample"}"#,
         r#"{"event":"transfer.progress","transfer":{"id":"sample","thread":"sample","from":"sample","to":"sample","step":"freezing","started_at":1,"updated_at":1}}"#,
+        r#"{"event":"project.added","project":{"id":"sample","name":"sample","path":"sample","created_at":1,"sidebar":{"pinned":false,"archived":false,"scratch":false,"color":"mint"},"trust":"undecided"}}"#,
         r#"{"event":"thread.created","thread":{"id":"sample","project":"sample","title":"sample","backend":"sample","model":null,"variant":null,"status":"idle","created_at":1,"updated_at":1,"sidebar":{"shelf":{"shelf":"active"},"rank":null,"unread":false,"finished":0,"placed_at":null,"title_revision":0,"title_source":"auto","placement_revision":0,"can":{"generate_title":false,"fork":false,"predates_forks":false}},"runtime_mode":"approval_required","grants":[],"project_config":true}}"#,
         r#"{"event":"thread.renamed","thread":"sample","title":"sample"}"#,
         r#"{"event":"run.started","run":{"id":"sample","thread":"sample","status":"running","started_at":1,"ended_at":null}}"#,
         r#"{"event":"run.finished","thread":"sample","run":"sample","outcome":{"status":"completed"}}"#,
         r#"{"event":"item.upserted","item":{"id":"sample","thread":"sample","run":null,"ordinal":1,"status":"running","body":{"type":"user_message","text":"sample"}}}"#,
         r#"{"event":"item.text_appended","thread":"sample","item":"sample","text":"sample"}"#,
+        r#"{"event":"project.updated","project":{"id":"sample","name":"sample","path":"sample","created_at":1,"sidebar":{"pinned":false,"archived":false,"scratch":false,"color":"mint"},"trust":"undecided"}}"#,
         r#"{"event":"thread.titled","thread":"sample","title":"sample"}"#,
         r#"{"event":"thread.placed","thread":"sample","place":{"shelf":{"shelf":"active"},"rank":null}}"#,
         r#"{"event":"threads.reordered","threads":[]}"#,

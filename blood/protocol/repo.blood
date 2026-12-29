@@ -1,0 +1,375 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RepoIcon {
+    Play,
+    Test,
+    Lint,
+    Configure,
+    Build,
+    Debug,
+}
+
+@derive(Eq, std.Json)
+pub struct RepoScript {
+    pub id: str,
+    pub name: str,
+    pub command: str,
+    pub icon: RepoIcon = .Play,
+    pub run_on_worktree_create: bool = false,
+    pub run_on_settle: bool = false,
+    pub stop_on_settle: bool = false,
+    @std.Json(omit_empty) pub preview_url: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct RepoConfig {
+    pub file: str,
+    pub scripts: Vec<RepoScript>,
+    @std.Json(omit_empty) pub skipped: Vec<str> = [],
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Why {
+    User,
+    WorktreeCreated,
+    Settled,
+}
+
+@derive(Eq, std.Json)
+pub struct ScriptRun {
+    pub script: str,
+    pub name: str,
+    pub terminal: TerminalId,
+    pub status: TerminalStatus,
+    @std.Json(omit_empty) pub ports: Vec<u16> = [],
+    @std.Json(omit_empty) pub preview_url: Option<str> = .None,
+    pub why: Why,
+    pub started_at: i64,
+}
+
+@derive(Eq, std.Json)
+pub struct Scripts {
+    pub config: Option<RepoConfig> = .None,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    pub trusted: bool,
+    pub runs: Vec<ScriptRun>,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum CloneStage {
+    Connecting,
+    Counting,
+    Compressing,
+    Receiving,
+    Resolving,
+    Checkout,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum CloneState {
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+@derive(Eq, std.Json)
+pub struct CloneJob {
+    pub id: str,
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+    pub url: str,
+    pub path: str,
+    pub state: CloneState,
+    pub stage: CloneStage,
+    @std.Json(omit_empty) pub percent: Option<u8> = .None,
+    @std.Json(omit_empty) pub detail: Option<str> = .None,
+    @std.Json(omit_empty) pub project: Option<ProjectId> = .None,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    pub started_at: i64,
+    @std.Json(omit_empty) pub ended_at: Option<i64> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct HostRepo {
+    pub name: str,
+    @std.Json(omit_empty) pub description: str = "",
+    pub url: str,
+    pub private: bool,
+    @std.Json(omit_empty) pub default_branch: Option<str> = .None,
+    @std.Json(omit_empty) pub updated_at: Option<i64> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Pulled {
+    pub branch: str,
+    pub before: str,
+    pub after: str,
+}
+
+@derive(Eq, std.Json)
+pub struct RestoreFile {
+    pub path: str,
+    pub change: FileChange,
+    pub yours: bool,
+}
+
+@derive(Eq, std.Json)
+pub struct RestorePlan {
+    pub run: RunId,
+    pub now: str,
+    pub files: Vec<RestoreFile>,
+    pub more: u32,
+    pub yours: u32,
+    pub later_turns: u32,
+}
+
+@derive(Eq, std.Json)
+pub struct Restored {
+    pub files: u32,
+    pub kept: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum RepoCommand {
+    @std.Json(rename: "scripts.list") ScriptsList {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "scripts.run") ScriptsRun {
+        thread: ThreadId,
+        script: str,
+    },
+    @std.Json(rename: "scripts.stop") ScriptsStop {
+        thread: ThreadId,
+        script: str,
+    },
+    @std.Json(rename: "clone.start") CloneStart {
+        url: str,
+        @std.Json(omit_empty) parent: Option<str> = .None,
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+    },
+    @std.Json(rename: "clone.list") CloneList {
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+    },
+    @std.Json(rename: "clone.cancel") CloneCancel {
+        job: str,
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+    },
+    @std.Json(rename: "clone.repos") CloneRepos {
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+        @std.Json(omit_empty) query: Option<str> = .None,
+    },
+    @std.Json(rename: "git.pull") GitPull {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.init") GitInit {
+        project: ProjectId,
+        @std.Json(omit_empty) remote: Option<str> = .None,
+    },
+    @std.Json(rename: "git.restore_plan") GitRestorePlan {
+        thread: ThreadId,
+        run: RunId,
+    },
+    @std.Json(rename: "git.restore") GitRestore {
+        @std.Json(omit_empty) paths: Option<Vec<str>> = .None,
+        thread: ThreadId,
+        run: RunId,
+        expect: str,
+    },
+    @std.Json(rename: "git.restore_undo") GitRestoreUndo {
+        thread: ThreadId,
+        kept: str,
+    },
+    @std.Json(rename: "project.create") ProjectCreate {
+        name: str,
+        @std.Json(omit_empty) parent: Option<str> = .None,
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+    },
+    @std.Json(rename: "git.publish") GitPublish {
+        project: ProjectId,
+        @std.Json(omit_empty) name: Option<str> = .None,
+        private: bool = true,
+        @std.Json(omit_empty) approved_hooks: Option<HookApproval> = .None,
+    },
+    @std.Json(rename: "git.publish_owners") GitPublishOwners {
+        project: ProjectId,
+    },
+    @std.Json(rename: "git.hook_preview") GitHookPreview {
+        hooks: PushHooks,
+        index: u32,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum RepoReply {
+    @std.Json(rename: "git.hook_preview") GitHookPreview {
+        text: str,
+    },
+    @std.Json(rename: "repo.scripts") Scripts {
+        scripts: Scripts,
+    },
+    @std.Json(rename: "repo.script_run") ScriptRun {
+        run: ScriptRun,
+    },
+    @std.Json(rename: "repo.clone") Clone {
+        job: CloneJob,
+    },
+    @std.Json(rename: "repo.clones") Clones {
+        jobs: Vec<CloneJob>,
+    },
+    @std.Json(rename: "repo.host_repos") HostRepos {
+        repos: Vec<HostRepo>,
+        @std.Json(omit_empty) why: Option<str> = .None,
+    },
+    @std.Json(rename: "repo.pulled") Pulled {
+        pulled: Pulled,
+    },
+    @std.Json(rename: "repo.restore_plan") RestorePlan {
+        plan: RestorePlan,
+    },
+    @std.Json(rename: "repo.restored") Restored {
+        restored: Restored,
+    },
+    @std.Json(rename: "repo.created") Created {
+        project: Project,
+        @std.Json(omit_empty) note: Option<str> = .None,
+    },
+    @std.Json(rename: "repo.published") Published {
+        url: str,
+    },
+    @std.Json(rename: "repo.publish_owners") PublishOwners {
+        @std.Json(omit_empty) login: Option<str> = .None,
+        @std.Json(omit_empty) orgs: Vec<str> = [],
+        @std.Json(omit_empty) why: Option<str> = .None,
+    },
+}
+
+pub const MAX_CONFIG_BYTES: u64 = 256 * 1024
+pub const MAX_SCRIPTS: u64 = 50
+pub const MAX_SCRIPT_COMMAND: u64 = 4096
+pub const MAX_SCRIPT_NAME: u64 = 80
+pub const MAX_PORTS: u64 = 16
+pub const MAX_URL: u64 = 2048
+pub const MAX_RESTORE_FILES: u64 = 1000
+pub const MAX_CLONES: u64 = 4
+pub const MAX_DETAIL: u64 = 1000
+pub const RESTORE_REFS: str = "refs/ftll/restores/"
+pub const SCRIPT_TERMINAL: str = "script-"
+pub const MAX_OWNERS: u64 = 50
+pub const MAX_PROJECT_NAME: u64 = 100
+
+pub fn config_files() -> Vec<str> { ["ftll.json", "t3.json"] }
+
+pub fn restore_ref(notice: str) -> Option<str> {
+    let .Ok(at) = try notice.find(RESTORE_REFS) else { return .None }
+    let end = at
+    while end < notice.len() {
+        let b = notice.byte(end)
+        if !std.text.is_ascii_alnum(b) && b != '/' && b != '_' && b != '-' { break }
+        end += 1
+    }
+    .Some(notice[at..end].clone())
+}
+
+pub fn terminal_of(id: str) -> TerminalId {
+    TerminalId.parse("$SCRIPT_TERMINAL$id") ?? TerminalId { value: "script-x" }
+}
+
+pub fn RepoScript.terminal(script: RepoScript) -> TerminalId { terminal_of(script.id) }
+
+pub fn RepoConfig.script(config: RepoConfig, id: str) -> Option<view RepoScript> {
+    for i in 0..config.scripts.len() {
+        if config.scripts[i].id == id { return config.scripts.get_view(i) }
+    }
+    .None
+}
+
+pub fn CloneStage.label(stage: CloneStage) -> str {
+    match stage {
+        .Connecting => "Connecting",
+        .Counting => "Counting objects",
+        .Compressing => "Compressing objects",
+        .Receiving => "Receiving objects",
+        .Resolving => "Resolving deltas",
+        .Checkout => "Checking out files",
+    }
+}
+
+pub fn CloneState.ended(state: CloneState) -> bool { !(state is .Running) }
+
+pub fn Pulled.changed(value: Pulled) -> bool { value.before != value.after }
+
+pub fn repo_name(input: str) -> Option<str> {
+    let parts = without_slashes(input.trim()).replace(":", "/").split("/")
+    let name = without_git(parts[parts.len() - 1])
+    if name.len() > 100 || !valid_repo_part(name) { return .None }
+    .Some(move name)
+}
+
+pub fn clone_url_ok(input: str) -> bool {
+    let url = input.trim()
+    if url.len() > MAX_URL || url.starts_with("-") || url.contains("::") || has_control(url)
+        || std.text.join(std.text.split_whitespace(url), "") != url || repo_name(url).is_none() { return false }
+    let scp = url.starts_with("git@") && url.contains(":")
+    let .Ok(at) = try url.find("://") else { return scp }
+    let scheme = url[0..at]
+    let rest = url[at + 3..url.len()].clone()
+    let authority = rest.split("/")[0].clone()
+    if authority.contains("@") {
+        let pieces = authority.split("@")
+        if scheme != "ssh" || pieces.len() != 2 || pieces[0].contains(":") { return false }
+    }
+    scp || ((scheme == "https" || scheme == "http" || scheme == "ssh" || scheme == "git" || scheme == "file")
+        && without_slashes(rest).contains("/"))
+}
+
+pub fn github_url(input: str) -> Option<str> {
+    let text = input.trim()
+    if clone_url_ok(text) { return .Some(move text) }
+    let parts = text.split("/")
+    if parts.len() != 2 { return .None }
+    for part in parts {
+        if part.is_empty() || part.len() > 100 || !is_plain(part) || part.starts_with(".") || part.starts_with("-") {
+            return .None
+        }
+    }
+    .Some("https://github.com/$text.git")
+}
+
+pub fn script_id(name: str) -> str {
+    let id = ""
+    for c in std.text.ascii_lower_str(name).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            id.push_scalar(c)
+        } else if !id.is_empty() && !id.ends_with("-") {
+            id.push("-")
+        }
+        if id.len() >= 40 { break }
+    }
+    if id.is_empty() { return "script" }
+    if id.ends_with("-") { return id[0..id.len() - 1].clone() }
+    id
+}
+
+pub fn project_slug(name: str) -> Option<str> {
+    let slug = ""
+    for c in std.text.ascii_lower_str(std.text.join(std.text.split_whitespace(name.replace("\u{b}", " ")), " ")).chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-' {
+            slug.push_scalar(c)
+        } else if c == ' ' && !slug.ends_with("-") {
+            slug.push("-")
+        }
+    }
+    let start: u64 = 0
+    let end = slug.len()
+    while start < end && (slug.byte(start) == '-' || slug.byte(start) == '.') { start += 1 }
+    while end > start && (slug.byte(end - 1) == '-' || slug.byte(end - 1) == '.') { end -= 1 }
+    if start == end || end - start > MAX_PROJECT_NAME { return .None }
+    .Some(slug[start..end].clone())
+}

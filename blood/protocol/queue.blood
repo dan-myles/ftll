@@ -130,3 +130,30 @@ pub fn QueueBrief.is_empty(brief: QueueBrief) -> bool {
 }
 
 pub fn QueueCommand.changes(command: QueueCommand) -> bool { !(command is .Seen) }
+
+@derive(std.Json)
+pub struct Queue {
+    pub one_password_available: bool = false,
+    pub entries: Vec<QueueEntry>,
+    pub total: u32,
+    @std.Json(omit_empty) pub held: Option<ftll.protocol.hub.outbox.Held> = .None,
+    pub mode: ftll.protocol.hub.outbox.Mode,
+    @std.Json(omit_empty) pub dnd_until: Option<i64> = .None,
+    @std.Json(omit_empty) pub digest: Option<QueueDigest> = .None,
+    @std.Json(omit_empty) pub brief: Option<QueueBrief> = .None,
+}
+
+pub fn Queue.notifies(queue: Queue, level: ftll.protocol.hub.outbox.Level) -> bool {
+    if level is .Silent || queue.held is .Some(.Dnd { .. }) { return false }
+    if level is .Urgent { return true }
+    if queue.held.is_some() { return false }
+    if level is .Attention { return !(queue.mode is .Quiet) }
+    queue.mode is .Active
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum QueueEvent {
+    @std.Json(rename: "queue.answered") Answered { entry: str, answer: QueueAnswer },
+    @std.Json(rename: "queue.paused") Paused { until: Option<i64> = .None },
+}
