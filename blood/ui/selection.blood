@@ -7,6 +7,10 @@ pub fn hit(t: Transcript, x: f32, y: f32) -> Point {
     if w.starts.len() < 2 { return Point { row, block } }
     let local = ui.engine.points(t.scroll - top) + y - w.inset
     let line = std.num.min(w.starts.len() - 2, (std.num.max(0.0, local) / w.font.line_height).to_u64())
+    Point { row, block, byte: wrap_hit(w, line, x) }
+}
+
+priv fn wrap_hit(w: Wrap, line: u64, x: f32) -> u64 {
     let lo = w.starts[line]
     let hi = w.starts[line + 1]
     let target = x - w.left + w.advances[lo]
@@ -15,7 +19,7 @@ pub fn hit(t: Transcript, x: f32, y: f32) -> Point {
         if target < (w.advances[mid] + w.advances[mid + 1]) / 2.0 { hi = mid }
         else { lo = mid + 1 }
     }
-    Point { row, block, byte: w.stops[lo] }
+    w.stops[lo]
 }
 
 pub fn start_selection(mut t: Transcript, p: Point, clicks: u32) {

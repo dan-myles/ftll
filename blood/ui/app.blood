@@ -64,6 +64,7 @@ pub struct App {
     saved_draft: str = ""
     quote: str = ""
     problem: str = ""
+    prompt_editor: PromptEditor = PromptEditor {}
     draft: str = ""
     allowance: Allowance = Allowance {}
     prompts: PromptPrefs = PromptPrefs {}
@@ -102,6 +103,7 @@ pub enum Msg {
     Middle
     Context
     Edit(str)
+    DraftInput(ui.Id, ui.InputEvent)
     ScheduleRetry(u64, i64, bool)
     Stash
     Recall(bool)
@@ -280,6 +282,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .ConfirmClear => clear_next(mut app)
         .Resolve(id, retry) => resolve_delivery(mut app, id, retry)
         .Queue(id, action) => queue_action(mut app, id, action)
+        .DraftInput(field, event) => {
+            if event.kind is .Down { cmds.focus(field) }
+            draft_input(mut app, move event)
+        }
         .Edit(value) => { app.prompts.revision += 1; app.prompts.recall = .None; app.draft = move value }
         .ScheduleRetry(after, at, cancel) => schedule_retry(mut app, after, at, cancel)
         .Stash => stash_prompt(mut app)
@@ -317,7 +323,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if app.palette.open {
                 app.palette = Palette {}
                 if app.nav.page.is_none() && app.nav.sheet.is_none() && (app.terminal_hidden || app.terminal.is_none()) {
-                    cmds.focus(ui.key("page").child("layers").child("shell").child("thread").child("body").child("composer").child("draft"))
+                    cmds.focus(draft_field())
                 }
             } else {
                 app.find = Find {}

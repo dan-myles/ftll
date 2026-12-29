@@ -12,8 +12,8 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | chrome.rs | chrome.blood | Partial |
 | composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
 | composer/context.rs | composer.blood | Partial |
-| composer/input.rs | prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial |
-| composer/keys.rs | chrome.blood | Partial |
+| composer/input.rs | prompt_editor.blood, prompt_prefs.blood, chrome.blood, composer.blood, ack.blood | Partial. Shared multiline editor, IME preedit, selection, undo and clipboard. Spellcheck, native candidate placement and height animation remain. |
+| composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |
 | composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. Missing account tooltip and error card integration. |
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
 | composer/mentions.rs |  | Missing |

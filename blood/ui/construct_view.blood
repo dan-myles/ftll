@@ -155,13 +155,10 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                     ftll.design.button(mut v, t, "compact", "Hide controls", .Construct(.Tools))
                 } else {
                     let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
-                    v.row("composer", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets { left: 10.0, right: 16.0 }, gap: 8.0, style }) { mut v =>
-                        let field = v.scope_id().child("draft")
+                    v.row("composer", ui.Box { h: .Fixed(10.0 + app.prompt_editor.height), align: .Center, pad: ui.Insets { left: 10.0, right: 16.0 }, gap: 8.0, style }) { mut v =>
+                        let field = v.scope_id().child("editor").child("draft")
                         icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
-                        let input = v.style(ui.Style { bg: .Some(t.panel), font: t.font(ftll.design.TEXT_READ), color: .Some(if app.draft.is_empty() { t.ink3 } else { t.ink }) })
-                        v.field("draft", "Message your construct", app.draft, ui.FieldSpec { style: input, h: .Fixed(36.0) }, |move text| .Edit(move text))
-                        v.on_key(.Enter, ui.Mods {}, .Submit)
-                        v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
+                        draft_view(app, mut v, "Message your construct")
                         if !app.draft.is_empty() { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
                         else if app.run.is_some() { icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop) }
                         else {
@@ -240,7 +237,10 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
     if !app.construct.active {
         if app.nav.page is .Some(route) && route.area == .Construct && !app.construct.swarm.selected.is_empty() && app.construct.swarm.tab == 0 {
             let panel = (width * 0.4).min(340.0)
-            return layout(mut app.transcript, app.theme, host, (width - panel - 40.0).max(40.0), (height - 280.0).max(40.0)) || resized
+            let available = (width - panel - 40.0).max(40.0)
+            let edited = host != 0 && prepare_draft(mut app, host, available - ftll.design.SPACE_X6)
+            let extra = app.prompt_editor.height - ftll.design.SIZE_CONTROL_LG
+            return layout(mut app.transcript, app.theme, host, available, (height - 280.0 - extra).max(40.0)) || resized || edited
         }
         return resized
     }
@@ -250,7 +250,10 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
     let (chat, _) = ftll.canvas.chat_place(app.construct.session.state.doc.chat, app.construct.session.state.hold, size)
     let scale = conversation_theme(app.theme)
     let bottom: f32 = if ftll.canvas.has_choices(app.construct.session.state) { 248.0 } else if !app.construct.session.state.queue.is_empty() { 356.0 } else { 164.0 }
-    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app) - (if app.construct.tools { 116.0 } else { 0.0 })).max(40.0), true) || resized || updated
+    let inset = if app.construct.tools { ftll.design.SPACE_X6 } else { 26.0 + 16.0 + 2.0 * ftll.design.SIZE_ROW }
+    let edited = host != 0 && prepare_draft(mut app, host, chat.w - 108.0 - inset)
+    bottom += app.prompt_editor.height - ftll.design.SIZE_CONTROL_LG
+    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app) - (if app.construct.tools { 116.0 } else { 0.0 })).max(40.0), true) || resized || updated || edited
 }
 
 priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
