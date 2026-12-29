@@ -32,14 +32,39 @@ priv fn presented(fd: std.os.Fd, token: str) -> bool needs { Network } fails { s
     true
 }
 
+priv fn next_adopter(listener: std.os.Fd, remaining: u64) -> Option<std.os.Fd>
+    needs { Network } fails { std.sys.IoError } {
+    if !readable(listener.borrow().raw_fd(), remaining)? { return .None }
+    .Some(std.sys.Net.accept(listener)?)
+}
+
 priv fn adopt(listener: std.os.Fd, token: str, seconds: u64) -> Option<std.os.Fd>
     needs { Network } fails { std.sys.IoError } {
     let began = std.sys.Clock.now()
     let wait = std.num.min(seconds, 60) * 1000000000
+    // A connection can disappear between readiness and accept. A failed
+    // poll or accept must neither kill the agent nor renew its grace period.
+    std.sys.Net.set_nonblocking(listener,true)?
+    let delay: u64 = 5000000
     loop {
         let elapsed = std.sys.Clock.now() - began
-        if elapsed >= wait || !readable(listener.borrow().raw_fd(), wait - elapsed)? { return .None }
-        let fd = std.sys.Net.accept(listener)?
+        if elapsed >= wait || std.tasks.scope_cancelled() { return .None }
+        let next = next_adopter(listener,wait-elapsed) catch {
+            e => {
+                match e.kind {
+                    .Invalid => fail e
+                    .Other { code } if code == std.os.EBADF || code == std.os.ENOTSOCK || code == std.os.ECANCELED => fail e
+                    _ => ()
+                }
+                let spent = std.sys.Clock.now()-began
+                if spent >= wait { return .None }
+                std.sys.Clock.sleep(std.time.nanos(std.num.min(delay,wait-spent)))
+                delay = std.num.min(delay*2,250000000)
+                continue
+            }
+        }
+        let .Some(fd) = move next else { return .None }
+        delay = 5000000
         if presented(fd, token) ?? false { return .Some(move fd) }
         std.sys.Net.close_quiet(move fd)
     }
