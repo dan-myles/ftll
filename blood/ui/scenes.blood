@@ -220,6 +220,19 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         composer_login_scene(mut app, name)
         return .Some(move app)
     }
+    if name == "composer-skills" || name == "composer-commands" {
+        composer_scene(mut app, "composer-idle")
+        app.draft = if name == "composer-skills" { "Profile the transcript scroll with $$p" } else { "/" }
+        app.slash = SlashCommands { project: app.project_id.value.clone(), entries: [
+            ftll.protocol.SlashCommand { name: "pdf", description: .Some("Read, fill and merge PDF files"), skill: .Some("pdf") },
+            ftll.protocol.SlashCommand { name: "perf-profile", description: .Some("Profile a release build and read the flame graph"), skill: .Some("perf") },
+            ftll.protocol.SlashCommand { name: "deslop-ui", description: .Some("Find and fix generic UI design tells"), skill: .Some("deslop") },
+            ftll.protocol.SlashCommand { name: "goal", description: .Some("Keep working until the objective is met") }
+        ] }
+        sync_draft(mut app)
+        provide { Scripted } { mention_refresh(mut app) }
+        return .Some(move app)
+    }
     if name == "composer-goal" || name == "motion-goal" {
         app.status = "Keep the cursor in view"
         app.model = "Big Pickle"

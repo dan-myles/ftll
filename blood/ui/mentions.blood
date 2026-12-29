@@ -1,12 +1,14 @@
 namespace ftll.ui
 
 priv struct Mention {
+    builtin: bool = false
     label: str
     detail: str
     text: str
 }
 
 priv struct Mentions {
+    prefix: str = "@"
     start: u64
     caret: u64
     query: str
@@ -90,7 +92,7 @@ priv fn local_mentions(app: App, query: str) -> Vec<Mention> {
     move picks
 }
 
-priv fn mention_count(m: Mentions) -> u64 { std.num.min(8, m.local.len() + m.files.len()) }
+priv fn mention_count(m: Mentions) -> u64 { if m.prefix == "@" { std.num.min(8, m.local.len() + m.files.len()) } else { m.local.len() } }
 
 priv fn mention_refresh(mut app: App) needs { Client } {
     let e = app.prompt_editor
@@ -106,11 +108,20 @@ priv fn mention_refresh(mut app: App) needs { Client } {
         if app.draft[prev..start].trim().is_empty() { break }
         start = prev
     }
-    if start == caret || app.draft.byte(start) != '@' { app.mentions = .None; return }
+    if start == caret { app.mentions = .None; return }
+    let prefix = match app.draft.byte(start) {
+        '@' => "@"
+        '$' => "$$"
+        '/' if start == 0 => "/"
+        _ => { app.mentions = .None; return }
+    }
     if app.mentions is .Some(old) && old.revision == app.prompts.revision && old.caret == caret { return }
     let query = app.draft[start + 1..caret].clone()
-    let m = Mentions { start, caret, query: query.clone(), project: app.project_id.clone(), revision: app.prompts.revision }
-    if !query.is_empty() {
+    let m = Mentions { prefix, start, caret, query: query.clone(), project: app.project_id.clone(), revision: app.prompts.revision }
+    if m.prefix != "@" {
+        if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries) }
+        else { command_rows(mut m, []) }
+    } else if !query.is_empty() {
         m.local = local_mentions(app, std.text.lower(query))
         let command = ftll.protocol.CoreCommand.FileSearch { project: app.project_id.clone(), query, limit: 8 }
         app.serial += 1
@@ -125,7 +136,7 @@ priv fn mention_refresh(mut app: App) needs { Client } {
     app.mentions = .Some(move m)
 }
 
-priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Msg>) {
+priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
     let .Some(m) = std.mem.replace(mut app.mentions,.None) else { return }
     let n = mention_count(m)
     if m.revision != app.prompts.revision || m.project != app.project_id || m.caret != app.prompt_editor.selection.caret || m.caret > app.draft.len() { return }
@@ -136,7 +147,11 @@ priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Ms
             app.mentions = .Some(move m)
         }
         .Pick(revision, locals, i) => {
-            if revision != m.revision || locals != m.local.len() || i >= n || app.draft[m.start..m.caret] != "@${m.query}" { return }
+            if revision != m.revision || locals != m.local.len() || i >= n || !app.draft.is_char_boundary(m.start) || !app.draft.is_char_boundary(m.caret) || app.draft[m.start..m.caret] != "${m.prefix}${m.query}" { return }
+            if i < m.local.len() && (m.local[i].builtin || (m.local[i].text == "/goal" && app.draft == "/goal")) {
+                if app.pending_submit.is_none() { let _ = run_slash(mut app, m.local[i].text) }
+                return
+            }
             let text = if i < m.local.len() { m.local[i].text.clone() } else {
                 let file = m.files[i - m.local.len()]
                 if !app.mentioned.contains(file.path) { app.mentioned.push(file.path.clone()) }
@@ -154,6 +169,7 @@ priv fn mention_update(mut app: App, action: MentionAction, mut cmds: ui.Cmds<Ms
 
 priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     if m.revision != app.prompts.revision || app.nav.page.is_some() || app.nav.sheet.is_some() { return }
+    if m.prefix != "@" { if !m.local.is_empty() { command_view(app, mut v, m) }; return }
     let t = app.theme
     let left = navigation_width(app,v.width()) + ftll.design.SPACE_X4
     let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0)

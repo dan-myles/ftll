@@ -99,6 +99,8 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
             files.push(.Path { path: path.clone() })
         }
     }
+    named_skills(app, mut files)
+    if files.len() > ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
     if app.conversations.get_view(thread) is .Some(local) {
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
         files.push(.Inline { name: "conversation.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str(local.text) } })

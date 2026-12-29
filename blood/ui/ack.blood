@@ -68,7 +68,13 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
     }
     if app.slash.loading == .Some(serial) {
         app.slash.loading = .None
-        if reply is .Core(.SlashCommands { commands }) { app.slash.entries = commands.clone() }
+        if reply is .Core(.SlashCommands { commands }) {
+            app.slash.entries = commands.clone()
+            if std.mem.replace(mut app.mentions, .None) is .Some(m) {
+                if m.prefix != "@" && m.project == app.project_id && m.revision == app.prompts.revision { command_rows(mut m, commands) }
+                app.mentions = .Some(move m)
+            }
+        }
         return false
     }
     if sent_result(mut app, serial, .Some(reply)) { return false }
@@ -95,7 +101,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
             if app.models.id.is_empty() { app.models.id = default_.clone() ?? "" }
             update_model(mut app)
             filter_models(mut app.models)
-            if app.mentions is .Some(m) && !m.query.is_empty() {
+            if app.mentions is .Some(m) && m.prefix == "@" && !m.query.is_empty() {
                 let picks = local_mentions(app,std.text.lower(m.query))
                 if std.mem.replace(mut app.mentions,.None) is .Some(active) { active.local = move picks; app.mentions = .Some(move active) }
             }

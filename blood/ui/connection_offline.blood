@@ -43,6 +43,8 @@ priv fn finish_offline(mut app: App, request: ftll.protocol.RequestId, reply: Pr
         app.draft = ""
         app.quote = ""
         app.attachments.clear()
+        app.mentions = .None
+        app.mentioned.clear()
         let _ = app.conversations.remove(app.thread)
         app.transcript.follow = true
     }

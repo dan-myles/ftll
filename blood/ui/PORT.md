@@ -16,10 +16,10 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/keys.rs | prompt_editor.blood, prompt_prefs.blood | Partial |
 | composer/limits.rs | allowance.blood, ../desktop/assets.blood | Partial. Fullest meter and scheduled retry. Missing account tooltip and error card integration. |
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
-| composer/mentions.rs |  | Missing |
+| composer/mentions.rs | mentions.blood, composer.blood | Thread, project, model and file choices. Only picked paths become workspace attachments. |
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, chrome.blood | Partial |
-| composer/popovers.rs | pickers.blood, slash.blood | Partial. Project command discovery, backend command dispatch, /model, /clear and /compact. Command chooser, side questions and skill references missing. |
+| composer/popovers.rs | mentions.blood, command_menu.blood, slash.blood | Partial. Project commands, /model, /clear, /compact, /goal and named skill attachments. Side questions, menu icons and group headings remain. |
 | composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model for new threads. Variant and suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs |  | Missing |

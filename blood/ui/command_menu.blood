@@ -1,0 +1,70 @@
+namespace ftll.ui
+
+priv fn command_rows(mut menu: Mentions, commands: Vec<ftll.protocol.SlashCommand>) {
+    let query = std.text.lower(menu.query)
+    menu.local.clear()
+    menu.selected = 0
+    let skill = menu.prefix == "$$"
+    let prefix = if skill { "$$" } else { "/" }
+    if !skill {
+        for (name, detail) in [("model", "Pick the model for this thread"), ("compact", "Summarize the conversation to free the context window"), ("clear", "Start a fresh session in this thread")] {
+            if name.starts_with(query) { menu.local.push(Mention { label: "/$name", detail: detail.clone(), text: "/$name", builtin: true }) }
+        }
+    }
+    for exact in [true, false] {
+        for cmd in commands {
+            if cmd.skill.is_some() != skill { continue }
+            let lower = std.text.lower(cmd.name)
+            if exact != lower.starts_with(query) || (!exact && (!skill || !lower.contains(query))) { continue }
+            if !skill && (lower == "model" || lower == "compact" || lower == "clear") { continue }
+            let label = "$prefix${cmd.name}"
+            menu.local.push(Mention { label: label.clone(), detail: cmd.description.clone() ?? "", text: label.clone() })
+        }
+    }
+}
+
+priv fn command_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
+    let t = app.theme
+    let width = thread_width(app, v.width())
+    let left = v.width() - width - (panel_width(app, v.width()) ?? 0.0) + thread_margin(width)
+    let bottom = context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2
+    if has_checkout(app) { bottom += ftll.design.SIZE_ROW }
+    if app.terminal.is_some() && !app.terminal_hidden { bottom += ftll.design.SIZE_MACHINE }
+    let room = v.height() - bottom - ftll.design.SIZE_BAR
+    let count = std.num.min(6, (std.num.max(0.0, room) / ftll.design.SIZE_THREAD_LOCATION).to_u64())
+    if count == 0 { return }
+    let first = if m.selected < count { 0 } else { m.selected + 1 - count }
+    v.col("completions", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom }, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.col("list", ui.Box { w: .Fixed(std.num.min(440.0, app.transcript.width)), pad: ui.Insets.all(ftll.design.SPACE_X3),
+            style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
+            for i in first..std.num.min(m.local.len(), first + count) {
+                let row = m.local[i]
+                v.col_ix(i, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION), justify: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
+                    style: v.style(t.interactive(if i == m.selected { t.select } else { t.row_ground }, .Rest)) }) { mut v =>
+                    v.text_box("name", row.label, .Fill, .Fixed(22.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+                    v.text_box("detail", row.detail, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+                }
+                v.on_click(.Mention(.Pick(m.revision, m.local.len(), i)))
+                v.describe_click_label(row.label)
+            }
+        }
+    }
+}
+
+priv fn named_skills(app: App, mut files: Vec<ftll.protocol.Attachment>) {
+    if !app.draft.contains("$$") || app.slash.project != app.project_id.value { return }
+    let skill_names: Map<str, bool> = Map.new()
+    let token = ""
+    for c in app.draft.chars() {
+        if c <= 32 || c == 44 || c == 46 || c == 59 || c == 58 || c == 33 || c == 63 || c == 40 || c == 41 {
+            if token.starts_with("$$") { skill_names.insert(token[1..token.len()].clone(), true) }
+            token = ""
+        } else { std.text.push_char(mut token, c) }
+    }
+    if token.starts_with("$$") { skill_names.insert(token[1..token.len()].clone(), true) }
+    for entry in app.slash.entries {
+        if entry.skill is .Some(id) && skill_names.remove(entry.name).is_some() {
+            files.push(.Skill { id: id.clone(), name: entry.name.clone() })
+        }
+    }
+}
