@@ -4,6 +4,7 @@ namespace ftll.satellite
 // when a reader publishes a result. A peer stays on one worker for ordering.
 priv enum ReadJob {
     Changed
+    Upgrade(str)
     Read(ReadResult)
     CaughtUp(u64)
     Heartbeat(u64)
@@ -65,7 +66,7 @@ priv fn read_job(db: ftll.store.Db, mut clients: Map<u64,Connection>, job: ReadJ
     -> Option<ReadResult> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     match job {
         .Heartbeat(slot) => .Some(.Frames(slot,heartbeat(machine_load(db)?,.None),false))
-        .Changed | .Read(_) | .CaughtUp(_) | .Done(_) | .Events(_) => fail .Invalid
+        .Changed | .Upgrade(_) | .Read(_) | .CaughtUp(_) | .Done(_) | .Events(_) => fail .Invalid
         .Open(slot,peer,limit) => { clients.insert(slot,Connection { peer, limit }); .None }
         .Left(slot) => { let _ = clients.remove(slot); .None }
         .Request(slot,id,bytes) => {

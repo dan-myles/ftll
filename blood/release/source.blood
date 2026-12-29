@@ -56,7 +56,7 @@ pub fn newest(releases: Vec<Release>, channel: Channel) -> Option<Release> {
 
 pub fn Release.require_newer(r: Release, installed: semver.Version, channel: Channel) fails { Error } {
     let version = r.version()?
-    if !channel.admits(version) || version <= installed { fail .NotNewer }
+    if !channel.admits(version) || version.cmp_precedence(installed) != .Greater { fail .NotNewer }
 }
 
 priv fn get(url: str, cap: u64, asset: bool) -> Vec<u8> needs { std.sys.Process } fails { Error } {

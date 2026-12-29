@@ -118,7 +118,7 @@ priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: 
         disconnect_answer(move answer)
     }
     let bridge = Bridge {}
-    std.sync.Shared.with_mutex(relay.calls) { mut state => state.slot = slot }
+    std.sync.Shared.with_mutex(relay.calls) { mut state => state.slot = slot; state.upgrade = .None }
     defer disconnect_calls(relay.calls)
     if relay.jobs.try_send(.Open(slot,.Commander,peer.max_frame)) is .Err(_) { fail ftll.link.LinkError.Closed }
     let next = std.sys.Clock.now()+HEARTBEAT_NS
@@ -201,6 +201,9 @@ priv fn run_relay(move relay: Relay) -> bool
         let result: Option<()> = try {
             relay_session(relay,mut poll,slot) catch {
                 ftll.link.LinkError.Refused(reason) => {
+                    let tag = upgrade_tag(reason)
+                    std.sync.Shared.with_mutex(relay.calls) { mut calls => calls.upgrade = tag.clone() }
+                    if tag is .Some(name) { let _ = relay.jobs.try_send(.Upgrade(name.clone())) }
                     if reason.code == .Auth {
                         std.sys.Fs.write_durable("${relay.data}/accounts-revoked","1",.Stable) ?? ()
                         std.sync.Shared.with_mutex(relay.calls) { mut calls => calls.revoked = true }

@@ -5,6 +5,42 @@ priv struct UpdateRequest {
     id: u64
     gate: UpdateGate
     command: ftll.protocol.UpdateCommand
+    automatic: bool = false
+}
+
+// A refusal only selects a version. The local release source and compiled
+// signing keys remain authoritative even before a session is established.
+priv fn upgrade_tag(reason: ftll.protocol.Refusal) -> Option<str> {
+    if reason.code != .Version { return .None }
+    let tag = if reason.mismatch is .Some(m) {
+        if m.dialer != ftll.protocol.PROTOCOL_VERSION || m.acceptor <= m.dialer { return .None }
+        "v${m.release}"
+    } else {
+        let .Some(software) = reason.software else { return .None }
+        let .Ok(version) = try ftll.release.version_of(software) else { return .None }
+        "v${version.to_str()}"
+    }
+    let .Ok(ours) = try ftll.release.version_of("ftll ${ftll.link.VERSION}") else { return .None }
+    let release = ftll.release.Release { tag_name: tag.clone() }
+    if (try release.require_newer(ours,.Nightly)).is_err() { return .None }
+    .Some(move tag)
+}
+
+priv fn start_upgrade(mut run: Scheduler, queue: std.sync.Channel<Work>, data: str, tag: str)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if run.staging { return }
+    let gate = UpdateGate { dir: data.clone(), exe: std.sys.Process.self_path() ?? "" }
+    let begun: Option<()> = try gate.begin()
+    if begun.is_none() || gate.exe.is_empty() { return }
+    let command = ftll.protocol.UpdateCommand.Release { tag: tag.clone(), source: ftll.release.github() }
+    let update = UpdateRequest { slot: 0, id: 0, gate, command, automatic: true }
+    if queue.try_send(.Stage(move update)) is .Ok(_) { run.staging = true }
+}
+
+priv fn UpdateRequest.live(update: UpdateRequest, calls: view std.sync.Shared<std.sync.Mutex<Calls>>) -> bool needs { std.sys.Clock } {
+    if !update.automatic { return update_live(calls,update.slot,update.id) }
+    let .Release { tag, .. } = update.command else { return false }
+    std.sync.Shared.with_mutex(calls) { mut state => !state.revoked && state.slot == 0 && state.upgrade == .Some(tag.clone()) }
 }
 
 priv fn update_live(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, slot: u64, id: u64)
@@ -34,14 +70,14 @@ priv fn start_update(mut run: Scheduler, listener: Listener, queue: std.sync.Cha
 priv fn stage_update(worker: Worker, update: UpdateRequest) -> PreparedUpdate
     needs { ftll.release.Verify, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ftll.protocol.RpcError } {
     let .Some(client) = worker.rpc else { fail move_conflict("No update connection") }
-    if !update_live(client.calls,update.slot,update.id) { fail move_conflict("Update expired") }
+    if !update.live(client.calls) { fail move_conflict("Update expired") }
     match update.command {
         .Apply { blob,size } => provide { BlobLink(client.share(),update.slot) } {
             let blobs = ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" }
             fetch_update(blobs,blob,size) catch { _ => fail move_conflict("The new binary did not arrive intact") }
         }
         .Release { tag,source } => {
-            update.gate.prepare_release(source,tag,false) catch { _ => fail move_conflict("Could not stage a newer signed release") }
+            update.gate.prepare_release(source,tag,update.automatic) catch { _ => fail move_conflict("Could not stage a newer signed release") }
         }
         _ => fail unsupported_feature("Unknown update")
     }
@@ -55,7 +91,12 @@ priv fn finish_update(run: Scheduler, listener: Listener, db: ftll.store.Db, upd
     fails { ftll.link.LinkError, ftll.store.Error } {
     let slot = update.slot
     let id = update.id
-    if !update_live(listener.calls,slot,id) { return false }
+    defer {
+        if result is .Ok(.Release(_,version)) {
+            std.sys.Fs.remove_tree("${update.gate.dir}/updates/v$version") ?? ()
+        }
+    }
+    if !update.live(listener.calls) { return false }
     let frame = match result {
         .Err(error) => failure(id,error)
         .Ok(staged) => {
@@ -66,8 +107,9 @@ priv fn finish_update(run: Scheduler, listener: Listener, db: ftll.store.Db, upd
                 failure(id,ftll.protocol.RpcError { code, message: "Work started during the update. Try again when idle." })
             } else {
                 let args = std.os.args()
-                let installed: Option<()> = try gate.install(staged.clone(),args,!update_live(listener.calls,slot,id))
+                let installed: Option<()> = try gate.install(staged.clone(),args,!update.live(listener.calls))
                 if installed.is_some() {
+                    if update.automatic { return true }
                     listener.deliver(.Frames(slot,[answer(id,.Core(.Accepted))],false))?
                     std.time.sleep(std.time.millis(300))
                     return true
@@ -76,6 +118,6 @@ priv fn finish_update(run: Scheduler, listener: Listener, db: ftll.store.Db, upd
             }
         }
     }
-    listener.deliver(.Frames(slot,[move frame],false))?
+    if !update.automatic { listener.deliver(.Frames(slot,[move frame],false))? }
     false
 }

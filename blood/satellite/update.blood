@@ -126,9 +126,12 @@ pub fn UpdateGate.prepare_release(gate: UpdateGate, api: str, tag: str, automati
     let version = tag[1..tag.len()].clone()
     if automatic && (std.sys.Fs.read_text("$dir/update-pending") ?? "") == version { fail .NotRegistered }
     let installed = ftll.release.version_of("ftll ${ftll.link.VERSION}") catch { _ => fail .InvalidBuild }
+    let wanted = ftll.release.Release { tag_name: tag.clone() }
+    wanted.require_newer(installed,.Nightly) catch { _ => fail .InvalidBuild }
     let release = ftll.release.release(api,tag) catch { _ => fail .InvalidBuild }
     if release.tag_name != tag { fail .InvalidBuild }
     let target = ftll.release.Target.of(exe)
+    errdefer { std.sys.Fs.remove_tree("$dir/updates/$tag") ?? () }
     let staged = ftll.release.stage(release,installed,.Nightly,target.bundle,"$dir/updates/$tag") catch { _ => fail .InvalidBuild }
     .Release(move staged,move version)
 }

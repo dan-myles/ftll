@@ -54,3 +54,20 @@ test "a stale ready marker cannot certify a build that exits without registering
         assert !std.sys.Fs.exists(watch.ready)?
     }
 }
+
+test "protocol refusal only selects a newer release for our own dialer" {
+    let version = ftll.protocol.PROTOCOL_VERSION
+    let refusal = ftll.protocol.Refusal { code: .Version, reason: "", software: .Some("ftll 999.1.0 (build abc)") }
+    assert upgrade_tag(refusal) == .Some("v999.1.0")
+    refusal.mismatch = .Some(ftll.protocol.VersionMismatch { dialer: version, acceptor: version+1, release: "999.2.0" })
+    assert upgrade_tag(refusal) == .Some("v999.2.0")
+    for release in ["../bad","0.0.1","${ftll.link.VERSION}+local"] {
+        refusal.mismatch = .Some(ftll.protocol.VersionMismatch { dialer: version, acceptor: version+1, release: release.clone() })
+        assert upgrade_tag(refusal).is_none()
+    }
+    refusal.mismatch = .Some(ftll.protocol.VersionMismatch { dialer: version, acceptor: version, release: "999.2.0" })
+    assert upgrade_tag(refusal).is_none()
+    refusal.mismatch = .None
+    refusal.code = .Auth
+    assert upgrade_tag(refusal).is_none()
+}

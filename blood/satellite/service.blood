@@ -56,7 +56,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
                 notify_reader(mut run,lanes,index)?
             }
         }
-        .Changed => fail ftll.store.Error.Invalid
+        .Changed | .Upgrade(_) => fail ftll.store.Error.Invalid
     }
     if job is .Open(slot,.Commander,_) { run.fleet.commander = .Some(slot); publish_fleet(run.fleet,listener,slot)? }
     if job is .Left(slot) && run.fleet.commander == .Some(slot) { run.fleet.commander = .None }
@@ -116,6 +116,10 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     loop {
         let job = listener.jobs.recv() catch { _ => fail ftll.link.LinkError.Closed }
         if (std.sync.Shared.with_mutex(listener.calls) { mut calls => calls.revoked }) { fail ftll.link.LinkError.Closed }
+        if job is .Upgrade(tag) {
+            start_upgrade(mut run,queue,data,tag)
+            continue
+        }
         if job is .Read(.Command(slot,id,call)) && call.command is .Update(action) && (action is .Apply { .. } || action is .Release { .. }) {
             start_update(mut run,listener,queue,data,slot,id,call,action)?
             continue
