@@ -287,7 +287,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                             let task = page.tasks[lanes[lane][index]]
                             let meta = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" }
                                 else if task.review is .Some(review) { if review.waiting == .Some(true) { t.word("Waiting for your grant") } else { if t.language == .Spanish { "Ronda ${review.round} de ${review.cap}" } else { "Round ${review.round} of ${review.cap}" } } }
-                                else if lane == 3 { t.word("Waiting for dependencies") } else if task.status.settled() { task.status.words() } else { t.word("Unassigned") }
+                                else if lane == 3 { t.word("Waiting for dependencies") } else if task.status.settled() { t.word(task.status.words()) } else { t.word("Unassigned") }
                             v.col("card-${task.seq}", ui.Box { h: .Fixed(108.0), gap: ftll.design.SPACE_X2, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                                 ftll.design.rule(mut v, t, "rule")
                                 ftll.design.label(mut v, t, "id", "#${task.seq}", ftll.design.TEXT_CAPTION, t.ink3)
@@ -397,11 +397,11 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             }
             if detail.result is .Some(result) { ftll.design.paragraph(mut v, t, "result", result, t.ink2) }
             for link in detail.depends_on {
-                ftll.design.row(mut v, t, "depends-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Depende de #${link.seq}" } else { "Depends on #${link.seq}" }, meta: link.status.words() })
+                ftll.design.row(mut v, t, "depends-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Depende de #${link.seq}" } else { "Depends on #${link.seq}" }, meta: t.word(link.status.words()) })
                 v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
             }
             for link in detail.dependents {
-                ftll.design.row(mut v, t, "dependent-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Necesario para #${link.seq}" } else { "Needed by #${link.seq}" }, meta: link.status.words() })
+                ftll.design.row(mut v, t, "dependent-${link.seq}", link.title, ftll.design.Row { detail: if t.language == .Spanish { "Necesario para #${link.seq}" } else { "Needed by #${link.seq}" }, meta: t.word(link.status.words()) })
                 v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
             }
             for art in detail.artifacts {

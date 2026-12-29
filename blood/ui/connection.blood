@@ -303,7 +303,7 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
                             ftll.design.button(mut v, t, "retry", t.word("Try again"), link_msg(.Retry))
                         } else {
                             if p.local { ftll.design.paragraph(mut v, t, "keep", t.word("Keep this Mac awake so your other devices can reach it."), t.ink2) }
-                            else if route == "Relay" { ftll.design.paragraph(mut v, t, "relay", if t.language == .Spanish { "Este Mac se conecta a ${p.construct} mediante un relé. FTLL usará una conexión directa cuando pueda." } else { "This Mac reaches ${p.construct} through a relay. FTLL switches to a direct connection when it can." }, t.ink2) }
+                            else if c.route == .Relayed || c.route == .RelayedCommander || c.route == .RelayedN0 { ftll.design.paragraph(mut v, t, "relay", if t.language == .Spanish { "Este Mac se conecta a ${p.construct} mediante un relé. FTLL usará una conexión directa cuando pueda." } else { "This Mac reaches ${p.construct} through a relay. FTLL switches to a direct connection when it can." }, t.ink2) }
                             connection_fact(mut v, t, t.word("Route"), if p.local { "Local" } else { route })
                             if c.round_trip is .Some(ms) { connection_fact(mut v, t, t.word("Round trip"), "$ms ms") }
                             if !c.since.is_empty() { connection_fact(mut v, t, t.word("Connected since"), c.since) }

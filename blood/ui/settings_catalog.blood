@@ -153,7 +153,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
 
 priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.json.Value, changed: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     v.col(d.key, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.label(mut v, t, "name", d.title, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.label(mut v, t, "name", t.word(d.title), ftll.design.FONT_BODY_STRONG, t.ink)
         ftll.design.paragraph(mut v, t, "help", d.about, t.ink2)
         if d.control is .Repositories && !(p.level is .Project) {
             ftll.design.paragraph(mut v, t, "choose", t.word("Choose a project above to edit its repositories."), t.ink3)
@@ -166,7 +166,7 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
             }
             v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.button(mut v, t, "edit", if d.control is .Models && value.len() == 0 { t.word("Add model") } else { t.word("Edit") }, .Preferences(.Catalog(.Open(d.key.clone()))))
-                v.describe_label(if t.language == .Spanish { "Editar ${d.title}" } else { "Edit ${d.title}" })
+                v.describe_label(if t.language == .Spanish { "Editar ${t.word(d.title)}" } else { "Edit ${d.title}" })
                 if changed { ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None))) }
             }
         } else {

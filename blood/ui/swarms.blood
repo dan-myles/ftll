@@ -299,7 +299,7 @@ priv fn swarm_index(app: App) -> Vec<SwarmSummary> {
             rows[i].finished = batch.state == .Done
             rows[i].batch = batch.title.clone()
             let total = batch.rollup()
-            rows[i].progress = batch_progress(total)
+            rows[i].progress = batch_progress(app.theme, total)
         }
         if batch.state != .Running { continue }
         for task in batch.items {
@@ -331,7 +331,7 @@ priv fn swarm_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SwarmSummary, 
             }
             v.row("state", ui.Box { w: .Fixed(124.0), gap: 6.0, align: .Center }) { mut v =>
                 swarm_mark(mut v, t, row.status)
-                ftll.design.label(mut v, t, "status", row.status, ftll.design.TEXT_UI_STRONG, if row.status == "Needs you" { t.signal } else { t.ink2 })
+                ftll.design.label(mut v, t, "status", t.word(row.status), ftll.design.TEXT_UI_STRONG, if row.status == "Needs you" { t.signal } else { t.ink2 })
             }
             if wide {
                 let age = if row.at <= 0 { t.word("Unknown") } else if now - row.at < 60000 { t.word("Just now") } else { if t.language == .Spanish { "Hace ${side_age(now, row.at)}" } else { "${side_age(now, row.at)} ago" } }
@@ -354,11 +354,11 @@ priv fn swarm_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SwarmSummary, 
 
 priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protocol.hub.project.Worker) {
     let text = match worker.status {
-        .Idle => t.word("Idle")
-        .Running => t.word("Running")
-        .NeedsInput | .NeedsApproval => t.word("Answer")
-        .Failed => t.word("Failed")
-        .Interrupted => t.word("Stopped")
+        .Idle => "Idle"
+        .Running => "Running"
+        .NeedsInput | .NeedsApproval => "Answer"
+        .Failed => "Failed"
+        .Interrupted => "Stopped"
     }
     v.row(worker.thread.value, ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.xy(0.0, 8.0),
         style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
@@ -368,7 +368,7 @@ priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protoc
         }
         let ink = if text == "Answer" { t.signal } else if text == "Failed" { t.failure } else if text == "Running" { t.live } else { t.ink2 }
         swarm_mark(mut v, t, text)
-        ftll.design.label(mut v, t, "state", text, ftll.design.TEXT_CAPTION, ink)
+        ftll.design.label(mut v, t, "state", t.word(text), ftll.design.TEXT_CAPTION, ink)
     }
     v.on_click(.WatchThread(worker.thread.clone()))
     v.describe_click_label("${worker.title}, $text")
@@ -399,13 +399,22 @@ priv fn project_batch_cards(app: App, mut v: ui.View<Msg>, project: ftll.protoco
         if !batch.of(project, .Project) { continue }
         if !shown { ftll.design.heading(mut v, app.theme, "batches", app.theme.word("Batches")); shown = true }
         ftll.design.row(mut v, app.theme, "batch-${batch.id.value}", batch.title,
-            ftll.design.Row { detail: batch_progress(batch.rollup()), meta: batch.state.name() })
+            ftll.design.Row { detail: batch_progress(app.theme, batch.rollup()), meta: app.theme.word(batch.state.name()) })
         v.on_click(.Navigate(Route { area: .Construct, path: "swarms-view/${batch.id.value}" }))
         v.describe_click_label(batch.title)
     }
 }
 
-priv fn batch_progress(r: ftll.protocol.swarm.Rollup) -> str {
+priv fn batch_progress(t: ftll.design.Theme, r: ftll.protocol.swarm.Rollup) -> str {
+    if t.language == .Spanish {
+        let text = "Hechas: ${r.done} de ${r.total()}"
+        if r.running > 0 { text.push(" · En curso: ${r.running}") }
+        if r.queued > 0 { text.push(" · En cola: ${r.queued}") }
+        if r.waiting > 0 { text.push(" · En espera: ${r.waiting}") }
+        if r.failed > 0 { text.push(" · Fallidas: ${r.failed}") }
+        if r.canceled > 0 { text.push(" · Canceladas: ${r.canceled}") }
+        return text
+    }
     let text = "${r.done} of ${r.total()} done"
     if r.running > 0 { text.push(" · ${r.running} running") }
     if r.queued > 0 { text.push(" · ${r.queued} queued") }
@@ -426,7 +435,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
         if owner != page.selected { continue }
         shown = true
         let rollup = b.rollup()
-        ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { detail: batch_progress(rollup), meta: b.state.name() })
+        ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { detail: batch_progress(t, rollup), meta: t.word(b.state.name()) })
         v.on_click(.Construct(.Swarm(.Batch(if page.batch == b.id.value { "" } else { b.id.value.clone() }))))
         v.describe_click_label(b.title)
         if page.batch != b.id.value { continue }
@@ -458,7 +467,7 @@ priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
                     if !detail.is_empty() { detail.push(" · ") }
                     detail.push(side_machine_name(app, task.machine))
                 }
-                ftll.design.row(mut v, t, "item-${task.key}", task.key, ftll.design.Row { detail, meta: task.state.name() })
+                ftll.design.row(mut v, t, "item-${task.key}", task.key, ftll.design.Row { detail, meta: t.word(task.state.name()) })
                 if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label("Open ${task.key}") }
                 if task.state == .Waiting && task.thread is .Some(thread) && questions.lookup(thread.value) is .Some(index) {
                     v.col("decision-${task.key}", ui.Box { gap: 8.0 }) { mut v =>

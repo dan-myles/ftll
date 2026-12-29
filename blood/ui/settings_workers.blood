@@ -117,7 +117,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                                 if p.fleet.admin {
                                     ftll.design.switch(mut v, t, "enabled", if t.language == .Spanish { "$title en todas las máquinas" } else { "$title on every machine" }, on, .Preferences(.Duty(key.clone(), .Global, .Some(!on))), .Compact)
                                 }
-                                ftll.design.label(mut v, t, "value", if on { t.word("On") } else { t.word("Off") }, ftll.design.TEXT_UI, t.ink)
+                                ftll.design.label(mut v, t, "value", if on { if t.language == .Spanish { "Activado" } else { "On" } } else { t.word("Off") }, ftll.design.TEXT_UI, t.ink)
                             }
                         } else { worker_cell(p, p.fleet.machines[i-1], j, t, mut v) }
                     }

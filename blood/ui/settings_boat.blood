@@ -138,7 +138,7 @@ priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, area: Mach
     ftll.design.paragraph(mut v, t, "key-scope", t.word("Use a scoped key with only sandbox.create, sandbox.read, sandbox.update, sandbox.stop, sandbox.resume, sandbox.delete-own and exec. Satellites never see the key."), t.ink2)
     ftll.design.row(mut v, t, "sizes", t.word("Sizes"), ftll.design.Row { meta: std.text.join(limits.sizes, ", ") })
     ftll.design.row(mut v, t, "ttl", t.word("Auto-stop"), ftll.design.Row { meta: if t.language == .Spanish { "${limits.ttl_default_secs / 60} min · máximo ${limits.ttl_max_secs / 60}" } else { "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" } })
-    ftll.design.row(mut v, t, "extend", t.word("Auto-extend"), ftll.design.Row { meta: if limits.auto_extend { t.word("On") } else { t.word("Off") } })
+    ftll.design.row(mut v, t, "extend", t.word("Auto-extend"), ftll.design.Row { meta: if limits.auto_extend { if t.language == .Spanish { "Activado" } else { "On" } } else { t.word("Off") } })
     ftll.design.row(mut v, t, "max", t.word("Running at once"), ftll.design.Row { meta: "${limits.max_running}" })
     ftll.design.row(mut v, t, "spend", t.word("Monthly cap"), ftll.design.Row { meta: usage_cost(limits.monthly_cap_micro_dollars.to_f64()/1000000.0) })
 }

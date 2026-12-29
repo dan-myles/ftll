@@ -23,14 +23,14 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
     let status = swarm_state(state, paused, archived)
     if !paused && !archived {
         for worker in crew {
-            if worker.status == .NeedsInput || worker.status == .NeedsApproval { status = t.word("Needs you"); break }
+            if worker.status == .NeedsInput || worker.status == .NeedsApproval { status = "Needs you"; break }
         }
     }
     let panel = swarm_panel(app.construct.size.w)
     let overview = panel > 0.0 && page.tab != 2
     ftll.design.top_bar(mut v, t, "swarm", title) { mut v =>
         swarm_mark(mut v, t, status)
-        ftll.design.label(mut v, t, "status", if status == "Needs you" { t.word("Waiting on you") } else { status.clone() }, ftll.design.TEXT_UI, t.ink)
+        ftll.design.label(mut v, t, "status", if status == "Needs you" { t.word("Waiting on you") } else { t.word(status) }, ftll.design.TEXT_UI, t.ink)
         v.spacer("space", .Fill, .Hug)
         ftll.design.button(mut v, t, "start", t.word("Start a batch"), .Construct(.Launch(.Open(project.clone(), owner.clone()))), ftll.design.Button { tone: .Primary })
     }
@@ -160,7 +160,7 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             let rollup = batch.rollup()
             v.col("active-${batch.id.value}", ui.Box { gap: 8.0, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                 ftll.design.paragraph(mut v, t, "title", batch.title, t.ink, ftll.design.TEXT_UI_STRONG)
-                ftll.design.paragraph(mut v, t, "progress", batch_progress(rollup), t.ink2, ftll.design.TEXT_UI)
+                ftll.design.paragraph(mut v, t, "progress", batch_progress(t, rollup), t.ink2, ftll.design.TEXT_UI)
                 if rollup.total() > 0 {
                     ftll.design.progress(mut v, t, "bar", (swarm_panel(app.construct.size.w) - 48.0).clamp(160.0, 280.0), rollup.landed().to_f32() / rollup.total().to_f32())
                 }
@@ -213,7 +213,7 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
 
 priv fn crew_tasks(mut v: ui.View<Msg>, t: ftll.design.Theme, board: ftll.protocol.hub.board.BoardPage) {
     for task in board.tasks {
-        let detail = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" } else { task.status.words() }
+        let detail = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" } else { t.word(task.status.words()) }
         ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail })
         if task.lease is .Some(lease) {
             v.on_click(.WatchThread(lease.thread.clone()))

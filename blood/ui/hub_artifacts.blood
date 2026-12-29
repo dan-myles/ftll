@@ -191,7 +191,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         if !reference.snippet.is_empty() { ftll.design.paragraph(mut v, t, "snippet", reference.snippet, t.ink) }
     }
     for task in reader.tasks {
-        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: if t.language == .Spanish { "Tarea #${task.seq}" } else { "Task #${task.seq}" }, meta: task.status.words() })
+        ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: if t.language == .Spanish { "Tarea #${task.seq}" } else { "Task #${task.seq}" }, meta: t.word(task.status.words()) })
         v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
     }
     for version in reader.versions {

@@ -95,7 +95,7 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
             let thread = list.rows[slot].data
             let detail = thread.project.value.clone()
             if list.project_index.lookup(thread.project) is .Some(i) { detail = list.projects[i].name.clone() }
-            let age = hub_age(app.now_ms, thread.updated_at)
+            let age = t.word(hub_age(app.now_ms, thread.updated_at))
             if thread.status == .Running {
                 if thread.activity is .Some(activity) { detail = activity.clone() }
                 if thread.machine is .Some(machine) { age = "${machine.value}  $age" }

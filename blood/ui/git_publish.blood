@@ -161,7 +161,7 @@ priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
         .Action { id: "push", label: t.word("Push branch…") },
         .Action { id: "pr", label: t.word("Create pull request…") },
         .Separator,
-        .Action { id: "pulls", label: t.word("Work on a pull request") },
+        .Action { id: "pulls", label: if t.language == .Spanish { "Trabajar en una PR" } else { "Work on a pull request" } },
         .Separator,
         .Action { id: "branch", label: t.word("Switch branch…") },
         .Action { id: "tree", label: t.word("Open worktree") },
@@ -217,7 +217,7 @@ priv fn git_primary(mut v: ui.View<Msg>, t: ftll.design.Theme, action: ftll.prot
         .CommitPushPr => t.word("Commit, push and open PR")
         .CreatePr => t.word("Push and open PR")
         .CommitPush => t.word("Commit and push")
-        _ => action.label()
+        _ => t.word(action.label())
     }
     ftll.design.button(mut v, t, "next", "$label…", .Git(.Edit(.Begin(action))), ftll.design.Button { tone: .Primary })
 }
