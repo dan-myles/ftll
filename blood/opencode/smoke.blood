@@ -79,7 +79,7 @@ priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str,
     fail Error.Gap
 }
 
-priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
+priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str, str)
     needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random }
     fails { Error, std.sys.IoError } {
     let server = start(config)?
@@ -97,16 +97,25 @@ priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
     run_until(c, mut stream, session, ids.next("msg")?, "List the first 1000 integers in words.", .Interrupt, .None)?
     let last = ids.next("msg")?
     run_until(c, mut stream, session, last, "Write 100 paragraphs about mountains.", .Kill, .None)?
+    let waiting = ids.next("msg")?
+    let queued = std.json.object()
+    queued.push("id", .Str { value: waiting.clone() })
+    queued.push("text", .Str { value: "Reply with only READY. Do not use tools." })
+    queued.push("delivery", .Str { value: "queue" })
+    queued.push("resume", .Bool { value: false })
+    let _ = call(c, .Post, "session/$session/prompt", queued.finish().encode())?
+    if !has_prompt(list(c, "session/$session/inbox")?, waiting) { fail Error.Gap }
+    std.sys.Stdio.write_out("confirmed queued prompt before kill\n")?
     if !signal_group(server.pid, "-KILL") { fail Error.Startup }
-    (session, last)
+    (session, last, waiting)
 }
 
 priv fn exercise(config: ServerConfig)
-    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs, std.sys.TlsRoots }
+    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs }
     fails { Error, std.sys.IoError } {
     std.sys.write_text("${config.home}/sample.txt", "ORCHID")?
     let ids = Ids {}
-    let (session, last) = before_restart(config, mut ids)?
+    let (session, last, waiting) = before_restart(config, mut ids)?
     std.sys.Stdio.write_out("killed server mid-run\n")?
     let replacement = start(config)?
     let pidfile = "${config.home}/opencode.pid"
@@ -134,9 +143,7 @@ priv fn exercise(config: ServerConfig)
     let events = std.sync.Channel.new<ftll.backend.BackendEvent>(0)
     defer std.sync.Channel.release(move events)
     let sink = events.sink()
-    let handle = shared.share()
-    let home = config.home.clone()
-    provide { ftll.backend.Events(move sink), OpenCode(move home, move handle) } {
+    provide { ftll.backend.Events(move sink) } {
         let previous = ftll.protocol.RunId { value: "killed" }
         begin(shared, key, previous, .Some(last.clone())) catch { _ => fail Error.Invalid }
         dispatched(shared, key)
@@ -151,9 +158,14 @@ priv fn exercise(config: ServerConfig)
         if !ended { fail Error.Gap }
         std.sys.Stdio.write_out("backend settled interrupted run once\n")?
         let next = ftll.protocol.RunId { value: "after" }
-        let id = ftll.backend.Backend.new_message_ref()
+        if !has_prompt(root.inbox, waiting) { fail Error.Gap }
         let prompt = ftll.backend.prompt("Reply with only READY. Do not use tools.")
-        ftll.backend.Backend.send(key, next, id, prompt) catch { _ => fail Error.Invalid }
+        let restored = std.sync.Shared.with_mutex(shared) { mut s =>
+            try s.restore_send(key, next, ftll.backend.MessageRef { value: waiting.clone() }, prompt)
+        }
+        if restored is .Err(_) { fail Error.Invalid }
+        reconcile_all(shared, c, true)?
+        std.sys.Stdio.write_out("replayed confirmed inbox entry with original ID\n")?
         let parser = Decoder {}
         let answer = ""
         let began = std.sys.Clock.now()
@@ -170,6 +182,11 @@ priv fn exercise(config: ServerConfig)
                 if item.kind is .TextDelta { text, .. } { answer.push(text) }
                 if item.kind is .RunFinished { outcome } {
                     if !(outcome is .Completed) || !answer.contains("READY") { fail Error.Invalid }
+                    let count: u64 = 0
+                    for message in history(c, session, .None)? {
+                        if string(message, "id") == waiting { count += 1 }
+                    }
+                    if count != 1 { fail Error.Gap }
                     std.sys.Stdio.write_out("backend streamed READY after restart\n")?
                     let body = std.json.object()
                     body.push("parentID", .Str { value: session.clone() })

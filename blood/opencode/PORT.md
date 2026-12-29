@@ -51,11 +51,18 @@ server management can use `hold_server`, `take_server` and `Adopted.close`.
 
 ## Limits
 
-The live check covers an interrupted root, pending root and child read permissions, supervisor
-replacement and watchdog adoption. It does not cover every child or request
-race. Rust also arbitrates independent periods while dispatch is undecided,
-retires servers on ambiguous stops, and retries queued prompts after a crash.
-Do not cut over those paths until equivalent behavior has been verified.
+The live check covers an interrupted root, pending root and child read permissions,
+supervisor replacement and watchdog adoption. It also places a prompt in the
+inbox with resume disabled, restores the tracker after a kill and checks that
+the original message ID appears exactly once in history. The running supervisor
+retains prompt bodies only until delivery or withdrawal. After a daemon restart
+call State.restore_send for each outstanding send after State.know and before supervise.
+
+An unanswered interrupt blocks dispatch until replacement. The pump requests
+replacement after other tracked work settles. This race and competing child
+calls still need verification. The mapper does not yet separate independent
+OpenCode work that starts before a pending prompt is taken. Keep those paths
+on the Rust implementation until their behavior matches.
 Managed keys are mirrored on credential writes. Call sync_keys at startup and after replacement before accepting restricted sessions.
 Provider checks use HTTPS with redirects disabled. The live check uses no
 personal provider credentials. No private keys are needed to run it.

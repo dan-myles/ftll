@@ -36,6 +36,9 @@ pub struct Tracker {
     pub mark: Option<str> = .None,
     pub run: Option<ftll.protocol.RunId> = .None,
     pub prompt: Option<str> = .None,
+    priv queued: Map<str, str> = Map.new(),
+    priv restart_pending: bool = false,
+    priv uncertain_stop: bool = false,
     priv delivered: bool = false,
     priv dispatching: bool = false,
     priv generation: u64 = 0,
@@ -62,6 +65,7 @@ priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { f
     if t.run is .None { return }
     emit(t, .RunFinished { outcome: move outcome })
     t.run = .None
+    if t.prompt is .Some(id) { let _ = t.queued.remove(id) }
     t.prompt = .None
     t.delivered = false
     t.text.clear()
@@ -111,8 +115,11 @@ priv fn ask(mut t: Tracker, id: str, data: std.json.Value, form: bool, confirmed
     if !is_segment(key) || t.open.contains(key) { return }
     if confirmed { let _ = t.settled.remove(key) }
     if t.settled.contains(key) { return }
+    let current = t.run.clone()
+    if id != t.root || string(field(data, "source"), "messageID").is_empty() { t.run = .None }
     let req = Request { session: id.clone(), form, run: t.run.clone(), data: data.clone() }
     request_item(t, req, .Running, .Null)
+    t.run = current
     t.open.insert(move key, move req)
 }
 
@@ -323,6 +330,7 @@ priv fn live_end(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs {
 }
 
 priv fn inbox_event(mut t: Tracker, id: str, cancelled: bool) needs { ftll.backend.EventSink } {
+    let _ = t.queued.remove(id)
     let primary = t.prompt == .Some(id.clone())
     if !primary && !t.steers.remove(id) { return }
     if !cancelled {

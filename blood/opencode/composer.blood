@@ -109,13 +109,17 @@ pub fn prompt_body(id: str, prompt: ftll.backend.Prompt) -> str fails { Error } 
 
 pub fn send(c: Client, session: str, id: str, prompt: ftll.backend.Prompt)
     needs { Network } fails { Error } {
+    dispatch_prompt(c, session, id, prompt_body(id, prompt)?, prompt.intent == .Start)?
+}
+
+priv fn dispatch_prompt(c: Client, session: str, id: str, body: str, start: bool)
+    needs { Network } fails { Error } {
     if !is_segment(session) || !is_segment(id) { fail .Invalid }
     let _ = version(c)?
-    if prompt.intent == .Start {
+    if start {
         let active = call(c, .Get, "session/active", "")?
         if (try field(active, "data").get(session)) is .Ok(_) { fail .Busy }
     }
-    let body = prompt_body(id, prompt)?
     let _ = call(c, .Post, "session/$session/prompt", body) catch {
         Error.Http(status) if status == 409 => return,
         e => fail e,

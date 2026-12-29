@@ -68,12 +68,14 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     if t.prompt is .Some(id) {
         queued = has_prompt(root.inbox, id)
         t.delivered = has_prompt(root.history, id)
+        if !queued { let _ = t.queued.remove(id) }
         missing = !queued && !t.delivered
     }
     let steers = t.steers.clone()
     for id in steers.items_view() {
         if has_prompt(root.inbox, id) { continue }
         let _ = t.steers.remove(id)
+        let _ = t.queued.remove(id)
         if !has_prompt(root.history, id) {
             emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
                 error: "OpenCode stopped before the agent took the message", withdrawn: false })
@@ -180,17 +182,62 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
             },
             err => { missed = .Some(err); continue },
         }
+        // Re-submit only messages the replacement still holds. A repeated POST
+        // with the original id wakes the inbox without creating another message.
+        let replay: Vec<(str, str)> = []
         let applied = std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
                 let current = t.generation == generation && !t.dispatching
-                if current { reconcile(mut t, batch) }
+                if current {
+                    reconcile(mut t, batch)
+                    if t.restart_pending && !t.uncertain_stop {
+                        for entry in batch[0].inbox {
+                            let id = string(entry, "id")
+                            if t.queued.lookup(id) is .Some(body) { replay.push((id.clone(), body)) }
+                        }
+                        t.restart_pending = false
+                        t.dispatching = !replay.is_empty()
+                    }
+                }
                 s.tracked.insert(key.clone(), move t)
                 current
             } else { true }
         }
         if !applied { missed = .Some(.Gap) }
+        if !replay.is_empty() {
+            let retry = for (id, body) in replay {
+                if (try dispatch_prompt(c, root, id, body, false)) is .Err(e) {
+                    missed = .Some(e)
+                    break true
+                }
+            } else { false }
+            std.sync.Shared.with_mutex(shared) { mut s =>
+                if s.tracked.remove(key) is .Some(t) {
+                    if t.generation == generation {
+                        t.dispatching = false
+                        t.restart_pending = retry
+                        t.generation += 1
+                    }
+                    s.tracked.insert(key.clone(), move t)
+                }
+            }
+        }
     }
     if missed is .Some(err) { fail err }
+}
+
+priv fn retire_if_idle(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool) -> bool {
+    std.sync.Shared.with_mutex(shared) { mut s =>
+        let needed = false
+        for key in s.tracked.keys_view() {
+            if key.starts_with(RESTRICTED) != restricted { continue }
+            let .Some(t) = s.tracked.get_view(key) else { continue }
+            if t.dispatching || !t.open.is_empty() || !t.background.is_empty() { return false }
+            if t.uncertain_stop { needed = true }
+            else if t.run is .Some(_) { return false }
+        }
+        needed
+    }
 }
 
 priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
@@ -206,8 +253,14 @@ priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     defer std.sync.Sink.release(move producer)
     let batch = Batch {}
     defer flush(mut batch)
+    let next_check: u64 = 0
     while !std.tasks.scope_cancelled() {
         let event = next_event(mut stream, mut parser)?
+        let now = std.sys.Clock.now()
+        if now >= next_check {
+            if retire_if_idle(shared, restricted) { fail .Busy }
+            next_check = now + 1000000000
+        }
         if string(event, "type") == "server.connected" {
             reconcile_all(shared, c, restricted)?
             continue
@@ -229,6 +282,7 @@ pub fn pump(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, rest
             let connected = std.sys.Clock.now()
             stream_once(shared, c, restricted) catch {
                 e => {
+                    if e is .Busy { fail .Gap }
                     let _ = version(c) catch { failure => fail failure }
                     if e is .Version { fail e }
                     if std.sys.Clock.now() - connected > 30000000000 { delay = 250 }
@@ -246,6 +300,14 @@ priv fn serve_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, move ser
     let c = server.api.clone()
     let pid = server.pid
     std.sync.Shared.with_mutex(shared) { mut state =>
+        for key in state.tracked.keys() {
+            if key.starts_with(RESTRICTED) != restricted { continue }
+            if state.tracked.remove(key) is .Some(t) {
+                t.restart_pending = !t.queued.is_empty()
+                t.uncertain_stop = false
+                state.tracked.insert(key.clone(), move t)
+            }
+        }
         if restricted { state.restricted = .Some(c.clone()); state.restricted_pid = pid }
         else { state.normal = c.clone() }
     }
