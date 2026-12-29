@@ -101,13 +101,13 @@ priv fn sync_menu(mut menu: NativeMenu, state: ftll.ui.App) needs { Cocoa } {
     for i in 0..Cocoa.count(items) {
         let item = Cocoa.get(items, i)
         let .Some(command) = Cocoa.represented(item) else { continue }
-        let name = Cocoa.bytes(command).to_str() ?? ""
+        let name = native_string(command) ?? ""
         if !name.starts_with("menu.") { continue }
         Cocoa.attach(item, available, .None, 1)
         Cocoa.shortcut(item, ns(c""))
         // Unavailable commands still have visible titles. Reset them when
         // changing language or switching away from a thread-specific action.
-        if Cocoa.attached(item, Cocoa.sel_register(c"ftllCommandTitle")) is .Some(original) { Cocoa.set_title(item, native_word(menu.language, Cocoa.bytes(original).to_str() ?? "")) }
+        if Cocoa.attached(item, Cocoa.sel_register(c"ftllCommandTitle")) is .Some(original) { Cocoa.set_title(item, native_word(menu.language, native_string(original) ?? "")) }
         for entry in menu.entries {
             if entry.id != name[5..name.len()] { continue }
             Cocoa.attach(item, available, .Some(command), 1)

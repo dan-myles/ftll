@@ -12,6 +12,13 @@ instructions and counts over elapsed time under load.
 
 Use `--only` to repeat one part and `--runs 1` for a quick investigation.
 
+- `scripts/blood-speed.py --only launch --runs 1` starts a real release
+  Blood window in an isolated fleet. It waits for the first frame with 50
+  projects and 400 threads and checks that the app stays up for a further
+  ten seconds. Set `--idle` to change that interval. This covers the native
+  menus and URL handler that a PNG skips. An occluded window can pass after
+  the initial frame and reports `hidden=1`. Use `--window` with `fleet` for
+  the subsequent visible draws and a local turn.
 - `edit` clones HEAD locally, warms the development build, changes one sidebar
   title, checks for the new bytes in the executable, and renders the sidebar.
   Add the build and edited sidebar times for the edit through PNG. It also

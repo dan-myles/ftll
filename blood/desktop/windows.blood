@@ -11,7 +11,7 @@ priv struct Page {
     multiline: bool = false
     draft_mounted: bool = false
     reconnect: Option<u64> = .None
-    synth: Object = Object { raw: 0 }
+    synth: Option<Object> = .None
     art: SetupArt = SetupArt {}
     art_loaded: bool = false
     mounted: bool = false

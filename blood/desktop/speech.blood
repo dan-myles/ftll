@@ -14,21 +14,20 @@ priv fn dictate(menu: Object) -> bool needs { Cocoa } {
 }
 
 priv fn stop_synth(mut page: Page) needs { Cocoa } {
-    if page.synth.raw == 0 { return }
-    Cocoa.silence(page.synth)
-    Cocoa.release(page.synth)
-    page.synth = Object { raw: 0 }
+    let .Some(synth) = std.mem.replace(mut page.synth, .None) else { return }
+    Cocoa.silence(synth)
+    Cocoa.release(synth)
 }
 
 priv fn speak(mut page: Page, text: str) -> bool needs { Cocoa } {
     stop_synth(mut page)
     let .Some(synth) = Cocoa.create(Cocoa.synthesizer()) else { return false }
-    page.synth = synth
-    let rate = Cocoa.rate(page.synth)
+    page.synth = .Some(synth)
+    let rate = Cocoa.rate(synth)
     if rate > 0.0 { page.state.speech.base = rate }
     provide { std.mem.Arena } {
         let .Ok(s) = try std.ffi.CStr.from_str(text) else { return false }
-        Cocoa.speak(page.synth, ns(s)) != 0
+        Cocoa.speak(synth, ns(s)) != 0
     }
 }
 
@@ -46,9 +45,11 @@ priv fn voice_effects(mut page: Page) -> bool needs { Cocoa } {
                 return true
             }
             .Stop => stop_synth(mut page)
-            .Rate(rate) => Cocoa.set_rate(page.synth, rate)
-            .Pause(paused) => if paused { Cocoa.pause(page.synth, 0) } else { Cocoa.resume(page.synth) }
-            .Check => if Cocoa.speaking(page.synth) == 0 {
+            .Rate(rate) => if page.synth is .Some(synth) { Cocoa.set_rate(synth, rate) }
+            .Pause(paused) => if page.synth is .Some(synth) {
+                if paused { Cocoa.pause(synth, 0) } else { Cocoa.resume(synth) }
+            }
+            .Check => if !(page.synth is .Some(synth) && Cocoa.speaking(synth) != 0) {
                 stop_synth(mut page)
                 page.state.speech = ftll.ui.Speech { generation: page.state.speech.generation + 1 }
                 return true

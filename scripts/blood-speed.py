@@ -65,12 +65,16 @@ def window_sample(stack, desktop, env):
     changed = threading.Condition()
     latest = None
     word = []
+    failure = "desktop closed"
     wakes = 0
     hidden = False
 
     def read_draws():
-        nonlocal latest, wakes, hidden
+        nonlocal latest, wakes, hidden, failure
         for line in child.stderr:
+            # Include only a compiler trap and location, never arbitrary app output.
+            if re.fullmatch(r"blood trap: [a-z_]+ in [\w.:]+ at blood/[\w./-]+:\d+\n", line):
+                failure = line.strip()
             if line.startswith("profile wakes="):
                 with changed:
                     wakes = int(line.split("=")[1])
@@ -98,7 +102,7 @@ def window_sample(stack, desktop, env):
             if not changed.wait_for(lambda: latest == () or (latest and latest[0] >= sequence), timeout=60):
                 raise TimeoutError(f"desktop did not draw the expected shell (hidden={hidden})")
             if not latest:
-                raise RuntimeError("desktop closed before rendering the shell")
+                raise RuntimeError(f"{failure} while waiting for the desktop")
             return (*latest, wakes, hidden)
 
     threading.Thread(target=read_draws, daemon=True).start()
@@ -108,8 +112,10 @@ def window_sample(stack, desktop, env):
 
     def first_word():
         with changed:
-            if not changed.wait_for(lambda: word, timeout=60):
+            if not changed.wait_for(lambda: word or latest == (), timeout=60):
                 raise TimeoutError(f"desktop did not draw provider word (hidden={hidden})")
+            if not word:
+                raise RuntimeError(f"{failure} before drawing the provider word")
             return word[0]
 
     return child, rendered, first_word
@@ -227,7 +233,7 @@ def swarm(side, client, stream, threads, sent, roles, cycle=0):
     return seen["watch-0"]
 
 
-def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activity=0, repeat=False):
+def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activity=0, repeat=False, launch=False):
     def exercise(client, stream, home, machine, construct, satellite, stack):
         roles = {"construct": construct, "satellite": satellite}
         number = 10
@@ -307,7 +313,7 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
             record(side, name + " open", **delta(before[name], usage(child)))
         port = client.getpeername()[1]
         env = dict(isolated(home), FTLL_PORT=str(port), FTLL_PROFILE_SHELL="1")
-        if desktop:
+        if desktop and not launch:
             args = []
             if side == "rust":
                 script = home / "ready.json"
@@ -322,6 +328,18 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
             check_png(png)
         if window and side == "blood":
             roles["desktop"], rendered, first_word = window_sample(stack, desktop, dict(env, FTLL_PROFILE_THREAD=threads[1], FTLL_PROFILE_PREFIX="ORCHID"))
+        if launch:
+            # A populated frame can precede menu installation and the first
+            # client updates. Keep the real process running past that point.
+            child = roles["desktop"]
+            try:
+                child.wait(timeout=idle)
+            except subprocess.TimeoutExpired:
+                _, draws, wakes, hidden = rendered(0)
+                record(side, "live desktop", draws=draws, fd_wakes=wakes, hidden=int(hidden), **usage(child))
+                return
+            rendered(0)
+            raise RuntimeError(f"desktop exited during the launch check ({child.returncode})")
         before = {k: usage(p) for k, p in roles.items()}
         started = time.monotonic()
         if "desktop" in roles:
@@ -540,8 +558,13 @@ def main():
     parser.add_argument("--window", action="store_true", help="also open a live Blood window during the burst and idle interval")
     parser.add_argument("--blood-only", action="store_true")
     parser.add_argument("--baseline", help="include median changes against an earlier JSONL run")
-    parser.add_argument("--only", choices=["fleet", "scenes", "edit", "profile"])
+    parser.add_argument("--only", choices=["fleet", "launch", "scenes", "edit", "profile"])
     args = parser.parse_args()
+    if args.only == "launch":
+        if args.repeat or args.activity:
+            parser.error("use --only fleet for repeated turns or activity")
+        args.window = args.blood_only = True
+        args.turns = 0
     if args.repeat and not args.turns:
         parser.error("repeat requires at least one turn")
     if args.activity < 0 or (args.activity and not args.turns):
@@ -574,6 +597,8 @@ def main():
             subprocess.run(["git", "update-ref", "refs/remotes/origin/main", "HEAD"], cwd=edit, check=True)
         if args.only != "edit":
             release = ROOT / "target/blood-speed"
+            if args.only == "launch":
+                release /= "launch"
             release.mkdir(parents=True, exist_ok=True)
             bins = {"rust": ROOT / "target/release", "blood": release}
             if "rust" in sides:
@@ -581,13 +606,14 @@ def main():
                                 "-p", "ftll-cli", "-p", "ftll-desktop", "--features", "rune/tooling"], check=True)
             for mode, entry, binary in [("fleet", "cli", "ftll"), ("scenes", "desktop", "ftll-desktop"),
                                         ("profile", "desktop.profile", "profile")]:
-                if args.only in (None, mode) or (args.only == "fleet" and mode == "scenes"):
+                if args.only in (None, mode) or (args.only in ("fleet", "launch") and mode in ("fleet", "scenes")):
                     subprocess.run(["blood", "build", f"ftll.{entry}.main", "--release",
                                     "-o", release / binary], check=True, stdout=sys.stderr)
         for i in range(args.runs):
             for side in (sides if i % 2 == 0 else reversed(sides)):
-                if args.only in (None, "fleet"):
-                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines, args.activity, args.repeat)
+                if args.only in (None, "fleet", "launch"):
+                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle,
+                          args.window, args.turns, args.machines, args.activity, args.repeat, args.only == "launch")
                 if args.only in (None, "scenes"):
                     for scene in ["demo", "sidebar", "board", "git-diff-large"]:
                         snap(side, bins[side] / "ftll-desktop", scene)

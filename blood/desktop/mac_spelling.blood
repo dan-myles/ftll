@@ -32,7 +32,7 @@ priv fn spelling_menu(handle: u64, checker: Object, word: Object) -> Option<str>
     let point = Cocoa.mouse(window, Cocoa.sel_register(c"mouseLocationOutsideOfEventStream"))
     let _ = Cocoa.popup(menu, Cocoa.sel_register(c"popUpMenuPositioningItem:atLocation:inView:"), .None, point, content)
     let .Some(choice) = Cocoa.attached(menu, action) else { return .None }
-    .Some(Cocoa.bytes(choice).to_str() catch { std.Malformed {} => return .None })
+    native_string(choice)
 }
 
 priv fn check_spelling(mut app: ftll.ui.App, handle: u64) -> bool needs { Cocoa } {

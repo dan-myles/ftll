@@ -11,7 +11,7 @@ priv fn board_image(mut app: ftll.ui.App, board: Object) -> bool needs { Cocoa }
             let .Ok(key) = try std.ffi.CStr.from_str(kind) else { continue }
             if Cocoa.contains(types, ns(key)) == 0 { continue }
             let .Some(label) = Cocoa.board_name(board) else { return false }
-            let name = Cocoa.bytes(label).to_str() ?? ""
+            let name = native_string(label) ?? ""
             ftll.ui.paste_image(mut app, move name, generation, kind.clone())
             return true
         }

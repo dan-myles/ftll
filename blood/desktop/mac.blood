@@ -84,7 +84,7 @@ pub extern service Cocoa {
     @objc_class("NSMenu") fn menu() -> Class
     @objc("sharedApplication") fn shared(cls: Class) -> Object
     @objc("stringWithUTF8String:") fn text(cls: Class, s: std.ffi.CStr) -> Object
-    @objc("UTF8String") fn bytes(obj: Object) -> std.ffi.CStr
+    @objc("UTF8String") fn bytes(obj: Object) -> Option<std.ffi.CStr>
     @objc("arrayWithObject:") fn singleton(cls: Class, item: Object) -> Object
     @objc("array") fn empty(cls: Class) -> Object
     @objc("addObject:") fn push(obj: Object, item: Object)
@@ -130,13 +130,18 @@ pub extern service Cocoa {
     @c_symbol("ftll_magnify") fn magnify() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_enter") fn enter() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
     @c_symbol("ftll_drop") fn drop() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
-    @c_symbol("ftll_dock") fn dock() -> std.ffi.CFn<fn(Object, Selector, Object) -> Object>
+    @c_symbol("ftll_dock") fn dock() -> std.ffi.CFn<fn(Object, Selector, Object) -> Option<Object>>
     @c_symbol("ftll_swarm") fn swarm() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_window") fn window() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
 }
 
 priv fn app_object() -> Object needs { Cocoa } { Cocoa.shared(Cocoa.application()) }
 priv fn ns(s: std.ffi.CStr) -> Object needs { Cocoa } { Cocoa.text(Cocoa.string(), s) }
+priv fn native_string(obj: Object) -> Option<str> needs { Cocoa } {
+    let .Some(bytes) = Cocoa.bytes(obj) else { return .None }
+    .Some(bytes.to_str() catch { std.Malformed {} => return .None })
+}
+
 priv fn queue() -> Object needs { Cocoa } {
     let app = app_object()
     let key = Cocoa.sel_register(c"ftllEvents")
@@ -193,8 +198,8 @@ pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
 }
 
 @c_fn("ftll_dock")
-pub fn dock_menu(_receiver: Object, cmd: Selector, app: Object) -> Object {
-    provide { Cocoa } { Cocoa.attached(app, cmd) ?? Object { raw: 0 } }
+pub fn dock_menu(_receiver: Object, cmd: Selector, app: Object) -> Option<Object> {
+    provide { Cocoa } { Cocoa.attached(app, cmd) }
 }
 
 @c_fn("ftll_window")
@@ -265,7 +270,7 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
     let key = Cocoa.sel_register(c"ftllEnglishTitle")
     let saved = if Cocoa.attached(item, key) is .Some(original) { original } else {
         let saved = Cocoa.caption(item)
-        let title = Cocoa.bytes(saved).to_str() ?? ""
+        let title = native_string(saved) ?? ""
         if heading {
             if title != "Edit" && title != "View" && title != "Window" && title != "File" && title != "Help" { return }
         } else {
@@ -280,7 +285,7 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
         saved
     }
     if language == .English { Cocoa.set_title(item, saved); return }
-    let title = Cocoa.bytes(saved).to_str() ?? ""
+    let title = native_string(saved) ?? ""
     if heading && title == "File" { Cocoa.set_title(item, ns(c"Archivo")) }
     else if heading && title == "Help" { Cocoa.set_title(item, ns(c"Ayuda")) }
     else if heading && title == "Edit" { Cocoa.set_title(item, ns(c"Edición")) }
@@ -331,12 +336,12 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool, language: Option
         for i in 0..Cocoa.count(pending) {
             let event = Cocoa.get(pending, i)
             if Cocoa.instance(event, Cocoa.string()) != 0 {
-                events.push(.Text(Cocoa.bytes(event).to_str() ?? ""))
+                events.push(.Text(native_string(event) ?? ""))
             } else if Cocoa.instance(event, Cocoa.array()) != 0 {
                 let files = Cocoa.get(event, 3)
                 let paths: Vec<str> = []
                 for n in 0..Cocoa.count(files) {
-                    let path = Cocoa.bytes(Cocoa.get(files, n)).to_str() ?? ""
+                    let path = native_string(Cocoa.get(files, n)) ?? ""
                     if path.starts_with("/") { paths.push(move path) }
                 }
                 let x = Cocoa.double_value(Cocoa.get(event, 1)).to_f32()

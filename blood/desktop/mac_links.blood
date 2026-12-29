@@ -35,7 +35,7 @@ priv fn mac_changes(mut app: ftll.ui.App, focused: bool) -> bool needs { Cocoa, 
     Cocoa.push(names, ns(c"NSAppearanceNameAqua"))
     Cocoa.push(names, ns(c"NSAppearanceNameDarkAqua"))
     if Cocoa.match_name(Cocoa.appearance(app_object()), names) is .Some(match_) {
-        let dark = (Cocoa.bytes(match_).to_str() ?? "") == "NSAppearanceNameDarkAqua"
+        let dark = (native_string(match_) ?? "") == "NSAppearanceNameDarkAqua"
         let reduced = Cocoa.reduced(Cocoa.shared_workspace(Cocoa.workspace())) != 0
         if !(app.preferences.system is .Some(previous) && previous.dark == dark && previous.reduced == reduced) {
             ftll.ui.apply_appearance(mut app.theme, mut app.preferences, ftll.ui.SystemAppearance { dark, reduced, scale: 1.0 })
@@ -46,7 +46,7 @@ priv fn mac_changes(mut app: ftll.ui.App, focused: bool) -> bool needs { Cocoa, 
         let list = link_list()
         if Cocoa.count(list) > 0 {
             for i in 0..Cocoa.count(list) {
-                let url = Cocoa.bytes(Cocoa.get(list, i)).to_str() ?? ""
+                let url = native_string(Cocoa.get(list, i)) ?? ""
                 ftll.ui.follow_link(mut app, url)
                 url.zeroize()
             }
