@@ -32,8 +32,10 @@ priv fn workspace_link(url: str) -> Option<WorkspaceLink> {
         let .Ok(pair) = try std.text.rsplit_once(path, ".") else { return .None }
         if pair.before.is_empty() || pair.after.is_empty() || pair.after.len() > 12 { return .None }
         if path.starts_with("v") {
-            let version = true
-            for part in path[1..].clone().split(".") { let number: Option<u64> = try std.num.parse_u64(part); if number.is_none() { version = false; break } }
+            let version = for part in path[1..].clone().split(".") {
+                let number: Option<u64> = try std.num.parse_u64(part)
+                if number.is_none() { break false }
+            } else { true }
             if version { return .None }
         }
     }

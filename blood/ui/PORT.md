@@ -70,7 +70,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |
 | speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood, subagents.blood | Partial. Expand a delegation to see its prompt and child steps. The result stays visible unless repeated by an expanded reply. Nested delegations use indented text. |
-| thread/links.rs | markdown.blood | Partial |
+| thread/links.rs | markdown.blood, file_links.blood | Inline paths, line and column suffixes, Markdown line anchors, workspace confinement and draft guard. |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
 | thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |

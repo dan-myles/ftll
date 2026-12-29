@@ -111,6 +111,20 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
     }
 }
 
+priv fn editor_choices(app: App, mut v: ui.View<Msg>, doc: Document) {
+    if doc.editors.is_empty() { return }
+    let t = app.theme
+    let target = if app.files.browser.scope is .Some(.Thread(thread)) && app.side.list.index.lookup(thread) is .Some(i) {
+        side_machine_name(app, app.side.list.rows[i].data.machine)
+    } else { "" }
+    let favorite = favorite_editor(doc.editors, device_selection(app.preferences, "editor.default"), app.files.last_editor)
+    for editor in doc.editors {
+        let name = if target.is_empty() || target == "This machine" { editor.name.clone() } else { "${editor.name} on $target" }
+        let hint = if favorite == .Some(editor.id.clone()) { "⌘O" } else { "" }
+        ftll.design.button(mut v, t, editor.id, name, file_msg(.External(doc.serial, editor.id.clone())), ftll.design.Button { hint })
+    }
+}
+
 priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) {
     let b = app.files.browser
     let t = app.theme
@@ -122,7 +136,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
             v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
             ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
         }
-        for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }
+        editor_choices(app, mut v, doc)
     } else { ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE) }
     if doc.draft is .Some(d) {
         if d.conflict is .Some(other) {
@@ -214,7 +228,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
             return
         }
     }
-    for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }
+    editor_choices(app, mut v, doc)
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
         ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
         if doc.file.body is .Text { text } {
