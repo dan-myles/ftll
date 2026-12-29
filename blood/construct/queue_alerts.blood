@@ -1,0 +1,65 @@
+namespace ftll.construct
+
+priv fn alert_entries(db: ftll.store.Db, now: i64, mut entries: Vec<ftll.protocol.QueueEntry>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT project,pm,alert FROM hubs WHERE enabled=1 AND alert IS NOT NULL",[])? {
+        let project = row[0].text()?
+        let alert = std.json.decode<ftll.protocol.hub.project.Alert>(row[2].text()?) catch { _ => fail .Invalid }
+        if !alert.kind.stops() { continue }
+        if alert.until is .Some(until) && until <= now { continue }
+        entries.push(ftll.protocol.QueueEntry { key: "alert:breaker:$project:${alert.at_}", kind: .Alert, at: alert.at_,
+            urgent: .Some(true), title: "Stopped", detail: alert.message.clone(), options: ["Resume"], recommended: .Some(0),
+            swarm: .Some(true), thread: hub_thread(row[1]), project: .Some(ftll.protocol.ProjectId { value: project.clone() }) })
+    }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='config_machines')",[])? != 0 {
+        for row in db.query("SELECT machine,error,coalesce(error_at,0) FROM config_machines WHERE error IS NOT NULL",[])? {
+            let machine = row[0].text()?
+            let at = row[2].integer()?
+            entries.push(ftll.protocol.QueueEntry { key: "alert:config:$machine:$at", kind: .Alert, at, title: "Config didn't apply",
+                detail: row[1].text()?, machine: .Some(ftll.protocol.MachineId { value: machine.clone() }) })
+        }
+    }
+    for machine in machines(db)? {
+        if machine.status == .Online { continue }
+        for row in db.query("SELECT count(*),min(queued_at) FROM outbox WHERE machine=?1 AND state='queued' GROUP BY machine", [.Text(machine.id.value.clone())])? {
+            let at = std.num.max(machine.last_seen, row[1].integer()?)
+            if at + 60000 > now { continue }
+            let count = row[0].integer()?
+            let things = if count == 1 { "message" } else { "messages" }
+            entries.push(ftll.protocol.QueueEntry { key: "alert:offline:${machine.id.value}:${machine.last_seen}", kind: .Alert,
+                at, title: "Offline, $count $things waiting", detail: "They go once it is back.", machine: .Some(machine.id.clone()) })
+        }
+    }
+}
+
+// Resolve the full key again under the write lock. A delayed Resume must
+// never clear the next breaker, even for a project whose id contains colons.
+priv fn answer_alert(db: ftll.store.Db, dir: str, key: str, answer: ftll.protocol.QueueAnswer, now: i64) needs { Contributions, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT answer FROM queue_answers WHERE entry=?1 AND state='done'",[.Text(key.clone())])? is .Some(json) {
+        let prior = std.json.decode<ftll.protocol.QueueAnswer>(json) catch { _ => fail .Invalid }
+        if prior != answer { fail board_conflict("Already answered: ${prior.words()}") }
+        db.commit()?
+        return
+    }
+    let alerts: Vec<ftll.protocol.QueueEntry> = []
+    if key.starts_with("alert:account:") { alerts = Contributions.entries(db)? }
+    else { alert_entries(db,now,mut alerts)? }
+    let current = for alert in alerts {
+        if alert.kind == .Alert && alert.key == key { break Option.Some(alert.clone()) }
+    } else { .None }
+    let .Some(entry) = current else { fail board_conflict("This alert has changed. Check the queue.") }
+    let title = if key.starts_with("alert:breaker:") { "The swarm stopped" }
+        else if key.starts_with("alert:offline:") { "A machine is offline with messages waiting" }
+        else if key.starts_with("alert:account:") { "An account needs signing in again" }
+        else { "Config didn't apply" }
+    if !(answer is .Dismiss) {
+        if !(answer is .Text { text: "Resume" }) || !key.starts_with("alert:breaker:") { fail bad_request() }
+        let .Some(project) = entry.project else { fail .Invalid }
+        write_hub(db,dir,"queue/$key",.Reset { project: project.clone() },project,now)?
+    }
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,?2,?3,0,'done',?4,?4)",
+        [.Text(key.clone()),.Text(title),.Text(std.json.encode(answer)),.Integer(now)])?
+    append_event(db,now,std.json.encode(ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: answer.clone() }))?
+    db.commit()?
+}

@@ -121,7 +121,22 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Pages, std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+// Read the committed value, never a settings receipt. An old request may be
+// replayed after export has been switched off. Only the listener applies it.
+priv fn sync_export(db: ftll.store.Db, dir: str, mut revision: i64) needs { Diagnostics, ftll.store.Sqlite } {
+    let current = db.integer("SELECT coalesce((SELECT rev FROM settings_rev WHERE id=1),0)",[]) ?? -1
+    if current >= 0 && current == revision { return }
+    let address = ""
+    revision = -1
+    if current >= 0 && (try settings(db)) is .Ok(values) {
+        let endpoint = values.resolve("diagnostics.otlp_endpoint",.None,.None)
+        if endpoint.value is .Str { value } { address = value.clone() }
+        revision = current
+    }
+    Diagnostics.set(address,dir)
+}
+
+priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Diagnostics, Pages, std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
     let children = Vec.new_linear<SshChild>()
     defer Vec.drain_with(move children) { move child =>
@@ -138,6 +153,8 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
     let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
+    let export_revision: i64 = -1
+    sync_export(db,listener.dir,mut export_revision)
     let advertised = listener.endpoint.host.clone()
     Pages.advertise(listener.endpoint)
     let drift = FleetDrift {}
@@ -266,7 +283,17 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                 }
             }
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
+            let request = input is .Frame(.Request(_,_,_))
+            if request { Diagnostics.begin() }
             let result = turn(mut state, slot, input, listener, db)?
+            if request {
+                sync_export(db,listener.dir,mut export_revision)
+                let failed = false
+                if result is .Frames(frames) {
+                    for frame in frames { if frame is .Error(_,_) { failed = true; break } }
+                }
+                Diagnostics.finish(failed)
+            }
             if input is .Hello(_,_) | .Left {
                 listener.device_links = Map.new()
                 for key in state.sessions.keys_view() {
@@ -309,7 +336,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                     if key.0 == "" { follow_move(mut state,db,key.1)? }
                 }
             }
-            if done.refresh { state.fleet = .None; state.revision += 1 }
+            if done.refresh { sync_export(db,listener.dir,mut export_revision); state.fleet = .None; state.revision += 1 }
             if done.notice { continue }
             if abort_tail(mut state, done.slot, done.stamp) is .Some(reset) {
                 send_peer(mut host,mut transport,done.slot,reset)
@@ -340,6 +367,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             sweep = now + 30000000000
         }
         if now >= refresh {
+            sync_export(db,listener.dir,mut export_revision)
             state.fleet = .None
             check_loadouts(mut drift,listener.subjects,state,jobs,mut charges,mut stamp,now)
             schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
@@ -387,7 +415,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
     }
 }
 
-pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { FleetExtras, Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { FleetExtras, Pages, DreamChief, DreamCalendar, Contributions, Diagnostics, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
     initialize_events(db,listener.subjects)?
     let welcome = ftll.protocol.Welcome { software: .Some(listener.software.clone()), protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
@@ -455,5 +483,5 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
 }
 
 pub fn Listener.listen_pages(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { Pages, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
-    provide { FleetExtras.Empty } { listener.listen_fleet(db,mut socket)? }
+    provide { FleetExtras.Empty, Diagnostics.Off } { listener.listen_fleet(db,mut socket)? }
 }

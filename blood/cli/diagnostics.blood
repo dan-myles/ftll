@@ -1,0 +1,41 @@
+namespace ftll.cli
+
+priv fn span_slot() -> std.sync.Mutex<Option<ftll.otlp.Span>> {
+    std.sync.Mutex.new(.None)
+}
+
+priv fn close_slot(move slot: std.sync.Mutex<Option<ftll.otlp.Span>>) {
+    let _ = std.sync.Mutex.into_inner(move slot)
+}
+
+priv layer Diagnostics(env: std.sys.EnvMap, move handle: ftll.otlp.Export): ftll.construct.Diagnostics
+    needs { std.sys.Clock, std.sys.Random } {
+    let exporter: ftll.otlp.Export = move handle
+    defer ftll.otlp.close(move exporter)
+    defer ftll.otlp.Export.stop(exporter)
+    let current: std.sync.Mutex<Option<ftll.otlp.Span>> = span_slot()
+    defer close_slot(move current)
+
+    fn set(address: str, dir: str) {
+        provide { std.sys.Env.Fixed(env.clone()) } { let _ = exporter.set(address,dir) }
+    }
+
+    fn begin() {
+        if !exporter.enabled() { return }
+        std.sync.Mutex.with(current) { mut slot =>
+            slot = exporter.start("ftll.construct",.Info,"request",.None)
+        }
+    }
+
+    fn finish(failed: bool) {
+        let span = std.sync.Mutex.with(current) { mut slot => slot.take() }
+        let .Some(trace) = move span else { return }
+        if failed {
+            trace.fields.put("otel.status_code","ERROR")
+            let fields = trace.fields.clone()
+            fields.put("message","Construct request failed")
+            exporter.log("ftll.construct",.Warn,move fields,.Some(trace))
+        }
+        exporter.finish(move trace)
+    }
+}

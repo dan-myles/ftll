@@ -173,3 +173,32 @@ test "extending a pause preserves the first boundary and expiry records the miss
         assert brief.merged[0].text == "#3 merged: Demo" && brief.blocked[0].text == "Demo waits for you"
     }
 }
+
+test "a replayed or stale Resume cannot clear a later breaker" {
+    provide { std.sys.Host, ftll.store.Sqlite, Contributions.Core, DreamCalendar.Local } {
+        let db = open(":memory:",Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO hubs(project,pm,updated,failures,alert)
+            VALUES('p:q','pm',1,5,'{"kind":"failures","message":"Stopped","at":1}')"#)?
+        let snapshot = queue_snapshot(db,"",2)?
+        let key = "alert:breaker:p:q:1"
+        assert snapshot.entries[0].key == key
+        let .Some(card) = snapshot.entries[0].decision_card else { fail ftll.store.Error.Invalid }
+        assert card.options[0].label == "Resume" && card.options[1].label == "Dismiss"
+        let answer = ftll.protocol.QueueAnswer.Text { text: "Resume" }
+        answer_alert(db,"",key,answer,3)?
+        assert db.integer("SELECT count(*) FROM hubs WHERE failures=0 AND alert IS NULL",[])? == 1
+        db.batch(r#"UPDATE hubs SET failures=5,alert='{"kind":"failures","message":"Stopped","at":5}'"#)?
+        answer_alert(db,"",key,answer,6)?
+        let stale = try { answer_alert(db,"","alert:breaker:p:q:4",answer,6)?; false } catch {
+            Rejected { code: "conflict",.. } => true
+            _ => ?
+        }
+        assert stale
+        assert db.integer("SELECT count(*) FROM hubs WHERE failures=5 AND alert IS NOT NULL",[])? == 1
+        answer_alert(db,"","alert:breaker:p:q:5",.Dismiss,7)?
+        assert queue_snapshot(db,"",8)?.total == 0
+        assert db.integer("SELECT count(*) FROM hubs WHERE alert IS NOT NULL",[])? == 1
+        assert db.last_seq()? == 3
+    }
+}

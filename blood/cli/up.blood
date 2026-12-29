@@ -64,7 +64,7 @@ priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftl
 }
 
 priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, move role: str) -> u8
-    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Workers, ftll.visual.Typography, ftll.construct.Socket,
+    needs { ftll.otlp.Metrics, std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Workers, ftll.visual.Typography, ftll.construct.Socket,
         std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random,
         ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
     let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
@@ -80,6 +80,9 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     defer ftll.gateway.close(move gateway)
     let listeners = std.sync.Channel.new<std.os.Fd>(1)
     defer std.sync.Channel.close_drain(move listeners) { move fd => std.sys.Net.close_quiet(move fd) }
+    let exporter = ftll.otlp.new()
+    let sender = std.sync.Mutex.new(exporter.sender())
+    defer ftll.otlp.Sender.close(std.sync.Mutex.into_inner(move sender))
     scope {
         let fonts = visual_fonts()
         if fonts.is_some() { ftll.tools.set_renderer(tools,pool) }
@@ -104,7 +107,13 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
             }
         }
         defer std.tasks.Task.cancel(move web)
-        provide { Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+        let telemetry = fork {
+            provide { http.DnsLookup, http.TlsNone } {
+                std.sync.Mutex.with(sender) { mut receiver => receiver.run() }
+            }
+        }
+        defer std.tasks.Task.cancel(move telemetry)
+        provide { Diagnostics(environment,move exporter), Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
             Routes(config,environment,routes,ftll.provision.controller(),ssh.share(),ftll.construct.updates(),ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
             Pages(config.data_dir,routes,environment,tools.share()) } {
             ftll.construct.run_with_fleet(config,move registry) catch {
@@ -117,7 +126,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
 }
 
 priv fn serve(gate: view std.sync.Shared<std.sync.Mutex<ftll.satellite.HomeUpdate>>,config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
-    needs { std.sys.Process, std.sys.TlsRoots, pty.PtySys, ftll.terminals.JobControl, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
+    needs { ftll.otlp.Metrics, std.sys.Process, std.sys.TlsRoots, pty.PtySys, ftll.terminals.JobControl, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
         Workers, ftll.visual.Typography, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
         std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {

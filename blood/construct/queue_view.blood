@@ -3,9 +3,11 @@ namespace ftll.construct
 priv fn explain(entry: ftll.protocol.QueueEntry) -> Option<ftll.protocol.Decision> {
     let changes: Vec<ftll.protocol.OptionChange> = []
     let context = entry.detail.clone()
-    let why = if entry.item is .Some(item) {
+    let why = if entry.key.starts_with("approval:") || entry.key.starts_with("input:") {
+        let .Some(item) = entry.item else { return .None }
         match item.body {
             .ApprovalRequest { action, resources, always, .. } => {
+                if !entry.key.starts_with("approval:") { return .None }
                 let .Some(machine) = entry.machine else { return .None }
                 context = "${machine.value} requested $action for ${std.text.join(resources, ", ")}."
                 changes.push(ftll.protocol.OptionChange { label: "Allow once", consequence: "Run this request and ask again next time." })
@@ -16,6 +18,7 @@ priv fn explain(entry: ftll.protocol.QueueEntry) -> Option<ftll.protocol.Decisio
                 "This action falls outside the permissions you gave the thread."
             }
             .UserInputRequest { questions, .. } => {
+                if !entry.key.starts_with("input:") { return .None }
                 context = "The agent is waiting for your answers to ${questions.len()} question(s)."
                 for question in questions {
                     for option in question.options {
@@ -28,7 +31,48 @@ priv fn explain(entry: ftll.protocol.QueueEntry) -> Option<ftll.protocol.Decisio
             }
             _ => return .None
         }
-    } else if entry.kind == .Notice && !entry.options.is_empty() {
+    } else if entry.key.starts_with("alert:breaker:") {
+        changes.push(ftll.protocol.OptionChange { label: "Resume", consequence: "Reset the stop and let the swarm take new work." })
+        changes.push(ftll.protocol.OptionChange { label: "Dismiss", consequence: "Leave the swarm stopped." })
+        "The swarm hit its limit. Only you can restart it early."
+    } else if entry.key.starts_with("board:grant:") {
+        changes.push(ftll.protocol.OptionChange { label: "Grant another round", consequence: "Raise this task’s limit by one round and notify the worker." })
+        changes.push(ftll.protocol.OptionChange { label: "Dismiss", consequence: "Keep the current limit and tell the worker you declined." })
+        "The worker has used its review allowance. Only you can extend it."
+    } else if entry.key.starts_with("dream:") {
+        changes.push(ftll.protocol.OptionChange { label: "Keep them", consequence: "Leave the tasks on the Board and keep the habits on probation." })
+        changes.push(ftll.protocol.OptionChange { label: "Dismiss them", consequence: "Cancel these tasks and discard these habits." })
+        changes.push(ftll.protocol.OptionChange { label: "Dismiss", consequence: "Close the request without changing tasks or habits." })
+        "These proposals came from a dream. Only you can decide which ones become ongoing work."
+    } else if entry.key.starts_with("ask:") && entry.push_hooks.is_some() {
+        context = entry.title.clone()
+        changes.push(ftll.protocol.OptionChange { label: "Decline", consequence: "Stop the push." })
+        changes.push(ftll.protocol.OptionChange { label: "Allow once", consequence: "Run these hooks for this push only." })
+        changes.push(ftll.protocol.OptionChange { label: "Push without hooks", consequence: "Send the changes without running the hooks." })
+        changes.push(ftll.protocol.OptionChange { label: "Always allow these hooks in this project", consequence: "Run the hooks now and remember this set for the project." })
+        "These hooks run project code on your machine and need your permission."
+    } else if entry.key.starts_with("ask:") && entry.secret_name.is_some() {
+        context = entry.title.clone()
+        changes.push(ftll.protocol.OptionChange { label: "Save to vault", consequence: "Save the value in the vault and send the agent only the outcome." })
+        changes.push(ftll.protocol.OptionChange { label: "Decline", consequence: "Leave the vault unchanged." })
+        "Only you can supply the private value."
+    } else if entry.key.starts_with("ask:build:") {
+        context = entry.title.clone()
+        changes.push(ftll.protocol.OptionChange { label: "Allow once", consequence: "Queue this build. Ask again for the next build." })
+        changes.push(ftll.protocol.OptionChange { label: "Always for this thread", consequence: "Queue this build and allow future builds from this thread." })
+        changes.push(ftll.protocol.OptionChange { label: "Decline", consequence: "Do not queue the build." })
+        "This thread has no permission to run builds on your hosts."
+    } else if entry.key.starts_with("ask:vault:") {
+        context = entry.title.clone()
+        changes.push(ftll.protocol.OptionChange { label: "Decline", consequence: "Leave the command unstarted." })
+        changes.push(ftll.protocol.OptionChange { label: "Allow once", consequence: "Run this command once with the listed environment." })
+        "This thread needs permission to run with private configuration."
+    } else if entry.key.starts_with("chief:") {
+        changes.push(ftll.protocol.OptionChange { label: "Approve", consequence: "Run the exact command shown below once." })
+        changes.push(ftll.protocol.OptionChange { label: "Decline", consequence: "Do not run the command. Tell Construct you declined." })
+        "This action exceeds Construct's authority."
+    } else if entry.key.starts_with("board:") || entry.key.starts_with("artifact:") ||
+        ((entry.key.starts_with("ask:") || entry.key.starts_with("notice:")) && (!entry.options.is_empty() || (entry.other ?? false))) {
         for label in entry.options {
             changes.push(ftll.protocol.OptionChange { label: label.clone(), consequence: "Send “$label” back to the author." })
         }
@@ -110,17 +154,7 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
             }
         }
     }
-    for machine in machines(db)? {
-        if machine.status == .Online { continue }
-        for row in db.query("SELECT count(*),min(queued_at) FROM outbox WHERE machine=?1 AND state='queued' GROUP BY machine", [.Text(machine.id.value.clone())])? {
-            let at = std.num.max(machine.last_seen, row[1].integer()?)
-            if at + 60000 > now { continue }
-            let count = row[0].integer()?
-            let things = if count == 1 { "message" } else { "messages" }
-            entries.push(ftll.protocol.QueueEntry { key: "alert:offline:${machine.id.value}:${machine.last_seen}", kind: .Alert,
-                at, title: "Offline, $count $things waiting", detail: "They go once it is back.", machine: .Some(machine.id.clone()) })
-        }
-    }
+    alert_entries(db,now,mut entries)?
     entries
 }
 
