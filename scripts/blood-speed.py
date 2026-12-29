@@ -497,7 +497,7 @@ def main():
             bins = {"rust": ROOT / "target/release", "blood": release}
             if "rust" in sides:
                 subprocess.run(["cargo", "build", "--locked", "--release", "-j3",
-                                "-p", "ftll-cli", "-p", "ftll-desktop"], check=True)
+                                "-p", "ftll-cli", "-p", "ftll-desktop", "--features", "rune/tooling"], check=True)
             for mode, entry, binary in [("fleet", "cli", "ftll"), ("scenes", "desktop", "ftll-desktop"),
                                         ("profile", "desktop.profile", "profile")]:
                 if args.only in (None, mode) or (args.only == "fleet" and mode == "scenes"):

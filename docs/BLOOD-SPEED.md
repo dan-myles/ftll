@@ -2,7 +2,8 @@
 
 Run `scripts/blood-speed.py --window > speed.jsonl` from a clean checkout.
 Use the workspace Blood toolchain, Cargo and OpenCode 2.4.6. The command builds
-release programs and makes five runs, alternating which implementation goes
+release programs with Rune’s `tooling` feature for `--snap` and makes five
+runs, alternating which implementation goes
 first. Omit `--window` to keep the apps headless. Use `--blood-only` without the
 Rust workspace. The first JSON line identifies the revision and options.
 Individual samples include system load. The last lines give the median and
