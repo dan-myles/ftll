@@ -9,24 +9,25 @@ priv fn native_text(text: str) -> Object needs { Cocoa } {
 
 @c_fn("ftll_menu_command")
 pub fn menu_command(_target: Object, _cmd: Selector, item: Object) {
-    provide { Cocoa } { Cocoa.push(queue(), Cocoa.represented(item)) }
+    provide { Cocoa } { if Cocoa.represented(item) is .Some(command) { Cocoa.push(queue(), command) } }
 }
 
 @c_fn("ftll_validate")
 pub fn validate_command(_target: Object, _cmd: Selector, item: Object) -> u8 {
     provide { Cocoa } {
-        if Cocoa.action(item).raw != Cocoa.sel_register(c"ftllCommand:").raw { return 1 }
-        if Cocoa.attached(item, Cocoa.sel_register(c"ftllAvailable")).raw == 0 { 0 } else { 1 }
+        let .Some(action) = Cocoa.action(item) else { return 1 }
+        if action.raw != Cocoa.sel_register(c"ftllCommand:").raw { return 1 }
+        if Cocoa.attached(item, Cocoa.sel_register(c"ftllAvailable")).is_none() { 0 } else { 1 }
     }
 }
 
-priv fn new_menu(bar: Object, title: Object, index: u64) -> Object needs { Cocoa } {
-    let menu = Cocoa.create(Cocoa.menu())
+priv fn new_menu(bar: Object, title: Object, index: u64) -> Option<Object> needs { Cocoa } {
+    let .Some(menu) = Cocoa.create(Cocoa.menu()) else { return .None }
     defer Cocoa.release(menu)
     Cocoa.set_title(menu, title)
-    let item = Cocoa.insert_item(bar, title, Selector { raw: 0 }, ns(c""), index)
+    let item = Cocoa.insert_item(bar, title, .None, ns(c""), index)
     Cocoa.set_submenu(item, menu)
-    menu
+    .Some(menu)
 }
 
 priv fn install_commands(app: Object, delegate: Object, cls: Class) -> bool needs { Cocoa } {
@@ -34,12 +35,14 @@ priv fn install_commands(app: Object, delegate: Object, cls: Class) -> bool need
     let action = Cocoa.sel_register(c"ftllCommand:")
     if Cocoa.method(cls, action, Cocoa.menu_command().raw(), c"v@:@") == 0 ||
         Cocoa.method(cls, Cocoa.sel_register(c"validateMenuItem:"), Cocoa.validate().raw(), c"B@:@") == 0 { return false }
-    let bar = Cocoa.bar(app)
+    let .Some(bar) = Cocoa.bar(app) else { return false }
     if Cocoa.size(bar) < 4 { return false }
-    let _ = new_menu(bar, ns(c"File"), 1)
-    Cocoa.help_menu(app, new_menu(bar, ns(c"Help"), 5))
-    let first = Cocoa.submenu(Cocoa.item(bar, 0))
-    let about = Cocoa.insert_item(first, ns(c"About FTLL"), Cocoa.sel_register(c"orderFrontStandardAboutPanel:"), ns(c""), 0)
+    if new_menu(bar, ns(c"File"), 1).is_none() { return false }
+    let .Some(help) = new_menu(bar, ns(c"Help"), 5) else { return false }
+    Cocoa.help_menu(app, help)
+    let .Some(top) = Cocoa.item(bar, 0) else { return false }
+    let .Some(first) = Cocoa.submenu(top) else { return false }
+    let about = Cocoa.insert_item(first, ns(c"About FTLL"), .Some(Cocoa.sel_register(c"orderFrontStandardAboutPanel:")), ns(c""), 0)
     Cocoa.target(about, app)
     let groups = [
         "settings.open keybindings.open",
@@ -59,15 +62,16 @@ priv fn install_commands(app: Object, delegate: Object, cls: Class) -> bool need
         "Keybindings|Command palette"
     ]
     let items = Cocoa.empty(Cocoa.queue())
-    Cocoa.attach(app, Cocoa.sel_register(c"ftllMenuItems"), items, 1)
+    Cocoa.attach(app, Cocoa.sel_register(c"ftllMenuItems"), .Some(items), 1)
     for i in 0..groups.len() {
-        let menu = Cocoa.submenu(Cocoa.item(bar, i))
+        let .Some(heading) = Cocoa.item(bar, i) else { continue }
+        let .Some(menu) = Cocoa.submenu(heading) else { continue }
         let ids = groups[i].split(" ")
         let titles = labels[i].split("|")
         for j in 0..ids.len() {
             let id = ids[j]
             let item = Cocoa.add(menu, native_text(titles[j]), action, ns(c""))
-            Cocoa.attach(item, Cocoa.sel_register(c"ftllCommandTitle"), Cocoa.caption(item), 1)
+            Cocoa.attach(item, Cocoa.sel_register(c"ftllCommandTitle"), .Some(Cocoa.caption(item)), 1)
             Cocoa.target(item, delegate)
             Cocoa.represent(item, native_text("menu.$id"))
             Cocoa.push(items, item)
@@ -92,21 +96,21 @@ priv fn sync_menu(mut menu: NativeMenu, state: ftll.ui.App) needs { Cocoa } {
     menu.entries = move entries
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
-    let items = Cocoa.attached(app_object(), Cocoa.sel_register(c"ftllMenuItems"))
+    let .Some(items) = Cocoa.attached(app_object(), Cocoa.sel_register(c"ftllMenuItems")) else { return }
     let available = Cocoa.sel_register(c"ftllAvailable")
     for i in 0..Cocoa.count(items) {
         let item = Cocoa.get(items, i)
-        let name = Cocoa.bytes(Cocoa.represented(item)).to_str() ?? ""
+        let .Some(command) = Cocoa.represented(item) else { continue }
+        let name = Cocoa.bytes(command).to_str() ?? ""
         if !name.starts_with("menu.") { continue }
-        Cocoa.attach(item, available, Object { raw: 0 }, 1)
+        Cocoa.attach(item, available, .None, 1)
         Cocoa.shortcut(item, ns(c""))
         // Unavailable commands still have visible titles. Reset them when
         // changing language or switching away from a thread-specific action.
-        let original = Cocoa.attached(item, Cocoa.sel_register(c"ftllCommandTitle"))
-        if original.raw != 0 { Cocoa.set_title(item, native_word(menu.language, Cocoa.bytes(original).to_str() ?? "")) }
+        if Cocoa.attached(item, Cocoa.sel_register(c"ftllCommandTitle")) is .Some(original) { Cocoa.set_title(item, native_word(menu.language, Cocoa.bytes(original).to_str() ?? "")) }
         for entry in menu.entries {
             if entry.id != name[5..name.len()] { continue }
-            Cocoa.attach(item, available, Cocoa.represented(item), 1)
+            Cocoa.attach(item, available, .Some(command), 1)
             Cocoa.set_title(item, native_text(entry.title))
             let mods = entry.mods
             let flags: u64 = 0

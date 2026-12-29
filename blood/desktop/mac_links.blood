@@ -5,10 +5,9 @@ namespace ftll.desktop
 priv fn link_list() -> Object needs { Cocoa } {
     let app = app_object()
     let key = Cocoa.sel_register(c"ftllPendingURLs")
-    let saved = Cocoa.attached(app, key)
-    if saved.raw != 0 { return saved }
+    if Cocoa.attached(app, key) is .Some(saved) { return saved }
     let list = Cocoa.empty(Cocoa.queue())
-    Cocoa.attach(app, key, list, 1)
+    Cocoa.attach(app, key, .Some(list), 1)
     list
 }
 

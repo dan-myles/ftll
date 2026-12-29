@@ -35,7 +35,7 @@ priv fn window_hidden(handle: u64) -> bool needs { Cocoa } {
 priv fn sample_window(handle: u64, info: ui.WindowInfo, restore: Option<Placement>) -> Option<Placement> needs { Cocoa } {
     let .Some(window) = native_window(handle) else { return .None }
     let .Some(screen) = Cocoa.get_class(c"NSScreen") else { return .None }
-    let screens = Cocoa.shared_list(screen,Cocoa.sel_register(c"screens"))
+    let .Some(screens) = Cocoa.shared_list(screen,Cocoa.sel_register(c"screens")) else { return .None }
     if Cocoa.count(screens) == 0 { return .None }
     let frame = Cocoa.sel_register(c"frame")
     let top = Cocoa.frame(Cocoa.get(screens,0),frame).h

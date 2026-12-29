@@ -3,13 +3,12 @@ namespace ftll.desktop
 priv fn dictate(menu: Object) -> bool needs { Cocoa } {
     let target = Cocoa.sel_register(c"startDictation:")
     for i in 0..Cocoa.size(menu) {
-        let item = Cocoa.item(menu, i)
-        if Cocoa.action(item).raw == target.raw {
+        let .Some(item) = Cocoa.item(menu, i) else { continue }
+        if Cocoa.action(item) is .Some(action) && action.raw == target.raw {
             Cocoa.activate(menu, i)
             return true
         }
-        let sub = Cocoa.submenu(item)
-        if sub.raw != 0 && dictate(sub) { return true }
+        if Cocoa.submenu(item) is .Some(sub) && dictate(sub) { return true }
     }
     false
 }
@@ -23,8 +22,8 @@ priv fn stop_synth(mut page: Page) needs { Cocoa } {
 
 priv fn speak(mut page: Page, text: str) -> bool needs { Cocoa } {
     stop_synth(mut page)
-    page.synth = Cocoa.create(Cocoa.synthesizer())
-    if page.synth.raw == 0 { return false }
+    let .Some(synth) = Cocoa.create(Cocoa.synthesizer()) else { return false }
+    page.synth = synth
     let rate = Cocoa.rate(page.synth)
     if rate > 0.0 { page.state.speech.base = rate }
     provide { std.mem.Arena } {
@@ -54,7 +53,7 @@ priv fn voice_effects(mut page: Page) -> bool needs { Cocoa } {
                 page.state.speech = ftll.ui.Speech { generation: page.state.speech.generation + 1 }
                 return true
             }
-            .Dictate => if !dictate(Cocoa.bar(app_object())) {
+            .Dictate => if !(Cocoa.bar(app_object()) is .Some(bar) && dictate(bar)) {
                 page.state.problem = .Local("Dictation is unavailable on this Mac")
                 return true
             }

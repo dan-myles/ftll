@@ -14,21 +14,21 @@ priv struct Selector { priv raw: u64 }
 
 pub extern service Cocoa {
     @objc_class("NSSpellChecker") fn spelling() -> Class
-    @objc("sharedSpellChecker") fn checker(cls: Class) -> Object
+    @objc("sharedSpellChecker") fn checker(cls: Class) -> Option<Object>
     @objc("length") fn text_length(text: Object) -> u64
     fn check_word(obj: Object, sel: Selector, text: Object, start: u64) -> WordRange = "objc_msgSend"
-    fn corrections(obj: Object, sel: Selector, move range: WordRange, text: Object, language: Object, tag: i64) -> Object = "objc_msgSend"
+    fn corrections(obj: Object, sel: Selector, move range: WordRange, text: Object, language: Option<Object>, tag: i64) -> Option<Object> = "objc_msgSend"
     @objc("learnWord:") fn learn(checker: Object, word: Object)
-    @objc("menu") fn parent_menu(item: Object) -> Object
-    fn popup(menu: Object, sel: Selector, item: Object, move point: Point, view_: Object) -> u8 = "objc_msgSend"
+    @objc("menu") fn parent_menu(item: Object) -> Option<Object>
+    fn popup(menu: Object, sel: Selector, item: Option<Object>, move point: Point, view_: Object) -> u8 = "objc_msgSend"
     fn mouse(window: Object, sel: Selector) -> Point = "objc_msgSend"
     @c_symbol("ftll_correct") fn correction() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
-    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:") fn insert_item(menu: Object, title: Object, action: Selector, key: Object, at: u64) -> Object
+    @objc("insertItemWithTitle:action:keyEquivalent:atIndex:") fn insert_item(menu: Object, title: Object, action: Option<Selector>, key: Object, at: u64) -> Object
     @objc("setSubmenu:") fn set_submenu(item: Object, menu: Object)
     @objc("setHelpMenu:") fn help_menu(app: Object, menu: Object)
     @objc("setKeyEquivalentModifierMask:") fn modifiers(item: Object, flags: u64)
     @objc("setRepresentedObject:") fn represent(item: Object, value: Object)
-    @objc("representedObject") fn represented(item: Object) -> Object
+    @objc("representedObject") fn represented(item: Object) -> Option<Object>
     @c_symbol("ftll_menu_command") fn menu_command() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_validate") fn validate() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
     @objc("absoluteString") fn absolute(url: Object) -> Option<Object>
@@ -50,19 +50,19 @@ pub extern service Cocoa {
     @objc("stopSpeaking") fn silence(obj: Object)
     @objc("pauseSpeakingAtBoundary:") fn pause(obj: Object, boundary: u64)
     @objc("continueSpeaking") fn resume(obj: Object)
-    @objc("action") fn action(obj: Object) -> Selector
+    @objc("action") fn action(obj: Object) -> Option<Selector>
     @objc_class("NSAlert") fn alert() -> Class
     @objc("setMessageText:") fn message(obj: Object, title: Object)
     @objc("setInformativeText:") fn explain(obj: Object, text: Object)
     @objc("addButtonWithTitle:") fn button(obj: Object, title: Object) -> Object
     @objc("runModal") fn modal(obj: Object) -> i64
     @objc_class("NSView") fn view() -> Class
-    @objc("contentView") fn content(obj: Object) -> Object
+    @objc("contentView") fn content(obj: Object) -> Option<Object>
     @objc("subviews") fn children(obj: Object) -> Object
     @objc("shellHandle") fn handle(obj: Object) -> u64
     @objc("addSubview:") fn append_view(obj: Object, child: Object)
     @objc("removeFromSuperview") fn detach(obj: Object)
-    fn shared_list(cls: Class, sel: Selector) -> Object = "objc_msgSend"
+    fn shared_list(cls: Class, sel: Selector) -> Option<Object> = "objc_msgSend"
     fn frame(obj: Object, sel: Selector) -> StudioFrame = "objc_msgSend"
     fn position(obj: Object, sel: Selector, move point: Point) = "objc_msgSend"
     fn toggle(obj: Object, sel: Selector, sender: Object) = "objc_msgSend"
@@ -91,13 +91,13 @@ pub extern service Cocoa {
     @objc("removeAllObjects") fn clear(obj: Object)
     @objc("isKindOfClass:") fn instance(obj: Object, cls: Class) -> u8
     @objc("performActionForItemAtIndex:") fn activate(menu: Object, i: u64)
-    @objc("applicationDockMenu:") fn dock_menu(delegate: Object, app: Object) -> Object
+    @objc("applicationDockMenu:") fn dock_menu(delegate: Object, app: Object) -> Option<Object>
     @objc("count") fn count(obj: Object) -> u64
     @objc("objectAtIndex:") fn get(obj: Object, i: u64) -> Object
-    @objc("delegate") fn delegate(obj: Object) -> Object
+    @objc("delegate") fn delegate(obj: Object) -> Option<Object>
     @objc("windows") fn windows(obj: Object) -> Object
     @objc("registerForDraggedTypes:") fn register(obj: Object, types: Object)
-    @objc("draggingDestinationWindow") fn drop_window(info: Object) -> Object
+    @objc("draggingDestinationWindow") fn drop_window(info: Object) -> Option<Object>
     fn drop_point(info: Object, sel: Selector) -> Point = "objc_msgSend"
     @objc_class("NSUserDefaults") fn defaults() -> Class
     @objc("standardUserDefaults") fn standard_defaults(cls: Class) -> Object
@@ -108,25 +108,25 @@ pub extern service Cocoa {
     @objc_class("NSNumber") fn number() -> Class
     @objc("numberWithDouble:") fn decimal(cls: Class, value: f64) -> Object
     @objc("doubleValue") fn double_value(obj: Object) -> f64
-    @objc("draggingPasteboard") fn pasteboard(obj: Object) -> Object
-    @objc("propertyListForType:") fn property(obj: Object, kind: Object) -> Object
+    @objc("draggingPasteboard") fn pasteboard(obj: Object) -> Option<Object>
+    @objc("propertyListForType:") fn property(obj: Object, kind: Object) -> Option<Object>
     @objc("setTitle:") fn set_title(obj: Object, title: Object)
     @objc("title") fn caption(obj: Object) -> Object
-    @objc("mainMenu") fn bar(obj: Object) -> Object
-    @objc("itemAtIndex:") fn item(obj: Object, i: u64) -> Object
-    @objc("submenu") fn submenu(obj: Object) -> Object
+    @objc("mainMenu") fn bar(obj: Object) -> Option<Object>
+    @objc("itemAtIndex:") fn item(obj: Object, i: u64) -> Option<Object>
+    @objc("submenu") fn submenu(obj: Object) -> Option<Object>
     @objc("numberOfItems") fn size(obj: Object) -> u64
     @objc("setKeyEquivalent:") fn shortcut(obj: Object, key: Object)
-    @objc("new") fn create(cls: Class) -> Object
+    @objc("new") fn create(cls: Class) -> Option<Object>
     @objc("release") fn release(obj: Object)
     @objc("addItemWithTitle:action:keyEquivalent:") fn add(obj: Object, title: Object, action: Selector, key: Object) -> Object
     @objc("setTarget:") fn target(obj: Object, target: Object)
-    fn attach(obj: Object, key: Selector, value: Object, policy: u64) = "objc_setAssociatedObject"
-    fn attached(obj: Object, key: Selector) -> Object = "objc_getAssociatedObject"
+    fn attach(obj: Object, key: Selector, value: Option<Object>, policy: u64) = "objc_setAssociatedObject"
+    fn attached(obj: Object, key: Selector) -> Option<Object> = "objc_getAssociatedObject"
     fn class_of(obj: Object) -> Class = "object_getClass"
     fn method(cls: Class, sel: Selector, imp: u64, types: std.ffi.CStr) -> u8 = "class_addMethod"
     @objc("magnification") fn magnification(obj: Object) -> f64
-    @objc("window") fn event_window(obj: Object) -> Object
+    @objc("window") fn event_window(obj: Object) -> Option<Object>
     @c_symbol("ftll_magnify") fn magnify() -> std.ffi.CFn<fn(Object, Selector, Object) -> ()>
     @c_symbol("ftll_enter") fn enter() -> std.ffi.CFn<fn(Object, Selector, Object) -> u64>
     @c_symbol("ftll_drop") fn drop() -> std.ffi.CFn<fn(Object, Selector, Object) -> u8>
@@ -138,7 +138,12 @@ pub extern service Cocoa {
 priv fn app_object() -> Object needs { Cocoa } { Cocoa.shared(Cocoa.application()) }
 priv fn ns(s: std.ffi.CStr) -> Object needs { Cocoa } { Cocoa.text(Cocoa.string(), s) }
 priv fn queue() -> Object needs { Cocoa } {
-    Cocoa.attached(app_object(), Cocoa.sel_register(c"ftllEvents"))
+    let app = app_object()
+    let key = Cocoa.sel_register(c"ftllEvents")
+    if Cocoa.attached(app, key) is .Some(list) { return list }
+    let list = Cocoa.empty(Cocoa.queue())
+    Cocoa.attach(app, key, .Some(list), 1)
+    list
 }
 
 // Keep the NSEvent in the main-thread queue until the runner can match the
@@ -153,16 +158,18 @@ priv enum DesktopEvent { Text(str), Pinch(u64, f32), Files(u64, f32, f32, Vec<st
 @c_fn("ftll_enter")
 pub fn enter_files(_receiver: Object, _cmd: Selector, info: Object) -> u64 {
     provide { Cocoa } {
-        let paths = Cocoa.property(Cocoa.pasteboard(info), ns(c"NSFilenamesPboardType"))
-        if paths.raw == 0 || Cocoa.instance(paths, Cocoa.array()) == 0 { 0 } else { 1 }
+        let .Some(board) = Cocoa.pasteboard(info) else { return 0 }
+        let .Some(paths) = Cocoa.property(board, ns(c"NSFilenamesPboardType")) else { return 0 }
+        if Cocoa.instance(paths, Cocoa.array()) == 0 { 0 } else { 1 }
     }
 }
 
 @c_fn("ftll_drop")
 pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
     provide { Cocoa } {
-        let paths = Cocoa.property(Cocoa.pasteboard(info), ns(c"NSFilenamesPboardType"))
-        if paths.raw == 0 || Cocoa.instance(paths, Cocoa.array()) == 0 { return 0 }
+        let .Some(board) = Cocoa.pasteboard(info) else { return 0 }
+        let .Some(paths) = Cocoa.property(board, ns(c"NSFilenamesPboardType")) else { return 0 }
+        if Cocoa.instance(paths, Cocoa.array()) == 0 { return 0 }
         let pending = queue()
         let count = Cocoa.count(paths)
         if count == 0 || count > 256 { return 0 }
@@ -170,11 +177,13 @@ pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
             if Cocoa.instance(Cocoa.get(paths, i), Cocoa.string()) == 0 { return 0 }
         }
         // Preserve the destination and point before AppKit retires the drag.
-        let window = Cocoa.drop_window(info)
+        let .Some(window) = Cocoa.drop_window(info) else { return 0 }
+        let .Some(content) = Cocoa.content(window) else { return 0 }
+        let .Some(delegate) = Cocoa.delegate(window) else { return 0 }
         let point = Cocoa.drop_point(info, Cocoa.sel_register(c"draggingLocation"))
-        let frame = Cocoa.frame(Cocoa.content(window), Cocoa.sel_register(c"bounds"))
+        let frame = Cocoa.frame(content, Cocoa.sel_register(c"bounds"))
         let batch = Cocoa.empty(Cocoa.queue())
-        Cocoa.push(batch, Cocoa.delegate(window))
+        Cocoa.push(batch, delegate)
         Cocoa.push(batch, Cocoa.decimal(Cocoa.number(), point.x))
         Cocoa.push(batch, Cocoa.decimal(Cocoa.number(), frame.h - point.y))
         Cocoa.push(batch, paths)
@@ -185,7 +194,7 @@ pub fn drop_files(_receiver: Object, _cmd: Selector, info: Object) -> u8 {
 
 @c_fn("ftll_dock")
 pub fn dock_menu(_receiver: Object, cmd: Selector, app: Object) -> Object {
-    provide { Cocoa } { Cocoa.attached(app, cmd) }
+    provide { Cocoa } { Cocoa.attached(app, cmd) ?? Object { raw: 0 } }
 }
 
 @c_fn("ftll_window")
@@ -204,19 +213,22 @@ pub fn menu_swarm(_receiver: Object, cmd: Selector, _sender: Object) {
 
 priv fn install_menus() -> bool needs { Cocoa } {
     let app = app_object()
-    let delegate = Cocoa.delegate(app)
+    let .Some(delegate) = Cocoa.delegate(app) else { return false }
     let cls = Cocoa.class_of(delegate)
     let dock = Cocoa.dock().raw()
     let window = Cocoa.window().raw()
     let selector = Cocoa.sel_register(c"applicationDockMenu:")
     let action = Cocoa.sel_register(c"ftllNewWindow:")
     if Cocoa.method(cls, selector, dock, c"@@:@") == 0 || Cocoa.method(cls, action, window, c"v@:@") == 0 { return false }
-    Cocoa.attach(app, Cocoa.sel_register(c"ftllEvents"), Cocoa.empty(Cocoa.queue()), 1)
-    let menu = Cocoa.create(Cocoa.menu())
+    let .Some(menu) = Cocoa.create(Cocoa.menu()) else { return false }
     defer Cocoa.release(menu)
-    let first = Cocoa.submenu(Cocoa.item(Cocoa.bar(app), 0))
+    let .Some(bar) = Cocoa.bar(app) else { return false }
+    if Cocoa.size(bar) == 0 { return false }
+    let .Some(top) = Cocoa.item(bar, 0) else { return false }
+    let .Some(first) = Cocoa.submenu(top) else { return false }
     if Cocoa.size(first) == 0 { return false }
-    Cocoa.shortcut(Cocoa.item(first, Cocoa.size(first) - 1), ns(c""))
+    let .Some(last) = Cocoa.item(first, Cocoa.size(first) - 1) else { return false }
+    Cocoa.shortcut(last, ns(c""))
     for m in [first, menu] {
         let item = Cocoa.add(m, ns(c"New window"), action, ns(c"N"))
         Cocoa.target(item, delegate)
@@ -227,7 +239,7 @@ priv fn install_menus() -> bool needs { Cocoa } {
         if Cocoa.method(cls, actions[i], Cocoa.swarm().raw(), c"v@:@") == 0 { return false }
         Cocoa.target(Cocoa.add(first, titles[i], actions[i], ns(c"")), delegate)
     }
-    Cocoa.attach(app, selector, menu, 1)
+    Cocoa.attach(app, selector, .Some(menu), 1)
     if !install_commands(app, delegate, cls) { return false }
     let .Some(win) = Cocoa.get_class(c"UiWinDelegate") else { return false }
     if Cocoa.get_class(c"UiMetalView") is .Some(metal) {
@@ -251,10 +263,8 @@ priv fn native_word(language: ftll.design.Language, english: str) -> Object need
 // other items inserted by AppKit never pass through the translation table.
 priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool) needs { Cocoa } {
     let key = Cocoa.sel_register(c"ftllEnglishTitle")
-    let saved = Cocoa.attached(item, key)
-    if saved.raw == 0 {
-        saved = Cocoa.caption(item)
-        if saved.raw == 0 { return }
+    let saved = if Cocoa.attached(item, key) is .Some(original) { original } else {
+        let saved = Cocoa.caption(item)
         let title = Cocoa.bytes(saved).to_str() ?? ""
         if heading {
             if title != "Edit" && title != "View" && title != "Window" && title != "File" && title != "Help" { return }
@@ -266,7 +276,8 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
                 _ => return
             }
         }
-        Cocoa.attach(item, key, saved, 1)
+        Cocoa.attach(item, key, .Some(saved), 1)
+        saved
     }
     if language == .English { Cocoa.set_title(item, saved); return }
     let title = Cocoa.bytes(saved).to_str() ?? ""
@@ -278,17 +289,19 @@ priv fn menu_caption(item: Object, language: ftll.design.Language, heading: bool
 
 priv fn menu_language(language: ftll.design.Language) needs { Cocoa } {
     let app = app_object()
-    let bar = Cocoa.bar(app)
+    let .Some(bar) = Cocoa.bar(app) else { return }
     for i in 0..Cocoa.size(bar) {
-        let top = Cocoa.item(bar, i)
-        let menu = Cocoa.submenu(top)
-        if menu.raw == 0 { continue }
+        let .Some(top) = Cocoa.item(bar, i) else { continue }
+        let .Some(menu) = Cocoa.submenu(top) else { continue }
         menu_caption(top, language, true)
         menu_caption(menu, language, true)
-        for j in 0..Cocoa.size(menu) { menu_caption(Cocoa.item(menu, j), language, false) }
+        for j in 0..Cocoa.size(menu) {
+            if Cocoa.item(menu, j) is .Some(item) { menu_caption(item, language, false) }
+        }
     }
-    let dock = Cocoa.attached(app, Cocoa.sel_register(c"applicationDockMenu:"))
-    if dock.raw != 0 && Cocoa.size(dock) > 0 { menu_caption(Cocoa.item(dock, 0), language, false) }
+    if Cocoa.attached(app, Cocoa.sel_register(c"applicationDockMenu:")) is .Some(dock) && Cocoa.size(dock) > 0 {
+        if Cocoa.item(dock, 0) is .Some(item) { menu_caption(item, language, false) }
+    }
 }
 
 priv fn desktop_events(first: bool, changed: bool, probe: bool, language: Option<ftll.design.Language>) -> Vec<DesktopEvent> needs { std.sys.Stdio, Cocoa } {
@@ -302,17 +315,19 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool, language: Option
         for i in 0..Cocoa.count(windows) {
             let w = Cocoa.get(windows, i)
             if Cocoa.get_class(c"UiWinDelegate") is .Some(cls) {
-                if Cocoa.instance(Cocoa.delegate(w), cls) != 0 { Cocoa.register(w, types) }
+                if Cocoa.delegate(w) is .Some(delegate) && Cocoa.instance(delegate, cls) != 0 { Cocoa.register(w, types) }
             }
         }
     }
     let pending = queue()
-    if pending.raw != 0 && first && probe {
+    if first && probe {
         let app = app_object()
-        Cocoa.activate(Cocoa.dock_menu(Cocoa.delegate(app), app), 0)
+        if Cocoa.delegate(app) is .Some(delegate) && Cocoa.dock_menu(delegate, app) is .Some(menu) && Cocoa.size(menu) > 0 {
+            Cocoa.activate(menu, 0)
+        }
     }
     let events: Vec<DesktopEvent> = []
-    if pending.raw != 0 {
+    if Cocoa.count(pending) > 0 {
         for i in 0..Cocoa.count(pending) {
             let event = Cocoa.get(pending, i)
             if Cocoa.instance(event, Cocoa.string()) != 0 {
@@ -328,7 +343,8 @@ priv fn desktop_events(first: bool, changed: bool, probe: bool, language: Option
                 let y = Cocoa.double_value(Cocoa.get(event, 2)).to_f32()
                 events.push(.Files(Cocoa.handle(Cocoa.get(event, 0)), x, y, move paths))
             } else if Cocoa.get_class(c"UiWinDelegate") is .Some(cls) {
-                let target = Cocoa.delegate(Cocoa.event_window(event))
+                let .Some(window) = Cocoa.event_window(event) else { continue }
+                let .Some(target) = Cocoa.delegate(window) else { continue }
                 if Cocoa.instance(target, cls) != 0 {
                     events.push(.Pinch(Cocoa.handle(target), Cocoa.magnification(event).to_f32()))
                 }
@@ -345,7 +361,7 @@ priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa 
         if page.state.prompts.pending.is_some() || page.state.preferences.remember.pending.is_some() {
             let pool = Cocoa.pool()
             defer Cocoa.drain(pool)
-            let wait = Cocoa.create(Cocoa.alert())
+            let .Some(wait) = Cocoa.create(Cocoa.alert()) else { return false }
             defer Cocoa.release(wait)
             Cocoa.message(wait, native_word(page.state.theme.language, "Preferences are still saving"))
             Cocoa.explain(wait, native_word(page.state.theme.language, "Try closing again once the save finishes."))
@@ -359,7 +375,7 @@ priv fn approve_close(desk: Desktop, window: Option<u64>) -> bool needs { Cocoa 
         if !ftll.ui.files_dirty(page.state) { continue }
         let pool = Cocoa.pool()
         defer Cocoa.drain(pool)
-        let alert = Cocoa.create(Cocoa.alert())
+        let .Some(alert) = Cocoa.create(Cocoa.alert()) else { return false }
         defer Cocoa.release(alert)
         Cocoa.message(alert, native_word(page.state.theme.language, "Discard open file edits?"))
         Cocoa.explain(alert, native_word(page.state.theme.language, if window.is_some() { "Unsaved edits in this window will be lost." }

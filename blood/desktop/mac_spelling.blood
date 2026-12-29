@@ -7,7 +7,7 @@ priv struct WordRange { start: u64, length: u64 }
 @c_fn("ftll_correct")
 pub fn choose_correction(_target: Object, cmd: Selector, item: Object) {
     provide { Cocoa } {
-        Cocoa.attach(Cocoa.parent_menu(item), cmd, Cocoa.represented(item), 1)
+        if Cocoa.parent_menu(item) is .Some(menu) { Cocoa.attach(menu, cmd, Cocoa.represented(item), 1) }
     }
 }
 
@@ -15,23 +15,23 @@ pub fn choose_correction(_target: Object, cmd: Selector, item: Object) {
 // focus to another window cannot apply a correction to its draft.
 priv fn spelling_menu(handle: u64, checker: Object, word: Object) -> Option<str> needs { Cocoa } {
     let .Some(window) = native_window(handle) else { return .None }
-    let menu = Cocoa.create(Cocoa.menu())
+    let .Some(content) = Cocoa.content(window) else { return .None }
+    let .Some(delegate) = Cocoa.delegate(app_object()) else { return .None }
+    let .Some(menu) = Cocoa.create(Cocoa.menu()) else { return .None }
     defer Cocoa.release(menu)
-    let nil = Object { raw: 0 }
     let range = WordRange { start: 0, length: Cocoa.text_length(word) }
-    let guesses = Cocoa.corrections(checker, Cocoa.sel_register(c"guessesForWordRange:inString:language:inSpellDocumentWithTag:"), range, word, nil, 0)
+    let guesses = Cocoa.corrections(checker, Cocoa.sel_register(c"guessesForWordRange:inString:language:inSpellDocumentWithTag:"), range, word, .None, 0) ?? Cocoa.empty(Cocoa.queue())
     let action = Cocoa.sel_register(c"ftllCorrect:")
     let n = std.num.min(Cocoa.count(guesses), 6)
     for i in 0..n+1 {
         let title = if i == n { ns(c"Learn Spelling") } else { Cocoa.get(guesses, i) }
         let item = Cocoa.add(menu, title, action, ns(c""))
         Cocoa.represent(item, if i == n { ns(c"") } else { title })
-        Cocoa.target(item, Cocoa.delegate(app_object()))
+        Cocoa.target(item, delegate)
     }
     let point = Cocoa.mouse(window, Cocoa.sel_register(c"mouseLocationOutsideOfEventStream"))
-    let _ = Cocoa.popup(menu, Cocoa.sel_register(c"popUpMenuPositioningItem:atLocation:inView:"), nil, point, Cocoa.content(window))
-    let choice = Cocoa.attached(menu, action)
-    if choice.raw == 0 { return .None }
+    let _ = Cocoa.popup(menu, Cocoa.sel_register(c"popUpMenuPositioningItem:atLocation:inView:"), .None, point, content)
+    let .Some(choice) = Cocoa.attached(menu, action) else { return .None }
     .Some(Cocoa.bytes(choice).to_str() catch { std.Malformed {} => return .None })
 }
 
@@ -48,7 +48,7 @@ priv fn check_spelling(mut app: ftll.ui.App, handle: u64) -> bool needs { Cocoa 
     if current && clicked.is_none() { return false }
     let pool = Cocoa.pool()
     defer Cocoa.drain(pool)
-    let checker = Cocoa.checker(Cocoa.spelling())
+    let .Some(checker) = Cocoa.checker(Cocoa.spelling()) else { return false }
     if current && clicked is .Some(word) {
         let text = native_text(app.draft[word.start()..word.end()])
         let .Some(choice) = spelling_menu(handle, checker, text) else { return false }

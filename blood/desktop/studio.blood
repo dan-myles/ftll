@@ -19,7 +19,7 @@ priv fn native_window(handle: u64) -> Option<Object> needs { Cocoa } {
     let .Some(metal) = Cocoa.get_class(c"UiMetalView") else { return .None }
     let windows = Cocoa.windows(app_object())
     for i in 0..Cocoa.count(windows) {
-        let root = Cocoa.content(Cocoa.get(windows, i))
+        let .Some(root) = Cocoa.content(Cocoa.get(windows, i)) else { continue }
         let children = Cocoa.children(root)
         for j in 0..Cocoa.count(children) {
             let child = Cocoa.get(children, j)
@@ -32,9 +32,9 @@ priv fn native_window(handle: u64) -> Option<Object> needs { Cocoa } {
 
 priv fn studio_parent(handle: u64) -> Option<Object> needs { Cocoa } {
     let .Some(window) = native_window(handle) else { return .None }
-    let parent = Cocoa.create(Cocoa.view())
-    if parent.raw == 0 { return .None }
-    Cocoa.append_view(Cocoa.content(window), parent)
+    let .Some(content) = Cocoa.content(window) else { return .None }
+    let .Some(parent) = Cocoa.create(Cocoa.view()) else { return .None }
+    Cocoa.append_view(content, parent)
     .Some(parent)
 }
 
