@@ -114,13 +114,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             let .Some(i) = app.side.list.project_index.lookup(project) else { return }
             app.hub.project = move project
             app.hub.name = app.side.list.projects[i].name.clone()
-            app.hub.choosing = false
-            reader_reset(mut app.hub)
-            app.hub.memory = ProjectMemory {}
-            board_stop(mut app)
-            app.hub.board = ProjectBoard {}
-            app.hub.studio = StudioPage {}
-            app.hub.generation += 1
+            hub_reset_project(mut app)
             cmds.send(.Navigate(Route { area: .Hub, path: destination }))
         }
         .Manage => {
@@ -168,6 +162,15 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Dream(action) => dream_update(mut app, move action)
         .Board(action) => board_update(mut app, move action)
         .Open(route) => {
+            if route.place == .Panel {
+                let project = for hub in app.hub.snapshot.hubs {
+                    if hub.is_pm(app.thread) { break hub.project.clone() }
+                } else { cmds.send(.CloseArea(.Panel)); return }
+                if app.hub.project != project { hub_reset_project(mut app) }
+                app.hub.name = if app.side.list.project_index.lookup(project) is .Some(i) { app.side.list.projects[i].name.clone() } else { app.project.clone() }
+                app.hub.project = move project
+                return
+            }
             if route.path == "chat" {
                 for hub in app.hub.snapshot.hubs {
                     if hub.project == app.hub.project && hub.pm is .Some(thread) { cmds.send(.WatchThread(thread.clone())); return }
@@ -446,7 +449,8 @@ priv fn hub_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.
     dream_band(mut app, mut window) || changed
 }
 
-priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
+priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if place == .Panel { hub_chat_summary(app, mut v); return }
     let .Some(route) = app.nav.page else { return }
     let t = app.theme
     let home = route.path == "home"
@@ -601,18 +605,28 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
                 ftll.design.rule(mut v, t, "line")
-                ftll.design.paragraph(mut v, t, "question", ticket.title, t.ink, ftll.design.TEXT_UI_STRONG)
-                if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
-                ftll.design.button(mut v, t, "answer", "Review request", .Hub(.Ticket(ticket.revision)))
+                v.row("request", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                    v.col("details", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
+                        ftll.design.paragraph(mut v, t, "question", ticket.title, t.ink, ftll.design.TEXT_UI_STRONG)
+                        if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
+                    }
+                    if wide {
+                        ftll.design.button(mut v, t, "answer", "Answer", .Hub(.Ticket(ticket.revision)))
+                        ftll.design.button(mut v, t, "inbox", "Open Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+                    }
+                }
+                if !wide { ftll.design.button(mut v, t, "answer", "Review request", .Hub(.Ticket(ticket.revision))) }
                 break
             }
         }
-        v.row("links", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
-            ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
-            ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+        if !hub.workers.is_empty() { activity_chart(app, mut v, hub, wide) }
+        if !wide || hub.workers.is_empty() {
+            v.row("links", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
+                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
+                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+            }
         }
-        if !hub.workers.is_empty() { activity_chart(app, mut v, hub) }
         hub_workers(app, mut v, hub, false)
         v.row("settings", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
@@ -651,4 +665,14 @@ priv fn hub_manage(app: App, mut v: ui.View<Msg>) {
                 .Hub(.Stop(app.hub.confirm_stop)), ftll.design.Button { tone: .Destructive })
         }
     }
+}
+
+priv fn hub_reset_project(mut app: App) {
+    app.hub.choosing = false
+    reader_reset(mut app.hub)
+    app.hub.memory = ProjectMemory {}
+    board_stop(mut app)
+    app.hub.board = ProjectBoard {}
+    app.hub.studio = StudioPage {}
+    app.hub.generation += 1
 }

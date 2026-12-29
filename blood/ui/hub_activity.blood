@@ -147,10 +147,18 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.pr
     v.describe_click_label("Open ${worker.title}, activity in the last 15 minutes")
 }
 
-priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub) {
+priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub, links: bool = false) {
     let t = app.theme
     v.col("chart", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-        ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.TEXT_UI_STRONG, t.ink)
+        v.row("head", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.TEXT_UI_STRONG, t.ink)
+            if links {
+                v.spacer("fill", .Fill, .Hug)
+                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
+                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
+            }
+        }
         for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i]) }
         v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
             ftll.design.label(mut v, t, "live", "Running", ftll.design.TEXT_CAPTION, t.palette.live)

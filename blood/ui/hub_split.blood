@@ -1,0 +1,46 @@
+namespace ftll.ui
+
+// The chat stays in the normal transcript so selection, draft and delivery
+// follow the same thread when the overview is opened and closed.
+priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    v.row("head", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
+        ftll.design.label(mut v, t, "title", "Overview", ftll.design.TEXT_UI_STRONG, t.ink)
+        v.spacer("fill", .Fill, .Hug)
+        ftll.design.button(mut v, t, "open", "Open overview", .Navigate(Route { area: .Hub, path: "overview" }))
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close overview", .CloseArea(.Panel))
+    }
+    ftll.design.rule(mut v, t, "line")
+    v.scroll("summary", ui.Box { h: .Fill, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+        for hub in app.hub.snapshot.hubs {
+            if hub.project != app.hub.project || !hub.is_pm(app.thread) { continue }
+            if hub.alert is .Some(alert) { ftll.design.paragraph(mut v, t, "alert", alert.message, t.failure) }
+            let count: u64 = 0
+            for ticket in app.files.inbox.rows {
+                if !project_ticket(app, ticket) { continue }
+                if count == 0 { ftll.design.heading(mut v, t, "outbox", "Outbox") }
+                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: "Answer" })
+                v.on_click(.Hub(.Ticket(ticket.revision)))
+                count += 1
+                if count == 3 { break }
+            }
+            hub_workers(app, mut v, hub, false)
+            if !hub.wakes.is_empty() {
+                ftll.design.heading(mut v, t, "recent", "Recent activity")
+                let n = hub.wakes.len()
+                for i in 0..std.num.min(n, 5) {
+                    let wake = hub.wakes[n - 1 - i]
+                    if wake.summaries.is_empty() { continue }
+                    ftll.design.row(mut v, t, "wake-$i", wake.summaries[0], ftll.design.Row { meta: hub_age(app.now_ms, wake.at_) })
+                    v.on_click(.WatchThread(wake.thread.clone()))
+                }
+            }
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
+                ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+            }
+            return
+        }
+        ftll.design.paragraph(mut v, t, "unavailable", "This thread no longer belongs to the swarm.", t.ink2)
+    }
+}

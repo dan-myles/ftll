@@ -129,38 +129,45 @@ priv fn example_card<M>(mut v: ui.View<M>, t: Theme, page: Tour, a: [Art], w: f3
             paragraph(mut v, t, "answer", "Yes. The Mac build passed all 28 checks. I can send you the link.", t.ink)
         }
         .Brief => {
-            v.row("brief", ui.Box { align: .Center, gap: SPACE_X3 }) { mut v =>
-                artwork(mut v, "iris", a[5], 96.0)
-                v.col("text", ui.Box { gap: SPACE_X2 }) { mut v =>
+            let scale = w / 600.0
+            let name = ui.Font { line_height: 24.0, ..FONT_LEAD }
+            v.row("brief", ui.Box { align: .Center, gap: 10.0 * scale }) { mut v =>
+                artwork(mut v, "iris", a[5], 128.0 * scale)
+                v.col("text", ui.Box { gap: 8.0 * scale }) { mut v =>
                     paragraph(mut v, t, "title", "While you were away", t.ink, TEXT_DISPLAY)
                     paragraph(mut v, t, "since", "Since yesterday at 5:30 PM", t.ink2, BRAND_BODY)
                 }
             }
-            state(mut v, t, "decision", .Waiting, "Needs your call")
-            paragraph(mut v, t, "question", "Should offline drafts sync when users reconnect?", t.ink, BRAND_TITLE)
-            paragraph(mut v, t, "context", "Drafts now survive a restart, even without a connection.", t.ink2)
+            rule(mut v, t, "header-rule")
+            v.col("decision", ui.Box { gap: 8.0 * scale }) { mut v =>
+                label(mut v, t, "status", "Needs your call", BRAND_CODE, t.signal)
+                paragraph(mut v, t, "question", "Should offline drafts sync when users reconnect?", t.ink, BRAND_TITLE)
+                paragraph(mut v, t, "context", "Drafts now survive a restart, even without a connection.", t.ink2, BRAND_BODY)
+            }
             for i in 0..2 {
-                let scale = std.num.min(1.0, w/600.0)
                 rule(mut v, t, "break-$i")
-                v.row_ix(i, ui.Box { align: .Center, gap: SPACE_X4 }) { mut v =>
-                    v.row("diagram", ui.Box { w: ui.Sizing.fixed(276.0*scale), align: .Center }) { mut v =>
-                        artwork(mut v, "viewer", a[0], 56.0*scale)
-                        if i == 0 { artwork(mut v, "local", a[3], 72.0*scale) }
+                v.row_ix(i, ui.Box { align: .Center, gap: 28.0 * scale }) { mut v =>
+                    v.row("diagram", ui.Box { w: .Fixed(276.0 * scale), h: .Fixed(64.0 * scale), align: .Center }) { mut v =>
+                        artwork(mut v, "viewer", a[0], 56.0 * scale)
+                        if i == 0 { artwork(mut v, "local", a[3], 72.0 * scale) }
                         else {
-                            artwork(mut v, "to", a[4], 54.0*scale)
-                            artwork(mut v, "host", a[1], 56.0*scale)
-                            artwork(mut v, "from", a[4], 54.0*scale)
-                            artwork(mut v, "studio", a[2], 56.0*scale)
+                            artwork(mut v, "to", a[4], 54.0 * scale)
+                            artwork(mut v, "host", a[1], 56.0 * scale)
+                            artwork(mut v, "from", a[4], 54.0 * scale)
+                            artwork(mut v, "studio", a[2], 56.0 * scale)
                         }
                     }
-                    v.col("info", ui.Box { gap: SPACE_X1 }) { mut v =>
-                        paragraph(mut v, t, "option", if i == 0 { "Keep drafts on this device" } else { "Sync across devices" }, t.ink, TEXT_READ_STRONG)
+                    v.col("info", ui.Box { gap: 4.0 * scale }) { mut v =>
+                        paragraph(mut v, t, "option", if i == 0 { "Keep drafts on this device" } else { "Sync across devices" }, t.ink, name)
                         paragraph(mut v, t, "effect", if i == 0 { "Drafts stay private on the device. Lose it and the drafts are gone." } else { "Users can switch devices, but the server gets a copy of every draft." }, t.ink2, BRAND_BODY)
                     }
                 }
             }
-            paragraph(mut v, t, "recommend", "I recommend keeping drafts on the device.", t.ink)
-            paragraph(mut v, t, "reason", "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.", t.ink2)
+            rule(mut v, t, "footer-rule")
+            v.col("footer", ui.Box { gap: 6.0 * scale }) { mut v =>
+                paragraph(mut v, t, "recommend", "I recommend keeping drafts on the device.", t.ink, name)
+                paragraph(mut v, t, "reason", "Sync would send private drafts to our servers before users hit Send. You decide whether that should happen by default.", t.ink2, BRAND_BODY)
+            }
         }
         _ => ()
     }
@@ -172,6 +179,17 @@ pub fn tour_picture<M>(mut v: ui.View<M>, t: Theme, key: str, page: Tour, size: 
     let box = ui.Size.new(scale * DIAGRAM_WIDTH, scale * DIAGRAM_HEIGHT)
     let stack = v.open_stack(key, ui.Box { w: ui.Sizing.fixed(box.w), h: ui.Sizing.fixed(box.h) })
     defer v.end(move stack)
+    if page == .Brief {
+        // All coordinates, including type, belong to the 910 × 900 illustration.
+        let scaled = t.clone()
+        scaled.text_scale = scale
+        v.col("brief-frame", ui.Box { pad: ui.Insets { left: 155.0 * scale, top: 154.0 * scale } }) { mut v =>
+            v.col("sheet", ui.Box { w: .Fixed(600.0 * scale), gap: 18.0 * scale }) { mut v =>
+                example_card(mut v, scaled, page, assets, 600.0 * scale)
+            }
+        }
+        return true
+    }
     let nodes = example_nodes(page, mac, assets)
     if !nodes.is_empty() { topology(mut v, t, "art", box, strand, nodes) }
     if page == .Direct || page == .Chief || page == .Swarm {

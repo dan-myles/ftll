@@ -12,8 +12,8 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         automation_fixture(mut app, name)
         return .Some(move app)
     }
-    if name == "hub-waiting" || name == "hub-empty" || name == "hub-paused" || name == "hub-all" || name == "hub" {
-        let app = hub_area_scene(if name == "hub-all" { "hub-activity" } else { "hub-overview" }, dark)?
+    if name == "hub-waiting" || name == "hub-empty" || name == "hub-paused" || name == "hub-all" || name == "hub" || name == "hub-split" {
+        let app = hub_area_scene("hub-overview", dark)?
         let hub = app.hub.snapshot.hubs[0].clone()
         hub.pm = .Some(ftll.protocol.ThreadId { value: "t-pm" })
         hub.turns = 7
@@ -32,6 +32,9 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         } else if name == "hub-paused" { hub.paused = true }
         app.hub.snapshot.hubs[0] = move hub
         side_hubs(mut app.side, app.hub.snapshot)
+        if name == "hub" || name == "hub-all" || name == "hub-split" || name == "hub-waiting" {
+            hub_chat_fixture(mut app, name)
+        }
         return .Some(move app)
     }
     if name == "dream-partial" || name == "dream-reverted" || name == "dream-settled" {
@@ -400,4 +403,42 @@ priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme) {
             }
         }
     }
+}
+
+priv fn hub_chat_fixture(mut app: App, name: str) {
+    app.nav.page = .None
+    app.nav.panel = .Some(Route { area: .Hub, place: .Panel, path: "overview" })
+    app.hub.all_activity = name == "hub-all"
+    if name != "hub-split" { app.files.inbox.rows.clear() }
+    app.thread = ftll.protocol.ThreadId { value: "t-pm" }
+    let thread = ftll.protocol.Thread { id: app.thread.clone(), project: app.hub.project.clone(), title: "ftll swarm",
+        backend: "opencode", model: .Some("opencode/big-pickle"), status: .Running, created_at: 0, updated_at: app.now_ms }
+    let snap = ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 40 }, thread: move thread, items: [], runs: [] }
+    for i in 0..3 {
+        snap.runs.push(ftll.protocol.Run { id: ftll.protocol.RunId { value: "r$i" }, thread: app.thread.clone(),
+            status: if i == 2 { .Running } else { .Completed }, started_at: app.now_ms - 300000 + i.to_i64() * 120000,
+            ended_at: if i == 2 { .None } else { .Some(app.now_ms - 240000 + i.to_i64() * 120000) } })
+    }
+    let bodies: Vec<ftll.protocol.TurnItemBody> = [
+        .UserMessage { text: "Split the hub work across the machines and keep me posted." },
+        .AssistantMessage { text: "Three workers are out: the transcript stream on this Mac, the event log and the protocol split on studio. I'll check each one as it finishes.", streaming: false },
+        .UserMessage { text: sample_wake("Event log in SQLite finished on studio", "thread t-sqlite") },
+        .Tool { name: "ftll_thread", input: r#"{"action":"read","thread":"t-sqlite"}"#, output: .Some("Done, 14 tests pass.") },
+        .AssistantMessage { text: "The event log landed with its tests passing. Task #2 is in review.", streaming: false },
+        .UserMessage { text: sample_wake("Split the protocol into modules finished on studio", "thread t-proto") },
+        .AssistantMessage { text: "The protocol split is waiting on an approval to move `rpc.rs`. Reading its last", streaming: true }
+    ]
+    for i in 0..bodies.len() {
+        let slot: u64 = if i < 2 { 0 } else if i < 5 { 1 } else { 2 }
+        let run = snap.runs[slot]
+        snap.items.push(ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "hub-$i" }, ordinal: i, thread: app.thread.clone(),
+            run: .Some(run.id.clone()), body: bodies[i].clone(), started_at: .Some(run.started_at), ended_at: run.ended_at,
+            status: if i == 6 { .Running } else { .Completed } })
+    }
+    restore(mut app, snap)
+}
+
+priv fn sample_wake(summary: str, detail: str) -> str {
+    let line = ftll.protocol.hub.inbox.wake_line(.ThreadCompleted, summary, detail)
+    "<ftll-wake events=\"1\">\n$line</ftll-wake>\nRead what you need with ftll_thread (read, wait), then decide what happens next."
 }

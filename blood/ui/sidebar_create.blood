@@ -216,7 +216,7 @@ priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
     for i in 0..app.side.setup.jobs.len() {
         let job = app.side.setup.jobs[i]
         let state = match job.state { .Running => job.stage.label(), .Done => "Done", .Cancelled => "Cancelled", .Failed => job.error.clone() ?? "Failed" }
-        let machine = side_machine_name(app, job.machine.clone())
+        let machine = side_machine_name(app, job.machine)
         ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: "$state · $machine",
             meta: if job.percent is .Some(n) && !job.state.ended() { "$n%" } else { "" } })
         if !job.state.ended() && job.percent is .Some(n) {

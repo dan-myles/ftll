@@ -83,7 +83,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Publish => "Publish to GitHub"
         .Workspace => "Where should it run?"
         .Archive => if s.selected.len() == 1 { "Archive this thread?" } else { "Archive threads?" }
-        .Restore => "Restore threads?"
+        .Restore => if s.selected.len() == 1 { "Restore archived thread?" } else { "Restore threads?" }
         .Confirm => if s.selected.len() == 1 && s.index.lookup(s.selected.keys_view()[0]) is .Some(i) { "Delete “${s.rows[i].data.title}”?" } else { "Delete threads?" }
         .Group => "Group threads"
         .Rename => "Rename thread"
@@ -181,7 +181,8 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 } else if menu == .Restore {
                     for target in app.side.restores {
                         if target.workspace is .Some(workspace) && workspace.parked is .Some(branch) {
-                            ftll.design.row(mut v, t, "workspace-${target.thread.value}", "Recreate worktree", ftll.design.Row { detail: branch.clone() })
+                            let machine = side_machine_name(app, target.machine)
+                            ftll.design.paragraph(mut v, t, "workspace-${target.thread.value}", "Recreate the worktree from $branch on $machine.", t.ink2)
                         }
                     }
                 } else {
@@ -193,7 +194,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                     if menu == .Confirm {
                         ftll.design.button(mut v, t, "delete", "Delete", .Side(.Submit), ftll.design.Button { tone: .Destructive })
                     } else if menu == .Restore {
-                        ftll.design.button(mut v, t, "restore", "Restore", .Side(.Submit), ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v, t, "restore", if s.selected.len() == 1 { "Restore thread" } else { "Restore threads" }, .Side(.Submit), ftll.design.Button { tone: .Primary })
                     } else {
                         ftll.design.button(mut v, t, "archive", "Archive", .Side(.Shelve(.Archived)), ftll.design.Button { tone: .Primary })
                     }
