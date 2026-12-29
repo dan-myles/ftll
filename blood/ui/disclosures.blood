@@ -33,13 +33,19 @@ priv fn disclose(mut m: Message, start: u64) {
     let end = m.blocks[start].until
     let show = !m.blocks[start].expanded
     m.blocks[start].expanded = show
+    // Expanded children keep their own invisible closing block when a
+    // containing disclosure reopens. A closed child already has zero height.
+    let closes: Vec<u64> = [end]
     let i = start + 1
     while i < end {
-        let hidden = !show || i == end - 1
+        let closing = i + 1 == closes[closes.len()-1]
+        if closing { closes.truncate(closes.len()-1) }
+        let hidden = !show || closing
         m.blocks[i].hidden = hidden
         let h = if hidden || collapsed_source(m,i) { 0 } else { ui.engine.height_units(std.num.max(estimate(m.blocks[i]), m.blocks[i].layout.height)) }
         m.heights.set(i, h)
         let line = m.blocks[i]
+        if line.kind == .Disclosure && line.expanded && line.until > i+1 && line.until < end { closes.push(line.until) }
         i = if line.kind == .Disclosure && !line.expanded && line.until > i { line.until } else { i + 1 }
     }
 }

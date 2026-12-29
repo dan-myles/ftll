@@ -336,13 +336,47 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
 priv fn welcome_thread(app: App, height: f32) -> bool {
     app.git.empty_thread && app.git.thread == app.thread.value && !app.thread.value.is_empty() &&
         app.transcript.messages.is_empty() && app.run.is_none() && app.watch.is_none() &&
-        !app.find.open && app.side_parent.is_none() && app.terminal.is_none() && app.nav.panel.is_none() &&
+        !app.find.open && app.side_parent.is_none() && app.terminal.is_none() &&
         height > 480.0 + context_height(app) + app.prompt_editor.height
 }
 
 priv fn welcome_bottom(app: App) -> f32 {
     ftll.design.SIZE_BAR + ftll.design.SIZE_BAND + context_height(app) + app.prompt_editor.height +
         ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 3.0 + ftll.design.SPACE_X2
+}
+
+priv fn recent_in_project(app: App, mut v: ui.View<Msg>) {
+    let list = app.side.list
+    let t = app.theme
+    let newest: Vec<u64> = []
+    for i in 0..list.rows.len() {
+        let row = list.rows[i]
+        let thread = row.data
+        if row.deleted || row.archived || thread.id == app.thread || thread.project != app.project_id ||
+            thread.sidebar.shelf is .Archived || thread.sidebar.shelf is .Snoozed || list.hidden.contains(thread.id) { continue }
+        let at = newest.len()
+        while at > 0 && list.rows[newest[at-1]].data.updated_at < thread.updated_at { at -= 1 }
+        if at >= 3 { continue }
+        newest.insert(at, i) catch { std.NotFound {} => continue }
+        if newest.len() > 3 { newest.truncate(3) }
+    }
+    if newest.is_empty() { return }
+    v.scroll("recents", ui.Box { h: .Fill, pad: ui.Insets { top: ftll.design.SPACE_X6 }, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v,t,"title",if t.language == .Spanish { "Recientes en ${app.project}" } else { "Recent in ${app.project}" },ftll.design.TEXT_READ_STRONG,t.ink)
+        for i in newest {
+            let thread = list.rows[i].data
+            let detail = match thread.status {
+                .NeedsApproval => t.word("Needs approval")
+                .NeedsInput => t.word("Needs input")
+                _ => if thread.machine.is_some() { side_machine_name(app,thread.machine) } else { thread.backend.clone() }
+            }
+            ftll.design.rule(mut v,t,"rule-$i")
+            ftll.design.row(mut v,t,"thread-$i",thread.title,ftll.design.Row { height: ftll.design.SIZE_THREAD_TWO,
+                detail, meta: side_age(app.now_ms,thread.updated_at), glyph: if thread.status == .Idle { ftll.design.GLYPH_GIT_BRANCH } else { "" },
+                status: if thread.status == .Running { .Some(.Running) } else if side_waits(thread) { .Some(.Waiting) } else { .None } })
+            v.on_click(.WatchThread(thread.id.clone()))
+        }
+    }
 }
 
 priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
@@ -358,7 +392,8 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 let title = if t.language == .Spanish { "¿En qué quieres trabajar?" } else { "What do you want to work on?" }
                 let role = if app.transcript.width < 480.0 { ftll.design.TEXT_TITLE } else { ftll.design.BRAND_PAGE_TITLE }
                 ftll.design.label(mut v, t, "question", title, role, t.ink)
-                ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_READ, t.ink2)
+                let name = if has_checkout(app) && !app.git.workspace.current.is_empty() { "${app.project}  /  ${app.git.workspace.current}" } else { app.project.clone() }
+                ftll.design.label(mut v, t, "project", name, ftll.design.TEXT_READ, t.ink2)
             }
         } else { v.stack("history", ui.Box { h: .Fill }) { mut v =>
             transcript_view(app, mut v)
@@ -383,5 +418,6 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
         }
         composer(app, mut v)
         checkout_strip(app, mut v)
+        if welcome { recent_in_project(app, mut v) }
     }
 }

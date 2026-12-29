@@ -103,7 +103,6 @@ priv fn sample_language(name: str, dark: bool) -> Option<App> {
     }
     if name == "mode-picker" {
         app.files.default_mode = .Some(.ApprovalRequired)
-        if app.side.list.project_index.lookup(app.project_id) is .Some(i) { app.side.list.projects[i].trust = .Trusted }
         app.files.thread = app.thread.value.clone()
         app.runtime_mode = .AutoAcceptEdits
         app.files.permissions.grants = [ftll.protocol.PermissionGrant { action: "shell", pattern: "git push *" },
@@ -146,6 +145,7 @@ priv fn sample_language(name: str, dark: bool) -> Option<App> {
         }
         side_area_receive(mut app, .Shell(move shell))
     }
+    if name == "mode-picker" && app.side.list.project_index.lookup(app.project_id) is .Some(i) { app.side.list.projects[i].trust = .Trusted }
     if name == "composer-mention" {
         app.draft = "Compare the projections with @proj"
         sync_draft(mut app)

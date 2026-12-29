@@ -64,7 +64,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | terminal/session.rs | terminal.blood, scripted_terminal.blood, ../desktop/terminals.blood | Partial. List, attach, resize, input, detach and close. Verified two new panes in a live app against Rust by sending exit 21 and exit 22 and checking each pane’s title. Shared windows receive subsequent output but lack a replay of the already attached pane. |
 | terminal/view.rs | terminal_view.blood, chrome.blood | Partial. Tabs, split rows or columns, zoom and focus. Nested splits and draggable dividers missing. |
 | theme.rs | ../design/theme.blood | Partial |
-| thread/diff.rs | tool_rows.blood, area_git.blood | Expandable edit rows in activity.blood, nested 14-line previews, per-file counts, turn totals and turn-scoped Open diff. |
+| thread/diff.rs | tool_rows.blood, area_git.blood | Expandable patches in edit rows and the turn summary, nested 14-line previews, file counts, totals and turn-scoped review. |
 | thread/find.rs | find.blood, viewport.blood | Item navigation opens folded matches and highlights matching ranges on visible lines. |
 | thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, message_image.blood, sent_previews.blood, construct_images.blood, scenes.blood, viewport.blood | Partial. Visible sent and tool thumbnails, full image on demand, zoom, wheel pan and sibling navigation. Gesture and keyboard parity unverified. |
@@ -73,7 +73,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/links.rs | markdown.blood, file_links.blood | Inline paths, line and column suffixes, Markdown line anchors, workspace confinement and draft guard. |
 | thread/markdown.rs | markdown.blood, fences.blood, disclosures.blood | Partial. Code fences use Blood syntax plus Go, HTML, CSS, Markdown and Dockerfile. Unknown languages keep their label and Copy with plain text. Rune has a larger lexer set. |
 | thread/mod.rs | chrome.blood, viewport.blood, turn.blood | Partial. Provider and time, run activity, compact title and branch control. Tool summaries and elapsed time formatting still differ. |
-| thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Expansion keeps the full output. Terminal styling differs. |
+| thread/output.rs | tool_rows.blood, selection.blood | Partial. Six live lines capped at 400 characters each. Completed commands and execute calls open copyable code and output blocks. Large outputs retain the full text in a single buffer. Terminal styling differs. |
 | thread/quote.rs | selection.blood, composer.blood | Selection actions float beside the first line. The composer previews up to 20,000 characters and sends a block quote. |
 | thread/recovery.rs | failed_turn.blood, activity.blood, allowance.blood | Partial. Latest failure actions and expandable provider details. Sidebar limit status follows run events and snapshots. Missing resuming animation. |
 | thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
