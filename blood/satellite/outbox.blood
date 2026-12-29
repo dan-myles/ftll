@@ -1,0 +1,93 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+@std.Json(tag: "source", rename_all: "snake_case")
+priv enum Stored {
+    Inline { name: str, mime: str, position: i64 }
+    Path { path: str }
+    Skill { id: str, name: str }
+}
+
+@derive(std.Json)
+priv struct StoredPrompt { text: str, attachments: Vec<Stored> }
+
+pub struct Outbound {
+    pub login: Option<ftll.protocol.credential.Pin> = .None
+    pub item: ftll.protocol.TurnItemId
+    pub thread: ftll.protocol.ThreadId
+    pub session: str
+    pub message: str
+    pub text: str
+    pub attachments: Vec<ftll.protocol.Attachment> = []
+}
+
+priv fn save_blobs(db: ftll.store.Db, owner: str, attachments: Vec<ftll.protocol.Attachment>) -> Vec<Stored> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<Stored> = []
+    for attachment in attachments {
+        let position = result.len().to_i64()
+        match attachment {
+            .Inline { name, mime, data } => {
+                let _ = db.execute("INSERT OR IGNORE INTO attachment_blobs(owner,position,name,mime,data) VALUES(?1,?2,?3,?4,?5)",
+                    [.Text(owner.clone()),.Integer(position),.Text(name.clone()),.Text(mime.clone()),.Blob(data.bytes.clone())])?
+                result.push(.Inline { name: name.clone(), mime: mime.clone(), position })
+            }
+            .Path { path } => result.push(.Path { path: path.clone() })
+            .Skill { id, name } => result.push(.Skill { id: id.clone(), name: name.clone() })
+        }
+    }
+    move result
+}
+
+priv fn load_blobs(db: ftll.store.Db, owner: str, stored: Vec<Stored>) -> Vec<ftll.protocol.Attachment> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result: Vec<ftll.protocol.Attachment> = []
+    for entry in stored {
+        match entry {
+            .Inline { name, mime, position } => {
+                let rows = db.query("SELECT data FROM attachment_blobs WHERE owner=?1 AND position=?2",[.Text(owner.clone()),.Integer(position)])?
+                if rows.is_empty() { fail .Invalid }
+                let row = rows.pop() catch { _ => fail .Invalid }
+                let cell = row.pop() catch { _ => fail .Invalid }
+                let .Blob(bytes) = move cell else { fail .Invalid }
+                result.push(.Inline { name: name.clone(), mime: mime.clone(), data: ftll.protocol.InlineBytes { bytes: move bytes } })
+            }
+            .Path { path } => result.push(.Path { path: path.clone() })
+            .Skill { id, name } => result.push(.Skill { id: id.clone(), name: name.clone() })
+        }
+    }
+    move result
+}
+
+pub fn save_outbound(db: ftll.store.Db, send: Outbound) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let prompt = StoredPrompt { text: send.text.clone(), attachments: save_blobs(db,"item:${send.item.value}",send.attachments)? }
+    let login: ftll.store.Value = if send.login is .Some(pin) { .Text(std.json.encode(pin)) } else { .Null }
+    let _ = db.execute("INSERT OR REPLACE INTO outbox(item,thread,session,message,json,login) VALUES(?1,?2,?3,?4,?5,?6)",
+        [.Text(send.item.value.clone()),.Text(send.thread.value.clone()),.Text(send.session.clone()),.Text(send.message.clone()),.Text(std.json.encode(prompt)),move login])?
+    let _ = db.execute("INSERT OR REPLACE INTO message_refs(item,backend) VALUES(?1,?2)",[.Text(send.item.value.clone()),.Text(send.message.clone())])?
+}
+
+pub fn save_queued(db: ftll.store.Db, id: ftll.protocol.QueuedId, attachments: Vec<ftll.protocol.Attachment>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let stored = save_blobs(db,"queue:${id.value}",attachments)?
+    let _ = db.execute("INSERT INTO queue_attachments(id,json) VALUES(?1,?2)",[.Text(id.value.clone()),.Text(std.json.encode(stored))])?
+}
+
+pub fn queued_attachments(db: ftll.store.Db, id: ftll.protocol.QueuedId) -> Vec<ftll.protocol.Attachment> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(json) = db.optional("SELECT json FROM queue_attachments WHERE id=?1",[.Text(id.value.clone())])? else { return [] }
+    let stored = std.json.decode<Vec<Stored>>(json) catch { _ => fail .Invalid }
+    load_blobs(db,"queue:${id.value}",stored)?
+}
+
+pub fn outbox(db: ftll.store.Db, thread: ftll.protocol.ThreadId, stopped: bool) -> Vec<Outbound> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT item,session,message,json,login FROM outbox WHERE thread=?1 AND failed IS NULL AND discarded=0 AND queued IS NULL AND stopped=?2 ORDER BY rowid",
+        [.Text(thread.value.clone()),.Integer(if stopped { 1 } else { 0 })])?
+    let result: Vec<Outbound> = []
+    for row in rows {
+        let id = row[0].text()?
+        let prompt = std.json.decode<StoredPrompt>(row[3].text()?) catch { _ => fail .Invalid }
+        let login: Option<ftll.protocol.credential.Pin> = .None
+        if row[4] is .Text(raw) { login = .Some(std.json.decode<ftll.protocol.credential.Pin>(raw) catch { _ => fail .Invalid }) }
+        let attachments = load_blobs(db,"item:$id",prompt.attachments)?
+        result.push(Outbound { login: move login, thread: thread.clone(), item: ftll.protocol.TurnItemId { value: move id },
+            session: row[1].text()?, message: row[2].text()?, text: move prompt.text, attachments: move attachments })
+    }
+    move result
+}

@@ -18,6 +18,11 @@ typed data for transfer landing when needed.
 | Rust satellite | Blood |
 | --- | --- |
 | src/store/schema.rs | schema.blood, schema_tests.blood |
+| src/store/mod.rs | store.blood handles transactions, receipts, bindings and slots. Missing relocation and clone completion. |
+| src/store/tests.rs | store_tests.blood exercises legacy search migration, receipts and restart. |
+| src/store/messages.rs | store.blood reads backend message references. |
+| src/store/prs.rs | prs.blood |
+| src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. Missing delivery reconciliation. |
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |

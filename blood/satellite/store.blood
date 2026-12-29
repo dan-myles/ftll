@@ -1,0 +1,117 @@
+namespace ftll.satellite
+
+pub enum ApplyError { Store(ftll.store.Error), Refused(ftll.protocol.RpcError) }
+
+pub fn transact(db: ftll.store.Db, request: ftll.protocol.RequestId,
+    apply: () -> Result<ftll.protocol.Reply,ApplyError>)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.receipt(request.value)? is .Some(previous) {
+        db.commit()?
+        return move previous
+    }
+    db.batch("SAVEPOINT command")?
+    let reply = match apply() {
+        .Ok(value) => move value
+        .Err(.Refused(reason)) => {
+            db.batch("ROLLBACK TO command; RELEASE command")?
+            let error = std.json.encode(reason)
+            let outcome = "{\"Err\":$error}"
+            db.save_receipt(request.value,outcome)?
+            db.commit()?
+            return move outcome
+        }
+        .Err(.Store(e)) => fail e
+    }
+    db.batch("RELEASE command")?
+    let json = std.json.encode(reply)
+    db.record_reply(request.value,json)?
+    db.commit()?
+    "{\"Ok\":$json}"
+}
+
+pub fn append_event(db: ftll.store.Db, move event: ftll.protocol.CoreEvent, at: i64) -> i64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    match event {
+        .ThreadSessionBound { thread, backend, session, fresh } => {
+            let mark: ftll.store.Value = if fresh { .Text("") } else { .Null }
+            let _ = db.execute("INSERT OR REPLACE INTO sessions(thread,backend,session,mark) VALUES(?1,?2,?3,?4)",
+                [.Text(thread.value.clone()),.Text(backend.clone()),.Text(session.clone()),move mark])?
+        }
+        .ThreadFrozen { thread, transfer, to } => {
+            let _ = db.execute("INSERT INTO transfer_out(thread,transfer,to_machine) VALUES(?1,?2,?3)",
+                [.Text(thread.value.clone()),.Text(transfer.clone()),.Text(to.value.clone())])?
+        }
+        .ThreadThawed { thread, transfer } => {
+            let _ = db.execute("DELETE FROM transfer_out WHERE thread=?1 AND transfer=?2",[.Text(thread.value.clone()),.Text(transfer.clone())])?
+        }
+        .ThreadDeleted { thread } => {
+            for table in ["item_keys","sessions","queue","outbox","usage","session_starts"] {
+                let _ = db.execute("DELETE FROM $table WHERE thread=?1",[.Text(thread.value.clone())])?
+            }
+        }
+        _ => composer_event(db,event)?
+    }
+    let wrapped = ftll.protocol.Event.Core(move event)
+    let thread: Option<str> = match wrapped.thread() { .Some(id) => .Some(id.value.clone()), .None => .None }
+    db.append(ftll.store.LogRow { seq: 0, at, thread: move thread, shell: wrapped.in_shell(), json: std.json.encode(wrapped) })?
+}
+
+@derive(std.Json)
+pub struct Binding {
+    pub thread: ftll.protocol.ThreadId
+    pub session: str
+    pub mark: Option<str> = .None
+}
+
+pub fn bindings(db: ftll.store.Db) -> Vec<Binding> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let out: Vec<Binding> = []
+    for row in db.query("SELECT thread,session,mark FROM sessions",[])? {
+        let mark: Option<str> = if row[2] is .Null { .None } else { .Some(row[2].text()?) }
+        out.push(Binding { thread: ftll.protocol.ThreadId { value: row[0].text()? }, session: row[1].text()?, mark: move mark })
+    }
+    move out
+}
+
+pub fn checkpoint(db: ftll.store.Db, session: str, mark: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("UPDATE sessions SET mark=?2 WHERE session=?1",[.Text(session.clone()),.Text(mark.clone())])?
+}
+
+@derive(std.Json)
+pub struct Slot {
+    pub id: ftll.protocol.TurnItemId
+    pub run: Option<ftll.protocol.RunId> = .None
+    pub ordinal: u64
+    pub status: ftll.protocol.ItemStatus
+    pub started_at: Option<i64> = .None
+    pub ended_at: Option<i64> = .None
+    pub parent: Option<ftll.protocol.TurnItemId> = .None
+}
+
+pub fn slot(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> Option<Slot> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let raw = db.optional("SELECT json_object('id',i.id,'run',i.run,'ordinal',i.ordinal,'status',i.status,'started_at',i.json->>'$.started_at','ended_at',i.json->>'$.ended_at','parent',i.json->>'$.parent') FROM item_keys k JOIN items i ON i.id=k.item WHERE k.thread=?1 AND k.key=?2",[.Text(thread.value.clone()),.Text(key.clone())])?
+    let .Some(json) = raw else { return .None }
+    .Some(std.json.decode<Slot>(json) catch { _ => fail .Invalid })
+}
+
+pub fn commit_machine(db: ftll.store.Db, call: MachineCall, result: MachineResult, at: i64) -> str needs { ftll.store.Sqlite, MachineServices } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    transact(db,call.request,{ =>
+        MachineServices.commit(db,call,result) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        for event in result.events {
+            let _ = append_event(db,event.clone(),at) catch { e => return .Err(.Store(e)) }
+        }
+        .Ok(result.reply.clone())
+    })?
+}
+
+pub fn message_refs(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> Map<ftll.protocol.TurnItemId,str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let refs: Map<ftll.protocol.TurnItemId,str> = Map.new()
+    for row in db.query("SELECT m.item,m.backend FROM message_refs m JOIN items i ON i.id=m.item WHERE i.thread=?1",[.Text(thread.value.clone())])? {
+        refs.insert(ftll.protocol.TurnItemId { value: row[0].text()? },row[1].text()?)
+    }
+    move refs
+}

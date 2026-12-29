@@ -1,0 +1,92 @@
+namespace ftll.satellite
+
+priv fn seed_thread(db: ftll.store.Db) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p1" }, name: "app", path: "/src/app", created_at: 1 }
+    let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t1" }, project: project.id.clone(), title: "Old work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
+    let _ = append_event(db,.ProjectAdded(move project),1)?
+    let _ = append_event(db,.ThreadCreated(move thread),1)?
+}
+
+test "legacy schema three indexes existing transcripts without inventing backend ids" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "i1" }, thread: ftll.protocol.ThreadId { value: "t1" }, ordinal: 0, status: .Completed, body: .AssistantMessage { text: "The wombat digs", streaming: false } }
+        let _ = append_event(db,.ItemUpserted(move item),1)?
+        db.batch("DROP TABLE search; DROP TABLE search_docs; DROP TABLE search_titles; DROP TABLE message_refs; DROP TABLE git_checkpoints; DROP TABLE git_pr_marks; DROP TABLE git_pr_wakes; DROP TABLE clone_jobs; DROP TABLE git_restores; DROP TABLE push_hook_approvals; DROP TABLE schema_versions; DROP TABLE thread_composer; DROP TABLE thread_slots; DROP TRIGGER item_blobs; DROP TABLE queue_attachments; DROP TABLE queue; DROP TABLE usage; DROP TABLE usage_by_run; DROP TABLE outbox; DROP TABLE session_starts; DROP TABLE attachment_blobs; ALTER TABLE sessions DROP COLUMN mark; UPDATE threads SET json=json_remove(json,'$.sidebar'); PRAGMA user_version=3")?
+        db.migrate([satellite_subject()])?
+        let hits = db.search("wombat",10)?
+        assert hits.len() == 1
+        assert std.json.decode<ftll.protocol.SearchHit>(hits[0])?.title == "Old work"
+        let titles = db.search("old",10)?
+        assert std.json.decode<ftll.protocol.SearchHit>(titles[0])?.snippet.is_none()
+        let .Some(raw) = db.thread("t1")? else { fail ftll.store.Error.Invalid }
+        let sidebar = std.json.decode<ftll.protocol.Thread>(raw)?.sidebar
+        assert sidebar.can.generate_title && !sidebar.can.fork && sidebar.can.predates_forks
+        assert sidebar.title_source == .User
+    }
+}
+
+test "successful and refused requests replay their first outcome with only committed writes" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let request = ftll.protocol.RequestId { value: "create" }
+        let accepted = transact(db,request,{ =>
+            seed_thread(db) catch { e => return .Err(.Store(e)) }
+            .Ok(.Core(.Accepted))
+        })?
+        let again = transact(db,request,{ => .Err(.Store(.Invalid)) })?
+        assert again == accepted
+        assert db.last_seq()? == 2
+        let bad = ftll.protocol.RequestId { value: "denied" }
+        let refused = transact(db,bad,{ =>
+            let _ = db.execute("DELETE FROM events",[]) catch { e => return .Err(.Store(e)) }
+            .Err(.Refused(ftll.protocol.RpcError.bad_request("denied")))
+        })?
+        assert refused.contains("denied")
+        assert db.last_seq()? == 2
+        assert transact(db,bad,{ => .Ok(.Core(.Accepted)) })? == refused
+    }
+}
+
+test "a reopened outbox keeps backend identity, raw bytes, session cursor and queue tickets" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let path = dir.join(DATABASE)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let queued = ftll.protocol.QueuedId { value: "q1" }
+        let attachment = ftll.protocol.Attachment.Inline { name: "file", mime: "application/octet-stream", data: ftll.protocol.InlineBytes { bytes: [0,1,255] } }
+        let request = ftll.protocol.RequestId { value: "send" }
+        let first = {
+            let db = ftll.store.open(path,[satellite_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), backend: "opencode", session: "s", fresh: true },1)?
+            let run = ftll.protocol.Run { id: ftll.protocol.RunId { value: "run" }, thread: thread.clone(), status: .Running, started_at: 2 }
+            let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "i" }, thread: thread.clone(), run: .Some(run.id.clone()), ordinal: 0, status: .Completed, body: .UserMessage { text: "hello", attachments: [attachment.meta()] } }
+            let pending = Outbound { item: item.id.clone(), thread: thread.clone(), session: "s", message: "msg1", text: "hello", attachments: [attachment.clone()] }
+            transact(db,request,{ =>
+                let _ = append_event(db,.RunStarted(run.clone()),2) catch { e => return .Err(.Store(e)) }
+                let _ = append_event(db,.ItemUpserted(item.clone()),2) catch { e => return .Err(.Store(e)) }
+                save_outbound(db,pending) catch { e => return .Err(.Store(e)) }
+                checkpoint(db,"s","mark") catch { e => return .Err(.Store(e)) }
+                let message = ftll.protocol.QueuedMessage { id: queued.clone(), text: "next" }
+                let _ = append_event(db,.QueueAdded { thread: thread.clone(), message: move message },3) catch { e => return .Err(.Store(e)) }
+                let _ = append_event(db,.QueueWaiting { thread: thread.clone(), id: queued.clone() },3) catch { e => return .Err(.Store(e)) }
+                .Ok(.Core(.MessageSent { run: run.id.clone(), item: item.id.clone() }))
+            })?
+        }
+        let db = ftll.store.open(path,[satellite_subject()])?
+        defer ftll.store.close(move db)
+        assert transact(db,request,{ => .Err(.Store(.Invalid)) })? == first
+        assert db.running_runs()?.len() == 1
+        let prompts = outbox(db,thread,false)?
+        assert prompts.len() == 1 && prompts[0].message == "msg1"
+        assert prompts[0].attachments[0] == attachment
+        assert bindings(db)?[0].mark == .Some("mark")
+        assert db.integer("SELECT count(*) FROM thread_slots WHERE id='q1'",[])? == 1
+    }
+}

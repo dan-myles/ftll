@@ -1,0 +1,66 @@
+namespace ftll.satellite
+
+pub enum PrChange {
+    Mark { thread: ftll.protocol.ThreadId, key: str, at: i64 }
+    Unmark { thread: ftll.protocol.ThreadId, prefix: str }
+    Wake { id: str, thread: ftll.protocol.ThreadId, text: str, at: i64 }
+    Done { id: str }
+    Retry { id: str }
+}
+
+pub struct Wake {
+    pub id: str
+    pub thread: ftll.protocol.ThreadId
+    pub text: str
+    pub attempt: u32
+}
+
+pub fn PrChange.write(change: PrChange, db: ftll.store.Db) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = match change {
+        .Mark { thread, key, at } => db.execute("INSERT OR IGNORE INTO git_pr_marks(thread,key,at) VALUES(?1,?2,?3)",[.Text(thread.value.clone()),.Text(key.clone()),.Integer(at)])?
+        .Unmark { thread, prefix } => db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND substr(key,1,length(?2))=?2",[.Text(thread.value.clone()),.Text(prefix.clone())])?
+        .Wake { id, thread, text, at } => db.execute("INSERT OR IGNORE INTO git_pr_wakes(id,thread,text,at) VALUES(?1,?2,?3,?4)",[.Text(id.clone()),.Text(thread.value.clone()),.Text(text.clone()),.Integer(at)])?
+        .Done { id } => db.execute("UPDATE git_pr_wakes SET done=1 WHERE id=?1",[.Text(id.clone())])?
+        .Retry { id } => db.execute("UPDATE git_pr_wakes SET attempt=attempt+1 WHERE id=?1",[.Text(id.clone())])?
+    }
+}
+
+pub fn pr_mark(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> Option<i64> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT at FROM git_pr_marks WHERE thread=?1 AND key=?2",[.Text(thread.value.clone()),.Text(key.clone())])?
+    if rows.is_empty() { .None } else { .Some(rows[0][0].integer()?) }
+}
+
+pub fn pr_marks(db: ftll.store.Db, thread: ftll.protocol.ThreadId, prefix: str) -> Vec<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.strings("SELECT key FROM git_pr_marks WHERE thread=?1 AND substr(key,1,length(?2))=?2",[.Text(thread.value.clone()),.Text(prefix.clone())])?
+}
+
+pub fn Wake.current(wake: Wake, db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM git_pr_wakes WHERE id=?1 AND attempt=?2 AND done=0)",[.Text(wake.id.clone()),.Integer(wake.attempt.to_i64())])? != 0
+}
+
+pub fn wake_pending(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM git_pr_wakes WHERE thread=?1 AND done=0)",[.Text(thread.value.clone())])? != 0
+}
+
+pub fn pr_wakes(db: ftll.store.Db) -> Vec<Wake> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let wakes: Vec<Wake> = []
+    for row in db.query("SELECT id,thread,text,attempt FROM git_pr_wakes WHERE done=0 ORDER BY at,id",[])? {
+        let attempt = row[3].integer()?
+        if attempt < 0 || attempt > std.u32.MAX.to_i64() { fail .Invalid }
+        wakes.push(Wake { id: row[0].text()?, thread: ftll.protocol.ThreadId { value: row[1].text()? }, text: row[2].text()?, attempt: attempt.to_u32() })
+    }
+    move wakes
+}
+
+pub fn pr_threads(db: ftll.store.Db, since: i64, linked: bool) -> Vec<ftll.protocol.Thread> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let sql = if linked {
+        "SELECT json FROM threads WHERE json->>'$.pr.state' IN ('open','draft') OR (json->>'$.pr.state'='closed' AND EXISTS(SELECT 1 FROM git_pr_marks m WHERE m.thread=threads.id AND m.key='closed:'||(threads.json->>'$.pr.number')||':' AND m.at>?1))"
+    } else {
+        "SELECT json FROM threads WHERE json->>'$.pr' IS NULL AND updated_at>=?1"
+    }
+    let result: Vec<ftll.protocol.Thread> = []
+    for raw in db.strings(sql,[.Integer(since)])? {
+        result.push(std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail .Invalid })
+    }
+    move result
+}
