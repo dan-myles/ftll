@@ -134,6 +134,7 @@ pub enum PreferenceAction {
     CloseDirectory
     Reach(ftll.protocol.machine.Reach)
     CopyInvitation
+    Limits(ftll.protocol.ProjectId)
     Subscriptions(bool)
     SetupSsh(bool)
     CopyLogin(bool)
@@ -263,11 +264,14 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
     }
     if action is .BrowserLogin { open_login_page(mut app); return }
     let p = std.mem.replace(mut app.preferences, Preferences {})
+    let read_limits = action is .Page(.Usage) || (action is .Open && p.page == .Usage)
+    let refresh_limits = action is .Service(.Usage(days)) && days == p.services.days
     let before = p.device.rev
     if p.login.listing && (action is .Page || action is .Directory || action is .Search || action is .Open) {
         login_update(mut p, .Cancel)
     }
     match move action {
+        .Limits(project) => request_project_limits(mut p, app.side.list.projects, project)
         .Subscriptions(show) => {
             if p.open && p.page == .Accounts && !p.vault.open && !p.login.listing {
                 p.subscriptions = show
@@ -395,6 +399,10 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)
         .Set(key, value) => { p.slack = .None; p.submit(key, value); if !p.remote.live && key == "usage.prices" && p.error.is_empty() { load_service(mut p) } }
+    }
+    if read_limits || refresh_limits {
+        let target = if refresh_limits && p.services.limits.project is .Some(id) { id.clone() } else { app.project_id.clone() }
+        request_project_limits(mut p, app.side.list.projects, target)
     }
     if p.device.rev != before {
         let system = p.system ?? SystemAppearance { dark: app.theme.dark, scale: app.theme.text_scale, reduced: app.theme.reduced_motion }

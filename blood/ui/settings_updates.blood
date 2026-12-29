@@ -264,7 +264,7 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
                             for j in 0..entries.len() {
                                 let entry = entries[j]
                                 let line = if entry.progress is .Failed { reason: why } { why.clone() } else { update_detail(entry.progress, member.target, p.construct) }
-                                ftll.design.paragraph(mut v, t, "entry-$j", "#${entry.attempt} · $line", t.ink2, ftll.design.TEXT_CODE)
+                                ftll.design.paragraph(mut v, t, "entry-$j", "${backup_date(entry.at)} · #${entry.attempt} · $line", t.ink2, ftll.design.TEXT_CODE)
                             }
                         }
                     }

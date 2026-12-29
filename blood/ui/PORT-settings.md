@@ -29,9 +29,9 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
 | settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Per-item results and migration incomplete. No role change or removal tested. |
 | settings/tools.rs | settings_tools | Add, edit with revision, delete, assign by level, test and send to Executor. Initial machine assignments follow save. Broker details incomplete. |
-| settings/updates.rs | settings_services | Check, release notes, install and errors. Scheduling and host update missing. |
-| settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps and per-app restart missing. |
-| settings/usage.rs | settings_services, settings_usage | Period, totals, provider and model breakdowns, per-model rate editing and reset. Per-project view and subscription limits missing. |
+| settings/updates.rs | settings_services | Check, release notes, install and errors. Schema controls for release channel, automatic updates and install window. Host update unverified. |
+| settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. Per-app restart missing. |
+| settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive model price rows missing. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars and date labels. Hover and localization incomplete. |
 | settings/worker_tools.rs | settings_fleet | Defaults, machine switches, inheritance and availability. Capacity and detail editors missing. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
@@ -44,7 +44,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
-| offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. Typed Unreachable delivery from the client and desktop is pending. |
+| offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. Desktop routing is pending. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
 
 ## Integration
@@ -61,7 +61,7 @@ In a scripted native window, keyboard navigation covered role selection, local c
 
 A temporary scripted exercise skipped an outstanding scan and delivered its reply after Skip. It checked returning from Add another, re-entering setup with saved progress, filtering subscriptions and opening the SSH review then cancelling with no pending machine command. The native automation connection closed before the SSH keyboard check. No host connection or installation was attempted.
 
-A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted.
+A scripted offline exercise checked a double click, queued acknowledgement after an edit, immediate delivery, failure and retry with the same request ID. The edited draft survived confirmation. No live send was attempted. A project limits check delivered the previous project’s response after switching projects. Only the selected project’s reply populated the meters.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -144,7 +144,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tour-swarm | 4.26 | 4.7 | Illustration position, notes, type and navigation |
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
 | ob-welcome-starting | 6.49 | 5.73 | Topology scale, background, title bar and copy |
-| offline | 9.19 | 10.48 | Thread fixtures and queue controls |
+| offline | 8.42 | 9.68 | Thread fixtures and queue controls |
 | settings-account-usage | 10.64 | 11.44 | Account state, row actions, sheet geometry |
 | settings-accounts | 10.47 | 11.25 | Account state, row actions, sheet geometry |
 | settings-accounts-codex | 11.57 | 14.7 | Account state, row actions, sheet geometry |
@@ -195,7 +195,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-updates | 9.51 | 10.47 | Participant list, approval and progress layout |
 | settings-updates-no-clock | 9.57 | 10.52 | Participant list, approval and progress layout |
 | settings-updates-ready | 10.36 | 11.31 | Participant list, approval and progress layout |
-| settings-usage | 9.43 | 10.45 | Totals, plot geometry and model breakdown |
-| settings-usage-empty | 5.58 | 6.72 | Totals, plot geometry and model breakdown |
+| settings-usage | 8.81 | 9.8 | Totals, plot geometry and model breakdown |
+| settings-usage-empty | 5.61 | 6.69 | Totals, plot geometry and model breakdown |
 | settings-worker-tools | 9.64 | 11.13 | Sidebar, tabs, type, controls and section spacing |
 | settings-worktrees | 9.22 | 10.34 | Sidebar, tabs, type, controls and section spacing |

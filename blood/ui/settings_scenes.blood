@@ -98,7 +98,17 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         roles: ftll.protocol.fleet.Roles { build: true, build_slots: 8, devices: false },
         capabilities: [ftll.protocol.fleet.Capability { key: "devices", state: .Unavailable, reason: .Some("Requires macOS") }]
     })
-    if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
+    if service_scene(mut p, name) {
+        if p.page == .Usage && !app.side.list.projects.is_empty() {
+            p.services.limits = ProjectLimits { project: .Some(app.side.list.projects[0].id.clone()),
+                report: .Some(ftll.protocol.UsageLimits { account: "OpenCode Go", meters: [
+                    ftll.protocol.UsageMeter { label: "Weekly allowance", percent: 62.0, limited: false, resets_at: .Some(app.now_ms + 86400000) }
+                ] }) }
+        }
+        p.refresh_rows()
+        app.preferences = move p
+        return .Some(move app)
+    }
     if vault_scene(mut p, name, app.now_ms) { app.preferences = move p; return .Some(move app) }
     if name == "settings-machines-fixed" || name == "settings-machines" {
         p.page = .Machines

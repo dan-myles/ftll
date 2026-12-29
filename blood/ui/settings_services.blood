@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SettingsServices {
+    limits: ProjectLimits = ProjectLimits {}
     copies: BackupPanel = BackupPanel {}
     archive: Option<ftll.protocol.backup.Archive> = .None
     backup: Option<ftll.protocol.backup.Status> = .None
@@ -123,7 +124,7 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
         v.spacer("space", .Fill, .Hug)
         ftll.design.button(mut v, t, "refresh", "Refresh", .Preferences(.Service(.Usage(s.days))), ftll.design.Button { tone: .Quiet })
     }
-    if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No usage in this period.", t.ink2); return }
+    if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No finished runs reported usage in this period.", t.ink2); return }
     usage_metrics(s.models, t, mut v)
     let peak: f32 = 1.0
     for day in s.daily { peak = std.num.max(peak, day.input.to_f32() + day.output.to_f32()) }

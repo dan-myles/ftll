@@ -26,6 +26,7 @@ pub enum SettingsAwait {
     Local(ftll.protocol.MachineId)
     Allowance
     Secrets
+    Limits(ftll.protocol.ProjectId)
     Usage(u8)
     Slack(ftll.protocol.settings.SlackList)
     Backup(str)
@@ -96,6 +97,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .Accounts => "accounts"
         .Allowance => "allowance"
         .Secrets => "secrets"
+        .Limits(_) => "limits"
         .Usage(_) => "usage"
         .Slack(_) => "slack"
         .Servers => "servers"
@@ -125,6 +127,10 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         app.preferences.targets.retain { level => !(level is .Project) }
         for project in snapshot.projects { app.preferences.targets.push(.Project { project: project.id.clone() }) }
         settings_feeds(mut app)
+        if app.preferences.open && app.preferences.page == .Usage {
+            let preferred = app.preferences.services.limits.project.clone() ?? app.project_id.clone()
+            request_project_limits(mut app.preferences, snapshot.projects, preferred)
+        }
         if app.preferences.open { reload_settings(mut app.preferences); send_settings(mut app) }
         return
     }
@@ -171,6 +177,12 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .Limits(project) {
+        if app.preferences.services.limits.project != .Some(project.clone()) { return }
+        app.preferences.services.limits.waiting = false
+        if input is .Reply(_, .Core(.UsageLimits { limits })) { app.preferences.services.limits.report = limits.clone() }
+        return
+    }
     if asked is .Backup(name) {
         if name.is_empty() { app.preferences.services.copies.taking = false }
         else if app.preferences.services.copies.exporting == name { app.preferences.services.copies.exporting = "" }
