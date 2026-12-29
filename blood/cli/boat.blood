@@ -79,8 +79,8 @@ priv fn adjust_guard(args: Args) -> ftll.protocol.provision.Guard needs { Client
         guard.sizes = []
         for word in sizes.split(",") { guard.sizes.push(word.trim()) }
     }
-    if args.flags.get_cloned("--ttl") is .Some(text) { guard.ttl_default_secs = boat_duration(text)? }
-    if args.flags.get_cloned("--ttl-max") is .Some(text) { guard.ttl_max_secs = boat_duration(text)? }
+    if args.flags.get_view("--ttl") is .Some(text) { guard.ttl_default_secs = boat_duration(text)? }
+    if args.flags.get_view("--ttl-max") is .Some(text) { guard.ttl_max_secs = boat_duration(text)? }
     if args.flags.get_cloned("--running") is .Some(text) {
         guard.max_running = std.num.parse_u32(text) catch { _ => fail Usage { message:"--running is a number" } }
     }
@@ -89,7 +89,7 @@ priv fn adjust_guard(args: Args) -> ftll.protocol.provision.Guard needs { Client
         if !(n >= 0.0 && n < 18446744073709.0) { fail Usage { message:"--cap is dollars, like 20" } }
         guard.monthly_cap_micro_dollars = (n*1000000.0+0.5).to_u64()
     }
-    if args.flags.get_cloned("--keep-alive") is .Some(text) {
+    if args.flags.get_view("--keep-alive") is .Some(text) {
         if text != "on" && text != "off" { fail Usage { message:"--keep-alive is on or off, not ${std.json.encode(text)}" } }
         guard.auto_extend = text == "on"
     }
@@ -120,7 +120,7 @@ priv fn boat(args: Args,providers: bool) -> u8 needs { Client,std.sys.Tty } fail
         for duty in (args.flags.get_cloned("--roles") ?? "builds").split(",") {
             if !duty.trim().is_empty() { duties.push(duty.trim()) }
         }
-        let ttl: Option<u64> = if args.flags.get_cloned("--ttl") is .Some(text) { .Some(boat_duration(text)?) } else { .None }
+        let ttl: Option<u64> = if args.flags.get_view("--ttl") is .Some(text) { .Some(boat_duration(text)?) } else { .None }
         .Add { provider:"boat",size:args.flags.get_cloned("--size") ?? "default",name:args.flags.get_cloned("--name"),duties:move duties,ttl_secs:ttl }
     } else if w.len() == 3 {
         let id = w[2]

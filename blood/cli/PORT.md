@@ -43,7 +43,9 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   implement install, uninstall, status and logs, including rollback on failed
   startup. Verified launchd on a disposable label. R1 verified install,
   signed upgrades, rollback and cleanup under systemd on Linux x86_64
-  and arm64. Verified --replace with a foreground FTLL and an unrelated
+  and arm64 in [run 52464437474](https://github.com/dan-myles/ftll/actions/runs/52464437474)
+  with up --no-opencode. Login-shell discovery under systemd and standalone
+  satellite recovery still need a run. Verified --replace with a foreground FTLL and an unrelated
   listener, plus rotation of a 16 MiB log through three copies.
 - update.rs and release.rs, update.blood handles local binary and Blood checkout
   updates, channel checks and signed installs. Local binary rollback and fresh
@@ -85,11 +87,12 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - mcp.rs and loadout.rs, catalog.blood, loadout.blood and items.blood
   handle catalog entries, Executor, loadout creation, item changes,
   assignment, resolution and synchronization. Verified catalog, status,
-  setting, rule and MCP changes against both hosts. Executor installation
-  and live MCP testing need a rehearsal. imports.blood uses ftll.imports
+  setting, rule and MCP changes against both hosts. A local MCP server returned
+  matching text and JSON for both clients on both constructs.
+  Executor installation needs a rehearsal. imports.blood uses ftll.imports
   for both CLI imports. document.blood, edit.blood and portable.blood
   handle YAML, the editor and folder exchange. Rust and Blood read each
   other's folders, including executable skills and catalog references.
   Verified no-secrets and dry runs with a fabricated key. YAML aliases
   are unsupported. Scanner notes and some human output can differ.
-  The scanner currently omits deadbolt references from the preview.
+  Loadout previews list deadbolt references separately from secret values.
