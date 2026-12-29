@@ -14,7 +14,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |
 | `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. |
 | `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
-| `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live feeds and snapshots remain. |
+| `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout remains. |
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
 | `fleet.rs` |  | Missing |
 | `flows.rs` |  | Missing |
@@ -64,15 +64,15 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` |  | Missing |
 | `server/agents.rs` |  | Missing |
-| `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Streaming and lane handlers remain. |
+| `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. Lane handlers remain. |
 | `server/files.rs` |  | Missing |
-| `server/fleet.rs` |  | Missing |
+| `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh and subject contributions remain. |
 | `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | TCP handshake and dispatch. Concurrent links remain. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | Machine list, pairing, settings, extensions and offline home commands. General forwarding remains. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription and outbox delivery. Notices and relays remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
 | `server/screens.rs` |  | Missing |
-| `server/subscriptions.rs` |  | Missing |
+| `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell and thread snapshots and replay. Independent live fanout and event decoration remain. |
 | `server/terminals.rs` |  | Missing |
 | `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |

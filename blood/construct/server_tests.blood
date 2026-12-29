@@ -24,3 +24,18 @@ test "an offline home gets only explicitly queued commands from authorized calle
         assert entry.command == r#"{"command":"project.add","path":"/work"}"#
     }
 }
+
+test "fleet subscriptions only reveal paired devices to administrators" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener = Listener.open(tmp.path(), ftll.link.Endpoint { host: "127.0.0.1", port: 43765 }, "home")?
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let code = issue(db, .Owner, .Client, [.Read], 60, 0, .None)?
+        let reader = admit(db, client("code:$code:${fresh(32)?}"), Peer { remote: true, secure: true }, "", 1)?
+        let fleet = fleet_snapshot(db, listener, reader)?
+        assert !fleet.admin && fleet.devices.is_empty() && fleet.you.is_some()
+        assert fleet_snapshot(db, listener, .Owner)?.devices.len() == 1
+    }
+}

@@ -1,0 +1,160 @@
+namespace ftll.construct
+
+priv fn merge_project(mut projects: Vec<ftll.protocol.Project>, move project: ftll.protocol.Project, machine: ftll.protocol.MachineId) {
+    let checkout = ftll.protocol.placement.Checkout { machine: machine.clone(), path: project.path.clone() }
+    for i in 0..projects.len() {
+        if projects[i].id != project.id { continue }
+        let copies = projects[i].checkouts.clone()
+        let known = for copy in copies {
+            if copy.machine == machine && copy.path == project.path { break true }
+        } else { false }
+        if !known { copies.push(move checkout) }
+        copies.sort_by { a, b =>
+            if a.machine == b.machine { std.text.cmp(a.path, b.path) } else { std.text.cmp(a.machine.value, b.machine.value) }
+        }
+        if project.created_at < projects[i].created_at { projects[i] = move project }
+        projects[i].checkouts = move copies
+        return
+    }
+    project.checkouts = [move checkout]
+    projects.push(move project)
+}
+
+pub fn shell_snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapshot needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let snapshot = std.json.decode<ftll.protocol.ShellSnapshot>(db.shell_snapshot()?) catch { _ => fail .Invalid }
+    let ids: Set<str> = Set.new()
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        let log = row[0].text()?
+        let machine = ftll.protocol.MachineId { value: row[1].text()? }
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        for json in mirror.projects()? {
+            let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+            merge_project(mut snapshot.projects, move project, machine)
+        }
+        for json in mirror.threads()? {
+            let thread = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+            if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.id.value.clone())])? is .Some(pin) {
+                if pin != log { continue }
+            }
+            if !ids.insert(thread.id.value.clone()) { continue }
+            thread.machine = .Some(machine.clone())
+            snapshot.threads.push(move thread)
+        }
+    }
+    snapshot.threads.sort_by { a, b =>
+        if a.updated_at == b.updated_at { std.text.cmp(a.id.value, b.id.value) } else if b.updated_at < a.updated_at { .Less } else { .Greater }
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='tool_children'", [])? != 0 {
+        for id in db.strings("SELECT thread FROM tool_children", [])? {
+            if ids.contains(id) { snapshot.agents.push(ftll.protocol.ThreadId { value: id.clone() }) }
+        }
+    }
+    snapshot
+}
+
+priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) -> ftll.protocol.machine.Fleet needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let admin = match caller { .Owner => true, .Device { scopes, .. } => scopes.contains("admin") }
+    let you: Option<ftll.protocol.machine.DeviceId> = match caller {
+        .Owner => .None
+        .Device { id, .. } => .Some(ftll.protocol.machine.DeviceId { value: id.clone() })
+    }
+    let values = settings(db)?
+    let list: Vec<ftll.protocol.machine.FleetMachine> = []
+    for machine in machines(db)? {
+        let host = ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.roles(values, machine.id) }
+        list.push(ftll.protocol.machine.FleetMachine { machine: machine.clone(), host: .Some(host) })
+    }
+    ftll.protocol.machine.Fleet { commander: listener.name.clone(), machines: list, admin, you,
+        devices: if admin { devices(db, listener.fingerprint)? } else { [] } }
+}
+
+priv struct Subscription {
+    id: ftll.protocol.RequestId
+    request: ftll.protocol.PlainRequest
+    cursor: Option<ftll.protocol.Seq>
+    last: Option<str> = .None
+}
+
+priv fn notification(id: ftll.protocol.RequestId, move item: ftll.protocol.StreamItem) -> str {
+    std.json.encode(ftll.protocol.Notification.Stream { subscription: id.clone(), item: move item })
+}
+
+priv fn replay(db: ftll.store.Db, id: ftll.protocol.RequestId, cursor: ftll.protocol.Seq, thread: Option<str>, mut notices: Vec<str>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.events_after(cursor.value.to_i64(), thread)? {
+        let event = std.json.decode<ftll.protocol.Event>(row.json) catch { _ => fail .Invalid }
+        let record = ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: row.seq.to_u64() }, at: row.at, event }
+        notices.push(notification(id, .Event(move record)))
+    }
+}
+
+priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    match sub.request {
+        .SubscribeShell { .. } => {
+            let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
+            if sub.cursor is .Some(cursor) && cursor.value <= end.value {
+                replay(db, sub.id, cursor, .None, mut notices)?
+            } else {
+                notices.push(notification(sub.id, .Plain(.Shell { value: shell_snapshot(db, listener.dir)? })))
+            }
+            sub.cursor = .Some(end)
+        }
+        .SubscribeFleet => {
+            let payload = notification(sub.id, .Plain(.Fleet { value: fleet_snapshot(db, listener, caller)? }))
+            if sub.last != .Some(payload.clone()) {
+                sub.last = .Some(payload.clone())
+                notices.push(move payload)
+            }
+        }
+        .SubscribeThread { thread, log, .. } => {
+            let .Some(target) = holder(db, listener.dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            let mirror = ftll.store.open_mirror(mirror_path(listener.dir, target.log)?, target.log, false)?
+            defer ftll.store.close(move mirror)
+            let end = ftll.protocol.Seq { value: mirror.last_seq()?.to_u64() }
+            let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(target.log.clone())])?
+            let matching = match sub.last {
+                .Some(old) => old == target.log
+                .None => match log { .None => true, .Some(previous) => previous.value == target.log }
+            }
+            if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor.to_u64() {
+                replay(mirror, sub.id, cursor, .Some(thread.value.clone()), mut notices)?
+            } else {
+                let .Some(json) = mirror.thread_snapshot(thread.value)? else { fail .Invalid }
+                let snapshot = std.json.decode<ftll.protocol.ThreadSnapshot>(json) catch { _ => fail .Invalid }
+                snapshot.thread.machine = .Some(ftll.protocol.MachineId { value: target.machine.clone() })
+                notices.push(notification(sub.id, .Plain(.Thread { value: move snapshot })))
+            }
+            sub.last = .Some(target.log.clone())
+            sub.cursor = .Some(end)
+        }
+        _ => fail unsupported()
+    }
+}
+
+priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
+    let .Some(request) = envelope.get_view("request") else { fail bad_request() }
+    if field(request, "kind")? == "command" {
+        return route(db, caller, payload, now_ms(), .Some(listener))?
+    }
+    caller.allow(request)?
+    let id = ftll.protocol.RequestId { value: field(envelope, "id")? }
+    let plain = std.json.decode<ftll.protocol.PlainRequest>(request.encode()) catch { _ => fail bad_request() }
+    if plain is .Unsubscribe { subscription } {
+        let n = subscriptions.len()
+        subscriptions.retain { sub => sub.id != subscription }
+        if n == subscriptions.len() { fail Rejected { code: "not_found", message: "No such subscription" } }
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    for sub in subscriptions {
+        if sub.id == id { fail Rejected { code: "bad_request", message: "That request id already names a subscription" } }
+    }
+    let cursor: Option<ftll.protocol.Seq> = match plain {
+        .SubscribeShell { after } | .SubscribeThread { after, .. } => after
+        _ => .None
+    }
+    let sub = Subscription { id, request: plain, cursor }
+    read_subscription(mut sub, db, listener, caller, mut notices)?
+    subscriptions.push(move sub)
+    std.json.encode(ftll.protocol.CoreReply.Subscribed)
+}

@@ -80,10 +80,10 @@ priv fn now_ms() -> i64 needs { std.sys.Clock } {
     std.time.wall_ns() / 1000000
 }
 
-priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener) -> ftll.link.Frame needs { Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
+priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, listener: Listener, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> ftll.link.Frame needs { Handlers, ftll.store.Sqlite, std.sys.Clock, ftll.link.OpenSsl, std.sys.Random } {
     try {
         let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
-        let reply = route(db, caller, text, now_ms(), .Some(listener))?
+        let reply = subscribe(db, listener, caller, text, mut subscriptions, mut notices)?
         ftll.link.Frame.Reply(id, std.bytes.of_str(reply))
     } catch {
         Rejected { code, message } => ftll.link.Frame.Error(id, std.bytes.of_str(std.json.encode(Rejected { code, message })))
@@ -106,6 +106,7 @@ pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, lis
     let .Some(identity) = caller else { fail .InvalidHandshake }
     let link = ftll.link.Link.new(false, welcome.max_frame, hello.max_frame)?
     if hello.role == .Satellite { return serve_satellite(db, listener.dir, identity, hello.name, mut link, stream)? }
+    let subscriptions: Vec<Subscription> = []
     loop {
         let frame = link.next_frame(stream) catch { ftll.link.LinkError.Closed => return, _ => ? }
         match frame {
@@ -116,11 +117,22 @@ pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, lis
                         fail ftll.link.LinkError.Closed
                     }
                 }
-                match respond(db, identity, id, bytes, listener) {
+                let notices: Vec<str> = []
+                let before = subscriptions.len()
+                match respond(db, identity, id, bytes, listener, mut subscriptions, mut notices) {
                     .Reply(_, payload) => link.answer(stream, id, move payload, false)?
                     .Error(_, payload) => link.answer(stream, id, move payload, true)?
                     _ => fail ftll.link.LinkError.Protocol("Invalid response frame")
                 }
+                if before == subscriptions.len() {
+                    for i in 0..subscriptions.len() {
+                        read_subscription(mut subscriptions[i], db, listener, identity, mut notices) catch {
+                            Rejected { .. } => fail ftll.link.LinkError.Closed
+                            _ => ?
+                        }
+                    }
+                }
+                for notice in notices { link.write(stream, .Notify(std.bytes.of_str(notice)))? }
             }
             .Cancel(_) => ()
             _ => fail ftll.link.LinkError.Protocol("Unexpected client frame")
