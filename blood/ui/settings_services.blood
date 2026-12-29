@@ -53,7 +53,11 @@ priv fn load_service(mut p: Preferences) needs { Client } {
 }
 
 priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs { Client } {
-    if command is .Update(.Fleet) || command is .Update(.Retry) || command is .Update(.Logs) {
+    if command is .Update(.Now) {
+        let .Some(status) = p.services.update else { return }
+        if !direct_update(status) { return }
+    }
+    if command is .Update(.Check) || command is .Update(.Now) || command is .Update(.Fleet) || command is .Update(.Retry) || command is .Update(.Logs) {
         if p.services.pending_update { return }
         p.services.pending_update = p.remote.live
     } else if command is .Update && p.services.pending_update { return }
@@ -125,20 +129,6 @@ priv fn service_result(mut p: Preferences, move reply: PreferenceReply, export: 
     }
 }
 
-priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
-    match p.page {
-        .Usage => usage_view(p.services, t, mut v)
-        .Updates => {
-            // A paired device can update its own app even when it may
-            // not administer the fleet or read update.status.
-            app_update_view(p.connection,t,mut v)
-            if p.services.update is .Some(status) { updates_view(status,t,mut v) }
-        }
-        _ => return false
-    }
-    true
-}
-
 priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let es = t.language == .Spanish
     let periods: Vec<u8> = [1, 7, 30, 90]
@@ -184,45 +174,18 @@ priv fn app_update_view(connection: Connection, t: ftll.design.Theme, mut v: ui.
     } else if connection.updating {
         ftll.design.paragraph(mut v, t, "app-busy", t.word("Downloading and verifying the app…"), t.ink2)
     } else if connection.offer is .Some(offer) && (connection.phase is .Connected || connection.phase is .Back) {
-        v.row("app", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.row(mut v, t, "app-version", if t.language == .Spanish { "FTLL ${offer.version} para este Mac" } else { "FTLL ${offer.version} for this Mac" },
-                ftll.design.Row { detail: t.word("Choose Download to keep working until you’re ready to restart.") })
-            ftll.design.button(mut v, t, "app-download", t.word("Download"), link_msg(.MatchApp(false)))
+        let es = t.language == .Spanish
+        let style = v.style(ui.Style { bg: .Some(t.raised), radius: ftll.design.RADIUS_PATCH, border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL })
+        v.row("app", ui.Box { style, min_h: ftll.design.SIZE_RAIL + ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X3), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.icon(mut v, "download", ftll.design.GLYPH_DOWNLOAD, t.ink2, ftll.design.SPACE_X4)
+            v.col("message", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", if es { "Tu constructo usa ${offer.version}. Actualiza esta aplicación." } else { "Your Construct is on ${offer.version}. Update this app." }, ftll.design.FONT_BODY_STRONG, t.ink)
+                ftll.design.paragraph(mut v, t, "why", if es { "Puedes seguir trabajando durante la descarga. Solo se reiniciará esta aplicación." } else { "Keep working while the update downloads. Only this app needs to restart." }, t.ink2, ftll.design.TEXT_UI)
+            }
+            ftll.design.button(mut v, t, "app-download", t.word("Update"), link_msg(.MatchApp(false)), ftll.design.Button { tone: .Primary })
             if offer.build.is_some() {
                 ftll.design.button(mut v, t, "app-restart", t.word("Restart to update"), link_msg(.MatchApp(true)))
             }
         }
-    }
-}
-
-priv fn updates_view(status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let line = match status.phase {
-        .Idle => if status.available.is_some() { t.word("Update available") } else if status.checked.is_some() { t.word("Up to date") } else { t.word("Not checked yet") }
-        .Checking => t.word("Checking for updates")
-        .Downloading { version } => if t.language == .Spanish { "Descargando $version" } else { "Downloading $version" }
-        .Waiting { running, builds, .. } => if t.language == .Spanish { "Esperando turnos ($running) y compilaciones ($builds)" } else { "Waiting for $running turns and $builds builds" }
-        .Ready { version } => if t.language == .Spanish { "Listo para instalar $version" } else { "Ready to install $version" }
-        .Applying { version } => if t.language == .Spanish { "Instalando $version" } else { "Installing $version" }
-        .Failed { error } => error.clone()
-    }
-    v.row("construct", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.row(mut v, t, "status", if t.language == .Spanish { "Constructo ${status.current}" } else { "Construct ${status.current}" }, ftll.design.Row { detail: line.clone() })
-        if status.phase is .Ready && status.unsupported.is_none() {
-            ftll.design.button(mut v, t, "now", t.word("Update now"), .Preferences(.Service(.Update(.Now))))
-        } else if status.phase is .Idle || status.phase is .Failed {
-            ftll.design.button(mut v, t, "check", t.word("Check now"), .Preferences(.Service(.Update(.Check))))
-        }
-    }
-    if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }
-    if status.available is .Some(release) {
-        ftll.design.label(mut v, t, "version", release.version, ftll.design.FONT_BODY_STRONG, t.ink)
-        ftll.design.paragraph(mut v, t, "notes", release.notes, t.ink2)
-    }
-    ftll.design.button(mut v, t, "review", if status.fleet.is_some() { t.word("Review update") } else { t.word("View all machines") }, .Preferences(.ReviewUpdates))
-    for machine in status.machines {
-        ftll.design.row(mut v, t, machine.machine.value, machine.name, ftll.design.Row {
-            meta: machine.version.clone() ?? "", status: .Some(if machine.online { .Online } else { .Offline }),
-            detail: machine.error.clone() ?? if machine.updating { t.word("Updating") } else { "" }
-        })
     }
 }

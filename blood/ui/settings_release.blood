@@ -1,0 +1,230 @@
+namespace ftll.ui
+
+priv fn direct_update(status: ftll.protocol.UpdateStatus) -> bool {
+    (status.phase is .Ready || status.phase is .Idle) && status.available.is_some() && status.unsupported.is_none() &&
+        status.clients.is_empty() && status.fleet.is_none()
+}
+
+priv fn update_headline(p: Preferences, status: ftll.protocol.UpdateStatus, now: i64, t: ftll.design.Theme) -> str {
+    let es = t.language == .Spanish
+    let app: Option<str> = for row in status.clients {
+        if row.target is .Client { device } && p.fleet.you == .Some(device.clone()) { break row.current.clone() }
+    } else { .None }
+    let title = if app is .Some(version) { if es { "FTLL $version en este Mac" } else { "FTLL $version on this Mac" } } else { "FTLL ${status.current}" }
+    let channel = if status.channel == "nightly" { t.word("Nightly") } else { t.word("Stable") }
+    let checked = if status.checked is .Some(check) && now > 0 && check.at >= 0 && now >= check.at {
+        let minutes = (now - check.at) / 60000
+        let age = if minutes == 0 { if es { "ahora" } else { "just now" } }
+            else if minutes < 60 { if es { "hace $minutes min" } else { "$minutes min ago" } }
+            else if minutes < 1440 { if es { "hace ${minutes / 60} h" } else { "${minutes / 60} h ago" } }
+            else { backup_date(t, check.at) }
+        if es { "Comprobado $age" } else { "Checked $age" }
+    } else { "" }
+    let failed = if status.checked is .Some(last) { last.error.is_some() } else { false }
+    let line = match status.phase {
+        .Waiting { version, running, builds } => {
+            let work = if builds == 0 { t.count(running.to_u64(), "turn", "turns") }
+                else { "${t.count(running.to_u64(), "turn", "turns")} · ${t.count(builds.to_u64(), "build", "builds")}" }
+            if es { "$version se instala cuando termine el trabajo en curso ($work)." }
+            else if builds == 0 && running == 1 { "$version goes in when the running turn ends." }
+            else if builds == 0 { "$version goes in when $running running turns end." } else { "$version waits for $work." }
+        }
+        .Downloading { version } => if es { "Descargando $version de GitHub." } else { "Downloading $version from GitHub." }
+        .Applying { version } => if es { "Instalando $version" } else { "Installing $version" }
+        .Checking => ""
+        .Failed => t.word("Update failed")
+        _ if failed => if es { "No se pudo comprobar $channel." } else { "Couldn’t check $channel." }
+        _ if app.is_some() && !checked.is_empty() => checked.clone()
+        .Ready { version } => if es { "$version está descargada y verificada." } else { "$version is downloaded and verified." }
+        .Idle if status.available.is_some() => t.word("Update available")
+        .Idle if !checked.is_empty() => if es { "Al día en $channel. $checked." } else { "Up to date on $channel. $checked." }
+        .Idle => if es { "Sigue $channel. Sin comprobar." } else { "Follows $channel. Not checked yet." }
+    }
+    if line.is_empty() { title } else { "$title · $line" }
+}
+
+priv fn update_setting(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let (title, help) = match d.key {
+        "updates.channel" => if es { ("Canal de versiones", "Nightly incluye los últimos cambios y puede ser menos estable.") }
+            else { ("Release channel", "Nightly includes the latest changes and can be less stable.") }
+        "updates.auto" => if es { ("Actualizaciones automáticas", "Permite que ${p.construct} instale nuevas versiones cuando no haya agentes activos.") }
+            else { ("Automatic updates", "Let ${p.construct} install new releases when no agents are running.") }
+        "updates.window" => if es { ("Instalar actualizaciones", "FTLL espera a que terminen los turnos y las compilaciones.") }
+            else { ("Install updates", "FTLL waits for running threads and builds to finish.") }
+        _ => { setting_row(p, d, t, mut v); return }
+    }
+    let current = p.synced.get(d.key, .Global)
+    let value = current.clone() ?? d.default_value.clone()
+    v.row(d.key, ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X2 }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "title", title, ftll.design.FONT_BODY_STRONG, t.ink)
+            ftll.design.paragraph(mut v, t, "detail", help, t.ink2, ftll.design.TEXT_UI)
+        }
+        if current.is_some() {
+            ftll.design.button(mut v, t, "reset", t.word("Reset"), .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+            v.describe_click_label("${t.word("Reset")} $title")
+        }
+        if d.control is .Choice(options) {
+            let labels: Vec<str> = []
+            let selected: u64 = 0
+            for i in 0..options.len() {
+                let option = options[i]
+                if value.as_str() == .Some(option.value.clone()) { selected = i }
+                labels.push(match option.value {
+                    "idle" => if es { "En reposo" } else { "When idle" }
+                    "night" => if es { "A las 3" } else { "At 3 AM" }
+                    _ => t.word(option.label)
+                })
+            }
+            ftll.design.segmented(mut v, t, "choice", labels, selected, ftll.design.SIZE_MACHINE,
+                |i| .Preferences(.Set(d.key.clone(), .Some(.Str { value: options[i].value.clone() }))))
+        } else if d.control is .Toggle {
+            let on = value.as_bool() ?? false
+            ftll.design.switch(mut v, t, "toggle", title, on, .Preferences(.Set(d.key.clone(), .Some(.Bool { value: !on }))))
+        }
+    }
+}
+
+priv fn updates_page(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let es = t.language == .Spanish
+    v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets { bottom: ftll.design.SPACE_X3 } }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", t.word("Updates"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            if p.services.update is .Some(status) { ftll.design.paragraph(mut v, t, "headline", update_headline(p, status, app.now_ms, t), t.ink2) }
+        }
+        let mark = if p.services.pending_update { t.word("Working…") } else if p.services.update is .Some(status) {
+            match status.phase {
+                .Checking => t.word("Checking")
+                .Waiting => t.word("Waiting for turns")
+                .Applying => t.word("Updating")
+                .Downloading => t.word("Downloading")
+                _ => ""
+            }
+        } else { "" }
+        if !mark.is_empty() {
+            ftll.design.lamp(mut v, t, "busy", .On, ftll.design.SPACE_X2)
+            ftll.design.label(mut v, t, "state", mark, ftll.design.TEXT_UI, t.ink2)
+        } else if p.services.update is .Some(status) && direct_update(status) {
+            ftll.design.button(mut v, t, "now", t.word("Update now"), .Preferences(.Service(.Update(.Now))), ftll.design.Button { tone: .Primary })
+        } else { ftll.design.button(mut v, t, "check", t.word("Check now"), .Preferences(.Service(.Update(.Check)))) }
+    }
+    // A paired device can update its app without fleet administration rights.
+    if p.connection.updating || p.connection.phase is .Upgrade || p.connection.offer.is_some() {
+        app_update_view(p.connection, t, mut v)
+        v.spacer("after-app", .Fill, .Fixed(ftll.design.SPACE_X1))
+    } else if p.services.update is .Some(state) { rollout_notice(p, state, t, mut v) }
+    if p.services.update is .Some(status) {
+        if status.unsupported is .Some(why) { ftll.design.paragraph(mut v, t, "unsupported", why, t.ink2) }
+        if status.phase is .Failed { error } { ftll.design.paragraph(mut v, t, "failure", error, t.failure) }
+        else if status.checked is .Some(check) && check.error is .Some(reason) { ftll.design.paragraph(mut v, t, "failed-check", reason, t.failure) }
+    }
+    for d in p.rows {
+        ftll.design.rule(mut v, t, "rule-${d.key}")
+        update_setting(p, d, t, mut v)
+    }
+    let .Some(status) = p.services.update else { return }
+    let fleet = update_roster(p, status)
+    let review = status.available.is_some() && !status.clients.is_empty() && status.unsupported.is_none()
+    let failed = for row in fleet.participants { if row.progress is .Failed { break row.name.clone() } } else { "" }
+    let title = if failed.is_empty() { t.word("Fleet versions") } else if es { "$failed no pudo actualizarse" } else { "$failed couldn’t update" }
+    let hint = if status.available.is_some() {
+        if es { "Primero se actualiza ${p.construct}. Los satélites inactivos se actualizan después." }
+        else { "${p.construct} updates first. Idle satellites follow. This app reconnects automatically." }
+    } else if es { "Revisa las versiones y actualiza los equipos conectados." } else { "Review versions and update connected machines together." }
+    v.row("fleet", ui.Box { align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.col("title", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "name", title, ftll.design.FONT_SUBHEAD, t.ink)
+            ftll.design.paragraph(mut v, t, "detail", hint, t.ink2, ftll.design.TEXT_UI)
+        }
+        ftll.design.button(mut v, t, "review", if review || !failed.is_empty() { t.word("Review update") } else { t.word("View all machines") }, .Preferences(.ReviewUpdates),
+            ftll.design.Button { tone: if review { .Primary } else { .Secondary } })
+    }
+    let compact = v.width() < (ftll.design.SIZE_HOME_WIDTH + ftll.design.SIZE_MENU) * t.text_scale
+    v.col("versions", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+        for i in 0..fleet.participants.len() {
+            let row = fleet.participants[i]
+            let role = match row.target {
+                .Construct => if es { "${p.construct} · Constructo" } else { "${p.construct} · Construct" }
+                .Satellite => t.word("Satellite")
+                .Client { device } => if p.fleet.you == .Some(device.clone()) { t.word("This app") } else { t.word("Client") }
+            }
+            ftll.design.rule(mut v, t, "line-$i")
+            v.row("row-$i", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                v.col("identity", ui.Box { w: if compact { .Fill } else { .Fixed(ftll.design.SIZE_HOME_SYMBOL + ftll.design.SPACE_X4) } }) { mut v =>
+                    ftll.design.paragraph(mut v, t, "name", row.name, t.ink, ftll.design.TEXT_UI_STRONG)
+                    if compact { ftll.design.paragraph(mut v, t, "role", role, t.ink2, ftll.design.TEXT_UI) }
+                }
+                if !compact {
+                    v.col("role", ui.Box { w: .Fixed(ftll.design.SIZE_EMPTY_SYMBOL + ftll.design.SPACE_X6) }) { mut v =>
+                        ftll.design.paragraph(mut v, t, "value", role, t.ink2, ftll.design.TEXT_UI)
+                    }
+                }
+                ftll.design.label(mut v, t, "version", row.current.clone() ?? t.word("Unknown"), ftll.design.TEXT_CODE, t.ink2)
+                v.spacer("space", .Fill, .Hug)
+                let state: ftll.design.Lamp = if row.progress is .Current { ftll.design.Lamp.Live } else if row.progress is .Failed { .Fault } else { .Off }
+                ftll.design.lamp(mut v, t, "lamp", state, ftll.design.SPACE_X2)
+                let words = if status.fleet.is_none() && row.progress is .Queued { t.word("Update available") }
+                    else if status.fleet.is_none() && row.progress is .Waiting { threads, builds: 0 } {
+                    let work = t.count(threads.to_u64(), "thread", "threads")
+                    if es { "$work en ejecución" } else { "$work running" }
+                } else { update_detail(t, row.progress, row.target, p.construct) }
+                ftll.design.label(mut v, t, "state", words, ftll.design.TEXT_UI, t.ink2)
+            }
+        }
+    }
+    if status.available is .Some(release) {
+        ftll.design.label(mut v, t, "version", if es { "Novedades de ${release.version}" } else { "What’s new in ${release.version}" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.paragraph(mut v, t, "notes", release.notes, t.ink2)
+    }
+}
+
+priv fn rollout_notice(p: Preferences, status: ftll.protocol.UpdateStatus, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let title = ""
+    let detail = ""
+    let action = t.word("Review update")
+    if status.fleet is .Some(fleet) && fleet.version == update_version(status) {
+        let failed = for row in fleet.participants { if row.progress is .Failed { break row.name.clone() } } else { "" }
+        if !failed.is_empty() {
+            let current: u64 = 0
+            for row in fleet.participants { if row.progress is .Current { current += 1 } }
+            title = if es { "$failed no pudo actualizarse" } else { "$failed couldn’t update" }
+            detail = if es { "$current de ${fleet.participants.len()} equipos usan ${fleet.version}." }
+                else { "$current of ${fleet.participants.len()} machines are on ${fleet.version}." }
+        } else if moving_update(status, false) {
+            title = t.word("Updating machines")
+            detail = t.word("You can close this window. Updates will continue in the background.")
+            action = t.word("View progress")
+        }
+    }
+    if title.is_empty() && status.available is .Some(release) && status.unsupported.is_none() {
+        for row in status.clients {
+            let .Client { device } = row.target else { continue }
+            if p.fleet.you != .Some(device.clone()) { continue }
+            let .Some(version) = row.current else { continue }
+            if version == status.current {
+                title = if es { "FTLL ${release.version} está disponible" } else { "FTLL ${release.version} is available" }
+                detail = if es { "Revisa qué equipos se actualizarán con ${p.construct}." } else { "Review the machines that will update with ${p.construct}." }
+            } else if ftll.protocol.fleet.compare_versions(version, status.current) == .Greater {
+                title = if es { "Esta aplicación es más reciente que tu constructo." } else { "This app is newer than your Construct." }
+                detail = if es { "Actualiza ${p.construct} y sus satélites a ${release.version}." } else { "Update ${p.construct} and its satellites to ${release.version}." }
+                action = if es { "Actualizar el constructo" } else { "Update the Construct" }
+            }
+            break
+        }
+    }
+    if title.is_empty() { return }
+    let style = v.style(ui.Style { bg: .Some(t.raised), radius: ftll.design.RADIUS_PATCH, border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL,
+        transition: t.transition(ftll.design.ENTER), fade_enter: !t.reduced_motion })
+    v.row("notice", ui.Box { style, min_h: ftll.design.SIZE_RAIL + ftll.design.SPACE_X1, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.icon(mut v, "download", ftll.design.GLYPH_DOWNLOAD, t.ink2, ftll.design.SPACE_X4)
+        v.col("message", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", title, t.ink, ftll.design.FONT_BODY_STRONG)
+            ftll.design.paragraph(mut v, t, "detail", detail, t.ink2, ftll.design.TEXT_UI)
+        }
+        ftll.design.button(mut v, t, "open", action, .Preferences(.ReviewUpdates), ftll.design.Button { tone: .Primary })
+    }
+}

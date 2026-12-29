@@ -105,7 +105,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         roles: ftll.protocol.fleet.Roles { build: true, build_slots: 8, devices: false },
         capabilities: [ftll.protocol.fleet.Capability { key: "devices", state: .Unavailable, reason: .Some("Requires macOS") }]
     })
-    if service_scene(mut p, name) {
+    if service_scene(mut p, name, app.now_ms) {
         if p.page == .Usage && !app.side.list.projects.is_empty() {
             p.services.limits = ProjectLimits { project: .Some(app.side.list.projects[0].id.clone()),
                 report: .Some(ftll.protocol.UsageLimits { account: "OpenCode Go", meters: [

@@ -135,6 +135,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
         return
     }
     if p.page == .Secrets { vault_view(app, t, mut v); return }
+    if p.page == .Updates { updates_page(app, t, mut v); return }
     if p.page == .Tools { tools_view(p, t, mut v); return }
     if p.page != .Diagnostics {
         let title = settings_word(t, p.page.title())
@@ -165,7 +166,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
     if p.page == .SourceControl || p.page == .Worktrees { project_settings(app, t, mut v); return }
     if p.page == .Appearance { appearance_page(app, mut v); return }
     if p.page == .Notifications { notification_settings(p, app.now_ms, t, mut v); return }
-    let special = (fleet_view(p, app.hub.snapshot, t, mut v) || service_view(p, t, mut v))
+    let special = fleet_view(p, app.hub.snapshot, t, mut v)
     if special && (p.rows.is_empty() || p.page == .Machines) { return }
     if p.rows.is_empty() {
         ftll.design.paragraph(mut v, t, "empty", t.word("This page is unavailable."), t.ink2)

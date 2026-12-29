@@ -29,8 +29,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
 | settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Per-item results and migration incomplete. No role change or removal tested. |
 | settings/tools.rs | settings_tools | HTTP and local forms, revision-checked edits, two-step removal, scoped assignments, test counts and Executor status. Initial machine assignments wait for each confirmation. Manage omits the raw command or URL. Broker details incomplete. |
-| settings/updates.rs | settings_services | Check, release notes, install and errors. Schema controls for release channel, automatic updates and install window. Host update unverified. |
-| settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. Per-app restart missing. |
+| settings/updates.rs | settings_release, settings_services | Version by device, last check, update phases, errors, release notes and schema controls for channel, automatic updates and install window. Immediate Construct update only without clients or an active rollout. Host update unverified. |
+| settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. The desktop handles this app’s download and restart from the connected offer. No live upgrade was attempted. |
 | settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover puts exact counts in the chart heading. The heading tooltip explains the Construct time zone. Spanish labels cover the chart, periods, prices and project limits. Validation errors remain in English. |
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
@@ -42,7 +42,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The copy indicator shows elapsed seconds. Hide requests minimization of the originating window. Blood exposes checked rows as switches. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
-| connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. The first desktop turn after connection records local time. The local card requests the public endpoint prefix for this connection only. Remote prefix depends on the desktop pin. This Mac expands connection duration, route, build and latency. Pairing opens the role picker. |
+| connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. The first desktop turn after connection records local time. The local card requests the public endpoint prefix for this connection only. The desktop supplies the remote prefix from its local pin. This Mac expands connection duration, route, build and latency. Pairing opens the role picker. |
 | connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
 | offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. The desktop routes matching failures and retries. Live delivery unverified. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
@@ -56,6 +56,8 @@ The desktop calls start_preferences once per live window. Drain take_preferences
 The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The machine checkboxes, completion status row, diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
+
+An isolated update exercise intercepted all commands. It checked rejection of a stale rollout version, refusal of direct install with clients, duplicate submission prevention, recovery after refusal, a client-free update, the local app download request and a confirmed channel change. The eight timed update frames were captured again after the new layout.
 
 A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
 
@@ -105,7 +107,7 @@ A second 2× release run at 1180 × 760 after the quiet hours edit requested a r
 
 The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. Tools, Repositories, Worktrees, Secrets, This Mac and the connection cards were refreshed after later edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. Tools, Repositories, Worktrees, Secrets, This Mac, Updates and the connection cards were refreshed after later edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
@@ -236,12 +238,12 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-tools | 4.9 | 6.03 | Scope spacing, lamp and shell selection |
 | settings-tools-add | 6.34 | 7.44 | Field heights and transport track width |
 | settings-tools-manage | 6.4 | 7.46 | Raw command omitted, action spacing |
-| settings-update-all | 9.96 | 13.98 | Participant list, approval and progress layout |
-| settings-update-app | 11.41 | 11.89 | Participant list, approval and progress layout |
-| settings-update-retry | 8.49 | 12.38 | Participant list, approval and progress layout |
-| settings-updates | 8.93 | 9.77 | Participant list, approval and progress layout |
-| settings-updates-no-clock | 8.99 | 9.83 | Participant list, approval and progress layout |
-| settings-updates-ready | 9.78 | 10.61 | Participant list, approval and progress layout |
+| settings-update-all | 9.13 | 10.91 | Participant list, approval and progress layout |
+| settings-update-app | 9.16 | 10.34 | Participant list, approval and progress layout |
+| settings-update-retry | 7.51 | 9.19 | Participant list, approval and progress layout |
+| settings-updates | 8.07 | 9.04 | Participant list, approval and progress layout |
+| settings-updates-no-clock | 8.16 | 9.12 | Participant list, approval and progress layout |
+| settings-updates-ready | 8.84 | 9.77 | Participant list, approval and progress layout |
 | settings-usage | 8.8 | 9.75 | Totals, plot geometry and model breakdown |
 | settings-usage-empty | 5.65 | 6.64 | Totals, plot geometry and model breakdown |
 | settings-worker-tools | 9.74 | 11.44 | Sidebar, tabs, type, controls and section spacing |
@@ -267,6 +269,6 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | motion-pairing-retry | 6.9 | 7.3 | Explicit approval and empty masked field |
 | motion-setup-usage | 5.11 | 4.65 | Usage totals, time labels and icons |
 | motion-tour | 6.36 | 6.72 | Artwork motion, text wrapping and page transitions |
-| motion-updates | 9.97 | 10.78 | Uses the Blood release fixture and a smaller roster |
+| motion-updates | 9.12 | 10.09 | Uses the Blood release fixture and a smaller roster |
 | motion-upgrade | 5.6 | 6.22 | Upgrade banner and progress styling |
 | motion-usage | 9.38 | 10.29 | Usage totals, account selection and sidebar |

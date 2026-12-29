@@ -129,10 +129,11 @@ priv fn update_detail(t: ftll.design.Theme, progress: ftll.protocol.UpdateProgre
         .Queued => match target { .Construct => t.word("Ready"), .Satellite => if t.language == .Spanish { "Después de $name" } else { "After $name" }, .Client => t.word("After satellites") }
         .Offline => t.word("Offline")
         .Waiting { threads, builds } => {
-            let first = t.count(threads.to_u64(), "thread", "threads")
-            let second = t.count(builds.to_u64(), "build", "builds")
-            if t.language == .Spanish { "Esperando a que terminen · $first, $second" }
-            else { "Waiting for $first and $second" }
+            let work: Vec<str> = []
+            if threads > 0 { work.push(t.count(threads.to_u64(), "thread", "threads")) }
+            if builds > 0 { work.push(t.count(builds.to_u64(), "build", "builds")) }
+            let detail = std.text.join(work, " · ")
+            if t.language == .Spanish { "En espera · $detail" } else { "Waiting for idle · $detail" }
         }
         .Downloading { percent } => if percent is .Some(n) { "${t.word("Downloading")} $n%" } else { t.word("Downloading") }
         .AwaitingConsent => t.word("Waiting for approval")
@@ -143,7 +144,7 @@ priv fn update_detail(t: ftll.design.Theme, progress: ftll.protocol.UpdateProgre
 }
 
 priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: ftll.protocol.Fleet, actions: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let width = std.num.max(0.0, std.num.min(ftll.design.SIZE_HOME_WIDTH, v.width() - ftll.design.SPACE_X8) - ftll.design.SPACE_X8 * 2.0)
+    let width = std.num.max(0.0, std.num.min(ftll.design.SIZE_HOME_WIDTH + ftll.design.SPACE_X3, v.width() - ftll.design.SPACE_X8) - ftll.design.SPACE_X8 * 2.0)
     let compact = width < ftll.design.SIZE_MEASURE_MIN
     for i in 0..fleet.participants.len()+1 {
         let header = i == 0
@@ -187,7 +188,8 @@ priv fn review_table(p: Preferences, status: ftll.protocol.UpdateStatus, fleet: 
             }
             if !header {
                 let progress = fleet.participants[i-1].progress
-                ftll.design.lamp(mut v, t, "lamp", if progress is .Current { .Live } else if progress is .Failed { .Fault } else { .Off }, ftll.design.SPACE_X2)
+                ftll.design.lamp(mut v, t, "lamp", if progress is .Current { .Live } else if progress is .Failed { .Fault } else { .Off }, ftll.design.SPACE_X1)
+                v.spacer("mark-gap", .Fixed(ftll.design.SPACE_X2), .Hug)
             }
             ftll.design.label(mut v, t, "state", state, ftll.design.TEXT_UI, color)
             if retry is .Some(cmd) {
@@ -232,16 +234,16 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
         else { if t.language == .Spanish { "Actualizar $count máquinas a FTLL $version." } else { "Update $count machines to FTLL $version." } }
     let apply = !changed && !live && count > 0 && status.unsupported.is_none()
     let actions = !changed && live && !p.services.pending_update
-    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, radius: ftll.design.BRAND_RADIUS_SHEET, border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, bg: .Some(t.raised) })
     let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
     v.stack("review", ui.Box { h: .Fill, style: shade }) { mut v =>
         v.rect("outside", ui.Box.fill())
         v.on_click(.Preferences(.Close))
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
-            v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_HOME_WIDTH, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
+            v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_HOME_WIDTH + ftll.design.SPACE_X3, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Preferences(.Close))
                 v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
-                v.col("review", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X8, ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+                v.col("review", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X8, ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
                     v.row("title", ui.Box { align: .Center }) { mut v =>
                         ftll.design.label(mut v, t, "heading", title, ftll.design.BRAND_PANEL_TITLE, t.ink)
                         v.describe_heading()

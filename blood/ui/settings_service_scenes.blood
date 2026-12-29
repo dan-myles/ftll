@@ -171,7 +171,7 @@ priv fn scripted_service(command: SettingsRequest, p: Preferences) -> Preference
     }
 }
 
-priv fn service_scene(mut p: Preferences, name: str) -> bool {
+priv fn service_scene(mut p: Preferences, name: str, now: i64) -> bool {
     match name {
         "settings-usage" | "settings-usage-empty" => {
             p.page = .Usage
@@ -198,16 +198,41 @@ priv fn service_scene(mut p: Preferences, name: str) -> bool {
                 })
             }
             let status = sample_updates(name != "settings-updates" && name != "settings-updates-no-clock")
+            status.checked = .Some(ftll.protocol.Checked { at: now })
             if name == "settings-update-app" {
-                p.connection.phase = .Upgrade { version: "0.3.2", host: false, installing: false }
+                p.connection.offer = .Some(AppOffer { version: "0.3.2", build: .None })
                 status.current = "0.3.2"
                 status.phase = .Idle
                 status.available = .None
-                status.fleet = .Some(ftll.protocol.Fleet { version: "0.3.2", participants: [
-                    ftll.protocol.UpdateParticipant { name: "This Mac", target: .Client { device: ftll.protocol.machine.DeviceId { value: "dev_laptop" } }, attempt: 1, progress: .AwaitingConsent }
-                ] })
+                status.clients[0].current = .Some("0.3.1")
+                status.clients[0].progress = .AwaitingConsent
+                for machine in mut status.machines { machine.version = .Some(status.current.clone()) }
             }
-            if name == "settings-updates-no-clock" { status.checked = .None }
+            if name.starts_with("settings-updates") {
+                let waiting = name == "settings-updates-ready"
+                p.fleet.you = .None
+                p.fleet.home = .Some(ftll.protocol.MachineId { value: "Iris" })
+                p.fleet.machines.clear()
+                p.fleet.hosts.clear()
+                status = ftll.protocol.UpdateStatus { current: "0.1.0", channel: "stable", auto: true, window: "idle" }
+                if name != "settings-updates-no-clock" { status.checked = .Some(ftll.protocol.Checked { at: now - 7200000 }) }
+                for host in ["Iris", "studio", "pi"] {
+                    let machine = ftll.protocol.MachineId { value: host.clone() }
+                    p.fleet.machines.push(ftll.protocol.machine.Machine {
+                        id: machine.clone(), name: host.clone(), os: "macOS", arch: "arm64", software: "FTLL",
+                        log: ftll.protocol.LogId { value: host.clone() }, status: if host == "pi" { .Offline } else { .Online }, last_seen: 0,
+                        load: .Some(ftll.protocol.machine.Load { running_runs: 0, running_threads: if !waiting { 0 } else if host == "studio" { 3 } else { 1 } })
+                    })
+                    if host != "Iris" {
+                        status.machines.push(ftll.protocol.MachineVersion { machine, name: host.clone(), version: .Some(if host == "pi" { "0.0.9" } else { "0.1.0" }), online: host != "pi" })
+                    }
+                }
+                if waiting {
+                    p.fleet.hosts.insert("studio", ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.Roles { build: true, build_slots: 2, devices: false }, builds_running: 1 })
+                    status.available = .Some(ftll.protocol.UpdateAvailable { tag: "v0.1.1", version: "0.1.1", notes: "Threads resume after the construct restarts." })
+                    status.phase = .Waiting { version: "0.1.1", running: 2 }
+                }
+            }
             if name == "settings-update-all" || name == "settings-update-retry" {
                 if name == "settings-update-retry" {
                     status.fleet = .Some(sample_fleet(p, true))

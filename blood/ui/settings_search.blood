@@ -82,6 +82,11 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
         let control = match d.control {
             .Toggle => row.child("toggle")
             .Backdrop => row.child("picture")
+            .Choice(options) if page == .Updates => {
+                let value = p.synced.get(key, .Global) ?? d.default_value.clone()
+                let index = for i in 0..options.len() { if value.as_str() == .Some(options[i].value.clone()) { break i } } else { 0 }
+                row.child("choice").index(index)
+            }
             .Choice(_) => row.child("control").child("list").child("trigger").child("action")
             .Repositories | .Models | .Providers => row.child("buttons").child("edit")
             .Prices => content.child("header").child("price")
