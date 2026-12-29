@@ -7,6 +7,7 @@ priv struct Queue {
 }
 
 priv struct Held {
+    pub missed: bool = false,
     pub queues: Map<str, Queue> = Map.new(),
     pub bytes: u64 = 0,
 }
@@ -64,8 +65,9 @@ priv fn owner(s: State, id: str, restricted: bool) -> Option<str> {
     .None
 }
 
-priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
-    mut held: Held, event: std.json.Value) needs { Network, ftll.backend.EventSink } fails { Error } {
+priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool,
+    pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>, event: std.json.Value) needs { Network, ftll.backend.EventSink } fails { Error } {
+    let now = std.sys.Clock.now()
     let id = session_of(event)
     if !is_segment(id) {
         match string(event, "type") { "form.replied" | "permission.replied" | "form.cancelled" | "shell.exited" => (), _ => return }
@@ -73,56 +75,91 @@ priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
             for key in s.tracked.keys() {
                 if key.starts_with(RESTRICTED) != restricted { continue }
                 if s.tracked.remove(key) is .Some(t) {
-                    t.apply(event)
+                    apply_at(mut t, event, now)
                     s.tracked.insert(key.clone(), move t)
                 }
             }
         }
         return
     }
-    let target = std.sync.Shared.with_mutex(shared) { mut s => owner(s, id, restricted) }
-    let trail: Vec<str> = []
-    if target is .None {
-        hold_event(mut held, id, event)?
-        let current = id.clone()
-        for _ in 0..64 {
-            if trail.contains(current) { fail .Gap }
-            trail.push(current.clone())
-            let parent = if current == id && string(event, "type") == "session.created" {
-                string(field(event, "data"), "parentID")
-            } else {
-                let info = call(c, .Get, path_for(current)?, "") catch {
-                    Error.Http(404) => { forget_queue(mut held, id); return },
-                    e => fail e,
-                }
-                string(field(info, "data"), "parentID")
-            }
-            if !is_segment(parent) { forget_queue(mut held, id); return }
-            target = std.sync.Shared.with_mutex(shared) { mut s => owner(s, parent, restricted) }
-            if target is .Some(_) { break }
-            current = move parent
-        }
+    let known = std.sync.Shared.with_mutex(shared) { mut s => owner(s, id, restricted) }
+    let queued: Option<u64> = std.sync.Shared.with_mutex(pending) { mut h =>
+        if h.missed { return .None }
+        let already = h.queues.contains(id)
+        if !already && known is .Some(_) { return .Some(0) }
+        if (try hold_event(mut h, id, event)) is .Err(_) { return .None }
+        if already { .Some(1) } else { .Some(2) }
     }
-    let .Some(key) = target else { fail .Gap }
-    let queued = held.queues.remove(id)
-    if queued is .Some(q) {
-        held.bytes -= q.bytes
-        if q.dropped > 0 { fail .Gap }
-    }
-    std.sync.Shared.with_mutex(shared) { mut s =>
-        if s.tracked.remove(key) is .Some(t) {
-            for child in trail {
-                if !t.children.contains(child) { t.children.insert(child.clone(), "") }
+    if queued is .None { fail .Gap }
+    if queued == .Some(2) && work.try_send(id.clone()) is .Err(_) { fail .Gap }
+    if queued != .Some(0) { return }
+    if known is .Some(key) {
+        std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.remove(key) is .Some(t) {
+                apply_at(mut t, event, now)
+                s.tracked.insert(key.clone(), move t)
             }
-            if queued is .Some(queue) {
-                let events = queue.events.clone()
-                while events.pop_front() is .Some(text) { t.apply(std.json.Value.parse(text) ?? std.json.Value.Null) }
-            } else { t.apply(event) }
-            s.tracked.insert(key.clone(), move t)
         }
     }
 }
 
-priv fn forget_queue(mut held: Held, id: str) {
-    if held.queues.remove(id) is .Some(q) { held.bytes -= q.bytes }
+priv fn ancestor(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
+    id: str, first: std.json.Value) -> Option<(str, Vec<str>)> needs { Network } fails { Error } {
+    let until = std.sys.Clock.now() + 4000000000
+    let current = id.clone()
+    let trail: Vec<str> = []
+    for _ in 0..64 {
+        let target = std.sync.Shared.with_mutex(shared) { mut s => owner(s, current, restricted) }
+        if target is .Some(key) { return .Some((key, trail)) }
+        let now = std.sys.Clock.now()
+        if now >= until || trail.contains(current) || std.tasks.scope_cancelled() { fail .Gap }
+        trail.push(current.clone())
+        let parent = if current == id && string(first, "type") == "session.created" {
+            string(field(first, "data"), "parentID")
+        } else {
+            let ms = std.num.min(1000, 1 + (until - now) / 1000000)
+            let info = call_with_limit(c, .Get, path_for(current)?, "", ms) catch {
+                Error.Http(404) => return .None,
+                e => fail e,
+            }
+            string(field(info, "data"), "parentID")
+        }
+        if !is_segment(parent) { return .None }
+        current = move parent
+    }
+    fail .Gap
+}
+
+// The queue stays registered during lookup and delivery. A newer event for
+// this child cannot bypass earlier ones just because the root claimed it.
+priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
+    pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>)
+    needs { Network, ftll.backend.EventSink } {
+    while !std.tasks.scope_cancelled() {
+        let .Ok(id) = work.recv_timeout(150000000) else { continue }
+        let first = std.sync.Shared.with_mutex(pending) { mut h =>
+            let .Some(q) = h.queues.get_view(id) else { return "" }
+            q.events.front() ?? ""
+        }
+        let result = try ancestor(shared, c, restricted, id, std.json.Value.parse(first) ?? .Null)
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(pending) { mut h =>
+            let .Some(queue) = h.queues.remove(id) else { return }
+            h.bytes -= queue.bytes
+            if result is .Err(_) || queue.dropped > 0 { h.missed = true; return }
+            let .Ok(.Some((key, trail))) = result else { return }
+            std.sync.Shared.with_mutex(shared) { mut s =>
+                if s.tracked.remove(key) is .Some(t) {
+                    for child in trail {
+                        if !t.children.contains(child) { t.children.insert(child.clone(), "") }
+                    }
+                    let events = queue.events.clone()
+                    while events.pop_front() is .Some(text) {
+                        apply_at(mut t, std.json.Value.parse(text) ?? .Null, now)
+                    }
+                    s.tracked.insert(key.clone(), move t)
+                }
+            }
+        }
+    }
 }

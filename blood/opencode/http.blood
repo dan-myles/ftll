@@ -46,9 +46,14 @@ pub bundle Network = { std.sys.Net, std.sys.Poll, std.sys.Clock, http.HostLookup
 
 priv fn call(c: Client, method: http.Method, path: str, body: str) -> std.json.Value
     needs { Network } fails { Error } {
+    call_with_limit(c, method, path, body, 30000)?
+}
+
+priv fn call_with_limit(c: Client, method: http.Method, path: str, body: str, ms: u64) -> std.json.Value
+    needs { Network } fails { Error } {
     provide { http.TlsNone } {
         let req = request(c, method, path)?
-            .with_timeout(http.ClientTimeout { connect_ms: 5000, total_ms: 30000 })
+            .with_timeout(http.ClientTimeout { connect_ms: std.num.min(ms, 5000), total_ms: ms })
         if !body.is_empty() { req = req.with_json_body(body) }
         let s = http.HttpStream.open(req, http.StreamConfig {
             allow_http: true, allow_private_ips: true, max_body_bytes: .Some(RESPONSE_BYTES),
