@@ -103,12 +103,14 @@ priv fn fleet_host(values: ftll.protocol.settings.Values, id: ftll.protocol.Mach
 
 pub service FleetExtras default FleetExtras.Empty {
     fn one_password_available() -> bool
+    fn automations(db: ftll.store.Db, dir: str, base: str) -> ftll.protocol.automation.Automations fails { ftll.store.Error, Rejected }
     fn canvas_since(db: ftll.store.Db, after: Option<u64>, replay: bool, now: i64) -> Vec<ftll.protocol.canvas.Down> fails { ftll.store.Error, Rejected }
     fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet, now: i64) fails { ftll.store.Error, Rejected }
 }
 
 pub layer FleetExtras.Empty: FleetExtras {
     fn one_password_available() -> bool { false }
+    fn automations(_db: ftll.store.Db, _dir: str, _base: str) -> ftll.protocol.automation.Automations fails { ftll.store.Error, Rejected } { fail unsupported() }
     fn canvas_since(_db: ftll.store.Db, _after: Option<u64>, _replay: bool, _now: i64) -> Vec<ftll.protocol.canvas.Down> fails { ftll.store.Error, Rejected } { fail unsupported() }
     fn contribute(_db: ftll.store.Db, mut _snapshot: ftll.protocol.machine.Fleet, _now: i64) fails { ftll.store.Error, Rejected } {}
 }

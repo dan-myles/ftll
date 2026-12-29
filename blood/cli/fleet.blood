@@ -96,11 +96,17 @@ priv fn fleet(args: Args, device: bool) -> u8 needs { Client } fails { Usage, ft
     if device { devices(args)? } else { machines(args)? }
 }
 
-priv layer Fleet(environment: std.sys.EnvMap, move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>): ftll.construct.FleetExtras needs { ftll.store.Sqlite, std.sys.Fs } {
+priv layer Fleet(environment: std.sys.EnvMap, move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>): ftll.construct.FleetExtras needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random } {
     let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
     defer ftll.ssh.close(move ssh)
     fn one_password_available() -> bool {
         provide { std.sys.Env.Fixed(environment.clone()) } { ftll.tools.op_available() }
+    }
+    fn automations(db: ftll.store.Db, dir: str, base: str) -> ftll.protocol.automation.Automations
+        fails { ftll.store.Error, ftll.construct.Rejected } {
+        provide { std.sys.Env.Fixed(environment.clone()) } {
+            ftll.scheduler.snapshot(db,dir,.Some(base.clone()))?
+        }
     }
     fn canvas_since(db: ftll.store.Db, after: Option<u64>, replay: bool, now: i64) -> Vec<ftll.protocol.canvas.Down>
         fails { ftll.store.Error, ftll.construct.Rejected } {
