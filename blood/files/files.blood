@@ -1,0 +1,174 @@
+namespace ftll.files
+
+priv fn json_size(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        n += match b {
+            34 | 92 | 10 | 13 | 9 => 2,
+            _ if b < 32 => 6,
+            _ => 1,
+        }
+    }
+    n
+}
+
+pub fn read(root: std.os.DirFd, path: str) -> ftll.protocol.FileContent
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let fd = open_target(t)?
+    defer std.os.close_quiet(move fd)
+    let mime = image_mime(path)
+    let limit = if mime.is_some() { ftll.protocol.MAX_IMAGE } else { ftll.protocol.MAX_TEXT }
+    let result = ftll.protocol.FileContent { path: path.clone(), size: std.sys.stat_meta(fd.fstat()?).len,
+        hash: "", body: .TooLarge { limit } }
+    let bytes = bounded(fd, limit) catch { Error.TooLarge => return result, _ => ? }
+    result.size = bytes.len()
+    result.hash = hash_hex(bytes)
+    if mime is .Some(kind) {
+        result.body = .Image { mime: kind.clone(), base64: std.enc.base64_str(bytes, .Standard) }
+        return result
+    }
+    for b in bytes[0..std.num.min(bytes.len(), 8192)] {
+        if b == 0 { result.body = .Binary; return result }
+    }
+    let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => { result.body = .Binary; return result } }
+    if json_size(text) <= 3 * limit { result.body = .Text { text } }
+    result
+}
+
+priv fn entry_info(root: std.os.DirFd, path: str) -> std.sys.Stat needs { std.os.Libc } fails { std.os.Errno } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    std.sys.stat_meta(t.dir.fstatat(t.leaf, std.os.AT_SYMLINK_NOFOLLOW)?)
+}
+
+priv fn order(a: ftll.protocol.FilesEntry, b: ftll.protocol.FilesEntry) -> Ordering {
+    if a.kind == .Dir && b.kind != .Dir { return .Less }
+    if a.kind != .Dir && b.kind == .Dir { return .Greater }
+    let cmp = std.text.cmp(std.text.lower(a.name), std.text.lower(b.name))
+    if cmp == .Equal { return std.text.cmp(a.name, b.name) }
+    cmp
+}
+
+pub fn list(root: std.os.DirFd, path: str) -> ftll.protocol.FilesReply
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let dir = t.dir.open_dir_at_nofollow(t.leaf)?
+    defer dir.close_quiet()
+    let entries: Vec<ftll.protocol.FilesEntry> = []
+    let ignore = walk.Ignore.empty()
+    rules(mut ignore, root, "")
+    if !path.is_empty() { rules(mut ignore, dir, path) }
+    let truncated: Option<bool> = .None
+    for entry in dir.list_dir()? {
+        if std.text.ascii_lower_str(entry.name) == ".git" { continue }
+        if entries.len() == ftll.protocol.MAX_FILE_ENTRIES { truncated = .Some(true); break }
+        let full = child(path, entry.name)
+        let item = ftll.protocol.FilesEntry { name: entry.name.clone(), kind: .Link }
+        let info: Option<std.sys.Stat> = try entry_info(root, full)
+        if info is .Some(st) {
+            if st.kind == .Dir { item.kind = .Dir }
+            else if st.kind != .Symlink { item.kind = .File; item.size = st.len }
+        }
+        if ignore.ignored(full, if item.kind == .Dir { .Dir } else { .File }) { item.ignored = .Some(true) }
+        entries.push(item)
+    }
+    entries.sort_by { a, b => order(a, b) }
+    .Entries { dir: path.clone(), entries, truncated }
+}
+
+pub fn matches(index: Index, query: str, limit: u32) -> ftll.protocol.FilesReply fails { Error } {
+    let items: Vec<ftll.protocol.FileMatch> = []
+    let matcher = fuzzy.Matcher.new(.Smart)
+    for path in find(index, query, std.num.clamp(limit, 1, ftll.protocol.MAX_FOUND).to_u64())? {
+        let item = ftll.protocol.FileMatch { path: path.clone() }
+        if index.directories.contains(path) { item.directory = .Some(true) }
+        for term in std.text.split_whitespace(query) {
+            if matcher.match_indices(term, path) is .Some(hit) {
+                for byte in hit.positions {
+                    if !path.is_char_boundary(byte) { continue }
+                    let pos = std.text.char_count(path[0..byte]).to_u32()
+                    if !item.positions.contains(pos) { item.positions.push(pos) }
+                }
+            }
+        }
+        item.positions.sort()
+        items.push(item)
+    }
+    .Found { matches: items, indexed: index.paths.len().to_u32(), complete: index.complete }
+}
+
+priv fn words(text: str, mut names: Set<str>) {
+    let start: u64 = 0
+    for (at, c) in std.text.char_indices(text) {
+        if c != 95 && !std.text.is_alphanumeric(c) {
+            if at > start { let _ = names.remove(text[start..at]) }
+            if names.is_empty() { return }
+            start = at + std.text.scalar_len(text.byte(at))
+        }
+    }
+    if start < text.len() { let _ = names.remove(text[start..text.len()]) }
+}
+
+priv fn citation_text(root: std.os.DirFd, path: str, mut budget: u64) -> Option<str>
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    let t = resolve(root, path)?
+    defer close_target(move t)
+    let fd = open_target(t)?
+    defer std.os.close_quiet(move fd)
+    let before = std.sys.stat_meta(fd.fstat()?)
+    let bytes = bounded(fd, std.num.min(ftll.protocol.MAX_GREP_FILE, budget))?
+    budget -= bytes.len()
+    if bytes.len() != before.len || before != std.sys.stat_meta(fd.fstat()?) || bytes.contains(0) { return .None }
+    try std.text.from_utf8(bytes)
+}
+
+pub fn missing(root: std.os.DirFd, paths: Vec<ftll.protocol.Citation>) -> ftll.protocol.FilesReply
+    needs { std.os.Libc } fails { std.os.Errno, Error } {
+    if paths.len() > ftll.protocol.MAX_EXIST { fail .TooLarge }
+    let grouped = Map.new<str, Vec<u64>>()
+    let absent = Vec.filled<bool>(paths.len(), false)
+    for i in 0..paths.len() {
+        let path = paths[i].path().to_owned()
+        let indices = grouped.remove(path) ?? []
+        indices.push(i)
+        grouped.insert(path, indices)
+    }
+    let keys = grouped.keys_view()
+    let unchecked: u64 = 0
+    let budget = 16 * ftll.protocol.MAX_GREP_FILE
+    for path in keys {
+        let indices = grouped.lookup(path) ?? []
+        let names = Set.new<str>()
+        for i in indices {
+            if paths[i] is .Symbol { name, .. } {
+                if name.is_empty() || name.len() > ftll.protocol.MAX_FILE_QUERY { fail .TooLarge }
+                let _ = names.insert(name.clone())
+            }
+        }
+        let _ = entry_info(root, path) catch {
+            std.os.Errno { code } => {
+                if code != std.os.ENOENT && code != std.os.ENOTDIR { fail std.os.Errno { code } }
+                for i in indices { absent[i] = true }
+                continue
+            }
+        }
+        if names.is_empty() { continue }
+        let text = citation_text(root, path, mut budget) ?? .None
+        if text is .Some(content) { words(content, mut names) }
+        for i in indices {
+            if paths[i] is .Symbol { name, .. } {
+                if text.is_none() { unchecked += 1 }
+                else if names.contains(name) { absent[i] = true }
+            }
+        }
+    }
+    let gone: Vec<ftll.protocol.Citation> = []
+    for i in 0..paths.len() {
+        if absent[i] { gone.push(paths[i].clone()) }
+    }
+    .Missing { missing: gone, unchecked }
+}

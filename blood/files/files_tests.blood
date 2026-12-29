@@ -1,0 +1,54 @@
+namespace ftll.files
+
+test "list and citation checks follow only project links and respect content limits" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("project")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let dir = "$base/app"
+        std.sys.Fs.make_dir_all("$dir/src")?
+        std.sys.Fs.make_dir_all("$dir/target")?
+        std.sys.Fs.make_dir_all("$dir/.git")?
+        std.sys.write_text("$dir/.gitignore", "target/\n")?
+        std.sys.write_text("$dir/src/main.rs", "fn main() {}\n")?
+        std.sys.Fs.write("$dir/blob.bin", [0, 1, 2])?
+        std.sys.Fs.write("$dir/logo.png", [137, 80, 78, 71])?
+        std.sys.Fs.write("$dir/large", Vec.filled<u8>(1048577, 97))?
+        std.os.symlink("src", "$dir/inner")?
+        std.os.symlink(base, "$dir/escape")?
+        let root = std.os.DirFd.open_dir_nofollow(dir)?
+        defer root.close_quiet()
+        let .Entries { entries, .. } = list(root, "")? else { assert false; return }
+        assert entries[0].kind == .Dir
+        let seen = Set.new<str>()
+        for entry in entries {
+            assert entry.name != ".git"
+            if entry.name == "target" { assert entry.ignored == .Some(true) }
+            if entry.name == "inner" { assert entry.kind == .Dir }
+            if entry.name == "escape" { assert entry.kind == .Link }
+            let _ = seen.insert(entry.name.clone())
+        }
+        assert seen.contains("target") && seen.contains("inner") && seen.contains("escape")
+        assert read(root, "inner/main.rs")?.body is .Text { .. }
+        assert read(root, "logo.png")?.body is .Image { .. }
+        assert read(root, "blob.bin")?.body is .Binary
+        let queries: Vec<ftll.protocol.Citation> = [
+            .Symbol { path: "src/main.rs", name: "main" },
+            .Symbol { path: "inner/main.rs", name: "mai" },
+            .Symbol { path: "blob.bin", name: "missing" },
+            .Symbol { path: "large", name: "missing" },
+            .Path("src/gone.rs"),
+        ]
+        let .Missing { missing: gone, unchecked } = missing(root, queries)? else { assert false; return }
+        assert unchecked == 2
+        assert gone.len() == 2 && gone[0] == queries[1] && gone[1] == queries[4]
+        let budget = MessageBudget.new()
+        defer { let _ = budget.finish() }
+        for path in ["../away", "escape", "escape/secret", "$base/secret", "src/../../secret"] {
+            let data: Option<Vec<u8>> = try attachment(mut budget, root, path)
+            assert data.is_none()
+            let reply: Option<ftll.protocol.FilesReply> = try missing(root, [.Path(path.clone())])
+            assert reply.is_none()
+        }
+    }
+}
