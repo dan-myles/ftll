@@ -33,7 +33,7 @@ priv fn drain_failed(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll
 
 priv fn drain_one(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
-    if !run.agents || run.active >= 16 || run.draining.is_some() { return }
+    if run.restarting || !run.agents || run.active >= 16 || run.draining.is_some() { return }
     if run.state.limit is .Some(maximum) && db.integer("SELECT count(DISTINCT thread) FROM runs WHERE status='running'",[])?.to_u64() >= maximum { return }
     let ticket = next_ticket(db)?
     let threads = if ticket is .Some(id) {

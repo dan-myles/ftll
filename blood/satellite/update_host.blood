@@ -61,7 +61,7 @@ priv fn finish_update(run: Scheduler, listener: Listener, db: ftll.store.Db, upd
         .Ok(staged) => {
             let gate = update.gate.clone()
             gate.active = run.active+run.delivering.len()
-            if run.draining.is_some() || !gate.try_idle(db,run.builds,std.sys.Clock.wall().ns/1000000)? {
+            if run.restarting || run.draining.is_some() || !gate.try_idle(db,run.builds,std.sys.Clock.wall().ns/1000000)? {
                 let code: ftll.protocol.ErrorCode = if update.command is .Release { .. } { .Expired } else { .Conflict }
                 failure(id,ftll.protocol.RpcError { code, message: "Work started during the update. Try again when idle." })
             } else {

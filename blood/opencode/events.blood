@@ -19,7 +19,7 @@ pub struct Decoder {
     priv at: u64 = 0,
 }
 
-pub fn next_event(mut stream: http.HttpStream, mut decoder: Decoder) -> std.json.Value
+pub fn next_event(mut stream: http.HttpStream, mut decoder: Decoder, wake_on_comment: bool = false) -> std.json.Value
     needs { Network, http.Tls } fails { Error } {
     let line = std.bytes.Bytes.new()
     let data = ""
@@ -44,6 +44,9 @@ pub fn next_event(mut stream: http.HttpStream, mut decoder: Decoder) -> std.json
         if text.is_empty() && started {
             return std.json.Value.parse(data) catch { _ => fail .Gap }
         }
+        // The SSE stream can be idle except for comments. Give the
+        // supervisor a chance to retire without splitting an event.
+        if wake_on_comment && !started && text.starts_with(":") { return .Null }
         if !text.starts_with("data:") { continue }
         let skip: u64 = if text.starts_with("data: ") { 6 } else { 5 }
         if started { data.push("\n") }

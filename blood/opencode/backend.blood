@@ -4,6 +4,10 @@ pub struct State {
     pub normal: Client,
     pub restricted: Option<Client> = .None,
     pub tracked: Map<str, Tracker> = Map.new(),
+    priv desired_env: Option<Map<str,str>> = .None,
+    priv generation: u64 = 0,
+    priv normal_generation: u64 = 0,
+    priv restricted_generation: u64 = 0,
     priv restricted_pid: u32 = 0,
     priv syncing: bool = false,
     priv dirty: bool = false,
@@ -455,4 +459,24 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
         std.sync.Shared.with_mutex(shared) { mut s => s.know(result.session, .None) }
         result
     }
+}
+
+// Both supervisors keep their own trust settings and loopback credentials.
+// Only the secret environment changes, including after a later crash.
+pub fn State.reload(mut state: State, secrets: Map<str,str>) -> u64 {
+    if state.desired_env != .Some(secrets.clone()) {
+        state.desired_env = .Some(secrets.clone())
+        state.generation += 1
+    }
+    state.generation
+}
+
+pub fn State.reloaded(state: State, generation: u64) -> bool {
+    state.generation == generation && state.normal_generation == generation &&
+        (state.restricted.is_none() || state.restricted_generation == generation)
+}
+
+pub fn State.configure_reload(state: State, mut config: ServerConfig) -> u64 {
+    if state.desired_env is .Some(env) { config.set_secrets(env) }
+    state.generation
 }

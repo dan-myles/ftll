@@ -1,0 +1,56 @@
+namespace ftll.satellite
+
+priv struct Reload {
+    rev: ftll.protocol.config.Rev
+    hash: str
+}
+
+// Config applies use one scheduler key. This records the last successful
+// snapshot, even when it supersedes a pending restart with the original env.
+priv fn applied_config(mut run: Scheduler, db: ftll.store.Db, reply: ftll.protocol.Reply, now: i64)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Config(.Applied { rev,hash,took,deadbolt }) = reply else { return reply.clone() }
+    run.reload = .None
+    if !(took is .RestartWaiting { .. }) { return reply.clone() }
+    run.reload = .Some(Reload { rev, hash: hash.clone() })
+    let runs = std.num.min(holding_update(db,now)?,std.u32.MAX.to_u64()).to_u32()
+    .Config(.Applied { rev, hash: hash.clone(), took: .RestartWaiting { runs }, deadbolt: deadbolt.clone() })
+}
+
+priv fn restart_idle(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if run.reload.is_none() || run.restarting || !run.agents || run.active != 0 || !run.delivering.is_empty() ||
+        run.draining.is_some() || holding_update(db,now)? != 0 { return }
+    if queue.try_send(.Reload) is .Ok(_) { run.restarting = true }
+}
+
+priv fn restart_servers(worker: Worker) -> bool needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc } {
+    let .Some(backend) = worker.backend else { return false }
+    let wanted = std.sync.Shared.with_mutex(worker.equipment) { mut state => state.loadout.wanted.clone() }
+    let generation = std.sync.Shared.with_mutex(backend) { mut state => state.reload(wanted) }
+    let deadline = std.sys.Clock.now()+90000000000
+    while !worker.receiver.is_closed() && std.sys.Clock.now() < deadline {
+        let ready = std.sync.Shared.with_mutex(backend) { mut state => state.reloaded(generation) }
+        if ready {
+            return std.sync.Shared.with_mutex(worker.equipment) { mut state =>
+                if state.loadout.wanted != wanted { return false }
+                let applied: Option<()> = try state.loadout.restarted()
+                applied.is_some()
+            }
+        }
+        std.time.sleep(std.time.millis(100))
+    }
+    false
+}
+
+priv fn report_restart(mut run: Scheduler, listener: Listener, success: bool) fails { ftll.link.LinkError } {
+    run.restarting = false
+    // A partial restart leaves servers with different credentials. Stop
+    // supervision before another turn can be assigned to either one.
+    if !success { fail ftll.link.LinkError.Closed }
+    if run.reload is .Some(info) && run.fleet.commander is .Some(slot) {
+        let notice = ftll.protocol.machine.UplinkNotice.ConfigApplied { rev: info.rev, hash: info.hash.clone(), took: .Restarted }
+        listener.deliver(.Frames(slot,[.Notify(std.bytes.of_str(std.json.encode(notice)))],false))?
+    }
+    run.reload = .None
+}

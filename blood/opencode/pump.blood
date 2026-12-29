@@ -283,6 +283,8 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
 
 priv fn retire_if_idle(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool) -> bool {
     std.sync.Shared.with_mutex(shared) { mut s =>
+        let current = if restricted { s.restricted_generation } else { s.normal_generation }
+        if current != s.generation { return true }
         let needed = false
         for key in s.tracked.keys_view() {
             if key.starts_with(RESTRICTED) != restricted { continue }
@@ -326,12 +328,13 @@ priv fn read_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     defer flush(mut batch)
     let next_check: u64 = 0
     while !std.tasks.scope_cancelled() {
-        let event = next_event(mut stream, mut parser)?
+        let event = next_event(mut stream, mut parser,true)?
         let now = std.sys.Clock.now()
         if now >= next_check {
             if retire_if_idle(shared, restricted) { fail .Busy }
             next_check = now + 1000000000
         }
+        if event.is_null() { continue }
         if string(event, "type") == "server.connected" {
             reconcile_all(shared, c, restricted)?
             continue
@@ -365,14 +368,14 @@ pub fn pump(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, rest
     }
 }
 
-priv fn serve_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, move server: Server, restricted: bool)
+priv fn serve_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, move server: Server, restricted: bool, generation: u64)
     needs { std.tasks.Tasks, Network, std.sys.Process, ftll.backend.EventSink } fails { Error } {
     defer stop(move server)
     let c = server.api.clone()
-    watch_client(shared,c,server.pid,restricted)?
+    watch_client(shared,c,server.pid,restricted,generation)?
 }
 
-pub fn watch_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, pid: u32, restricted: bool)
+pub fn watch_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, pid: u32, restricted: bool, generation: u64)
     needs { std.tasks.Tasks, Network, ftll.backend.EventSink } fails { Error } {
     std.sync.Shared.with_mutex(shared) { mut state =>
         for key in state.tracked.keys() {
@@ -383,6 +386,7 @@ pub fn watch_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
                 state.tracked.insert(key.clone(), move t)
             }
         }
+        if restricted { state.restricted_generation = generation } else { state.normal_generation = generation }
         if restricted { state.restricted = .Some(c.clone()); state.restricted_pid = pid }
         else { state.normal = c.clone() }
     }
@@ -393,7 +397,7 @@ pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: Se
     needs { std.tasks.Tasks, Network, std.sys.Process, std.sys.Random, ftll.backend.EventSink } fails { Error } {
     let restricted = !config.project_config
     let delay: i64 = 250
-    serve_once(shared, move initial, restricted) catch {
+    serve_once(shared, move initial, restricted, 0) catch {
         Error.Version => fail .Version,
         Error.Transport | Error.Http(_) | Error.Gap => delay = 250,
         e => fail e,
@@ -402,14 +406,16 @@ pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: Se
         std.sys.Clock.sleep(std.time.millis(delay))
         delay = std.num.min(delay * 2, 30000)
         if std.tasks.scope_cancelled() { return }
-        let replacement = launch_server(config, runtime) catch {
+        let next = config.clone()
+        let generation = std.sync.Shared.with_mutex(shared) { mut state => state.configure_reload(mut next) }
+        let replacement = launch_server(next, runtime) catch {
             Error.Version => continue,
             Error.Invalid => fail .Invalid,
             Error.Startup | Error.Transport | Error.Http(_) => continue,
             e => fail e,
         }
         let began = std.sys.Clock.now()
-        serve_once(shared, move replacement, restricted) catch {
+        serve_once(shared, move replacement, restricted, generation) catch {
             Error.Version => fail .Version,
             Error.Transport | Error.Http(_) | Error.Gap => {
                 if std.sys.Clock.now() - began > 30000000000 { delay = 250 }

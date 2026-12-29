@@ -7,6 +7,8 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    reload: Option<Reload> = .None
+    restarting: bool = false
     staging: bool = false
     builds: u64 = 0
     account_scan: u64 = 0
@@ -24,6 +26,7 @@ priv struct Scheduler {
 }
 
 priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -> ftll.protocol.ThreadId {
+    if command is .Config(.Apply { .. }) { return ftll.protocol.ThreadId { value: "machine/loadout" } }
     if command is .Build(build) && build_target(build) is .Some(thread) { return thread.clone() }
     if command is .Transfer(action) {
         match action {
@@ -82,6 +85,7 @@ priv fn immediate(db: ftll.store.Db, call: MachineCall, now: i64) -> Option<Queu
 
 priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, now: i64)
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    if run.restarting { return }
     let count = run.waiting.len()
     for _ in 0..count {
         if run.active >= 16 { return }
@@ -159,6 +163,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
         .Staged(_,_) => fail ftll.store.Error.Invalid
+        .Reloaded(success) => report_restart(mut run,listener,success)?
         .BuildEnded => run.builds -= 1
         .AccountsReported => run.account_scan = std.sys.Clock.now()+30000000000
         .Detected(labels) => detected(mut run,listener,labels)?
@@ -182,10 +187,14 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         .Prepared(request,result) => {
             run.active -= 1
+            let adjusted: Option<ftll.protocol.Reply> = if result is .Ok(.Machine(machine)) && machine.reply is .Config(.Applied { .. }) {
+                .Some(applied_config(mut run,db,machine.reply,now)?)
+            } else { .None }
             let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
             let outcome = match result {
                 .Err(error) => refusal(db,pending.call,error)?
                 .Ok(prepared) => {
+                    if adjusted is .Some(reply) { return complete(mut run,listener,request,"{\"Ok\":${std.json.encode(reply)}}")? }
                     let previous: Option<str> = if prepared is .Created(created) && created.relocation is .Some(change) {
                         db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(change.before.id.value.clone()),.Text(created.thread.backend.clone())])?
                     } else { .None }

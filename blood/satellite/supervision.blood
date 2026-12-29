@@ -18,6 +18,8 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     let delay: i64 = 250
     while !std.tasks.scope_cancelled() {
         let started = std.sys.Clock.now()
+        let next = config.clone()
+        let generation = std.sync.Shared.with_mutex(shared) { mut state => state.configure_reload(mut next) }
         let recovered: Result<ftll.opencode.Adopted,ftll.opencode.Error> = if first { try ftll.opencode.resume_server(config,pidfile) } else { .Err(.Startup) }
         let result = try {
             match move recovered {
@@ -25,16 +27,16 @@ priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.S
                     defer ftll.opencode.Adopted.close(move adopted)
                     publish_client(shared,config,adopted.api,ready,first)?
                     first = false
-                    ftll.opencode.watch_client(shared,adopted.api,adopted.pid,!config.project_config)?
+                    ftll.opencode.watch_client(shared,adopted.api,adopted.pid,!config.project_config,generation)?
                 }
                 .Err(_) => {
-                    let server = ftll.opencode.launch_server(config,runtime)?
+                    let server = ftll.opencode.launch_server(next,runtime)?
                     defer ftll.opencode.stop(move server)
-                    server.arm(config,pidfile)?
+                    server.arm(next,pidfile)?
                     defer { server.unhold() ?? () }
                     publish_client(shared,config,server.api,ready,first)?
                     first = false
-                    ftll.opencode.watch_client(shared,server.api,server.pid,!config.project_config)?
+                    ftll.opencode.watch_client(shared,server.api,server.pid,!config.project_config,generation)?
                 }
             }
         }
