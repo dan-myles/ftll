@@ -5,6 +5,7 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    priv status: Option<ftll.protocol.machine.Network> = .None
     priv bound: str = "loopback"
     priv extra: bool = false
     pub config: Option<Config> = .None

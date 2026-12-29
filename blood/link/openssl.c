@@ -297,3 +297,17 @@ done:
     SSL_CTX_free(ctx);
     return s;
 }
+
+// Bind an incoming relay proof to this TLS session. Keep the OpenSSL
+// exporter call beside the client code so the label and context agree.
+int ftll_ssl_relay_proof(SSL *s, const unsigned char *proof, size_t n) {
+    if (n != 113 || proof[32] != 64 || !SSL_is_init_finished(s)) return 0;
+    static const char label[] = "iroh-relay handshake v1";
+    unsigned char material[32];
+    int ok = SSL_export_keying_material(s, material, sizeof(material), label,
+                                       sizeof(label)-1, proof, 32, 1) &&
+             CRYPTO_memcmp(material+16, proof+97, 16) == 0 &&
+             ftll_ssl_verify(proof, 32, material, 16, proof+33, 64);
+    OPENSSL_cleanse(material, sizeof(material));
+    return ok;
+}

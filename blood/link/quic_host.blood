@@ -30,6 +30,7 @@ priv linear struct Remote {
     announced: bool = false,
     paused: bool = false,
     ended: bool = false,
+    offered: bool = false,
 }
 
 pub linear struct QuicHost {
@@ -199,7 +200,7 @@ priv fn read_remote(mut peer: Remote,i: u64,bridge: HostBridge,limit: u32,now: u
             .Handshake(_) => fail .InvalidHandshake,
             .Goodbye(_) => fail .Closed,
             .Ping(n) => { queue_remote(mut peer,.Pong(n),now)?; return true },
-            .Pong(_) | .Unknown(_) => return true,
+            .Pong(_) | .Unknown(_) => return peer.streams[0].input.offer.is_empty(),
             _ => (),
         }
     } else {
@@ -293,4 +294,19 @@ priv fn wire_packet(mut wire: Wire,limit: u32,until: u64) -> Step<Frame> needs {
 
 priv fn flush_wire(mut wire: Wire) -> Step<()> needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
     flush_outbox(mut wire.output,wire.io)?
+}
+
+/// Only a peer that has passed both admission gates may offer a route.
+/// Ignore subsequent offers on that session to bound probe traffic.
+pub fn QuicHost.upgrade(mut host: QuicHost,paths: Paths,addrs: Vec<std.sys.SocketAddr>)
+    needs { std.sys.Random,std.sys.Clock } fails { std.os.Errno } {
+    for i in 0..host.peers.len() {
+        if host.peers[i].admission != .Live || host.peers[i].offered || host.peers[i].streams[0].input.offer.is_empty() { continue }
+        host.peers[i].offered = true
+        let nonce = std.sys.Random.bytes(32)?
+        let offer = parse_offer(host.peers[i].key,nonce,host.peers[i].streams[0].input.offer)
+        if !offer.addrs.is_empty() && paths.commands.try_send(move offer).is_ok() {
+            queue_ws(mut host.peers[i].streams[0].output,0,path_offer(nonce,addrs),std.sys.Clock.now())
+        }
+    }
 }

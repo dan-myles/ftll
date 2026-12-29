@@ -26,6 +26,10 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if field(request, "kind")? != "command" { fail unsupported() }
     let tag = field(request, "command")?
     let _ = live_only(envelope, tag)?
+    if tag == "machine.network" {
+        let .Some(server) = listener else { fail unsupported() }
+        return std.json.encode(ftll.protocol.CoreReply.Network { network: network_status(server) })
+    }
     if tag == "project.list" {
         let .Some(server) = listener else { fail unsupported() }
         let snapshot = shell_snapshot(db, server.dir)?

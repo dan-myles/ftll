@@ -78,19 +78,7 @@ pub fn Paths.upgrade(paths: Paths, s: Stream, mut link: Link, addrs: Vec<std.sys
     if OpenSsl.remote(handle,mut remote.items.slice_mut(0,32)) != 1 { fail .Tls }
     if link.at != 0 || !link.prefix || link.out.enabled || link.closed { fail .InvalidHandshake }
     let nonce = std.sys.Random.bytes(32)?
-    let out = std.bytes.Bytes.new()
-    out.push_u32_be(0)
-    out.push_byte(PATH_OFFER)
-    out.push_str("FTLL1")
-    out.push_bytes(nonce)
-    for addr in addrs {
-        if !allowed_candidate(addr) || out.len() >= 138 { continue }
-        if addr is .V4 { ip,port } {
-            let octets = ip.octets(); out.push_bytes(octets[0..4])
-            out.push_u16_be(port)
-        }
-    }
-    out.put_u32_be(0,(out.len()-4).to_u32())
+    let out = path_offer(nonce,addrs)
     s.write(out,std.sys.Clock.now()+WRITE_NS)?
     let until = std.sys.Clock.now()+1000000000
     fill_stream(s,mut link.partial,mut link.at,until) catch { LinkError.Timeout => return false, _ => ?, }
@@ -101,14 +89,7 @@ pub fn Paths.upgrade(paths: Paths, s: Stream, mut link: Link, addrs: Vec<std.sys
     if len < 38 || len > 134 || (len-38)%6 != 0 { return false }
     fill_stream(s,mut link.partial,mut link.at,until) catch { LinkError.Timeout => return false, _ => ?, }
     if link.partial[0] != PATH_OFFER || link.partial.slice(1,6) != std.bytes.of_str("FTLL1") { return false }
-    let offer = Candidates { peer: std.enc.hex_str(remote),local: nonce,remote: link.partial.slice(6,38),addrs: [] }
-    let pos: u64 = 38
-    while pos < link.partial.len() {
-        let ip = std.sys.Ipv4Addr.from_octets([link.partial[pos],link.partial[pos+1],link.partial[pos+2],link.partial[pos+3]])
-        let addr = std.sys.SocketAddr.v4(ip,std.bytes.load_u16_be(link.partial,pos+4))
-        if allowed_candidate(addr) && !offer.addrs.contains(addr) { offer.addrs.push(addr) }
-        pos += 6
-    }
+    let offer = parse_offer(remote,nonce,link.partial)
     link.at = 0
     link.prefix = true
     link.partial = [0,0,0,0]
@@ -305,4 +286,33 @@ pub fn Paths.candidates(paths: Paths, relay: RelayHint, owner: str) -> Vec<std.s
         if allowed_candidate(addr) && !addrs.contains(addr) { addrs.push(addr) }
     }
     addrs
+}
+
+priv fn path_offer(nonce: Vec<u8>,addrs: Vec<std.sys.SocketAddr>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0)
+    out.push_byte(PATH_OFFER)
+    out.push_str("FTLL1")
+    out.push_bytes(nonce)
+    for addr in addrs {
+        if !allowed_candidate(addr) || out.len() >= 138 { continue }
+        if addr is .V4 { ip,port } {
+            let octets = ip.octets(); out.push_bytes(octets[0..4])
+            out.push_u16_be(port)
+        }
+    }
+    out.put_u32_be(0,(out.len()-4).to_u32())
+    out
+}
+
+priv fn parse_offer(remote: Vec<u8>,nonce: Vec<u8>,bytes: Vec<u8>) -> Candidates {
+    let offer = Candidates { peer: std.enc.hex_str(remote),local: nonce.clone(),remote: bytes.slice(6,38),addrs: [] }
+    let pos: u64 = 38
+    while pos < bytes.len() {
+        let ip = std.sys.Ipv4Addr.from_octets([bytes[pos],bytes[pos+1],bytes[pos+2],bytes[pos+3]])
+        let addr = std.sys.SocketAddr.v4(ip,std.bytes.load_u16_be(bytes,pos+4))
+        if allowed_candidate(addr) && !offer.addrs.contains(addr) { offer.addrs.push(addr) }
+        pos += 6
+    }
+    offer
 }

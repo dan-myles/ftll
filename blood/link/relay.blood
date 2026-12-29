@@ -256,7 +256,7 @@ priv fn forward_packets(r: Relay, udp: std.os.Fd, quic_port: u16, peer: str, unt
     }
 }
 
-priv fn relay_socket(hint: RelayHint) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { LinkError } {
+pub fn relay_socket(hint: RelayHint) -> std.os.Fd needs { std.sys.Net, std.sys.Dns } fails { LinkError } {
     let url = match hint {
         .Commander(url) | .Public(url) => std.url.parse(url) catch { std.Malformed { .. } => fail .InvalidHandshake },
         _ => fail .InvalidHandshake,
@@ -349,7 +349,7 @@ priv fn run_target(target: IrohTarget, key: MachineKey, token: Option<str>, mobi
                 }
                 defer relay.close()
                 let mobility: Option<MachineKey> = if mobile { .Some(key.clone()) } else { .None }
-                pump_routes(relay,bridge.sockets,local,target.id,paths,mobility,stop) catch {
+                pump_routes(relay,bridge.sockets,1,local,target.id,paths,mobility,stop) catch {
                     std.os.Errno { code } => fail LinkError.Io(code),
                     std.sys.IoError { .. } => fail LinkError.Closed,
                     _ => ?,
@@ -423,10 +423,9 @@ pub fn Relay.serve(r: Relay, quic_port: u16, capacity: u64, stop: std.sync.WaitF
     let sockets: Vec<std.os.Fd> = []
     defer close_bridges(move sockets)
     if capacity == 0 || capacity > 4096 { fail .Protocol("invalid relay listener capacity") }
-    for _ in 0..capacity { sockets.push(loopback_udp()?) }
     let paths = Paths.open()?
     defer paths.close()
-    pump_routes(r,sockets,quic_port,"",paths,.None,stop)?
+    pump_routes(r,sockets,capacity,quic_port,"",paths,.None,stop)?
 }
 
 pub fn Relay.serve_paths(r: Relay, quic_port: u16, capacity: u64, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
@@ -435,8 +434,7 @@ pub fn Relay.serve_paths(r: Relay, quic_port: u16, capacity: u64, paths: Paths, 
     if capacity == 0 || capacity > 4096 { fail .Protocol("invalid relay listener capacity") }
     let sockets: Vec<std.os.Fd> = []
     defer close_bridges(move sockets)
-    for _ in 0..capacity { sockets.push(loopback_udp()?) }
-    pump_routes(r,sockets,quic_port,"",paths,.Some(key.clone()),stop)?
+    pump_routes(r,sockets,capacity,quic_port,"",paths,.Some(key.clone()),stop)?
 }
 
 pub struct RelayBridge { priv sockets: Vec<std.os.Fd> }
@@ -459,21 +457,20 @@ pub fn RelayBridge.close(move bridge: RelayBridge) needs { std.sys.Net } {
 pub fn Relay.dial_paths(r: Relay, bridge: RelayBridge, quic_port: u16, peer: str, paths: Paths, key: MachineKey, stop: std.sync.WaitFlag)
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
     fails { LinkError, std.os.Errno, std.sys.IoError } {
-    pump_routes(r,bridge.sockets,quic_port,peer,paths,.Some(key.clone()),stop)?
+    pump_routes(r,bridge.sockets,1,quic_port,peer,paths,.Some(key.clone()),stop)?
 }
 
-priv fn pump_routes(r: Relay, sockets: Vec<std.os.Fd>, quic_port: u16, fixed: str, paths: Paths, mobility: Option<MachineKey>, stop: std.sync.WaitFlag)
+priv fn pump_routes(r: Relay, sockets: Vec<std.os.Fd>, capacity: u64, quic_port: u16, fixed: str, paths: Paths, mobility: Option<MachineKey>, stop: std.sync.WaitFlag)
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random }
     fails { LinkError, std.os.Errno, std.sys.IoError } {
-    let capacity = sockets.len()
     if capacity == 0 || capacity > 4096 || quic_port == 0 { fail .Protocol("invalid relay listener capacity or port") }
     let local = std.sys.SocketAddr.localhost(quic_port)
     provide { std.sys.Poll.Live } {
-        run_routes(r,sockets,local,fixed,paths,mobility,stop)?
+        run_routes(r,sockets,capacity,local,fixed,paths,mobility,stop)?
     }
 }
 
-priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr, fixed: str, paths: Paths, mobility: Option<MachineKey>, stop: std.sync.WaitFlag)
+priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, capacity: u64, local: std.sys.SocketAddr, fixed: str, paths: Paths, mobility: Option<MachineKey>, stop: std.sync.WaitFlag)
     needs { OpenSsl, std.sys.Net, std.sys.Clock, std.os.Libc, std.sys.Random, std.sys.Poll }
     fails { LinkError, std.os.Errno, std.sys.IoError } {
     let .Some(p) = r.stream.ssl else { fail .Tls }
@@ -481,6 +478,8 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr,
     defer { std.sys.Poll.close(mut poll) ?? () }
     let read = std.sys.Interest.of(.Readable)
     std.sys.Poll.register(mut poll,r.stream.input,std.sys.Token { raw: 0 },read)?
+    let pool: Vec<std.os.Fd> = []
+    defer close_bridges(move pool)
     let routes: Vec<Route> = []
     for i in 0..sockets.len() {
         std.sys.Net.set_nonblocking(sockets[i],true)?
@@ -510,7 +509,8 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr,
             if event.token.raw == 1 { direct = true }
         }
         if mobility is .Some(key) {
-            path_tick(paths,key,mut routes,sockets,local,direct)?
+            if fixed.is_empty() { path_tick(paths,key,mut routes,pool,local,direct)? }
+            else { path_tick(paths,key,mut routes,sockets,local,direct)? }
         }
         let drained = true
         for event in ready {
@@ -518,7 +518,10 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr,
             let i = event.token.raw-2
             drained = false
             bytes.clear()
-            let info = std.sys.Net.recv_from(sockets[i], mut bytes, 65535) catch {
+            let info = try {
+                if fixed.is_empty() { std.sys.Net.recv_from(pool[i],mut bytes,65535)? }
+                else { std.sys.Net.recv_from(sockets[i],mut bytes,65535)? }
+            } catch {
                 std.sys.IoError { kind: .WouldBlock, .. } => continue,
                 _ => ?,
             }
@@ -539,11 +542,25 @@ priv fn run_routes(r: Relay, sockets: Vec<std.os.Fd>, local: std.sys.SocketAddr,
         if !incoming { continue }
         let .Some(batch) = r.receive(std.sys.Clock.now() + IDLE_NS)? else { continue }
         if !fixed.is_empty() && batch.sender != fixed { continue }
-        let .Some(i) = route(mut routes, batch.sender, std.sys.Clock.now()) else { continue }
+        let now = std.sys.Clock.now()
+        let i = match route(mut routes,batch.sender,now) {
+            .Some(index) => index,
+            .None => {
+                if !fixed.is_empty() || pool.len() >= capacity { continue }
+                let .Ok(fd) = try loopback_udp() else { continue }
+                let index = pool.len()
+                pool.push(move fd)
+                std.sys.Net.set_nonblocking(pool[index],true)?
+                std.sys.Poll.register_fd(mut poll,pool[index].borrow(),std.sys.Token { raw: index+2 },read)?
+                routes.push(Route { peer: batch.sender.clone(),seen: now })
+                index
+            },
+        }
         let pos: u64 = 0
         while pos < batch.bytes.len() {
             let end = std.num.min(batch.bytes.len(), pos + batch.segment)
-            let sent = try std.sys.Net.send_to(sockets[i], local, batch.bytes.view_of()[pos..end])
+            let sent = if fixed.is_empty() { try std.sys.Net.send_to(pool[i],local,batch.bytes.view_of()[pos..end]) }
+                else { try std.sys.Net.send_to(sockets[i],local,batch.bytes.view_of()[pos..end]) }
             if sent.is_err() { break }
             pos = end
         }

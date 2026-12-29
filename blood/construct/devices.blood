@@ -65,9 +65,7 @@ priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, co
             } else { listener.endpoint.clone() }
             let target: Option<ftll.link.IrohTarget> = .None
             if selected == "iroh" {
-                let addr = std.sys.SocketAddr.parse_ip(address.host,address.port) catch { _ => fail bad_request() }
-                let id = listener.machine_key.id() catch { _ => fail ftll.store.Error.Invalid }
-                target = .Some(ftll.link.IrohTarget { id, relay: .Off, addrs: [addr.text()] })
+                target = .Some(pair_target(listener,address,host.is_some())?)
             }
             let ttl = (ttl_secs ?? 900).to_i64()
             let roles: Option<str> = .None
@@ -94,7 +92,7 @@ priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, co
             let pairing = ftll.protocol.machine.Pairing {
                 link: join.link(), role, scopes: grants, expires: now + ttl * 1000,
                 fingerprint,
-                warning: if host.is_none() && listener.bound == "loopback" { .Some("Only this machine can reach the construct.") } else { .None }
+                warning: if host.is_some() { .None } else { network_status(listener).warning }
             }
             std.json.encode(ftll.protocol.CoreReply.Pairing { pairing })
         }

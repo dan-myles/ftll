@@ -1,0 +1,77 @@
+namespace ftll.construct
+
+priv const RELAY_FIRST: u64 = 13835058055282163712
+
+priv fn relay_mode(config: Config,host: str) -> str {
+    if config.relay != "auto" { return config.relay.clone() }
+    if (try std.sys.Ipv4Addr.parse(host)) is .Ok(ip) {
+        let b = ip.octets()
+        if b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) ||
+           (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254) { return "n0" }
+    } else {
+        if host.starts_with("fc") || host.starts_with("fd") || host.starts_with("fe8") || host.starts_with("fe9") ||
+            host.starts_with("fea") || host.starts_with("feb") { return "n0" }
+    }
+    "commander"
+}
+
+priv fn relay_once(key: ftll.link.MachineKey,hint: ftll.link.RelayHint,port: u16,paths: ftll.link.Paths,stop: std.sync.WaitFlag,
+    updates: std.sync.Channel<bool>,publish: bool) needs { ftll.link.OpenSsl,std.sys.Clock,std.sys.Net,std.sys.Dns,std.os.Libc,std.sys.Random,std.tasks.Tasks }
+    fails { ftll.link.LinkError,std.os.Errno,std.sys.IoError } {
+    let fd = ftll.link.relay_socket(hint)?
+    defer std.sys.Net.close_quiet(move fd)
+    let relay = ftll.link.Relay.open(fd,key,hint,key.id()?,.None)?
+    defer ftll.link.Relay.close(move relay)
+    let _ = updates.try_send(true)
+    if publish && hint is .Public(url) {
+        let done = std.sync.WaitFlag.new()
+        defer std.sync.WaitFlag.close(move done)
+        scope {
+            let publisher = fork {
+                while !done.is_set() {
+                    let sent: Option<()> = try key.publish_n0(url)
+                    if done.wait_timeout(if sent.is_some() { 300000000000 } else { 30000000000 }) { break }
+                }
+            }
+            defer std.tasks.Task.cancel(move publisher)
+            defer done.notify_all()
+            relay.serve_paths(port,4096,paths,key,stop)?
+        }
+    } else { relay.serve_paths(port,4096,paths,key,stop)? }
+}
+
+priv fn keep_relay(key: ftll.link.MachineKey,hint: ftll.link.RelayHint,port: u16,paths: ftll.link.Paths,stop: std.sync.WaitFlag,
+    updates: std.sync.Channel<bool>) needs { ftll.link.OpenSsl,std.sys.Clock,std.sys.Net,std.sys.Dns,std.os.Libc,std.sys.Random,std.tasks.Tasks } {
+    if hint is .Off { return }
+    let attempt: u64 = 0
+    let delay: u64 = 250000000
+    let candidates: Vec<ftll.link.RelayHint> = []
+    if hint is .N0 {
+        for url in ftll.link.n0_relays() { candidates.push(.Public(url.clone())) }
+    } else { candidates.push(hint.clone()) }
+    while !stop.is_set() {
+        let start = std.sys.Clock.now()
+        let ok: Option<()> = try relay_once(key,candidates[attempt%candidates.len()],port,paths,stop,updates,hint is .N0)
+        if stop.is_set() { return }
+        let _ = updates.try_send(false)
+        if ok.is_some() || std.sys.Clock.now()-start > 10000000000 { delay = 250000000 }
+        else { attempt += 1 }
+        if stop.wait_timeout(delay) { return }
+        delay = std.num.min(30000000000,delay*2)
+    }
+}
+
+priv fn start_relay(config: Config,choice: str,endpoint: ftll.link.Endpoint,key: ftll.link.MachineKey,
+    mut servers: Vec<ftll.link.RelayHost>,first: u64) -> ftll.link.RelayHint
+    needs { ftll.link.OpenSsl,std.sys.Net,std.os.Libc } fails { ftll.link.LinkError,std.os.Errno,std.sys.IoError,Rejected } {
+    let mode = relay_mode(config,endpoint.host)
+    if mode == "off" { return .Off }
+    if mode == "n0" { return .N0 }
+    if mode != "commander" { return ftll.link.RelayHint.parse("pub:$mode") catch { _ => fail bad_request() } }
+    let port = config.relay_port ?? if config.port == 0 || endpoint.port == 65535 { 0 } else { endpoint.port+1 }
+    let addr = bind_address(choice,port)?
+    let server = ftll.link.RelayHost.open(addr,key,first)?
+    let url = ftll.link.Endpoint { host: endpoint.host.clone(),port: server.port }
+    servers.push_linear(move server)
+    .Commander("https://${url.addr()}")
+}

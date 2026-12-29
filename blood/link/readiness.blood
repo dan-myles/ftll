@@ -169,6 +169,7 @@ pub fn Link.poll_frame(mut link: Link, s: Stream) -> Step<Frame> needs { OpenSsl
 }
 
 priv struct PartialFrame {
+    offer: Vec<u8> = [],
     bytes: Vec<u8> = [0,0,0,0],
     at: u64 = 0,
     prefix: bool = true,
@@ -197,7 +198,10 @@ priv fn poll_packet(mut state: PartialFrame, s: Stream, limit: u32, until: u64) 
     }
     if poll_bytes(s,mut state.bytes,mut state.at,until)? is .Wait(w) { return .Wait(w) }
     let frame = decode_frame(state.bytes,limit) catch { e => fail .InvalidFrame(e) }
-    state = PartialFrame {}
+    let len = state.bytes.len()
+    if len >= 38 && len <= 134 && (len-38)%6 == 0 && state.bytes[0] == PATH_OFFER && state.bytes.slice(1,6) == std.bytes.of_str("FTLL1") {
+        state = PartialFrame { offer: state.bytes.clone() }
+    } else { state = PartialFrame {} }
     .Ready(move frame)
 }
 

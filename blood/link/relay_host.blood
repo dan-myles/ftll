@@ -1,0 +1,252 @@
+namespace ftll.link
+
+// Only the authenticated WebSocket envelope is visible here. The payload
+// remains an end-to-end QUIC datagram. A blocked recipient cannot stall the
+// other sockets, and a connection has no route until the database agrees.
+@derive(Copy,Eq)
+priv enum RelayPhase { Tls, Upgrade, Checking, Joined, Closed }
+
+priv linear struct Subscriber {
+    id: u64,
+    io: Stream,
+    phase: RelayPhase = .Tls,
+    deadline: u64,
+    check: u64 = 0,
+    ping: u64 = 0,
+    key: Vec<u8> = [],
+    token: Option<str> = .None,
+    nonce: str = "",
+    input: Vec<u8> = [],
+    out: Outbox = Outbox {},
+}
+
+pub linear struct RelayHost {
+    priv fd: std.os.Fd,
+    priv identity: ServerIdentity,
+    priv peers: Vec<Subscriber>,
+    priv next: u64,
+    pub port: u16,
+}
+
+pub fn RelayHost.open(addr: std.sys.SocketAddr,key: MachineKey,first: u64) -> RelayHost
+    needs { std.sys.Net,std.os.Libc,OpenSsl } fails { std.sys.IoError,std.os.Errno,LinkError } {
+    let identity = key.relay_identity()?
+    let fd = std.sys.Net.listen(addr,.{})?
+    errdefer std.os.close_quiet(move fd)
+    std.os.set_nonblocking(fd)?
+    let port = std.sys.Net.local_port(fd)?
+    RelayHost { fd,identity,peers: Vec.new_linear<Subscriber>(),next: first,port }
+}
+
+priv fn drop_subscriber(move sub: Subscriber) needs { OpenSsl,std.os.Libc } {
+    let Subscriber { io,.. } = move sub
+    io.close()
+}
+
+pub fn RelayHost.close(move host: RelayHost) needs { OpenSsl,std.os.Libc } {
+    let RelayHost { fd,peers,.. } = move host
+    std.os.close_quiet(move fd)
+    Vec.drain_with(move peers) { move sub => drop_subscriber(move sub) }
+}
+
+priv fn relay_headers(mut sub: Subscriber,header: str) needs { OpenSsl } fails { LinkError } {
+    let lines = header.split("\r\n")
+    if lines[0] != "GET /relay HTTP/1.1" { fail .InvalidHandshake }
+    let fields: Map<str,str> = Map.new()
+    for i in 1..lines.len() {
+        if lines[i].is_empty() { break }
+        let at = lines[i].find(":") catch { _ => fail .InvalidHandshake }
+        let name = std.text.ascii_lower_str(lines[i][0..at].clone())
+        if fields.contains(name) { fail .InvalidHandshake }
+        fields.insert(name,lines[i][at+1..lines[i].len()].trim())
+    }
+    if std.text.ascii_lower_str(fields.lookup("upgrade") ?? "") != "websocket" ||
+        std.text.ascii_lower_str(fields.lookup("connection") ?? "") != "upgrade" ||
+        fields.lookup("sec-websocket-version") != .Some("13") { fail .InvalidHandshake }
+    let offered = false
+    for protocol in (fields.lookup("sec-websocket-protocol") ?? "").split(",") {
+        if protocol.trim() == "iroh-relay-v3" { offered = true }
+    }
+    if !offered { fail .InvalidHandshake }
+    sub.nonce = fields.lookup("sec-websocket-key") ?? ""
+    if (std.enc.base64_decode_vec(sub.nonce,.Standard) ?? []).len() != 16 { fail .InvalidHandshake }
+    let auth = fields.lookup("x-iroh-relay-client-auth-v1") ?? ""
+    let proof = std.enc.base64_decode_vec(auth,.UrlNoPad) catch { _ => fail .InvalidHandshake }
+    let .Some(p) = sub.io.ssl else { fail .Tls }
+    if OpenSsl.relay_proof(p,proof) != 1 { fail .Tls }
+    sub.key = proof.slice(0,32)
+    if fields.lookup("authorization") is .Some(value) {
+        if !value.starts_with("Bearer ") || !is_token(value[7..value.len()].clone()) { fail .InvalidHandshake }
+        sub.token = .Some(value[7..value.len()].clone())
+    }
+}
+
+priv fn queue_ws(mut out: Outbox,opcode: u8,data: [u8],now: u64) {
+    // A full UDP destination drops datagrams. Retaining them would let one
+    // slow peer exhaust memory. QUIC owns retransmission and flow control.
+    if out.size >= 2097152 { return }
+    let bytes = std.bytes.Bytes.new()
+    if opcode != 0 {
+        bytes.push_byte(128 | opcode)
+        if data.len < 126 { bytes.push_byte(data.len.to_u8()) }
+        else if data.len <= 65535 { bytes.push_byte(126); bytes.push_u16_be(data.len.to_u16()) }
+        else { bytes.push_byte(127); bytes.push_u64_be(data.len) }
+    }
+    bytes.push_bytes(data)
+    if out.size == 0 { out.until = now+WRITE_NS }
+    out.size += bytes.len()
+    out.queue.push_back(move bytes)
+}
+
+pub fn RelayHost.deliver(mut host: RelayHost,message: BridgeOutput) needs { OpenSsl,std.sys.Clock } {
+    let .Checked(slot,allowed) = message else { return }
+    let now = std.sys.Clock.now()
+    for i in 0..host.peers.len() {
+        if host.peers[i].id != slot { continue }
+        if !allowed { host.peers[i].phase = .Closed; return }
+        host.peers[i].check = now+1000000000
+        if host.peers[i].phase != .Checking { return }
+        for j in 0..host.peers.len() {
+            if j != i && host.peers[j].key == host.peers[i].key && host.peers[j].phase == .Joined { host.peers[j].phase = .Closed }
+        }
+        let .Ok(accept) = try websocket_accept(host.peers[i].nonce) else { host.peers[i].phase = .Closed; return }
+        let header = "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: $accept\r\nSec-WebSocket-Protocol: iroh-relay-v3\r\n\r\n"
+        queue_ws(mut host.peers[i].out,0,std.bytes.of_str(header),now)
+        queue_ws(mut host.peers[i].out,2,[2],now)
+        host.peers[i].phase = .Joined
+        host.peers[i].deadline = now+60000000000
+        return
+    }
+}
+
+priv fn websocket_packet(mut sub: Subscriber,now: u64) -> Option<Vec<u8>> fails { LinkError } {
+    let size = sub.input.len()
+    if size < 2 { return .None }
+    let tag = sub.input[0]
+    if sub.input[1] < 128 { fail .InvalidHandshake }
+    let n = (sub.input[1] & 127).to_u64()
+    let at: u64 = 2
+    if n == 126 {
+        if size < 4 { return .None }
+        n = std.bytes.load_u16_be(sub.input,2).to_u64()
+        if n < 126 { fail .InvalidHandshake }
+        at = 4
+    } else if n == 127 {
+        if size < 10 { return .None }
+        n = std.bytes.load_u64_be(sub.input,2)
+        if n < 65536 { fail .InvalidHandshake }
+        at = 10
+    }
+    if n > RELAY_LIMIT || (tag != 130 && n > 125) { fail .InvalidHandshake }
+    let end = at+4+n
+    if size < end { return .None }
+    let body = sub.input.slice(at+4,end)
+    for j in 0..n { body[j] = body[j] ^ sub.input[at+j%4] }
+    sub.input = sub.input.slice(end,size)
+    match tag {
+        130 => {
+            if n == 0 { fail .InvalidHandshake }
+            match body[0] {
+                4 if n > 34 => (),
+                5 => { if n <= 36 || std.bytes.load_u16_be(body,34) == 0 { fail .InvalidHandshake } },
+                9 if n == 9 => { body[0] = 10; queue_ws(mut sub.out,2,body,now); return .Some([]) },
+                10 if n == 9 => return .Some([]),
+                _ => fail .InvalidHandshake,
+            }
+            return .Some(move body)
+        },
+        137 => queue_ws(mut sub.out,10,body,now),
+        138 => (),
+        _ => fail .Closed,
+    }
+    .Some([])
+}
+
+priv fn advance_subscriber(mut sub: Subscriber,bridge: HostBridge,now: u64,mut scratch: [u8],mut packets: Vec<Vec<u8>>)
+    needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    if sub.phase == .Closed || now >= sub.deadline { fail .Closed }
+    if sub.phase == .Tls {
+        let .Some(p) = sub.io.ssl else { fail .Tls }
+        let rc = OpenSsl.step(p)
+        if rc == -2 || rc == -3 { return }
+        if rc != 1 { fail .Tls }
+        sub.phase = .Upgrade
+    }
+    if sub.phase == .Checking { return }
+    if sub.phase == .Joined {
+        if now >= sub.check {
+            publish(bridge,.Check(sub.id,sub.key.clone(),sub.token.clone(),true))?
+            sub.check = std.u64.MAX
+        }
+        if now >= sub.ping {
+            queue_ws(mut sub.out,9,[],now)
+            sub.ping = now+15000000000
+        }
+        let _ = flush_outbox(mut sub.out,sub.io)?
+    }
+    for _ in 0..32 {
+        if sub.phase == .Joined {
+            if websocket_packet(mut sub,now)? is .Some(body) {
+                if !body.is_empty() { packets.push(move body) }
+                sub.deadline = now+60000000000
+                continue
+            }
+        }
+        let n = match sub.io.try_read(mut scratch,sub.deadline)? {
+            .Wait(_) => return,
+            .Ready(count) => count,
+        }
+        let before = sub.input.len()
+        for j in 0..n { sub.input.push(scratch[j]) }
+        if sub.phase == .Upgrade {
+            if sub.input.len() > 16384 { fail .InvalidHandshake }
+            for j in before..sub.input.len() {
+                if j < 3 || sub.input[j] != 10 || sub.input[j-1] != 13 || sub.input[j-2] != 10 || sub.input[j-3] != 13 { continue }
+                let header = std.text.from_utf8(sub.input.slice(0,j+1)) catch { _ => fail .InvalidHandshake }
+                relay_headers(mut sub,header)?
+                sub.input = sub.input.slice(j+1,sub.input.len())
+                publish(bridge,.Check(sub.id,sub.key.clone(),sub.token.clone(),true))?
+                sub.phase = .Checking
+                return
+            }
+        }
+    }
+}
+
+pub fn RelayHost.tick(mut host: RelayHost,bridge: HostBridge) needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    let i: u64 = 0
+    let pending: u64 = 0
+    let scratch: [u8; 8192] = [0;8192]
+    while i < host.peers.len() {
+        let packets: Vec<Vec<u8>> = []
+        if (try advance_subscriber(mut host.peers[i],bridge,now,mut scratch,mut packets)).is_err() {
+            let sub = host.peers.swap_remove(i) catch { _ => fail .Closed }
+            drop_subscriber(move sub)
+            continue
+        }
+        if host.peers[i].phase != .Joined { pending += 1 }
+        for body in move packets {
+            let destination = body.slice(1,33)
+            let frame = move body
+            frame[0] += 2
+            for k in 0..32 { frame[k+1] = host.peers[i].key[k] }
+            for j in 0..host.peers.len() {
+                if host.peers[j].phase != .Joined || host.peers[j].key != destination { continue }
+                queue_ws(mut host.peers[j].out,2,frame,now)
+                break
+            }
+        }
+        i += 1
+    }
+    for _ in 0..64 {
+        if pending >= 64 || host.peers.len() >= 4096 { break }
+        let .Ok(fd) = try std.os.accept_nonblocking(host.fd) else { break }
+        let raw = fd.borrow().raw_fd()
+        let .Some(p) = OpenSsl.create(raw,2,host.identity.cert,host.identity.key) else { std.os.close_quiet(move fd); continue }
+        let io = Stream { input: raw,output: raw,owned: .Some(move fd),ssl: .Some(p) }
+        host.peers.push_linear(Subscriber { id: host.next,io,deadline: now+HANDSHAKE_NS })
+        host.next += 1
+        pending += 1
+    }
+}

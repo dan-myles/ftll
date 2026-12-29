@@ -49,12 +49,12 @@ test "relay membership requires a known endpoint or an open pairing code, and re
 }
 
 priv fn run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
-    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } {
+    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl,std.sys.Dns,std.sys.Random,std.tasks.Tasks,std.sys.Fs } {
     let ok: Option<()> = try try_run_network(listener,welcome,bridge,stop); if ok.is_none() { network_error("could not serve QUIC") }
 }
 
 priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
-    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } fails { Rejected,std.sys.IoError,std.os.Errno,ftll.link.LinkError } {
+    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl,std.sys.Dns,std.sys.Random,std.tasks.Tasks,std.sys.Fs } fails { Rejected,std.sys.IoError,std.os.Errno,ftll.link.LinkError } {
     let .Some(config) = listener.config else { return }
     if config.transport != "iroh" { return }
     let addr = bind_address(listener.bound,listener.endpoint.port)?
@@ -63,19 +63,91 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
     std.sys.Net.bind(udp,addr)?
     let host = ftll.link.QuicHost.open(udp,listener.machine_key,welcome,ftll.link.BRIDGE_FIRST,.{})?
     defer ftll.link.QuicHost.close(move host)
-    while !stop.is_set() {
-        let drained = false
-        for _ in 0..1024 {
-            let .Ok(message) = bridge.egress.try_recv() else { break }
-            let _ = host.deliver(message)
-            drained = true
+    let paths = ftll.link.Paths.open()?
+    defer ftll.link.Paths.close(move paths)
+    let servers = Vec.new_linear<ftll.link.RelayHost>()
+    defer Vec.drain_with(move servers) { move server => ftll.link.RelayHost.close(move server) }
+    let hint = start_relay(config,listener.bound,listener.endpoint,listener.machine_key,mut servers,RELAY_FIRST)?
+    let info = ftll.protocol.machine.Network { transport: "iroh", endpoint: .Some(listener.machine_key.id()?),addrs: [listener.endpoint.addr()] }
+    let mode = relay_mode(config,listener.endpoint.host)
+    info.relay = .Some(if config.relay == "auto" { "auto ($mode)" } else { mode.clone() })
+    if hint is .Commander(url) | .Public(url) { info.relay_url = .Some(url.clone()) }
+    let updates = std.sync.Channel.new<bool>(16)
+    defer std.sync.Channel.release(move updates)
+    let cancel = std.sync.WaitFlag.new()
+    defer std.sync.WaitFlag.close(move cancel)
+    let addrs = if listener.bound == "loopback" { [] } else { paths.local_candidates()? }
+    let _ = bridge.network.try_send(info.clone())
+    scope {
+        let pump = fork { keep_relay(listener.machine_key,hint,listener.endpoint.port,paths,cancel,updates) }
+        defer std.tasks.Task.cancel(move pump)
+        defer cancel.notify_all()
+        while !stop.is_set() {
+            while updates.try_recv() is .Ok(connected) {
+                info.relay_connected = .Some(connected)
+                info.relay_error = if connected { .None } else { .Some("Relay unavailable. Retrying.") }
+                let _ = bridge.network.try_send(info.clone())
+            }
+            let drained = false
+            for _ in 0..1024 {
+                let .Ok(message) = bridge.egress.try_recv() else { break }
+                if !host.deliver(message) && !servers.is_empty() { servers[0].deliver(message) }
+                drained = true
+            }
+            if drained { bridge.waker.wake() }
+            if !servers.is_empty() { servers[0].tick(bridge)? }
+            host.tick(bridge)?
+            if !addrs.is_empty() { host.upgrade(paths,addrs)? }
+            let _ = std.os.term_poll(udp.borrow().raw_fd(),std.os.POLLIN,if drained { 0 } else { 3 })
         }
-        if drained { bridge.waker.wake() }
-        host.tick(bridge)?
-        let _ = std.os.term_poll(udp.borrow().raw_fd(),std.os.POLLIN,if drained { 0 } else { 5 })
     }
 }
 
 priv fn network_error(message: str) needs { std.os.Libc } {
     let _ = std.os.Libc.write(2,std.bytes.of_str("ftll: $message\n")) ?? 0
+}
+
+priv fn read_network(mut listener: Listener,bridge: ftll.link.HostBridge) {
+    while bridge.network.try_recv() is .Ok(info) { listener.status = .Some(move info) }
+}
+
+priv fn network_status(listener: Listener) -> ftll.protocol.machine.Network {
+    let info = listener.status.clone() ?? ftll.protocol.machine.Network { transport: "tcp" }
+    info.reach = match listener.bound { "lan" => .Some(.Lan), "loopback" => .Some(.ThisMachine), _ => .None }
+    if listener.config is .Some(config) {
+        if config.listen.is_some() { info.reach_fixed = .Some("The construct was started with a fixed listener.") }
+        if config.transport == "iroh" && info.endpoint.is_none() { info.warning = .Some("The QUIC listener is unavailable.") }
+    }
+    if listener.endpoint.host == "127.0.0.1" && info.warning.is_none() {
+        info.warning = .Some("Only this machine can reach the construct.")
+    }
+    move info
+}
+
+priv fn pair_target(listener: Listener,address: ftll.link.Endpoint,override_host: bool) -> ftll.link.IrohTarget fails { Rejected } {
+    let info = network_status(listener)
+    let .Some(id) = info.endpoint else { fail Rejected { code: "unreachable",message: "QUIC is unavailable" } }
+    let hint = ftll.link.RelayHint.Off
+    let mode = info.relay.clone() ?? "off"
+    if mode == "n0" || mode == "auto (n0)" { hint = .N0 }
+    if info.relay_url is .Some(url) {
+        if mode == "commander" || mode == "auto (commander)" {
+            let value = url.clone()
+            if override_host {
+                let parsed = std.url.parse(url) catch { _ => fail bad_request() }
+                let replacement = ftll.link.Endpoint { host: address.host.clone(),port: parsed.port ?? 443 }
+                value = "https://${replacement.addr()}"
+            }
+            hint = .Commander(move value)
+        } else { hint = .Public(url.clone()) }
+    }
+    let addrs = info.addrs.clone()
+    if override_host {
+        for i in 0..addrs.len() {
+            let current = std.sys.SocketAddr.parse(addrs[i]) catch { _ => fail bad_request() }
+            let addr = std.sys.SocketAddr.parse_ip(address.host,current.port()) catch { _ => fail bad_request() }
+            addrs[i] = addr.text()
+        }
+    }
+    ftll.link.IrohTarget { id: id.clone(),relay: hint,addrs }
 }

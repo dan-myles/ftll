@@ -99,7 +99,7 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
 }
 
 priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
-    reload_listener(mut host, mut socket, mut listener)
+    reload_listener(mut host, mut socket, mut listener, bridge)
     let waiting: Vec<Waiting> = []
     defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
     let transport = Transport {}
@@ -116,6 +116,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
         bridge_events(mut transport, bridge, mut events) { key, token, relay =>
             network_allowed(db, listener, key, token, relay)
         }
+        read_network(mut listener, bridge)
         let previous = state.revision
         for event in move events {
             let slot = match event {
@@ -214,7 +215,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             sweep = now + 30000000000
         }
         if now >= refresh {
-            reload_listener(mut host, mut socket, mut listener)
+            reload_listener(mut host, mut socket, mut listener, bridge)
             let expired: Vec<(u64, u64)> = []
             for key in pending.keys_view() {
                 if pending.lookup(key) is .Some((_, end)) && (now >= end || !state.sessions.contains(key.0)) { expired.push(key) }

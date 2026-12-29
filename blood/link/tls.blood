@@ -8,6 +8,7 @@ pub shareable extern service OpenSsl {
     priv fn memcmp(@ptr left: [u8], @ptr right: [u8], n: u64) -> i32 = "CRYPTO_memcmp"
     priv fn relay(fd: i32, name: [u8], pinned: i32, mut no_roots: i32) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_relay"
     priv fn relay_pin(p: std.ffi.MutPtr<u8>, expected: [u8]) -> i32 = "ftll_ssl_relay_pin"
+    priv fn relay_proof(p: std.ffi.MutPtr<u8>, proof: [u8]) -> i32 = "ftll_ssl_relay_proof"
     priv fn relay_auth(p: std.ffi.MutPtr<u8>, seed: [u8], mut out: [u8]) -> i32 = "ftll_ssl_relay_auth"
     priv fn sha1(data: [u8], @ptr mut out: [u8]) -> Option<std.ffi.MutPtr<u8>> = "SHA1"
     priv fn md_new() -> Option<std.ffi.MutPtr<u8>> = "EVP_MD_CTX_new"
