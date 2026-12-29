@@ -32,6 +32,13 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
     if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+    if name == "palette" || name == "palette-action" || name == "palette-no-command" {
+        let .Some(app) = scene("markdown", dark) else { return .None }
+        let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }
+        palette_search(mut app, query)
+        if name == "palette-action" && app.palette.commands.len() > 1 { app.palette.selected = 1 }
+        return .Some(move app)
+    }
     if name == "transcript" { return .Some(transcript_scene(dark)) }
     if name == "markdown-cases" {
         let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Markdown", model: "Construct" }

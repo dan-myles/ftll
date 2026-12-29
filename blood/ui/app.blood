@@ -19,8 +19,7 @@ pub struct App {
     sidebar: bool = true
     context: bool = false
     find: Find = Find {}
-    palette: bool = false
-    query: str = ""
+    palette: Palette = Palette {}
     project: str = ""
     model: str = ""
     age: str = ""
@@ -79,6 +78,8 @@ pub enum Msg {
     FindStep(bool)
     FindClose
     Palette
+    MovePalette(bool)
+    Pick(u64, ui.Id)
     Query(str)
     Reset
     Quit
@@ -189,15 +190,27 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         }
         .Sidebar => app.sidebar = !app.sidebar
         .FindOpen(id) => {
-            app.palette = false
+            app.palette = Palette {}
             app.find.open = true
             cmds.focus(id)
         }
         .FindQuery(q) => app.find.query = move q
         .FindStep(back) => find_step(mut app, back)
         .FindClose => app.find = Find {}
-        .Palette => { app.find = Find {}; app.palette = !app.palette }
-        .Query(text) => app.query = move text
+        .Palette => {
+            if app.palette.open { app.palette = Palette {} }
+            else {
+                app.find = Find {}
+                palette_search(mut app, "")
+                cmds.focus(ui.key("page").child("layers").child("picker").child("center").child("palette").child("input").child("query"))
+            }
+        }
+        .MovePalette(back) => {
+            let n = app.palette.commands.len()
+            if n > 0 { app.palette.selected = (app.palette.selected + (if back { n - 1 } else { 1 })) % n }
+        }
+        .Pick(i, root) => palette_pick(mut app, i, root, mut cmds)
+        .Query(text) => palette_search(mut app, text)
         .Reset => {
             app.find = Find {}
             app.transcript = Transcript {}
@@ -234,23 +247,29 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     if app.transcript.anchor != app.transcript.head {
         v.key(.Char { ch: 'c' }, ui.Mods { cmd: true }, .Copy)
     }
-    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Reset)
-    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
-    v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
-    v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Sidebar)
-    let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
-    v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal(screen))
     if !app.demo {
-        let id = v.scope_id().child("shell").child("thread").child("body").child("find").child("query")
-        v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .FindOpen(id))
-        if app.find.open {
-            v.key(.Escape, ui.Mods {}, .FindClose)
-            v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
-            v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindStep(true))
+        v.stack("layers", ui.Box.fill()) { mut v =>
+            let root = v.scope_id()
+            v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
+            if !app.palette.open {
+                for entry in commands(app) {
+                    if entry.chord != 0 && entry.command != .Settings {
+                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: true }, command_message(entry.command, root))
+                    }
+                }
+                v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root))
+                if app.find.open {
+                    v.key(.Escape, ui.Mods {}, .FindClose)
+                    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
+                    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindStep(true))
+                }
+            }
+            shell_view(app, mut v)
+            if app.palette.open { palette_view(app, mut v, root) }
         }
-        shell_view(app, mut v)
         return
     }
+    v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     let surface = v.style(ui.Style { bg: .Some(app.theme.base), pad: ui.Insets.all(ftll.design.SPACE_X4) })
     v.col("thread", ui.Box { h: .Fill, style: surface, gap: ftll.design.SPACE_X2 }) { mut v =>
         let title = v.style(ui.Style { font: app.theme.font(ftll.design.FONT_UI_STRONG), color: .Some(app.theme.ink) })

@@ -116,15 +116,6 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
         v.col("thread", ui.Box { h: .Fill }) { mut v =>
             bar(app, mut v)
             v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
-                if app.palette {
-                    ftll.design.field(mut v, t, "search", "Search commands", app.query, |move q| .Query(move q))
-                    for name in ["New thread", "Toggle sidebar", "Toggle terminal"] {
-                        if app.query.is_empty() || name.contains(app.query) {
-                            let msg: Msg = if name == "New thread" { .Reset } else if name == "Toggle sidebar" { .Sidebar } else { .Terminal(screen) }
-                            ftll.design.button(mut v, t, name, name, move msg)
-                        }
-                    }
-                }
                 if app.find.open { find_bar(app, mut v) }
                 transcript_view(app, mut v)
                 if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {

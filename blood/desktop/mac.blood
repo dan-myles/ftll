@@ -114,7 +114,7 @@ priv fn install_menus() -> bool needs { Cocoa } {
     if Cocoa.size(first) == 0 { return false }
     Cocoa.shortcut(Cocoa.item(first, Cocoa.size(first) - 1), ns(c""))
     for m in [first, menu] {
-        let item = Cocoa.add(m, ns(c"New window"), action, ns(c"n"))
+        let item = Cocoa.add(m, ns(c"New window"), action, ns(c"N"))
         Cocoa.target(item, delegate)
     }
     Cocoa.attach(app, selector, menu, 1)

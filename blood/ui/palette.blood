@@ -1,0 +1,121 @@
+namespace ftll.ui
+
+@derive(Copy, Eq)
+pub enum Command {
+    New
+    Find
+    Stop
+    Sidebar
+    Terminal
+    Settings
+    SettingsPage(ftll.protocol.settings.Page)
+    Quit
+}
+
+pub struct CommandEntry {
+    id: str
+    title: str
+    command: Command
+    chord: u32 = 0
+    shortcut: str = ""
+}
+
+pub struct Palette {
+    open: bool = false
+    query: str = ""
+    selected: u64 = 0
+    commands: Vec<Command> = []
+    titles: Vec<str> = []
+    details: Vec<ftll.design.PaletteItem> = []
+}
+
+priv fn commands(app: App) -> Vec<CommandEntry> {
+    let entries: Vec<CommandEntry> = [
+        CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
+        CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
+    ]
+    if !app.thread.value.is_empty() {
+        entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
+        entries.push(CommandEntry { id: "thread.find", title: "Find in thread", command: .Find, chord: 'f', shortcut: "⌘F" })
+    }
+    if app.run.is_some() {
+        entries.push(CommandEntry { id: "thread.stop", title: "Stop thread", command: .Stop })
+    }
+    entries.push(CommandEntry { id: "settings.open", title: "Settings", command: .Settings, chord: ',', shortcut: "⌘," })
+    entries.push(CommandEntry { id: "app.quit", title: "Quit FTLL", command: .Quit, chord: 'q', shortcut: "⌘Q" })
+    move entries
+}
+
+priv fn palette_search(mut app: App, query: str) {
+    let entries = commands(app)
+    for group in setting_groups() {
+        for page in group {
+            entries.push(CommandEntry { id: "settings.${std.text.replace(page.slug(), "-", "_")}", title: "Open settings: ${page.title()}", command: .SettingsPage(page) })
+        }
+    }
+    let p = Palette { open: true, query: query.clone() }
+    let titles = [entry.title.clone() for entry in entries]
+    let needle = if query.starts_with(">") { query[1..query.len()].trim() } else { query.trim() }
+    let matcher = fuzzy.Matcher.new(.Insensitive)
+    let order: Vec<u64> = []
+    if needle.is_empty() { for i in 0..entries.len() { order.push(i) } }
+    else {
+        for hit in matcher.rank_lines(needle, titles, entries.len(), .Fuzzy) { order.push(hit.index) }
+    }
+    for i in order {
+        let entry = entries[i]
+        p.titles.push(entry.title.clone())
+        p.commands.push(entry.command)
+        p.details.push(ftll.design.PaletteItem { shortcut: entry.shortcut.clone() })
+    }
+    app.palette = move p
+}
+
+priv fn command_message(command: Command, root: ui.Id) -> Msg {
+    let thread = root.child("shell").child("thread")
+    match command {
+        .New => .Reset
+        .Stop => .Stop
+        .Sidebar => .Sidebar
+        .Find => .FindOpen(thread.child("body").child("find").child("query"))
+        .Terminal => .Terminal(thread.child("terminal").child("term_root"))
+        .Quit => .Quit
+        .Settings => .Preferences(.Open)
+        .SettingsPage(page) => .Preferences(.Page(page))
+    }
+}
+
+priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    if index >= app.palette.commands.len() {
+        if app.palette.query.starts_with(">") || app.palette.query.trim().is_empty() { return }
+        let draft = app.palette.query.clone()
+        app.palette = Palette {}
+        cmds.send(.Reset)
+        cmds.send(.Edit(move draft))
+        return
+    }
+    let command = app.palette.commands[index]
+    app.palette = Palette {}
+    if command == .Quit { cmds.quit(); return }
+    if command is .SettingsPage { app.preferences.open = true }
+    cmds.send(command_message(command, root))
+}
+
+priv fn palette_view(app: App, mut v: ui.View<Msg>, root: ui.Id) {
+    let p = app.palette
+    let t = app.theme
+    let style = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("picker", ui.Box { h: .Fill, style }) { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.Palette)
+        v.col("center", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.spacer("space", .Hug, .Fixed(std.num.min(ftll.design.PALETTE_TOP, v.height() * 0.15)))
+            ftll.design.palette_results(mut v, t, "palette", p.query, p.titles, p.selected, p.details,
+                |move q| .Query(move q), |i| .Pick(i, root))
+        }
+        v.key(.Escape, ui.Mods {}, .Palette)
+        v.key(.Up, ui.Mods {}, .MovePalette(true))
+        v.key(.Down, ui.Mods {}, .MovePalette(false))
+        v.key(.Enter, ui.Mods {}, .Pick(p.selected, root))
+    }
+}

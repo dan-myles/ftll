@@ -66,3 +66,8 @@ the terminal client and fold each protocol TerminalFrame with terminal_frame.
 The scene host uses scripted_terminal for local echo. It never starts a shell.
 Hiding the pane preserves scrollback. A Closed frame releases it. Live attach,
 reconnect, multiple tabs and split panes are still missing.
+
+The command palette uses commands(app) for the available actions and the
+default shortcuts. Add the stable action ID, title and Command there, and
+route it through command_message. Palette search runs on edits. Find in thread
+searches once per revision on Return and moves through matching items.

@@ -31,7 +31,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | i18n/es.rs |  | Missing |
 | i18n/mod.rs |  | Missing |
 | i18n/native.rs |  | Missing |
-| keys/actions.rs |  | Missing |
+| keys/actions.rs | palette.blood | Partial |
 | keys/keymap.rs |  | Missing |
 | keys/menu.rs | ../desktop/mac.blood | Partial |
 | keys/mod.rs | app.blood | Partial |
@@ -42,11 +42,11 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | links.rs |  | Missing |
 | motion/mod.rs |  | Missing |
 | notify/mod.rs | client.blood, ../desktop/main.blood | Partial |
-| palette/index.rs |  | Missing |
-| palette/mod.rs |  | Missing |
-| palette/scenes.rs |  | Missing |
+| palette/index.rs | palette.blood via fuzzy | Partial |
+| palette/mod.rs | palette.blood | Partial |
+| palette/scenes.rs | scenes.blood | Partial |
 | palette/status_move.rs |  | Missing |
-| palette/view.rs | chrome.blood | Partial |
+| palette/view.rs | palette.blood, ../design/overlays.blood | Partial |
 | panel/mod.rs | chrome.blood | Partial |
 | prompt_links.rs |  | Missing |
 | prompt_links/review.rs |  | Missing |
