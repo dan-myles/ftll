@@ -64,7 +64,7 @@ priv fn dispose(state: std.sync.Shared<std.sync.Mutex<Option<Connection>>>) need
     std.sync.Shared.with_mutex(state) { mut active => shutdown_tls(mut active) }
 }
 
-priv layer Verified: http.Tls needs { Https,std.os.Libc,std.sys.Net,std.sys.Clock } {
+pub layer Verified: http.Tls needs { Https,std.os.Libc,std.sys.Net,std.sys.Clock } {
     let cap: http.TlsMintCap = http.TlsIssuer.next()
     let state: std.sync.Shared<std.sync.Mutex<Option<Connection>>> = std.sync.Shared.new_mutex<Option<Connection>>(.None)
     defer dispose(state)
