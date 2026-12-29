@@ -52,6 +52,20 @@ priv struct Decision {
 }
 
 @derive(std.Json)
+priv struct Proposal {
+    oid: str
+    rewrite: bool
+    workflow: bool = false
+    summary: str
+    files: u64
+    lines: u64
+    deleted: u64
+}
+
+@derive(std.Json)
+priv struct Review { candidate: Proposal, epoch: i64, approved: bool }
+
+@derive(std.Json)
 priv struct Job {
     binding: Binding
     generation: str
@@ -78,7 +92,7 @@ priv struct Job {
     personal: bool = false
     history: Vec<ftll.protocol.autopilot.Activity> = []
     pending: Option<Cause> = .None
-    reviews: Map<str,std.json.Value> = Map.new()
+    reviews: Map<str,Review> = Map.new()
     failed: Map<str,str> = Map.new()
 }
 

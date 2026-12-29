@@ -11,6 +11,20 @@ pub fn answer(db: ftll.store.Db, key: str, response: ftll.protocol.QueueAnswer, 
     let d = j.decisions[index].clone()
     let start = d.cause == "start"
     match response {
+        .Answers { .. } => {
+            let .Some(review) = j.reviews.get_cloned(d.cause) else { fail conflict("No candidate for this decision") }
+            if response != ftll.protocol.autopilot.allow(review.candidate.oid) || review.approved || !oid(review.candidate.oid) ||
+                blocked(db)? || !j.active || j.paused || Host.resolve(j.binding.thread)? != j.binding || confirmed(db,j)? != .Some(review.epoch) {
+                fail conflict("The reviewed commit has expired")
+            }
+            let approved = review.clone()
+            approved.approved = true
+            j.reviews.insert(d.cause.clone(),approved)
+            j.decisions.retain { item => item.key != key }
+            j.due = now
+            j.state = .Waiting
+            j.summary = "Rechecking the approved commit"
+        }
         .Dismiss | .Text { text: "Keep on hold" } => { j.decisions[index].dismissed = true }
         .Text { text } if text == (if start { "Turn on Autopilot" } else { "Check again" }) => {
             if blocked(db)? || (!start && (!j.active || j.paused)) { fail conflict("Resume Autopilot and the Construct first") }
@@ -54,4 +68,22 @@ pub fn tool_at(db: ftll.store.Db, thread: str, request: str, args: str, now: i64
         _ => ?
     }
     ftll.protocol.ToolResult.ok(result)
+}
+
+priv fn preview(db: ftll.store.Db, thread: ftll.protocol.ThreadId, key: str) -> str needs { Host, Remote, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let stale = conflict("This candidate has expired. Wait for a fresh check.")
+    let .Some(raw) = db.optional("SELECT job FROM autopilot JOIN autopilot_questions USING(repo,number) WHERE key=? AND active=1 AND thread=?",[.Text(key.clone()),.Text(thread.value.clone())])? else { fail stale }
+    let j = std.json.decode<Job>(raw) catch { _ => fail .Invalid }
+    let .Some(v) = j.view else { fail stale }
+    let .Some(scope) = j.scope else { fail stale }
+    for d in j.decisions {
+        if d.dismissed || d.key != key { continue }
+        let .Some(r) = j.reviews.get_cloned(d.cause) else { fail stale }
+        if j.paused || blocked(db)? || Host.resolve(thread)? != j.binding || confirmed(db,j)? != .Some(r.epoch) { fail stale }
+        let parent = if r.candidate.rewrite { v.base.clone() } else { v.head.clone() }
+        let .Some(c) = Remote.inspect(j.binding,parent,r.candidate.oid,scope) else { fail stale }
+        if c.oid != r.candidate.oid || !permitted(c,scope,parent) || confirmed(db,j)? != .Some(r.epoch) { fail stale }
+        return std.json.encode(ftll.protocol.autopilot.Reply.Candidate { entry: key.clone(), oid: c.oid.clone(), diff: c.changes.clone() })
+    }
+    fail stale
 }

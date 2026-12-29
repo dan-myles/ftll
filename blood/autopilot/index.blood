@@ -1,0 +1,122 @@
+namespace ftll.autopilot
+
+pub bundle Git = { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random }
+
+priv struct Index { repo: str, dir: str }
+
+priv fn git(i: Index, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    let cmd = std.sys.command("git")
+    cmd.cwd = i.dir.clone()
+    cmd.timeout_ns = 30000000000
+    cmd.stderr = .Null
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    cmd.env = .Some(["PATH=$path","HOME=${i.dir}","GIT_CONFIG_NOSYSTEM=1","GIT_INDEX_FILE=${i.dir}/index","GIT_NO_REPLACE_OBJECTS=1","GIT_LITERAL_PATHSPECS=1","GIT_TERMINAL_PROMPT=0","GIT_ALLOW_PROTOCOL=","LC_ALL=C"])
+    cmd.args = ["--git-dir",i.repo.clone(),"-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false","-c","user.name=FTLL Autopilot","-c","user.email=autopilot@ftll.invalid"]
+    for a in args { if a.contains("\0") { fail conflict("Invalid git argument") }; cmd.args.push(a.clone()) }
+    let out = std.sys.run_bytes(cmd,2097152) catch { _ => fail conflict("Could not inspect the proposed change") }
+    if out.timed_out || out.truncated || out.status != (.Code { code: 0 }) { fail conflict("Git did not confirm the proposed change") }
+    let text = std.text.from_utf8_slice(out.stdout) catch { _ => fail conflict("Binary change") }
+    if text.contains("\0") { fail conflict("Binary change") }
+    text
+}
+
+priv fn clean_diff(i: Index, parent: str, id: str) -> str needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if !oid(parent) || !oid(id) || id == parent { fail conflict("Invalid comparison") }
+    let diff = git(i,["diff","--no-ext-diff","--no-textconv","--no-renames","--no-color",parent.clone(),id.clone()])?
+    for c in diff.chars() {
+        if (c < ' ' && c != '\t' && c != '\n') || (c >= '\u{7f}' && c <= '\u{9f}') || (c >= '\u{202a}' && c <= '\u{202e}') || (c >= '\u{2066}' && c <= '\u{2069}') { fail conflict("Unsafe characters in diff") }
+    }
+    diff
+}
+
+priv fn inspect(i: Index, parent: str, id: str, scope: Vec<str>) -> Candidate needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    let diff = clean_diff(i,parent,id)?
+    let stats = git(i,["diff","--no-ext-diff","--no-textconv","--no-renames","--numstat",parent.clone(),id.clone()])?
+    let c = Candidate { oid: id.clone(), parent: parent.clone(), paths: [], added: 0, deleted: 0, changes: diff }
+    for row in stats.lines() {
+        let fields = row.split("\t")
+        if fields.len() != 3 || !scope.contains(fields[2]) || fields[2].starts_with("-") || c.paths.len() >= 100 { fail conflict("Change outside the approved files") }
+        let path = fields[2].clone()
+        let added = std.num.parse_u64(fields[0]) catch { _ => fail conflict("Binary change") }
+        let deleted = std.num.parse_u64(fields[1]) catch { _ => fail conflict("Binary change") }
+        c.added = std.u64.saturating_add(c.added,added)
+        c.deleted = std.u64.saturating_add(c.deleted,deleted)
+        let meta = git(i,["ls-tree",id.clone(),"--",path.clone()])?.trim()
+        if !meta.ends_with("\t$path") || (!meta.starts_with("100644 blob ") && !meta.starts_with("100755 blob ")) { fail conflict("Expected a regular file") }
+        let old = git(i,["ls-tree",parent.clone(),"--",path.clone()])?
+        if !old.is_empty() && !old.starts_with(meta[0..12]) { fail conflict("File mode changed") }
+        let blob = git(i,["cat-file","blob","$id:$path"])?
+        if blob.trim().is_empty() || sensitive(blob) { fail conflict("Sensitive or empty file") }
+        c.paths.push(path)
+    }
+    let _ = git(i,["diff","--check",parent.clone(),id.clone()])?
+    if !permitted(c,scope,parent) { fail conflict("Candidate needs manual review") }
+    c
+}
+
+priv fn reapply(i: Index, v: Observation, scope: Vec<str>) -> Candidate needs { Git } fails { ftll.construct.Rejected } {
+    if !v.author_owned || v.conflicts { fail conflict("Rebase unavailable") }
+    let parent = git(i,["merge-base",v.base.clone(),v.head.clone()])?.trim()
+    if !oid(parent) { fail conflict("Missing merge base") }
+    let rows = git(i,["rev-list","--parents","--reverse","--max-count=33","$parent..${v.head}"])?.lines()
+    if rows.is_empty() || rows.len() > 32 { fail conflict("Rebase needs 1 to 32 linear commits") }
+    let onto = v.base.clone()
+    for row in rows {
+        let parts = row.split(" ")
+        if parts.len() != 2 || !oid(parts[0]) || parent != parts[1] { fail conflict("Nonlinear history") }
+        let commit = parts[0].clone()
+        let tree = git(i,["merge-tree","--write-tree","--merge-base=$parent",onto.clone(),commit.clone()])?.trim()
+        if !oid(tree) { fail conflict("Unresolved merge") }
+        let msg = git(i,["show","-s","--format=%B",commit.clone()])?
+        std.sys.Fs.write("${i.dir}/message",std.bytes.of_str(msg)) catch { _ => fail conflict("Cannot stage commit message") }
+        let id = git(i,["commit-tree",tree,"-p",onto.clone(),"-F","message"])?.trim()
+        let checked = inspect(i,onto,id,scope)?
+        if workflow(checked) { fail conflict("Workflow change in rebase") }
+        onto = id
+        parent = commit
+    }
+    if parent != v.head { fail conflict("History changed") }
+    inspect(i,v.base,onto,scope)?
+}
+
+pub fn prepare(dir: str, w: Work, scope: Vec<str>, patch: str) -> Candidate needs { Git } fails { ftll.construct.Rejected } {
+    if !binding_valid(w.binding) || !oid(w.view.head) || !oid(w.view.base) || patch.len() > 2097152 { fail conflict("Invalid proposal") }
+    let .Some(cause) = w.cause else { fail conflict("Missing cause") }
+    let root = std.r#test.TempDir.with_prefix("ftll-index-") catch { _ => fail conflict("Cannot create a private index") }
+    defer root.close_quiet()
+    let i = Index { repo: "$dir/repos/${w.binding.repo.as_str()}.git", dir: root.path() }
+    if cause.key == "base" && patch.is_empty() { return reapply(i,w.view,scope)? }
+    if cause.key == "base" || patch.is_empty() { fail conflict("Unexpected proposal") }
+    let head = w.view.head.clone()
+    let _ = git(i,["read-tree",head.clone()])?
+    std.sys.Fs.write("${i.dir}/proposal",std.bytes.of_str(patch)) catch { _ => fail conflict("Cannot stage proposal") }
+    let _ = git(i,["apply","--cached","--whitespace=nowarn","proposal"])?
+    let tree = git(i,["write-tree"])?.trim()
+    if !oid(tree) { fail conflict("Invalid tree") }
+    let summary = if cause.key.starts_with("check/") { "Fix the failing check" } else { "Address review feedback" }
+    let id = git(i,["commit-tree",tree,"-p",head.clone(),"-m",summary])?.trim()
+    inspect(i,head,id,scope)?
+}
+
+pub fn satellite(live: ftll.construct.Live, machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response needs { std.sys.Clock } {
+    let timeout: u32 = match step {
+        .Bind { .. } | .Receipt { .. } => 10000
+        .Update { .. } | .Verify { .. } => 60000
+        _ => 1860000
+    }
+    let call = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: request.clone() }, request: .Command(.Repos(.Autopilot { work: step.clone() })) }
+    let payload = std.bytes.of_str(std.json.encode(call))
+    let .Ok(bytes) = try live.request(machine.value,move payload,timeout) else { return .Uncertain }
+    defer bytes.zeroize()
+    let .Ok(.Autopilot { result_ }) = try std.json.decode_bytes<ftll.protocol.ReposReply>(bytes) else { return .Uncertain }
+    result_.clone()
+}
+
+pub fn check_object(dir: str, b: Binding, parent: str, id: str, scope: Vec<str>) -> Candidate needs { Git } fails { ftll.construct.Rejected } {
+    if !binding_valid(b) || !oid(parent) || !oid(id) { fail conflict("Invalid comparison") }
+    let root = std.r#test.TempDir.with_prefix("ftll-preview-") catch { _ => fail conflict("Cannot create private index") }
+    defer root.close_quiet()
+    let i = Index { repo: "$dir/repos/${b.repo.as_str()}.git", dir: root.path() }
+    let _ = git(i,["merge-base","--is-ancestor",parent.clone(),id.clone()])?
+    inspect(i,parent,id,scope)?
+}

@@ -29,7 +29,13 @@ priv fn announce(db: ftll.store.Db, j: Job) needs { ftll.store.Sqlite } fails { 
         let entry = ftll.protocol.QueueEntry { key: d.key.clone(), kind: .Notice, at: d.time,
             title: if start { "Turn on Autopilot for PR #${b.number}?" } else { "Recheck PR #${b.number} or keep this change on hold?" },
             detail: d.reason.clone(), project: .Some(b.project.clone()), machine: .Some(b.machine.clone()), thread: .Some(b.thread.clone()),
-            options: [if start { "Turn on Autopilot" } else { "Check again" }, "Keep on hold"] }
+            options: ["Keep on hold", if start { "Turn on Autopilot" } else { "Check again" }], recommended: .Some(0) }
+        if j.reviews.get_view(d.cause) is .Some(review) {
+            let c = review.candidate
+            entry.title = "Allow a checked change to PR #${b.number}?"
+            entry.detail.push("\n${c.oid} · ${c.files} files · ${c.lines} lines. Only this commit may be published after checks.")
+            entry.options.push(ftll.protocol.autopilot.ALLOW.clone())
+        }
         let _ = db.execute("INSERT INTO autopilot_questions VALUES(?,?,?,?,?)",[.Text(d.key.clone()),.Text(b.repo.as_str().to_owned()),.Integer(b.number.to_i64()),.Integer(d.time),.Text(std.json.encode(entry))])?
     }
 }

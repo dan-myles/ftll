@@ -5,7 +5,8 @@ pub enum Read { Open(Observation), Closed, Limited(i64), Incomplete }
 pub service Remote {
     fn read(binding: Binding, started: i64) -> Read
     fn step(machine: ftll.protocol.MachineId, request: str, step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response
-    fn prepare(work: Work, patch: Option<str>) -> Option<Candidate>
+    fn prepare(work: Work, scope: Vec<str>, patch: Option<str>) -> Option<Candidate>
+    fn inspect(binding: Binding, parent: str, id: str, scope: Vec<str>) -> Option<Candidate>
     fn publish(work: Work, candidate: str) -> bool
     fn ready(work: Work) -> bool
     fn merge(work: Work) -> bool
@@ -55,6 +56,11 @@ priv fn choose(mut j: Job, v: Observation, now: i64) needs { std.sys.Random } fa
     j.state = .Waiting
     j.summary = "Waiting on CI"
     if j.scope.is_none() { j.scope = .Some(v.files.clone()) }
+    if j.view is .Some(previous) && std.json.encode(previous) != std.json.encode(v) {
+        let old = j.reviews.keys()
+        j.decisions.retain { d => !old.contains(d.cause) }
+        j.reviews = Map.new()
+    }
     let decisions: Vec<Decision> = []
     for d in j.decisions {
         if d.cause == "uncertain" || d.cause == "handoff" || d.cause == "checkout" {
@@ -71,7 +77,11 @@ priv fn choose(mut j: Job, v: Observation, now: i64) needs { std.sys.Random } fa
         let held = false
         for d in j.decisions { if c.key == d.cause { held = true } }
         if held { continue }
-        if c.ask || j.reviews.get_cloned(c.key).is_some() {
+        if j.reviews.get_view(c.key) is .Some(r) {
+            if r.approved && j.pending.is_none() { j.pending = .Some(c.clone()) }
+            continue
+        }
+        if c.ask {
             job_ask(mut j,c.key,c.evidence,"Review this request on the pull request before continuing.",now)?
         } else if (j.attempts.get_cloned(c.key) ?? 0) >= j.limits.attempts {
             job_ask(mut j,c.key,c.evidence,"The same problem reached its attempt limit.",now)?
@@ -103,11 +113,15 @@ priv fn stage(db: ftll.store.Db, mut j: Job, v: Observation, now: i64) needs { H
             job_ask(mut j,"checkout",v.head,"Rebasing requires a personal branch and exclusive checkout.",now)?
             return
         }
-        if total(db,now)? > 1950000 {
+        if j.reviews.get_view(c.key) is .Some(r) {
+            if !r.approved || r.epoch != epoch || r.candidate.rewrite != (c.key == "base") { return }
+        } else if total(db,now)? > 1950000 {
             job_ask(mut j,"daily","limit","Waiting for the Construct's daily budget",now)?
             return
         }
-        let _ = db.execute("INSERT INTO chief_reservations(request,tokens,at) VALUES(?,50000,?)",[.Text(id.clone()),.Integer(now)])?
+        if j.reviews.get_view(c.key).is_none() {
+            let _ = db.execute("INSERT INTO chief_reservations(request,tokens,at) VALUES(?,50000,?)",[.Text(id.clone()),.Integer(now)])?
+        }
     }
     let w = Work { request: id.clone(), binding: b.clone(), generation: j.generation.clone(), lease: binding_lease(b,epoch), started: j.started, view: v.clone(), cause: j.pending.clone(), merge }
     let args = binding_args(b)

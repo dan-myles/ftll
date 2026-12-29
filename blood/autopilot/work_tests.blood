@@ -22,7 +22,8 @@ priv layer Changed: Remote {
         .Open(v)
     }
     fn step(_machine: ftll.protocol.MachineId, _request: str, _step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Response { .Uncertain }
-    fn prepare(_work: Work, _patch: Option<str>) -> Option<Candidate> { .None }
+    fn prepare(_work: Work, _scope: Vec<str>, _patch: Option<str>) -> Option<Candidate> { .None }
+    fn inspect(_binding: Binding, _parent: str, _id: str, _scope: Vec<str>) -> Option<Candidate> { .None }
     fn publish(_work: Work, _candidate: str) -> bool { false }
     fn ready(_work: Work) -> bool { false }
     fn merge(_work: Work) -> bool { false }
@@ -121,5 +122,65 @@ test "the provider, complete page and commit must agree before a green rollup co
         for bad in [json.replace("Page\":false","Page\":true"),json.replace("oid\":\"a","oid\":\"c")] {
             assert observation(b,std.json.Value.parse(bad)?,compare,0) is .Incomplete
         }
+    }
+}
+
+test "a private Git index prepares only the checked files without moving the branch" {
+    provide { Owner, std.sys.Host } {
+        let root = std.r#test.TempDir.with_prefix("ftll-git-")?
+        defer root.close_quiet()
+        let dir = root.path()
+        let b = Host.resolve(ftll.protocol.ThreadId { value: "thread" })?
+        let i = Index { repo: "$dir/repos/${b.repo.as_str()}.git", dir: dir.clone() }
+        std.sys.Fs.make_dir_all(i.repo)?
+        let _ = git(i,["init","--bare","-q"])?
+        let _ = git(i,["read-tree","--empty"])?
+        let tree = git(i,["write-tree"])?.trim()
+        let head = git(i,["commit-tree",tree,"-m","initial"])?.trim()
+        let _ = git(i,["update-ref","refs/heads/fix",head.clone()])?
+        let v = fixture()
+        v.head = head.clone()
+        let w = Work { request: "request", binding: b.clone(), lease: binding_lease(b,1), generation: "g", started: 1, view: v.clone(), cause: .Some(v.causes[0].clone()), merge: false }
+        let patch = "diff --git a/file.rs b/file.rs\nnew file mode 100644\n--- /dev/null\n+++ b/file.rs\n@@ -0,0 +1 @@\n+fn sum() {}\n"
+        let c = prepare(dir,w,v.files,patch)?
+        assert c.paths == ["file.rs"] && c.added == 1 && c.deleted == 0
+        assert git(i,["rev-parse","refs/heads/fix"])?.trim() == head
+        assert check_object(dir,b,head,c.oid,v.files)?.changes == c.changes
+        assert (try prepare(dir,w,[],patch)).is_err()
+        assert (try prepare(dir,w,v.files,patch.replace("sum","secret"))).is_err()
+    }
+}
+
+test "review grants are single use, exact and expire when the observation changes" {
+    provide { Owner, ftll.store.Sqlite, std.sys.Host } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.chief.subject())?
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let id = ftll.protocol.ThreadId { value: "t" }
+        let _ = control(db,"on",.On { thread: id.clone() },false,100)?
+        db.batch("UPDATE autopilot_delivery SET due=NULL")?
+        let j = job(db,id,100)?
+        let v = fixture()
+        choose(mut j,v,100)?
+        stage(db,mut j,v,100)?
+        save(db,j)?
+        let w = std.json.decode<Work>(db.strings("SELECT work FROM autopilot_work",[])?[0])?
+        let oid = "cccccccccccccccccccccccccccccccccccccccc"
+        let p = Proposal { oid: oid.clone(), rewrite: false, summary: "Large", files: 9, lines: 401, deleted: 0 }
+        finish(db,w,.Review(p),101)?
+        let key = db.strings("SELECT key FROM autopilot_questions",[])?[0].clone()
+        let wrong: Option<()> = try answer(db,key,ftll.protocol.autopilot.allow(v.head),102)
+        assert wrong.is_none()
+        answer(db,key,ftll.protocol.autopilot.allow(oid),103)?
+        let again: Option<()> = try answer(db,key,ftll.protocol.autopilot.allow(oid),104)
+        assert again.is_none()
+        let approved = job(db,id,104)?
+        choose(mut approved,v,105)?
+        assert approved.pending.is_some() && approved.reviews.len() == 1
+        v.base = "dddddddddddddddddddddddddddddddddddddddd"
+        choose(mut approved,v,106)?
+        assert approved.reviews.is_empty()
     }
 }
