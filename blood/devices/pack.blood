@@ -1,0 +1,137 @@
+namespace ftll.devices
+
+priv const MAGIC: str = "FTLLPACK1\n"
+
+priv fn invalid() -> std.os.Errno { std.os.Errno { code: std.os.EINVAL } }
+
+priv fn parts(path: str) -> Vec<str> fails { std.os.Errno } {
+    if path.is_empty() || path.len() > 1024 || path.contains("\0") || path.starts_with("\\") ||
+        (path.len() > 1 && path.byte(1) == 58) { fail invalid() }
+    for part in path.replace("\\", "/").split("/") {
+        if part.is_empty() || part == "." || part == ".." || std.text.ascii_lower_str(part) == ".git" { fail invalid() }
+    }
+    path.split("/")
+}
+
+priv fn parent(root: std.os.DirFd, names: Vec<str>, create: bool) -> std.os.DirFd
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = root.open_dir_at_nofollow(".")?
+    errdefer dir.close_quiet()
+    for i in 0..(names.len() - 1) {
+        let name = names[i].clone()
+        if create {
+            dir.mkdir_at_bytes(name, 493) catch {
+                std.os.Errno { code } => {
+                    if code != std.os.EEXIST { fail std.os.Errno { code } }
+                }
+            }
+        }
+        let child = dir.open_dir_at_nofollow(name)?
+        dir.close_quiet()
+        dir = move child
+    }
+    move dir
+}
+
+priv fn put(root: std.os.DirFd, path: str, mode: u32, data: [u8], link: bool)
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let names = parts(path)?
+    let leaf = names[names.len() - 1].clone()
+    let dir = parent(root, names, true)?
+    defer dir.close_quiet()
+    dir.unlink_at(leaf, 0) catch {
+        std.os.Errno { code } => {
+            if code != std.os.ENOENT { fail std.os.Errno { code } }
+        }
+    }
+    if link {
+        std.os.symlinkat(std.text.from_utf8_lossy(data), dir, leaf)?
+    } else {
+        let flags = std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC | std.os.O_WRONLY
+        let fd = dir.open_at_bytes(leaf, flags, mode & 511)?
+        defer std.os.close_quiet(move fd)
+        std.os.write_all(fd, data)?
+    }
+}
+
+pub fn unpack(root: std.os.DirFd, bytes: [u8]) -> Vec<str> needs { std.os.Libc } fails { std.os.Errno } {
+    let r = std.bytes.Reader.new(bytes)
+    let .Some(header) = r.take(MAGIC.len()) else { fail invalid() }
+    if std.text.from_utf8_lossy(header) != MAGIC { fail invalid() }
+    let written: Vec<str> = []
+    let links: Vec<(str, str)> = []
+    while r.remaining() > 0 {
+        let .Some(kind) = r.u8() else { fail invalid() }
+        let .Some(len) = r.u16_be() else { fail invalid() }
+        let .Some(name) = r.take(len.to_u64()) else { fail invalid() }
+        let path = std.text.from_utf8_slice(name) catch { _ => fail invalid() }
+        let .Some(mode) = r.u32_be() else { fail invalid() }
+        let .Some(size) = r.u64_be() else { fail invalid() }
+        if size > r.remaining() { fail invalid() }
+        let .Some(data) = r.take(size) else { fail invalid() }
+        if kind == 0 {
+            put(root, path, mode, data, false)?
+        } else if kind == 1 && size <= 4096 {
+            let _ = parts(path)?
+            links.push((path.clone(), std.text.from_utf8_lossy(data)))
+        } else { fail invalid() }
+        written.push(path)
+    }
+    for (path, target) in links { put(root, path, 511, target, true)? }
+    written
+}
+
+priv fn header(mut out: std.bytes.Bytes, path: str, kind: u8, mode: u32, size: u64, cap: u64) fails { std.os.Errno } {
+    let n = out.len() + 15 + path.len()
+    if n > cap || size > cap - n { fail std.os.Errno { code: std.os.EFBIG } }
+    out.push_byte(kind)
+    out.push_u16_be(path.len().to_u16())
+    out.push_str(path)
+    out.push_u32_be(mode)
+    out.push_u64_be(size)
+}
+
+priv fn append(mut out: std.bytes.Bytes, root: std.os.DirFd, path: str, cap: u64)
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let names = parts(path)?
+    let leaf = names[names.len() - 1].clone()
+    let dir = parent(root, names, false)?
+    defer dir.close_quiet()
+    let info = std.sys.stat_meta(dir.fstatat(leaf, std.os.AT_SYMLINK_NOFOLLOW)?)
+    if info.kind == .Symlink {
+        let buf = Vec.filled<u8>(4097, 0)
+        let n = std.os.readlinkat(dir, leaf, mut buf.items.slice_mut(0, 4097))?
+        if n > 4096 { fail invalid() }
+        header(mut out, path, 1, 511, n, cap)?
+        out.push_bytes(buf[0..n])
+    } else if info.kind == .File {
+        let fd = dir.open_at_bytes(leaf, std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.O_NONBLOCK | std.os.o_nofollow(), 0)?
+        defer std.os.close_quiet(move fd)
+        let meta = std.sys.stat_meta(fd.fstat()?)
+        if meta.kind != .File { fail invalid() }
+        header(mut out, path, 0, meta.mode.to_u32() & 511, meta.len, cap)?
+        let left = meta.len
+        let buf = Vec.filled<u8>(65536, 0)
+        while left > 0 {
+            let n = fd.read(mut buf.items.slice_mut(0, std.num.min(65536, left)))?
+            if n == 0 { fail invalid() }
+            out.push_bytes(buf[0..n])
+            left -= n
+        }
+    }
+}
+
+pub fn pack(root: std.os.DirFd, paths: [str], cap: u64) -> Vec<u8>
+    needs { std.os.Libc } fails { std.os.Errno } {
+    if cap < MAGIC.len() { fail invalid() }
+    let out = std.bytes.Bytes.new()
+    out.push_str(MAGIC)
+    for path in paths {
+        append(mut out, root, path, cap) catch {
+            std.os.Errno { code } => {
+                if code != std.os.ENOENT { fail std.os.Errno { code } }
+            }
+        }
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
