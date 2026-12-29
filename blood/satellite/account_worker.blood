@@ -26,49 +26,93 @@ priv fn send_captured(worker: Worker, attempt: str) -> bool needs { ftll.backend
     true
 }
 
-priv fn finish_login(worker: Worker, call: MachineCall) -> Prepared
-    needs { ftll.backend.Backend, std.sys.Clock } fails { ftll.protocol.RpcError } {
+priv fn public_catalog(machine: ftll.protocol.MachineId, dir: str) -> ftll.protocol.provider.Catalog
+    needs { std.sys.Fs, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    let listed = ftll.backend.Backend.providers() catch { _ => fail account_error() }
+    let stored = load_loadout(dir) catch { _ => fail account_error() }
+    let settings = stored.settings ?? ftll.protocol.settings.MachineSettings {}
+    let disabled = settings.get("providers.disabled",.None)
+    let hidden: Set<str> = Set.new()
+    if disabled.is_array() {
+        for i in 0..disabled.len() {
+            if (try disabled.at(i)) is .Ok(value) && value.as_str() is .Some(id) { let _ = hidden.insert(id.clone()) }
+        }
+    }
+    let providers: Vec<ftll.protocol.provider.Provider> = []
+    for entry in listed.providers {
+        if entry.id.trim().starts_with("ftll-pin-") { continue }
+        let provider = entry.clone()
+        provider.disabled = if hidden.contains(entry.id) { .Some(true) } else { .None }
+        providers.push(move provider)
+        if providers.len() == ftll.protocol.provider.MAX_PROVIDERS { break }
+    }
+    let model = listed.default_model.clone()
+    if model is .Some(id) && id.trim().starts_with("ftll-pin-") { model = .None }
+    ftll.protocol.provider.Catalog { machine: machine.clone(), harness: listed.harness.clone(), server: .Managed,
+        default_model: move model, providers: move providers }
+}
+
+priv fn provider_request(worker: Worker, call: MachineCall) -> Prepared
+    needs { ftll.backend.Backend, std.sys.Clock, std.sys.Fs } fails { ftll.protocol.RpcError } {
     call.authorize()?
     let .Provider(command) = call.command else { fail account_error() }
     command.validate() catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid sign-in request") }
+    if !ftll.backend.Backend.capabilities().providers { fail unsupported_feature("This backend does not support provider accounts") }
+    let (host,dir) = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
+        (state.credentials.machine.clone(),state.loadout.dir.clone())
+    }
+    let machine = command.machine() ?? host
     let (attempt,step) = match command {
+        .List { .. } => return .Machine(MachineResult { reply: .Provider(.Catalog { catalog: public_catalog(machine,dir)? }) })
+        .Account { provider,account,action, .. } => {
+            ftll.backend.Backend.account(provider,account,action) catch { _ => fail account_error() }
+            return .Machine(MachineResult { reply: .Core(.Accepted) })
+        }
+        .SignIn { provider,method, .. } => {
+            let started = ftll.backend.Backend.sign_in(.Start { provider: provider.clone(), method: method.clone(),
+                answers: Map.new(), label: .None }) catch { _ => fail account_error() }
+            let .Started { attempt,url,instructions,paste,expires_at } = started else { fail account_error() }
+            std.sync.Shared.with_mutex(worker.equipment) { mut state =>
+                if state.credentials.attempts.len() >= 32 { state.credentials.attempts = Map.new() }
+                state.credentials.attempts.insert(attempt.clone(),Capture { integration: provider.clone(),
+                    managed: false, before: Set.new(), label: .None })
+            }
+            let sign_in = ftll.protocol.provider.SignIn { machine, provider: provider.clone(), attempt, url,
+                code: ftll.protocol.provider.code_in(instructions), instructions, paste: if paste { .Some(true) } else { .None }, expires_at }
+            return .Machine(MachineResult { reply: .Provider(.SignIn { sign_in: move sign_in }) })
+        }
         .SignInWait { provider, attempt, .. } => (attempt.clone(),ftll.backend.SignInStep.Wait {
             provider: provider.clone(), attempt: attempt.clone(), wait: std.time.millis(ftll.protocol.provider.WAIT_MS.to_i64()) })
         .SignInCode { provider, attempt, code, .. } => (attempt.clone(),ftll.backend.SignInStep.Code {
             provider: provider.clone(), attempt: attempt.clone(), code: code.clone() })
         .SignInCancel { provider, attempt, .. } => (attempt.clone(),ftll.backend.SignInStep.Cancel { provider: provider.clone(), attempt: attempt.clone() })
-        _ => fail unsupported_feature("Expected a sign-in attempt")
     }
     let provider = match step {
         .Wait { provider, .. } | .Code { provider, .. } | .Cancel { provider, .. } => provider.clone()
         _ => fail account_error()
     }
     let known = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
-        state.credentials.attempts.get_view(attempt) is .Some(start) && start.integration == provider
+        if state.credentials.attempts.get_view(attempt) is .Some(start) && start.integration == provider {
+            return Option.Some(start.managed)
+        }
+        Option.None
     }
-    if !known { fail ftll.protocol.RpcError { code: .Expired, message: "This sign-in attempt is no longer available" } }
+    let .Some(managed) = known else { fail ftll.protocol.RpcError { code: .Expired, message: "This sign-in attempt is no longer available" } }
     let result = ftll.backend.Backend.sign_in(step) catch { _ => fail account_error() }
     if step is .Cancel { .. } {
         std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.captured(attempt) }
         return .Machine(MachineResult { reply: .Core(.Accepted) })
     }
     let .State(state) = result else { fail account_error() }
-    if state is .Expired || state is .Failed { .. } {
+    if state is .Expired || state is .Failed { .. } || (!managed && state is .Complete) {
         std.sync.Shared.with_mutex(worker.equipment) { mut equipment => equipment.credentials.captured(attempt) }
     }
     let status: ftll.protocol.provider.SignInState = match state {
-        .Complete => if send_captured(worker,attempt) { .Complete } else {
+        .Complete => if !managed || send_captured(worker,attempt) { .Complete } else {
             .Failed { message: "Signed in here, but the login did not reach the construct. Import it from Accounts." }
         }
         .Failed { .. } => .Failed { message: "The provider could not complete sign-in" }
         _ => state.clone()
     }
     .Machine(MachineResult { reply: .Provider(.SignInState { state: move status }) })
-}
-
-priv fn login_step(command: ftll.protocol.Command) -> bool {
-    match command {
-        .Provider(.SignInWait { .. }) | .Provider(.SignInCode { .. }) | .Provider(.SignInCancel { .. }) => true
-        _ => false
-    }
 }
