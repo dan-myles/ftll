@@ -111,3 +111,26 @@ test "a timer belongs to the link even when the arguments claim another owner" {
         assert next_after(schedule(a,123)?,123,123)? == .Some(60000)
     }
 }
+
+test "landing a task claims its dependent automation once in the same transaction" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO automations(id,project,name,kind,trigger,action,created,updated)
+            VALUES('ready','p','ready','task_changed','{"kind":"task_changed","state":"unblocked"}','{"kind":"wake_swarm"}',1,1);
+            INSERT INTO board_tasks(project,seq,title,status,creator,created,updated)
+            VALUES('p',1,'first','in_review','You',1,1),('p',2,'second','todo','You',1,1);
+            INSERT INTO board_deps(project,seq,on_seq) VALUES('p',2,1)"#)?
+        db.batch("BEGIN IMMEDIATE")?
+        ftll.construct.land_issue(db,"p",1,"land","Merged",2)?
+        db.rollback()
+        assert db.integer("SELECT count(*) FROM automation_fires",[])? == 0
+        db.batch("BEGIN IMMEDIATE")?
+        ftll.construct.land_issue(db,"p",1,"land","Merged",3)?
+        ftll.construct.land_issue(db,"p",1,"land","Replay",4)?
+        db.commit()?
+        assert db.strings("SELECT key FROM automation_fires WHERE state='pending'",[])? == ["ready/on/board/land/1"]
+    }
+}

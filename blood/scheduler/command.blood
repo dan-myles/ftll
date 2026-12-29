@@ -90,7 +90,7 @@ priv fn apply(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.auto
             let _ = db.execute("DELETE FROM automations WHERE id=?", [.Text(id)])?
             emit(db, now, .Deleted { automation })?
         }
-        .Run { .. } => { let _ = claim(db, Claim { id: id.clone(), key: "$id/run/$request", reason: "run by hand" }, now)? }
+        .Run { .. } => { let _ = ftll.construct.claim_automation(db, ftll.construct.AutomationClaim { id: id.clone(), key: "$id/run/$request", reason: "run by hand" }, now)? }
         .RotateSecret { .. } => {
             if held[0][4].text()? != "webhook" { fail invalid("Only a webhook has a secret") }
             let pair = generate(db,dir,"automation:$id")?

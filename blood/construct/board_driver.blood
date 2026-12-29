@@ -19,6 +19,7 @@ pub fn expire_board(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fai
             append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: current.status, to: .Todo, by: .System }))?
             board_inbox(db, change, "lease_expired", "$holder's lease on #$seq ${current.title} ran out",
                 "task #$seq is to do again; it was held by thread ${lease.thread.value} on ${lease.machine.value}", "board:${change.request}:0")?
+            board_fire(db,change,0,seq,"lease_expired","The lease on #$seq ${current.title} ran out")?
             save_board(db, change, r#"{"Ok":{}}"#)?
         }
         db.commit()?

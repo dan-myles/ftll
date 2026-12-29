@@ -8,22 +8,6 @@ priv fn nullable(n: Option<i64>) -> ftll.store.Value {
     match n { .Some(value) => .Integer(value), .None => .Null }
 }
 
-priv struct Claim {
-    id: str
-    key: str
-    reason: str
-    context: str = ""
-    action: ftll.store.Value = .Null
-}
-
-priv fn claim(db: ftll.store.Db, fire: Claim, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let added = db.execute("INSERT OR IGNORE INTO automation_fires(key,automation,project,at,reason,context,action,state) SELECT ?,id,project,?,?,?,coalesce(?,action),'pending' FROM automations WHERE id=?",
-        [.Text(fire.key.clone()), .Integer(now), .Text(fire.reason.clone()), .Text(fire.context.clone()), fire.action.clone(), .Text(fire.id.clone())])?
-    if added == 0 { return false }
-    emit(db, now, .Fired { automation: ftll.protocol.automation.AutomationId { value: fire.id.clone() }, key: fire.key.clone(), reason: fire.reason.clone() })?
-    true
-}
-
 priv fn advance(json: str, slot: i64, now: i64) -> Option<i64> needs { std.sys.Fs } fails { ftll.construct.Rejected } {
     let trigger = std.json.decode<ftll.protocol.automation.Trigger>(json) catch { _ => fail invalid("Invalid stored trigger") }
     let .Schedule { schedule } = trigger else { fail invalid("Missing schedule") }
@@ -52,7 +36,7 @@ pub fn claim_due(db: ftll.store.Db, now: i64) -> u64 needs { ftll.store.Sqlite, 
         errdefer db.rollback()
         if db.execute("UPDATE automations SET next_at=? WHERE id=? AND trigger=? AND next_at=? AND paused=0",
             [nullable(next), .Text(id.clone()), .Text(json), .Integer(slot)])? == 1 {
-            if claim(db, Claim { id: id.clone(), key: "$id/at/$slot", reason }, now)? { count += 1 }
+            if ftll.construct.claim_automation(db, ftll.construct.AutomationClaim { id: id.clone(), key: "$id/at/$slot", reason }, now)? { count += 1 }
         }
         db.commit()?
     }

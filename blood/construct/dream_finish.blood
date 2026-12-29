@@ -34,10 +34,10 @@ priv fn end_dream(db: ftll.store.Db, run: i64, state: ftll.protocol.hub.dream.Ru
         [.Integer(run), .Text("A dream ended ${state.name()}. Memory files revised: $revised."), .Text(detail.clone())])?
 }
 
-priv fn propose_dream_task(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, task: DreamTask, now: i64) -> ftll.protocol.hub.dream.ProposedTask needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+priv fn propose_dream_task(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, index: u64, task: DreamTask, now: i64) -> ftll.protocol.hub.dream.ProposedTask needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     let machine = db.optional("SELECT machine FROM dream_runs WHERE id=?1 AND machine IS NOT NULL", [.Integer(run)])? ?? ""
     let by = ftll.protocol.hub.board.Actor.Agent { thread: t.id.clone(), machine: ftll.protocol.MachineId { value: machine } }
-    let change = BoardChange { project: t.project.clone(),actor: by,creator: "Dream",request: "dream/$run",now }
+    let change = BoardChange { project: t.project.clone(),actor: by,creator: "Dream",request: "dream/$run/task/$index",now }
     let outcome = create_task(db,change,.TaskCreate { project: t.project.clone(),title: task.title.trim(),body: (task.body.clone() ?? "").trim(),labels: ["dream"] })?
     let .Some(created) = outcome.task else { fail .Invalid }
     ftll.protocol.hub.dream.ProposedTask { seq: created.seq,title: created.title.clone() }
@@ -61,8 +61,8 @@ priv fn dream_finish(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, finis
     let names: Vec<str> = []
     let ids: Vec<u32> = []
     let refused: Vec<str> = []
-    for task in finish.tasks {
-        let proposal = propose_dream_task(db, t, run, task, now) catch {
+    for index in 0..finish.tasks.len() {
+        let proposal = propose_dream_task(db, t, run, index, finish.tasks[index], now) catch {
             Rejected { message, .. } => { refused.push(message.clone()); continue }
             _ => ?
         }

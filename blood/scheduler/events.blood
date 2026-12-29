@@ -36,14 +36,7 @@ pub fn on_change(db: ftll.store.Db, change: Change, now: i64) needs { ftll.store
         let id = row[0].text()?
         let trigger = std.json.decode<ftll.protocol.automation.Trigger>(row[1].text()?) catch { _ => fail invalid("Invalid event trigger") }
         if !accepts(trigger, change) { continue }
-        let key = "$id/on/${change.origin}"
-        if db.integer("SELECT EXISTS(SELECT 1 FROM automation_fires WHERE key=?1 OR (automation=?2 AND thread=?3))", [.Text(key.clone()),.Text(id.clone()),.Text(change.actor.clone())])? != 0 { continue }
-        if db.integer("SELECT count(*) FROM automation_fires WHERE automation=? AND at>? AND key LIKE ?", [.Text(id.clone()),.Integer(std.i64.saturating_sub(now,3600000)),.Text("$id/on/%")])? >= 30 {
-            let _ = db.execute("UPDATE automations SET paused=1,updated=? WHERE id=?", [.Integer(now),.Text(id.clone())])?
-            emit(db, now, .Paused { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, reason: "it fired 30 times in an hour" })?
-            continue
-        }
-        let _ = claim(db, Claim { id, key, reason: change.reason.clone(), context: change.context.clone() }, now)?
+        ftll.construct.claim_change(db,id,change.actor,change.origin,change.reason,change.context,now)?
     }
 }
 
@@ -132,7 +125,7 @@ priv fn webhook(db: ftll.store.Db, chain: ftll.keychain.Keychain, hook: Hook, no
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     if db.integer("SELECT count(*) FROM automations WHERE id=? AND secret=? AND action=? AND paused=0 AND kind='webhook'", [.Text(hook.id.clone()),rows[0][0].clone(),.Text(json)])? != 1 { fail changed }
-    let made = claim(db, Claim { id: hook.id.clone(), key: "${hook.id}/hook/${hook.delivery}", reason: "webhook", context: "Untrusted webhook data: ${quote(hook.body)}", action: .Text(std.json.encode(action)) }, now)?
+    let made = ftll.construct.claim_automation(db, ftll.construct.AutomationClaim { id: hook.id.clone(), key: "${hook.id}/hook/${hook.delivery}", reason: "webhook", context: "Untrusted webhook data: ${quote(hook.body)}", action: .Text(std.json.encode(action)) }, now)?
     db.commit()?
     made
 }
