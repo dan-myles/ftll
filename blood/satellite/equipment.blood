@@ -5,6 +5,8 @@ pub struct Equipment {
     pub loadout: Loadout
     pub keys: ftll.keychain.Keychain
     pub managed: bool
+    pub worktrees: str
+    priv environment: std.sys.EnvMap
 }
 
 pub fn Equipment.open(config: Config) -> Equipment needs { std.sys.Env, std.sys.Process } {
@@ -13,6 +15,7 @@ pub fn Equipment.open(config: Config) -> Equipment needs { std.sys.Env, std.sys.
         credentials: Credentials { machine: ftll.protocol.MachineId { value: config.machine.clone() } },
         loadout: Loadout { dir: "$dir/$OPENCODE_HOME", blobs: ftll.blobs.Blobs { dir: "$dir/$BLOBS" },
             deadbolt: std.sys.Env.var("FTLL_DEADBOLT") ?? "deadbolt" },
+        worktrees: "$dir/$WORKTREES", environment: std.sys.Env.snapshot(),
         keys: ftll.keychain.open(dir), managed: config.opencode.is_some()
     }
 }
@@ -22,6 +25,7 @@ priv fn Equipment.prepare(mut state: Equipment, call: MachineCall) -> MachineRes
     fails { ftll.protocol.RpcError } {
     call.authorize()?
     match call.command {
+        .Transfer(_) => provide { std.sys.Env.Fixed(state.environment.clone()) } { prepare_move(state,call)? }
         .Credentials(_) => MachineResult { reply: state.credentials.handle(call,state.loadout)? }
         .Config(.Apply { bundle }) => {
             let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}

@@ -37,3 +37,70 @@ test "a move survives restart, stale commands and a lost reply" {
         assert reopened.last_seq()? == 5
     }
 }
+
+test "landing fails atomically, retries once and cannot outrun abandon" {
+    provide { ftll.store.Sqlite, std.sys.Random.Live } {
+        let src = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move src)
+        let dst = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move dst)
+        seed_thread(src)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "i1" }, thread: thread.clone(), ordinal: 0, status: .Completed, body: .AssistantMessage { text: "hello", streaming: false } }
+        let _ = append_event(src,.ItemUpserted(move item),1)?
+        src.batch("INSERT INTO message_refs VALUES ('i1','m1'); INSERT INTO attachment_blobs(owner,position,name,mime,data) VALUES('item:i1',0,'a','text/plain',X'61')")?
+        let _ = commit_move(src,move_call("freeze",.Freeze { thread: thread.clone(), transfer: "m", to: ftll.protocol.MachineId { value: "there" } }),2)?
+        let .Export(snapshot,project,_) = exported_manifest(src,thread,"m")? else { fail ftll.store.Error.Invalid }
+        let manifest = std.json.decode<MoveManifest>(std.json.encode(snapshot))?
+        verify_manifest(manifest,"m",.None)?
+        let _ = append_event(dst,.ProjectAdded(project.clone()),1)?
+        let session = ftll.backend.ImportedSession { session: ftll.backend.SessionId { value: "s" }, carried: .Session, kept_ids: true, note: .None }
+        let arrival = Landing { manifest, project, session, backend: "opencode" }
+        let .Some(blob) = ftll.protocol.BlobId.parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") else { fail ftll.store.Error.Invalid }
+        let command = ftll.protocol.TransferCommand.Import { transfer: "m", from_: ftll.protocol.MachineId { value: "here" }, manifest: move blob }
+        let result = MachineResult { reply: .Transfer(.Imported { carried: .Session, note: .None }), landing: .Some(arrival.clone()) }
+        arrival.manifest.attachments[0].data = "!!!"
+        let broken = MachineResult { reply: result.reply.clone(), landing: .Some(move arrival) }
+        assert commit_transfer(dst,move_call("bad",command.clone()),broken,3)?.contains("Err")
+        assert dst.thread("t1")?.is_none() && dst.last_seq()? == 1 && prior_landing(dst,"m")?.is_none()
+        let saved = commit_transfer(dst,move_call("retry",command.clone()),result,4)?
+        assert saved.contains("imported")
+        let seq = dst.last_seq()?
+        assert commit_transfer(dst,move_call("again",command.clone()),result,5)? == saved
+        assert dst.last_seq()? == seq
+        assert dst.optional("SELECT hex(data) FROM attachment_blobs WHERE owner='item:i1'",[])? == .Some("61")
+        assert dst.optional("SELECT backend FROM message_refs WHERE item='i1'",[])? == .Some("m1")
+        let _ = commit_move(dst,move_call("cancel",.Abandon { thread: thread.clone(), transfer: "m" }),6)?
+        assert dst.thread("t1")?.is_none()
+        assert commit_transfer(dst,move_call("late",move command),result,7)?.contains("conflict")
+    }
+}
+
+test "a retried bundle restores tracked and untracked edits without touching the checkout" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        let source = "$root/source"
+        let target = "$root/target"
+        let bundle = "$root/move.bundle"
+        let _ = move_git(root,["init","--quiet",source.clone()])?
+        std.sys.write_text("$source/a","base")?
+        let _ = move_git(source,["add","a"])?
+        let _ = move_git(source,["commit","-m","base"])?
+        let _ = move_git(root,["clone","--quiet",source.clone(),target.clone()])?
+        std.sys.write_text("$source/a","changed")?
+        std.sys.write_text("$source/b","new")?
+        let .Some(part) = export_tree(source,"travel",true,bundle)? else { fail ftll.store.Error.Invalid }
+        let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p" }, name: "example", path: target.clone(), created_at: 1 }
+        let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: project.id.clone(), title: "Work", backend: "opencode", status: .Idle, created_at: 1, updated_at: 1 }
+        let manifest = MoveManifest { version: 1, transfer: "travel", thread, runs: [], items: [], backend: "opencode", usage: .None, session_from: .None }
+        let first = import_tree("$root/work",project,manifest,part,bundle)?
+        let second = import_tree("$root/work",project,manifest,part,bundle)?
+        assert first.path == second.path
+        assert ftll.worktree.capture(source)? == ftll.worktree.capture(first.path)?
+        assert move_git(target,["status","--porcelain"])?.is_empty()
+        std.sys.write_text("${first.path}/b","later edit")?
+        assert (try import_tree("$root/work",project,manifest,part,bundle)).is_err()
+    }
+}

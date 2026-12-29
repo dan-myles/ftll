@@ -72,7 +72,22 @@ priv fn change_move(db: ftll.store.Db, command: ftll.protocol.TransferCommand, a
                 let _ = append_event(db,.ThreadThawed { thread: thread.clone(), transfer: transfer.clone() },at)?
             }
         }
-        _ => fail ftll.protocol.RpcError.bad_request("Expected freeze, release or thaw")
+        .Abandon { thread, transfer } => {
+            check_move_id(transfer)?
+            let owner = db.optional("SELECT thread FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])?
+            if owner is .Some(id) {
+                if id != thread.value { fail move_conflict("This move belongs to another thread") }
+                if db.thread(id)?.is_some() {
+                    refuse_moving(db,thread)?
+                    freeze_ready(db,thread)?
+                    let _ = append_event(db,.ThreadDeleted { thread: thread.clone() },at)?
+                }
+                let _ = db.execute("DELETE FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])?
+            }
+            // An import already preparing its files must also see this at commit.
+            let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) VALUES(?1,?2)",[.Text("abandoned:$transfer"),.Text(thread.value.clone())])?
+        }
+        _ => fail ftll.protocol.RpcError.bad_request("Expected a move state change")
     }
 }
 

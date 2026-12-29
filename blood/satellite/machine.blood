@@ -7,6 +7,7 @@ pub struct MachineCall {
     pub peer: Peer
     pub request: ftll.protocol.RequestId
     pub command: ftll.protocol.Command
+    pub move_input: Option<MoveInput> = .None
 }
 
 pub fn MachineCall.authorize(call: MachineCall) fails { ftll.protocol.RpcError } {
@@ -22,6 +23,7 @@ pub fn MachineCall.authorize(call: MachineCall) fails { ftll.protocol.RpcError }
 pub struct MachineResult {
     pub reply: ftll.protocol.Reply
     pub events: Vec<ftll.protocol.CoreEvent> = []
+    pub landing: Option<Landing> = .None
 }
 
 pub shareable service MachineServices {

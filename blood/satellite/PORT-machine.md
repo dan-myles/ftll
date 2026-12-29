@@ -2,7 +2,7 @@
 
 | Rust source | Blood coverage and remaining work |
 | --- | --- |
-| transfer.rs | transfer.blood supplies transfer_subject(), refuse_moving() and commit_move() for freeze, thaw and release. Call commit_move on the state owner after stopping an interrupted run and cleaning up the released workspace. It owns the receipt transaction. Missing host routing, live run gate, Git cleanup, manifest, landing and abandon. |
+| transfer.rs | transfer.blood freezes, thaws, releases and abandons with receipts. manifest.blood snapshots history, references and attachments. move_worker.blood and transfer_git.blood prepare a session and single-repository bundle. landing.blood commits the thread, binding and receipt together, rechecks trust and rejects late imports after abandon. Missing interrupted run handling, pinned logins, prerequisite fetch, source branch naming, cleanup of prepared sessions, worktrees and refs, and live construct verification. Imports currently use a dedicated ftll/ branch. |
 | transfer/group.rs | Missing group history and worktree preparation. |
 | credentials.rs | credentials.blood reconciles snapshots, preserves refreshed credentials, checks versioned acknowledgements, captures sign-ins, checks provider keys, reads usage and forgets managed copies. Missing usage cache and scan scheduling. |
 | credentials/, executor.rs | Missing pinned gateway, aliases, proxy, selection and executor. |

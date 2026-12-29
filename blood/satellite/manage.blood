@@ -99,7 +99,7 @@ pub fn machine_immediate(db: ftll.store.Db, call: MachineCall, limit: Option<ftl
         .Core(.ThreadGrantRevoke { .. }) | .Core(.ThreadRename { .. }) | .Core(.ThreadGroupSet { .. }) |
         .Core(.ThreadShelve { .. }) | .Core(.ThreadRestore { .. }) | .Core(.ThreadReorder { .. }) |
         .Core(.ThreadMarkRead { .. }) | .Core(.ThreadMarkUnread { .. }) => false
-        .Transfer(.Freeze { .. }) | .Transfer(.Thaw { .. }) | .Transfer(.Release { .. }) => true
+        .Transfer(.Freeze { .. }) | .Transfer(.Thaw { .. }) | .Transfer(.Release { .. }) | .Transfer(.Abandon { .. }) => true
         _ => return .None
     }
     let result = if transfer {

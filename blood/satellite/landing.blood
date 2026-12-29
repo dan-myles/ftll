@@ -1,0 +1,95 @@
+namespace ftll.satellite
+
+priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.Reply
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let manifest = landing.manifest
+    if prior_landing(db,manifest.transfer)? is .Some(saved) { return .Transfer(move saved) }
+    let thread = manifest.thread
+    let current = project_record(db,thread.project)?
+    if current.path != landing.project.path || current.trust != landing.project.trust { fail move_conflict("The checkout changed during the move") }
+    if db.thread(thread.id.value)?.is_some() { fail move_conflict("The destination already has this thread") }
+    for run in manifest.runs {
+        if db.optional("SELECT id FROM runs WHERE id=?1",[.Text(run.id.value.clone())])?.is_some() { fail move_conflict("Run id already in use") }
+    }
+    for item in manifest.items {
+        if db.optional("SELECT id FROM items WHERE id=?1",[.Text(item.id.value.clone())])?.is_some() { fail move_conflict("Item id already in use") }
+    }
+    let carried = landing.session.carried
+    let kept = carried == .Session && landing.session.kept_ids
+    let _ = append_event(db,.ThreadImported { thread: thread.clone(), runs: manifest.runs.clone(), items: manifest.items.clone() },now)?
+    let start = manifest.session_from
+    if !kept {
+        let count = manifest.items.len()
+        start = .Some(if count == 0 { 0 } else { manifest.items[count-1].ordinal+1 })
+    }
+    if start is .Some(ordinal) {
+        let _ = append_event(db,.ThreadSessionStarted { thread: thread.id.clone(), ordinal },now)?
+    }
+    if carried == .Session && manifest.usage is .Some(usage) {
+        let _ = append_event(db,.ThreadUsage { thread: thread.id.clone(), usage },now)?
+    }
+    let _ = append_event(db,.ThreadSessionBound { thread: thread.id.clone(), backend: landing.backend.clone(),
+        session: landing.session.session.value.clone(), fresh: carried == .Brief },now)?
+    if kept {
+        for pair in manifest.messages {
+            let _ = db.execute("INSERT INTO message_refs(item,backend) VALUES(?1,?2)",[.Text(pair.first.value.clone()),.Text(pair.second.clone())])?
+        }
+    }
+    if manifest.group is .Some(group) {
+        for i in 0..group.history.len() {
+            let pair = group.history[i]
+            let run: ftll.store.Value = if pair.first is .Some(id) { .Text(id.value.clone()) } else { .Null }
+            let _ = db.execute("INSERT INTO git_checkpoints(thread,seq,run,tree) VALUES(?1,?2,?3,?4)",
+                [.Text(thread.id.value.clone()),.Integer(i.to_i64()-group.history.len().to_i64()),move run,.Text(pair.second.clone())])?
+        }
+    }
+    for file in manifest.attachments {
+        let bytes = std.enc.base64_decode_vec(file.data,.Standard) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid attachment bytes") }
+        let _ = db.execute("INSERT INTO attachment_blobs(owner,position,name,mime,data) VALUES(?1,?2,?3,?4,?5)",
+            [.Text("item:${file.item.value}"),.Integer(file.position.to_i64()),.Text(file.name.clone()),.Text(file.mime.clone()),.Blob(move bytes)])?
+    }
+    let note = landing.session.note.clone()
+    if carried == .Session { note = .None } else if note.is_none() { note = manifest.session_note.clone() }
+    let detail: ftll.store.Value = if note is .Some(text) { .Text(text.clone()) } else { .Null }
+    let _ = db.execute("INSERT INTO transfer_in(transfer,thread,carried,note) VALUES(?1,?2,?3,?4)",
+        [.Text(manifest.transfer.clone()),.Text(thread.id.value.clone()),.Text(if carried == .Session { "session" } else { "brief" }),move detail])?
+    .Transfer(.Imported { carried, note })
+}
+
+priv fn finish_transfer(db: ftll.store.Db, call: MachineCall, result: MachineResult, now: i64)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    match call.command {
+        .Transfer(.Export { transfer, thread }) => {
+            let .Transfer(reply) = result.reply else { fail ftll.store.Error.Invalid }
+            if !(reply is .Exported { .. }) { fail ftll.store.Error.Invalid }
+            if held_move(db,thread)? != .Some(transfer.clone()) { fail move_conflict("This thread is no longer frozen for the move") }
+            let rows = db.execute("UPDATE transfer_out SET exported=?3 WHERE thread=?1 AND transfer=?2 AND exported IS NULL",
+                [.Text(thread.value.clone()),.Text(transfer.clone()),.Text(std.json.encode(reply))])?
+            if rows == 0 {
+                let .Replay(saved) = exported_manifest(db,thread,transfer)? else { fail ftll.store.Error.Invalid }
+                return .Transfer(move saved)
+            }
+            result.reply.clone()
+        }
+        .Transfer(.Import { transfer, .. }) => {
+            check_arrival(db,transfer)?
+            if prior_landing(db,transfer)? is .Some(reply) { return .Transfer(move reply) }
+            let .Some(landing) = result.landing else { fail move_conflict("The move was rolled back") }
+            if landing.manifest.transfer != transfer { fail ftll.store.Error.Invalid }
+            landed(db,landing,now)?
+        }
+        _ => fail unsupported_feature("Unexpected transfer result")
+    }
+}
+
+pub fn commit_transfer(db: ftll.store.Db, call: MachineCall, result: MachineResult, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    transact(db,call.request,{ =>
+        let reply = finish_transfer(db,call,result,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(move reply)
+    })?
+}

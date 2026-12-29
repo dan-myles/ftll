@@ -1,0 +1,175 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+pub struct MovedFile {
+    pub item: ftll.protocol.TurnItemId
+    pub position: u32
+    pub name: str
+    pub mime: str
+    pub data: str
+}
+
+@derive(std.Json)
+pub struct MovedGit {
+    pub worktree: bool
+    pub branch: Option<str>
+    pub head: str
+    pub edits: Option<str>
+    pub prerequisite: Option<str>
+}
+
+@derive(std.Json)
+pub struct MovedGroup {
+    pub parts: Vec<ftll.protocol.Pair<MovedGit,u64>>
+    pub history: Vec<ftll.protocol.Pair<Option<ftll.protocol.RunId>,str>>
+}
+
+@derive(std.Json)
+pub struct MoveManifest {
+    pub version: u32
+    pub transfer: str
+    pub thread: ftll.protocol.Thread
+    pub runs: Vec<ftll.protocol.Run>
+    pub items: Vec<ftll.protocol.TurnItem>
+    pub session_from: Option<u64>
+    pub usage: Option<ftll.protocol.Usage>
+    pub backend: str
+    pub session: Option<str> = .None
+    pub session_note: Option<str> = .None
+    pub messages: Vec<ftll.protocol.Pair<ftll.protocol.TurnItemId,str>> = []
+    pub attachments: Vec<MovedFile> = []
+    pub git: Option<MovedGit> = .None
+    @std.Json(omit_empty) pub group: Option<MovedGroup> = .None
+}
+
+priv fn excerpt(value: str) -> str {
+    if value.len() <= 4096 { return value.trim() }
+    let end = value.floor_char_boundary(4096)
+    "${value[0..end].trim()} …"
+}
+
+pub fn transfer_brief(thread: ftll.protocol.Thread, items: Vec<ftll.protocol.TurnItem>) -> str {
+    let head = "Thread: ${thread.title}\n"
+    let remaining = ftll.protocol.MAX_TRANSFER_BRIEF - std.num.min(ftll.protocol.MAX_TRANSFER_BRIEF,head.len()+64)
+    let lines: Vec<str> = []
+    let omitted: u64 = 0
+    for i in 0..items.len() {
+        let item = items[items.len()-1-i]
+        let line = match item.body {
+            .UserMessage { text, .. } if !text.trim().is_empty() => "User: ${excerpt(text)}"
+            .AssistantMessage { text, .. } if !text.trim().is_empty() => "You: ${excerpt(text)}"
+            .CommandExecution { command, .. } => "(you ran `${excerpt(command)}`)"
+            .FileChange { path, .. } => "(you changed $path)"
+            .Tool { name, .. } => "(you used $name)"
+            _ => continue
+        }
+        if omitted > 0 || line.len()+2 > remaining { omitted += 1; continue }
+        remaining -= line.len()+2
+        lines.push(move line)
+    }
+    if omitted != 0 { head.push("($omitted earlier turns left out)\n") }
+    head.push("\n")
+    lines.reverse()
+    head.push(std.text.join(lines,"\n\n"))
+    move head
+}
+
+pub enum MoveInput {
+    Replay(ftll.protocol.TransferReply)
+    Export(MoveManifest,ftll.protocol.Project,Option<str>)
+    Import(Vec<ftll.protocol.Project>)
+}
+
+pub struct Landing {
+    pub manifest: MoveManifest
+    pub project: ftll.protocol.Project
+    pub session: ftll.backend.ImportedSession
+    pub backend: str
+}
+
+pub fn exported_manifest(db: ftll.store.Db, id: ftll.protocol.ThreadId, transfer: str)
+    -> MoveInput needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    check_move_id(transfer)?
+    if held_move(db,id)? != .Some(transfer.clone()) { fail move_conflict("Freeze this thread before exporting it") }
+    if db.optional("SELECT exported FROM transfer_out WHERE thread=?1 AND exported IS NOT NULL",[.Text(id.value.clone())])? is .Some(raw) {
+        return .Replay(std.json.decode<ftll.protocol.TransferReply>(raw) catch { _ => fail ftll.store.Error.Invalid })
+    }
+    let .Some(text) = db.thread_snapshot(id.value)? else { fail move_conflict("The frozen thread is missing") }
+    let snap = std.json.decode<ftll.protocol.ThreadSnapshot>(text) catch { _ => fail ftll.store.Error.Invalid }
+    let project = project_record(db,snap.thread.project)?
+    let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(id.value.clone())])?
+    let incoming = MoveManifest { version: 1, transfer: transfer.clone(), thread: snap.thread.clone(), backend: snap.thread.backend.clone(),
+        items: snap.items.clone(), runs: snap.runs.clone(), usage: snap.usage, session_from: snap.session_from }
+    let refs = message_refs(db,id)?
+    for item in incoming.items {
+        if refs.lookup(item.id) is .Some(name) { incoming.messages.push(ftll.protocol.Pair { first: item.id.clone(), second: move name }) }
+    }
+    for row in db.query("SELECT i.id,b.position,b.name,b.mime,b.data FROM attachment_blobs b JOIN items i ON b.owner='item:'||i.id WHERE i.thread=?1 ORDER BY i.ordinal,b.position",[.Text(id.value.clone())])? {
+        let .Blob(data) = row[4] else { fail ftll.store.Error.Invalid }
+        incoming.attachments.push(MovedFile { item: ftll.protocol.TurnItemId { value: row[0].text()? }, position: row[1].integer()?.to_u32(),
+            name: row[2].text()?, mime: row[3].text()?, data: std.enc.base64_str(data,.Standard) })
+    }
+    .Export(move incoming,move project,move session)
+}
+
+pub fn prior_landing(db: ftll.store.Db, transfer: str) -> Option<ftll.protocol.TransferReply>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT carried,note FROM transfer_in WHERE transfer=?1",[.Text(transfer.clone())])? {
+        let carried: ftll.protocol.Carried = if row[0].text()? == "session" { .Session } else { .Brief }
+        let note: Option<str> = if row[1] is .Null { .None } else { .Some(row[1].text()?) }
+        return .Some(.Imported { carried, note })
+    }
+    .None
+}
+
+priv fn check_arrival(db: ftll.store.Db, transfer: str)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    check_move_id(transfer)?
+    if db.optional("SELECT value FROM meta WHERE key=?1",[.Text("abandoned:$transfer")])?.is_some() {
+        fail move_conflict("The move was rolled back")
+    }
+}
+
+pub fn plan_move(db: ftll.store.Db, call: MachineCall) -> MachineCall
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    call.authorize()?
+    let job = call.clone()
+    match job.command {
+        .Transfer(.Export { thread, transfer }) => job.move_input = .Some(exported_manifest(db,thread,transfer)?)
+        .Transfer(.Import { transfer, .. }) => {
+            check_arrival(db,transfer)?
+            if prior_landing(db,transfer)? is .Some(reply) { job.move_input = .Some(.Replay(move reply)) }
+            else {
+                let projects: Vec<ftll.protocol.Project> = []
+                for row in db.projects()? {
+                    projects.push(std.json.decode<ftll.protocol.Project>(row) catch { _ => fail ftll.store.Error.Invalid })
+                }
+                job.move_input = .Some(.Import(move projects))
+            }
+        }
+        _ => ()
+    }
+    move job
+}
+
+priv fn verify_manifest(manifest: MoveManifest, transfer: str, limit: Option<ftll.protocol.RuntimeMode>) fails { ftll.protocol.RpcError } {
+    check_move_id(transfer)?
+    if manifest.transfer != transfer || manifest.version != 1 { fail ftll.protocol.RpcError.bad_request("This manifest is for another move or version") }
+    check_mode(limit,manifest.thread.runtime_mode)?
+    if manifest.thread.model is .Some(model) && model.trim().starts_with("ftll-pin-") { fail move_conflict("Choose a public model") }
+    if manifest.thread.login is .Some(login) && login.pin.is_some() { fail unsupported_feature("This move needs a pinned login") }
+    let items: Set<str> = Set.new()
+    let runs: Set<str> = Set.new()
+    for run in manifest.runs {
+        if run.thread != manifest.thread.id || run.status == .Running || !runs.insert(run.id.value.clone()) { fail move_conflict("Invalid run history") }
+    }
+    let next: u64 = 0
+    for item in manifest.items {
+        if item.thread != manifest.thread.id || item.status == .Running || item.ordinal < next || item.ordinal >= std.i64.MAX.to_u64() || !items.insert(item.id.value.clone()) {
+            fail move_conflict("Invalid turn history")
+        }
+        next = item.ordinal+1
+    }
+    for pair in manifest.messages { if !items.contains(pair.first.value) { fail move_conflict("Invalid message reference") } }
+    for file in manifest.attachments { if !items.contains(file.item.value) { fail move_conflict("Invalid attachment owner") } }
+}

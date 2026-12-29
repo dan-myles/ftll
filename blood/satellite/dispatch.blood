@@ -102,6 +102,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let pending = prepare_answer(db,thread,request,.Answers(answers.clone()))?
             .Question(move pending,questions.clone(),files.clone())
         }
+        .Transfer(_) => .Machine(plan_move(db,call)?)
         _ => .Machine(call.clone())
     }
 }
@@ -197,6 +198,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         .Machine(result) => {
             call.authorize()?
             if call.command is .Credentials(_) { return "{\"Ok\":${std.json.encode(result.reply)}}" }
+            if call.command is .Transfer(_) { return commit_transfer(db,call,result,now)? }
             commit_machine(db,call,result,now)?
         }
     }
