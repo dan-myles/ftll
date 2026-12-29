@@ -1,0 +1,137 @@
+namespace ftll.ui
+
+priv fn repository_folder(title: str) -> str {
+    let folder = ""
+    for c in title.chars() {
+        if folder.len() == 80 { break }
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 { std.text.push_char(mut folder, c) }
+        else { folder.push("-") }
+    }
+    move folder
+}
+
+priv fn layout_issue(p: Preferences) -> str {
+    let .Project { project } = p.level else { return "Choose a project" }
+    let members: Vec<ftll.protocol.Repository> = []
+    for row in p.catalog.rows {
+        let id = ftll.protocol.ProjectId { value: row[0].clone() }
+        if !p.targets.contains(.Project { project: id.clone() }) { return "Project no longer available." }
+        members.push(ftll.protocol.Repository { project: id, folder: row[1].clone() })
+    }
+    ftll.protocol.check_layout(project, members) catch { ftll.protocol.InvalidLayout { message } => return move message }
+    ""
+}
+
+// The sidebar and Git panel also send Open, Change and Add to this editor.
+// The first project always comes from the active scope.
+priv fn repository_update(mut p: Preferences, app: App, move action: CatalogAction) needs { Client } {
+    let .Project { project } = p.level else { return }
+    p.error = .None
+    if action is .Cancel { p.catalog = CatalogEdit {}; return }
+    if p.remote.saving { return }
+    match move action {
+        .Open(key) if key == ftll.protocol.settings.REPOSITORIES => {
+            let form = CatalogEdit { key: key.clone(), revision: p.synced.rev }
+            let data = p.synced.get(key, p.level) ?? .Null
+            for i in 0..data.len() {
+                if data.at_view(i) is .Some(entry) { form.rows.push(catalog_fields(key, entry)) }
+            }
+            if form.rows.is_empty() { form.rows.push([project.value.clone(), repository_folder(scope_title(app, p.level))]) }
+            p.catalog = move form
+        }
+        .Add if p.catalog.rows.len() < ftll.protocol.MAX_REPOSITORIES => {
+            p.catalog.choosing = !p.catalog.choosing
+            p.catalog.query = ""
+        }
+        .Filter(text) if p.catalog.choosing => p.catalog.query = move text
+        .Change(i, 0, id) if p.catalog.choosing && i == p.catalog.rows.len() && i < ftll.protocol.MAX_REPOSITORIES => {
+            for row in p.catalog.rows { if row[0] == id { return } }
+            let target = ftll.protocol.settings.Level.Project { project: ftll.protocol.ProjectId { value: id.clone() } }
+            if !p.targets.contains(target) { return }
+            p.catalog.rows.push([move id, repository_folder(scope_title(app, target))])
+            p.catalog.choosing = false
+            p.catalog.query = ""
+        }
+        .Change(i, 1, folder) if i < p.catalog.rows.len() => p.catalog.rows[i][1] = move folder
+        .Remove(i) if i > 0 => { let _ = p.catalog.rows.remove(i) catch { std.NotFound {} => return } }
+        .Save => {
+            let issue = layout_issue(p)
+            if !issue.is_empty() { p.error = .Local(move issue); return }
+            if p.catalog.revision != p.synced.rev { p.error = .Local("Settings changed. Reopen the editor."); return }
+            let rows = [ftll.protocol.Repository { project: ftll.protocol.ProjectId { value: row[0].clone() }, folder: row[1].clone() } for row in p.catalog.rows]
+            let value = std.json.Value.parse(std.json.encode(rows)) catch { std.json.Bad { .. } => { p.error = .Local("Invalid list."); return } }
+            p.submit(ftll.protocol.settings.REPOSITORIES, .Some(move value))
+            if p.error.is_empty() && !p.remote.saving { p.catalog = CatalogEdit {} }
+        }
+        _ => ()
+    }
+}
+
+priv fn repository_editor(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let form = p.catalog
+    let es = t.language == .Spanish
+    let count = form.rows.len()
+    let quiet = ftll.design.Button { tone: .Quiet }
+    ftll.design.label(mut v, t, "layout", if es { "Diseño del proyecto" } else { "Project layout" }, ftll.design.FONT_BODY_STRONG, t.ink)
+    for i in 0..count {
+        let row = form.rows[i]
+        let name = scope_title(app, .Project { project: ftll.protocol.ProjectId { value: row[0].clone() } })
+        v.row("member-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.col("project", ui.Box { max_w: ftll.design.SIZE_EMPTY_SYMBOL }) { mut v =>
+                ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
+            }
+            ftll.design.field(mut v, t, "folder", t.word("Folder"), row[1], |move text| .Preferences(.Catalog(.Change(i, 1, move text))))
+            v.describe_label("${t.word("Folder")} · $name")
+            if i == 0 { ftll.design.label(mut v, t, "owner", if es { "Este proyecto" } else { "This project" }, ftll.design.TEXT_UI, t.ink3) }
+            else {
+                ftll.design.button(mut v, t, "remove", t.word("Remove"), .Preferences(.Catalog(.Remove(i))), quiet)
+                v.describe_click_label("${t.word("Remove")} $name")
+            }
+        }
+    }
+    if count >= ftll.protocol.MAX_REPOSITORIES {
+        ftll.design.paragraph(mut v, t, "full", if es { "El diseño admite hasta ocho repositorios." } else { "A layout holds up to eight repositories." }, t.ink2)
+    } else {
+        ftll.design.button(mut v, t, "add-repository", if es { "Añadir repositorio" } else { "Add repository" }, .Preferences(.Catalog(.Add)), quiet)
+        if form.choosing { repository_choices(app, t, mut v) }
+    }
+    let issue = layout_issue(p)
+    if !issue.is_empty() { ftll.design.paragraph(mut v, t, "issue", t.word(issue), t.ink2, ftll.design.TEXT_UI) }
+    v.row("layout-actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Catalog(.Cancel)), quiet)
+        ftll.design.button(mut v, t, "save", if es { "Guardar diseño" } else { "Save layout" }, .Preferences(.Catalog(.Save)),
+            ftll.design.Button { tone: .Primary, look: if !issue.is_empty() || p.remote.saving { .Disabled } else { .Rest } })
+    }
+}
+
+priv fn repository_choices(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let form = app.preferences.catalog
+    let query = std.text.lower(form.query.trim())
+    let ids: Vec<str> = []
+    let names: Vec<str> = []
+    for target in app.preferences.targets {
+        let .Project { project } = target else { continue }
+        let used = for row in form.rows { if row[0] == project.value { break true } } else { false }
+        if used { continue }
+        let name = scope_title(app, target)
+        if !query.is_empty() && !std.text.lower(name).contains(query) { continue }
+        ids.push(project.value.clone())
+        names.push(move name)
+        if ids.len() == 7 { break }
+    }
+    let es = t.language == .Spanish
+    if ids.len() > 6 || !form.query.is_empty() {
+        ftll.design.field(mut v, t, "find", if es { "Buscar un proyecto" } else { "Find a project" }, form.query, |move text| .Preferences(.Catalog(.Filter(move text))))
+    }
+    if ids.is_empty() {
+        let hint = if query.is_empty() { if es { "Añade otro proyecto en el mismo equipo." } else { "Add another project on the same machine first." } }
+            else if es { "No hay proyectos que coincidan" } else { "No matching projects" }
+        ftll.design.paragraph(mut v, t, "empty", hint, t.ink2)
+    }
+    for i in 0..ids.len() {
+        if i == 6 { break }
+        ftll.design.button(mut v, t, "choice-$i", names[i], .Preferences(.Catalog(.Change(form.rows.len(), 0, ids[i].clone()))))
+    }
+}

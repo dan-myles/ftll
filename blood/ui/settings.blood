@@ -357,7 +357,9 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         }
         .Catalog(event) => {
             let clearing = event is .Filter("") && p.page == .Providers
-            catalog_update(mut p, move event)
+            if (event is .Open(key) && key == ftll.protocol.settings.REPOSITORIES) || p.catalog.key == ftll.protocol.settings.REPOSITORIES {
+                repository_update(mut p, app, move event)
+            } else { catalog_update(mut p, move event) }
             if clearing { cmds.focus(settings_content(.Providers).child("providers-filter").child("query")) }
         }
         .Health(event) => health_action(mut p, move event)

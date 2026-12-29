@@ -339,6 +339,9 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                 }
                 if key == "models.default" { p.first_model = "" }
                 if p.open && p.page == .Providers && !p.searching { queue_providers(mut p) }
+                if key == ftll.protocol.settings.REPOSITORIES && p.catalog.key == key && p.catalog.revision == before && p.level == level {
+                    p.catalog = CatalogEdit {}
+                }
                 if key == "usage.prices" {
                     if p.catalog.key == key && p.catalog.revision == before { p.catalog = CatalogEdit {} }
                     if p.page == .Usage { load_remote_page(mut p) }

@@ -21,7 +21,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/diagnostics/summary.rs | settings_summary | Connection, store integrity, active runs, build and device readiness and doctor totals. Time formatting and indicators differ. |
 | settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. settings_account_refresh tracks pending machine copies and requests the catalog again after application. Live conflicts refresh values without retry because the UI receives no typed conflict code. The confirmation points to Chat, where the schema places the default model. |
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
-| settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering available. Credential checks missing. |
+| settings/repositories.rs | settings_repositories, settings_projects | Owner stays first, project search excludes current members, up to eight folders with inline layout validation. Draft remains until a matching revision and value arrive. Choices stack vertically. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes, settings_motion | All requested reference names render. Fixtures and data density differ. |
 | settings/secrets.rs | settings_vault, settings_store | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Previous host date and provider-specific help missing. Live helper unverified. |
 | settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
@@ -56,6 +56,8 @@ The desktop calls start_preferences once per live window. Drain take_preferences
 The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The machine checkboxes, completion status row, diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
+
+A temporary layout exercise checked owner protection, removal and re-addition, duplicate and unknown projects, overlapping folders, a rejected write with the draft intact, successful confirmation and a stale revision. The editor rendered in both themes with all available projects assigned.
 
 A temporary scripted MCP exercise checked transport mismatch, local creation and editing, duplicate save and test requests, two ordered machine assignments with refusal of the second, a delayed test after switching servers and a revision change before removal. No real server was started or removed.
 
@@ -99,7 +101,7 @@ A second 2× release run at 1180 × 760 after the quiet hours edit requested a r
 
 The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. The three Tools comparisons were refreshed after updating the editor. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. The Tools, Repositories and Worktrees comparisons were refreshed after updating the editors. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |

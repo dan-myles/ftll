@@ -115,7 +115,9 @@ priv fn repository_summary(app: App, d: ftll.protocol.settings.Def, t: ftll.desi
             ftll.design.button(mut v, t, "reset", if es { "Restablecer" } else { "Reset" }, .Preferences(.Set(d.key.clone(), .None)), ftll.design.Button { tone: .Quiet })
             v.describe_click_label(if es { "Restablecer diseño del proyecto" } else { "Reset project layout" })
         }
-        ftll.design.button(mut v, t, "edit", if es { "Editar diseño" } else { "Edit layout" }, .Preferences(.Catalog(.Open(d.key.clone()))))
+        let empty = (value.clone() ?? .Null).len() == 0
+        let label = if empty { if es { "Configurar diseño" } else { "Set up layout" } } else if es { "Editar diseño" } else { "Edit layout" }
+        ftll.design.button(mut v, t, "edit", label, .Preferences(.Catalog(.Open(d.key.clone()))))
     }
     if value is .Some(rows) {
         for i in 0..rows.len() {
@@ -163,7 +165,10 @@ priv fn project_editor(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             toggle.about = if es { "Avanza las ramas sin cambios antes de crear un árbol de trabajo." } else { "Fast-forward clean branches before creating a worktree." }
             setting_row(p, toggle, t, mut v)
         } else if d.key == "worktrees.cleanup_archived_days" { cleanup_row(p, d, t, mut v) }
-        else if d.control is .Repositories && p.catalog.key != d.key { repository_summary(app, d, t, mut v) }
+        else if d.control is .Repositories {
+            if p.catalog.key == d.key { repository_editor(app, t, mut v) }
+            else { repository_summary(app, d, t, mut v) }
+        }
         else { setting_row(p, d, t, mut v) }
     }
 }

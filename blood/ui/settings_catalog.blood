@@ -2,6 +2,8 @@ namespace ftll.ui
 
 pub struct CatalogEdit {
     custom: bool = false
+    choosing: bool = false
+    query: str = ""
     key: str = ""
     rows: Vec<Vec<str>> = []
     revision: u64 = 0
@@ -180,7 +182,6 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
                         }
                         v.row(keys[j], ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                             ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
-                            if keys[j] == "project" { choose_repository(p, i, t, mut v) }
                             ftll.design.field(mut v, t, "field", label, p.catalog.rows[i][j], |move value| .Preferences(.Catalog(.Change(i, j, move value))))
                             v.describe_label("$label · ${i + 1}")
                         }
@@ -227,18 +228,4 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
         }
     }
     if found == 0 && !items.is_empty() { ftll.design.paragraph(mut v, t, "none", t.word("No matching models."), t.ink2) }
-}
-
-priv fn choose_repository(p: Preferences, index: u64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let values: Vec<str> = []
-    let selected: Option<u64> = .None
-    for target in p.targets {
-        if target is .Project { project } {
-            if p.catalog.rows[index][0] == project.value { selected = .Some(values.len()) }
-            values.push(project.value.clone())
-        }
-    }
-    let key = "repository-$index"
-    ftll.design.select(mut v, t, "projects", t.word("Choose project"), values, selected, p.menu == key, .Preferences(.Menu(key)),
-        |i| .Preferences(.Catalog(.Change(index, 0, values[i].clone()))))
 }
