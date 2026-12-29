@@ -5,6 +5,8 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    priv bound: str = "loopback"
+    priv extra: bool = false
     pub config: Option<Config> = .None
     pub machine_key: ftll.link.MachineKey
     pub identity: ftll.link.ServerIdentity

@@ -1,0 +1,52 @@
+namespace ftll.construct
+
+priv fn listen_choice(config: Config) -> str needs { std.sys.Fs } {
+    config.listen.clone() ?? if kept(config.data_dir) == .Some(.Lan) { "lan" } else { "loopback" }
+}
+
+priv fn bind_address(choice: str,port: u16) -> std.sys.SocketAddr fails { Rejected } {
+    match choice {
+        "loopback" => std.sys.SocketAddr.localhost(port)
+        "lan" => std.sys.SocketAddr.unspecified(port)
+        _ => std.sys.SocketAddr.parse_ip(choice,port) catch { _ => fail bad_request() }
+    }
+}
+
+priv fn advertise(choice: str) -> str needs { std.sys.Net } {
+    if choice == "loopback" { return "127.0.0.1" }
+    if choice != "lan" && choice != "0.0.0.0" && choice != "::" { return choice.clone() }
+    let fallback = "127.0.0.1"
+    for ip in std.sys.Net.local_addrs() ?? [] {
+        let b = ip.octets()
+        if b[0] == 0 || b[0] == 127 || b[0] >= 224 || (b[0] == 169 && b[1] == 254) || (b[0] == 100 && b[1] >= 64 && b[1] < 128) { continue }
+        if b[0] == 10 || (b[0] == 172 && b[1] >= 16 && b[1] < 32) || (b[0] == 192 && b[1] == 168) { return ip.text() }
+        if fallback == "127.0.0.1" { fallback = ip.text() }
+    }
+    fallback
+}
+
+priv fn reload_listener(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: Listener)
+    needs { std.sys.Net,std.sys.Poll,std.os.Libc,std.sys.Fs } {
+    let ok: Option<()> = try try_reload_listener(mut host,mut socket,mut listener); if ok.is_none() { network_error("could not update listener") }
+}
+
+priv fn try_reload_listener(mut host: ftll.link.Host,mut socket: std.os.Fd,mut listener: Listener)
+    needs { std.sys.Net,std.sys.Poll,std.os.Libc,std.sys.Fs } fails { Rejected,std.sys.IoError,std.os.Errno } {
+    let .Some(config) = listener.config else { return }
+    let choice = listen_choice(config)
+    let port = listener.endpoint.port
+    if choice != listener.bound {
+        let addr = bind_address(choice,port)?
+        let next = std.sys.Net.listen(addr,.{ reuse_port: true })?
+        host.replace_listener(mut socket,move next)?
+        host.clear_listeners()
+        listener.extra = false
+        listener.bound = choice.clone()
+    }
+    if !listener.extra && choice != "loopback" && choice != "lan" && choice != "0.0.0.0" && choice != "::" {
+        let local = std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})?
+        host.add_listener(move local)?
+        listener.extra = true
+    }
+    listener.endpoint.host = advertise(choice)
+}

@@ -42,3 +42,35 @@ test "relay membership requires a known endpoint or an open pairing code, and re
         assert !network_allowed(db,listener,peer,.None,false)
     }
 }
+
+priv fn run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
+    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } {
+    let ok: Option<()> = try try_run_network(listener,welcome,bridge,stop); if ok.is_none() { network_error("could not serve QUIC") }
+}
+
+priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, bridge: ftll.link.HostBridge, stop: std.sync.WaitFlag)
+    needs { std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } fails { Rejected,std.sys.IoError,std.os.Errno,ftll.link.LinkError } {
+    let .Some(config) = listener.config else { return }
+    if config.transport != "iroh" { return }
+    let addr = bind_address(listener.bound,listener.endpoint.port)?
+    let udp = std.sys.Net.socket(addr.family(),.Datagram)?
+    defer std.sys.Net.close_quiet(move udp)
+    std.sys.Net.bind(udp,addr)?
+    let host = ftll.link.QuicHost.open(udp,listener.machine_key,welcome,ftll.link.BRIDGE_FIRST,.{})?
+    defer ftll.link.QuicHost.close(move host)
+    while !stop.is_set() {
+        let drained = false
+        for _ in 0..1024 {
+            let .Ok(message) = bridge.egress.try_recv() else { break }
+            let _ = host.deliver(message)
+            drained = true
+        }
+        if drained { bridge.waker.wake() }
+        host.tick(bridge)?
+        let _ = std.os.term_poll(udp.borrow().raw_fd(),std.os.POLLIN,if drained { 0 } else { 5 })
+    }
+}
+
+priv fn network_error(message: str) needs { std.os.Libc } {
+    let _ = std.os.Libc.write(2,std.bytes.of_str("ftll: $message\n")) ?? 0
+}

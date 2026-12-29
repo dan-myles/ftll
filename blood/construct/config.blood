@@ -115,26 +115,18 @@ pub fn run(config: Config, move subjects: Subjects) needs { std.tasks.Tasks, std
     let dir = config.data_dir
     let guard = lock(dir)?
     defer std.sys.Fs.close_quiet(move guard)
-    let listen = config.listen.clone() ?? if kept(dir) == .Some(.Lan) { "lan" } else { "loopback" }
-    let addr = match listen {
-        "loopback" => std.sys.SocketAddr.localhost(config.port)
-        "lan" | "0.0.0.0" => std.sys.SocketAddr.unspecified(config.port)
-        _ => fail unsupported()
-    }
+    let listen = listen_choice(config)
+    let addr = bind_address(listen,config.port)?
     check_start(dir, config.override_moved)?
     let db = open("$dir/commander.sqlite", subjects)?
     defer ftll.store.close(move db)
     recover(db, dir, now_ms())?
     reconcile_memory(db, dir)?
-    let socket = std.sys.Net.listen(addr, .{})?
+    let socket = std.sys.Net.listen(addr, .{ reuse_port: true })?
     defer std.sys.Net.close_quiet(move socket)
-    let host = "127.0.0.1"
-    if listen != "loopback" {
-        for ip in std.sys.Net.local_addrs()? {
-            if ip.octets()[0] != 127 && ip.bits() != 0 { host = ip.text(); break }
-        }
-    }
+    let host = advertise(listen)
     let server = Listener.open(dir, ftll.link.Endpoint { host, port: std.sys.Net.local_port(socket)? }, config.name)?
+    server.bound = listen.clone()
     server.config = .Some(config.clone())
     server.subjects = move subjects
     server.listen(db, mut socket)?

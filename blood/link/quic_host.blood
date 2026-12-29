@@ -1,0 +1,296 @@
+namespace ftll.link
+
+// All streams on one OpenSSL connection are advanced on its owner's task.
+// Slot zero of streams is the control stream. The broker owns lane credit,
+// including ticket parity and expiry, just as it does for the TCP host.
+@derive(Copy,Eq)
+priv enum Admission { Prove, Check, Hello, Admit, Welcome, Live, Refuse }
+
+priv linear struct Wire {
+    io: Stream,
+    lane: Option<u64> = .None,
+    input: PartialFrame = PartialFrame {},
+    output: Outbox = Outbox {},
+    sent_end: bool = false,
+    received_end: bool = false,
+    deadline: u64 = std.u64.MAX,
+}
+
+priv linear struct Remote {
+    slot: u64,
+    raw: i32,
+    handle: std.ffi.MutPtr<u8>,
+    key: Vec<u8> = [],
+    streams: Vec<Wire>,
+    admission: Admission = .Prove,
+    handshake: Handshake,
+    limit: u32 = MAX_HANDSHAKE,
+    deadline: u64,
+    ping: u64 = 0,
+    announced: bool = false,
+    paused: bool = false,
+    ended: bool = false,
+}
+
+pub linear struct QuicHost {
+    priv listener: QuicListener,
+    priv peers: Vec<Remote>,
+    priv limits: HostLimits,
+    priv welcome: ftll.protocol.Welcome,
+    priv next: u64,
+    priv left: Vec<u64> = [],
+}
+
+pub fn QuicHost.open(fd: view std.os.Fd, key: MachineKey, welcome: ftll.protocol.Welcome, first: u64, limits: HostLimits) -> QuicHost from { fd }
+    needs { OpenSsl,std.os.Libc } fails { LinkError,std.os.Errno } {
+    if first < BRIDGE_FIRST || welcome.protocol != ftll.protocol.PROTOCOL_VERSION || welcome.max_frame < MIN_FRAME { fail .InvalidHandshake }
+    let listener = QuicListener.new(fd,key)?
+    QuicHost { listener, peers: Vec.new_linear<Remote>(), limits, welcome: welcome.clone(), next: first }
+}
+
+priv fn dispose_remote(move peer: Remote) needs { OpenSsl,std.os.Libc } {
+    let Remote { streams,handle,.. } = move peer
+    Vec.drain_with(move streams) { move wire => dispose_wire(move wire) }
+    OpenSsl.free(handle)
+}
+
+pub fn QuicHost.close(move host: QuicHost) needs { OpenSsl,std.os.Libc } {
+    let QuicHost { listener,peers,.. } = move host
+    Vec.drain_with(move peers) { move peer => dispose_remote(move peer) }
+    listener.close()
+}
+
+priv fn publish(bridge: HostBridge, move event: BridgeEvent) fails { LinkError } {
+    if bridge.ingress.try_send(move event).is_err() { fail .Protocol("host input full") }
+    bridge.waker.wake()
+}
+
+priv fn new_wire(mut peer: Remote, accept: bool, now: u64) -> bool needs { OpenSsl } fails { LinkError } {
+    let .Some(p) = OpenSsl.stream(peer.handle,if accept { 1 } else { 0 }) else { return false }
+    if peer.streams.len() >= 1025 { OpenSsl.free(p); fail .Protocol("too many lane streams") }
+    let io = Stream { input: peer.raw,output: peer.raw,ssl: .Some(p),quic: .Some(peer.handle) }
+    peer.streams.push_linear(Wire { io,deadline: now+HANDSHAKE_NS })
+    true
+}
+
+priv fn lane_number(frame: Frame) -> Option<u64> {
+    match frame {
+        .LaneData(id,_) | .LaneCredit(id,_) | .LaneReset(id,_) | .LaneEnd(id) | .LaneAccept(id,_) => .Some(id),
+        _ => .None,
+    }
+}
+
+priv fn queue_remote(mut peer: Remote, frame: Frame, now: u64) needs { OpenSsl,std.sys.Clock } fails { LinkError } {
+    if peer.admission != .Live && peer.admission != .Welcome { fail .InvalidHandshake }
+    let index: u64 = 0
+    if lane_number(frame) is .Some(id) {
+        for i in 1..peer.streams.len() {
+            if peer.streams[i].lane == .Some(id) { index = i; break }
+        }
+        if frame is .LaneAccept(_,_) {
+            if index != 0 || !new_wire(mut peer,false,now)? { fail .Protocol("cannot open lane") }
+            index = peer.streams.len()-1
+            peer.streams[index].lane = .Some(id)
+            peer.streams[index].deadline = std.u64.MAX
+        }
+        if index == 0 {
+            if frame is .LaneReset(_,_) { return }
+            fail .Protocol("missing lane stream")
+        }
+        if frame is .LaneEnd(_) | .LaneReset(_,_) { peer.streams[index].sent_end = true }
+        if frame is .LaneReset(_,_) { peer.streams[index].received_end = true }
+    }
+    enqueue(mut peer.streams[index].output,frame,peer.limit)?
+}
+
+priv fn host_reply(mut peer: Remote, message: BridgeOutput, welcome: ftll.protocol.Welcome)
+    needs { OpenSsl,std.sys.Clock } fails { LinkError } {
+    match message {
+        .Checked(_,allowed) => {
+            if peer.admission != .Check { fail .InvalidHandshake }
+            if !allowed {
+                OpenSsl.refuse(peer.handle,refusal_bytes(ftll.protocol.Refusal { code: .Auth,reason: "This device was revoked on the construct. Pair it again." }))
+                fail .Closed
+            }
+            peer.admission = .Hello
+        },
+        .Admit(_,refusal) => {
+            if peer.admission != .Admit { fail .InvalidHandshake }
+            if refusal is .Some(reason) {
+                prepare(mut peer.handshake,.Refused(reason.clone()))?
+                peer.admission = .Refuse
+            } else {
+                prepare(mut peer.handshake,.Welcome(welcome.clone()))?
+                peer.admission = .Welcome
+            }
+        },
+        .Send(_,frame) => queue_remote(mut peer,frame,std.sys.Clock.now())?,
+        .Disconnect(_) => fail .Closed,
+    }
+}
+
+pub fn QuicHost.deliver(mut host: QuicHost, message: BridgeOutput) -> bool needs { OpenSsl,std.sys.Clock } {
+    let slot = match message {
+        .Checked(id,_) | .Admit(id,_) | .Send(id,_) | .Disconnect(id) => id,
+    }
+    for i in 0..host.peers.len() {
+        if host.peers[i].slot != slot { continue }
+        if (try host_reply(mut host.peers[i],message,host.welcome)).is_err() { host.peers[i].ended = true }
+        return true
+    }
+    false
+}
+
+priv fn remote_handshake(mut peer: Remote, bridge: HostBridge, welcome: ftll.protocol.Welcome, now: u64)
+    needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    if peer.admission == .Prove {
+        let rc = OpenSsl.step(peer.handle)
+        if rc == -2 || rc == -3 { return }
+        if rc != 1 { fail .Tls }
+        peer.key = Vec.filled<u8>(32,0)
+        if OpenSsl.remote(peer.handle,mut peer.key.items.slice_mut(0,32)) != 1 { fail .Tls }
+        publish(bridge,.Check(peer.slot,peer.key.clone(),.None,false))?
+        peer.admission = .Check
+        return
+    }
+    if peer.admission == .Hello {
+        if peer.streams.is_empty() && !new_wire(mut peer,true,now)? { return }
+        let hello = match handshake_message(mut peer.handshake,peer.streams[0].io)? {
+            .Wait(_) => return,
+            .Ready(.Hello(h)) => move h,
+            _ => fail .InvalidHandshake,
+        }
+        if check_version(hello,welcome) is .Some(reason) {
+            prepare(mut peer.handshake,.Refused(reason.clone()))?
+            peer.admission = .Refuse
+        } else {
+            peer.limit = hello.max_frame
+            publish(bridge,.Hello(peer.slot,move hello,peer.key.clone()))?
+            peer.announced = true
+            peer.admission = .Admit
+            return
+        }
+    }
+    if peer.admission == .Welcome || peer.admission == .Refuse {
+        if flush_handshake(mut peer.handshake,peer.streams[0].io)? is .Wait(_) { return }
+        if peer.admission == .Refuse { fail .Closed }
+        peer.admission = .Live
+        peer.deadline = now+IDLE_NS
+        peer.ping = now+KEEPALIVE_NS
+        peer.streams[0].deadline = std.u64.MAX
+    }
+}
+
+priv fn dispose_wire(move wire: Wire) needs { OpenSsl,std.os.Libc } {
+    let Wire { io,.. } = move wire
+    io.close()
+}
+
+priv fn read_remote(mut peer: Remote,i: u64,bridge: HostBridge,limit: u32,now: u64)
+    -> bool needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    let frame = match wire_packet(mut peer.streams[i],limit,peer.deadline)? {
+        .Wait(_) => return false,
+        .Ready(f) => move f,
+    }
+    peer.deadline = now+IDLE_NS
+    if i == 0 {
+        control_only(peer.streams[0].io,frame)?
+        match frame {
+            .Handshake(_) => fail .InvalidHandshake,
+            .Goodbye(_) => fail .Closed,
+            .Ping(n) => { queue_remote(mut peer,.Pong(n),now)?; return true },
+            .Pong(_) | .Unknown(_) => return true,
+            _ => (),
+        }
+    } else {
+        if peer.streams[i].lane is .Some(id) {
+            check_lane(frame,id)?
+        } else {
+            let .LaneAccept(id,_) = frame else { fail .Protocol("expected lane accept") }
+            for j in 1..peer.streams.len() {
+                if peer.streams[j].lane == .Some(id) { fail .Protocol("duplicate lane") }
+            }
+            peer.streams[i].lane = .Some(id)
+            peer.streams[i].deadline = std.u64.MAX
+        }
+        if frame is .LaneEnd(_) | .LaneReset(_,_) { peer.streams[i].received_end = true }
+        if frame is .LaneReset(_,_) { peer.streams[i].sent_end = true }
+    }
+    publish(bridge,.Message(peer.slot,move frame))?
+    true
+}
+
+priv fn advance_remote(mut peer: Remote,bridge: HostBridge,welcome: ftll.protocol.Welcome,limits: HostLimits,now: u64)
+    needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    if now >= peer.deadline { fail .Timeout }
+    if peer.admission != .Live { remote_handshake(mut peer,bridge,welcome,now)?; return }
+    if now >= peer.ping {
+        queue_remote(mut peer,.Ping(now),now)?
+        peer.ping = now+KEEPALIVE_NS
+    }
+    for _ in 0..8 { if !new_wire(mut peer,true,now)? { break } }
+    let pending: u64 = 0
+    let i: u64 = 0
+    while i < peer.streams.len() {
+        if now >= peer.streams[i].deadline { fail .Timeout }
+        let _ = flush_wire(mut peer.streams[i])?
+        pending += peer.streams[i].output.size
+        for _ in 0..8 {
+            if peer.streams[i].received_end || bridge.ingress.len() >= 1000 { break }
+            if !read_remote(mut peer,i,bridge,welcome.max_frame,now)? { break }
+        }
+        if peer.streams[i].received_end && peer.streams[i].sent_end && peer.streams[i].output.size == 0 {
+            let wire = peer.streams.swap_remove(i) catch { _ => fail .Closed }
+            dispose_wire(move wire)
+        } else { i += 1 }
+    }
+    if !peer.paused && pending >= limits.high_water {
+        publish(bridge,.Paused(peer.slot))?
+        peer.paused = true
+    } else if peer.paused && pending <= limits.high_water/2 {
+        publish(bridge,.Drained(peer.slot))?
+        peer.paused = false
+    }
+}
+
+pub fn QuicHost.tick(mut host: QuicHost,bridge: HostBridge)
+    needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    if OpenSsl.events(host.listener.handle) < 0 { fail .Tls }
+    while !host.left.is_empty() {
+        if bridge.ingress.len() >= 1024 { return }
+        let id = host.left.pop() catch { _ => fail .Closed }
+        publish(bridge,.Left(id))?
+    }
+    let pending: u64 = 0
+    let i: u64 = 0
+    while i < host.peers.len() {
+        if host.peers[i].ended || (try advance_remote(mut host.peers[i],bridge,host.welcome,host.limits,now)).is_err() {
+            if host.peers[i].announced { host.left.push(host.peers[i].slot) }
+            let peer = host.peers.swap_remove(i) catch { _ => fail .Closed }
+            dispose_remote(move peer)
+        } else {
+            if host.peers[i].admission != .Live { pending += 1 }
+            i += 1
+        }
+    }
+    for _ in 0..64 {
+        let .Some(handle) = OpenSsl.connection(host.listener.handle) else { break }
+        if pending >= host.limits.handshakes || host.peers.len() >= host.limits.active {
+            OpenSsl.free(handle)
+            continue
+        }
+        host.peers.push_linear(Remote { slot: host.next, raw: host.listener.raw, handle,
+            streams: Vec.new_linear<Wire>(),handshake: Handshake.listen(),deadline: now+host.limits.handshake_ns })
+        host.next += 1
+        pending += 1
+    }
+}
+
+priv fn wire_packet(mut wire: Wire,limit: u32,until: u64) -> Step<Frame> needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    poll_packet(mut wire.input,wire.io,limit,until)?
+}
+
+priv fn flush_wire(mut wire: Wire) -> Step<()> needs { OpenSsl,std.sys.Clock,std.os.Libc } fails { LinkError } {
+    flush_outbox(mut wire.output,wire.io)?
+}
