@@ -1,0 +1,36 @@
+namespace ftll.store;
+
+test "prepared values preserve types and embedded zeros" {
+    provide { Sqlite } {
+        let db = connect(":memory:", true)?
+        defer close(move db)
+        let rows = db.query("SELECT ?1, ?2, ?3, ?4, ?5", [.Null, .Text(""), .Blob([]), .Blob([255, 0, 1]), .Integer(-7)])?
+        assert rows[0][0] is .Null
+        let .Text(s) = rows[0][1] else { fail Error.Invalid }
+        assert s.is_empty()
+        let .Blob(b) = rows[0][2] else { fail Error.Invalid }
+        assert b.is_empty()
+        let .Blob(v) = rows[0][3] else { fail Error.Invalid }
+        assert v.len() == 3 && v[0] == 255 && v[1] == 0 && v[2] == 1
+        let .Integer(n) = rows[0][4] else { fail Error.Invalid }
+        assert n == -7
+    }
+}
+
+test "a failed step leaves its subject at the previous version" {
+    provide { Sqlite } {
+        let db = connect(":memory:", true)?
+        defer close(move db)
+        let broken = Subject { name: "broken", steps: ["CREATE TABLE broken_a(id INTEGER PRIMARY KEY)", "CREATE TABLE broken_b(id INTEGER PRIMARY KEY); NOT SQL;"], legacy: [] }
+        let failed = try_migrate(db, [move broken])?
+        assert failed
+        assert db.integer("SELECT version FROM schema_versions WHERE subject='broken'", [])? == 1
+        assert db.integer("SELECT count(*) FROM sqlite_master WHERE name='broken_b'", [])? == 0
+        assert db.integer("SELECT version FROM schema_versions WHERE subject='log'", [])? == 7
+    }
+}
+
+priv fn try_migrate(db: Db, subjects: Vec<Subject>) -> bool needs { Sqlite } fails { Error } {
+    db.migrate(subjects) catch { Error.Sql(_) => return true, e => fail e }
+    false
+}

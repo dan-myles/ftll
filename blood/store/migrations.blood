@@ -1,0 +1,101 @@
+namespace ftll.store;
+
+pub struct Subject {
+    pub name: str
+    pub steps: Vec<str>
+    pub legacy: Vec<i64>
+}
+
+pub fn log_subject() -> Subject {
+    Subject { name: "log", legacy: [0, 1, 2, 2, 3], steps: [
+        "\n    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);\n    CREATE TABLE events (\n        seq INTEGER PRIMARY KEY AUTOINCREMENT,\n        at INTEGER NOT NULL,\n        thread TEXT,\n        shell INTEGER NOT NULL,\n        json TEXT NOT NULL\n    );\n    CREATE INDEX events_by_thread ON events (thread, seq);\n    CREATE TABLE projects (id TEXT PRIMARY KEY, path TEXT NOT NULL UNIQUE, json TEXT NOT NULL);\n    CREATE TABLE threads (\n        id TEXT PRIMARY KEY,\n        project TEXT NOT NULL REFERENCES projects (id),\n        updated_at INTEGER NOT NULL,\n        json TEXT NOT NULL\n    );\n    CREATE TABLE runs (\n        id TEXT PRIMARY KEY,\n        thread TEXT NOT NULL REFERENCES threads (id),\n        status TEXT NOT NULL,\n        json TEXT NOT NULL\n    );\n    CREATE INDEX runs_by_thread ON runs (thread);\n    CREATE TABLE items (\n        id TEXT PRIMARY KEY,\n        thread TEXT NOT NULL REFERENCES threads (id),\n        run TEXT,\n        ordinal INTEGER NOT NULL,\n        status TEXT NOT NULL,\n        json TEXT NOT NULL\n    );\n    CREATE UNIQUE INDEX items_by_thread ON items (thread, ordinal);\n    CREATE TABLE receipts (request TEXT PRIMARY KEY, reply TEXT NOT NULL);\n    ",
+        "\n    CREATE TABLE item_text (\n        seq INTEGER PRIMARY KEY AUTOINCREMENT,\n        item TEXT NOT NULL REFERENCES items (id),\n        text TEXT NOT NULL\n    );\n    CREATE INDEX item_text_by_item ON item_text (item, seq);\n    ",
+        "\n    CREATE TABLE search_docs (\n        id INTEGER PRIMARY KEY,\n        thread TEXT NOT NULL,\n        item TEXT NOT NULL,\n        archived INTEGER NOT NULL DEFAULT 0,\n        UNIQUE (thread, item)\n    );\n    CREATE INDEX search_docs_by_thread ON search_docs (thread);\n    CREATE VIRTUAL TABLE search USING fts5 (\n        text,\n        tokenize = 'unicode61 remove_diacritics 2',\n        prefix = '2 3'\n    );\n    CREATE VIRTUAL TABLE search_titles USING fts5 (\n        thread UNINDEXED,\n        title,\n        tokenize = 'unicode61 remove_diacritics 2',\n        prefix = '2 3'\n    );\n    INSERT INTO search_titles (thread, title) SELECT id, json_extract(json, '$.title') FROM threads;\n    INSERT INTO search_docs (thread, item)\n        SELECT thread, id FROM items\n        WHERE status != 'running'\n          AND json_extract(json, '$.body.type') IN ('user_message', 'assistant_message')\n          AND trim(json_extract(json, '$.body.text')) != '';\n    INSERT INTO search (rowid, text)\n        SELECT d.id, json_extract(i.json, '$.body.text')\n        FROM search_docs d JOIN items i ON i.id = d.item;\n    UPDATE search_docs SET archived = 1 WHERE thread IN (\n        SELECT id FROM threads WHERE json_extract(json, '$.sidebar.shelf.shelf') = 'archived');\n    UPDATE threads\n        SET json = json_set(json, '$.sidebar.title_source', 'user')\n        WHERE json_extract(json, '$.title') != 'New thread';\n    ",
+        "\n    CREATE TABLE thread_composer (\n        thread TEXT PRIMARY KEY REFERENCES threads (id),\n        json TEXT NOT NULL\n    );\n    ",
+        "\n    ALTER TABLE search_titles RENAME TO search_titles_old;\n    CREATE VIRTUAL TABLE search_titles USING fts5 (\n        thread UNINDEXED,\n        title,\n        branch,\n        pr,\n        archived UNINDEXED,\n        tokenize = 'unicode61 remove_diacritics 2',\n        prefix = '2 3'\n    );\n    INSERT INTO search_titles (rowid, thread, title, branch, pr, archived)\n        SELECT o.rowid, o.thread, o.title,\n               trim(COALESCE(replace(json_extract(t.json, '$.workspace.path'),\n                        rtrim(json_extract(t.json, '$.workspace.path'),\n                              replace(json_extract(t.json, '$.workspace.path'), '/', '')), ''), '')\n                    || ' ' || COALESCE(json_extract(t.json, '$.pr.head'), '')),\n               CASE WHEN json_extract(t.json, '$.pr.number') IS NULL THEN ''\n                    ELSE '#' || json_extract(t.json, '$.pr.number') || ' '\n                         || COALESCE(json_extract(t.json, '$.pr.title'), '') END,\n               COALESCE(json_extract(t.json, '$.sidebar.shelf.shelf'), 'active') = 'archived'\n        FROM search_titles_old o LEFT JOIN threads t ON t.id = o.thread\n        ORDER BY o.rowid;\n    DROP TABLE search_titles_old;\n    ",
+        "\n    CREATE TABLE usage_by_run (run TEXT PRIMARY KEY, model TEXT, usage TEXT, ended INTEGER);\n    CREATE INDEX usage_by_end ON usage_by_run (ended) WHERE usage IS NOT NULL;\n    WITH starts AS (\n        SELECT thread, seq, json_extract(json, '$.run.id') AS run\n        FROM events WHERE shell AND json_extract(json, '$.event') = 'run.started'\n    )\n    INSERT OR IGNORE INTO usage_by_run (run, model, usage, ended)\n        SELECT s.run,\n            (SELECT CASE json_extract(e.json, '$.event')\n                WHEN 'thread.created' THEN json_extract(e.json, '$.thread.model')\n                WHEN 'thread.configured' THEN json_extract(e.json, '$.model')\n                WHEN 'thread.imported' THEN json_extract(e.json, '$.thread.model') END\n             FROM events e WHERE e.thread=s.thread AND e.seq<s.seq AND e.shell\n               AND json_extract(e.json, '$.event') IN ('thread.created','thread.configured','thread.imported')\n             ORDER BY e.seq DESC LIMIT 1),\n            NULL, json_extract(r.json, '$.ended_at')\n        FROM starts s JOIN runs r ON r.id=s.run;\n    UPDATE usage_by_run SET usage = json_extract(i.json, '$.body.usage')\n        FROM items i WHERE i.run=usage_by_run.run AND json_extract(i.json, '$.body.type')='usage';\n    ",
+        "\n    WITH changes AS (\n        SELECT seq, at, json_extract(json, '$.project.id') AS id,\n               coalesce(json_extract(json, '$.project.sidebar.archived'), 0) AS archived\n        FROM events WHERE shell AND thread IS NULL\n            AND json_extract(json, '$.event') IN ('project.added', 'project.updated')\n    ), transitions AS (\n        SELECT *, lag(archived, 1, 0) OVER (PARTITION BY id ORDER BY seq) AS previous\n        FROM changes\n    ), starts AS (\n        SELECT id, at, row_number() OVER (PARTITION BY id ORDER BY seq DESC) AS latest\n        FROM transitions WHERE archived AND NOT previous\n    )\n    UPDATE projects SET json = json_set(projects.json, '$.sidebar.archived_at', starts.at)\n    FROM starts WHERE projects.id = starts.id AND starts.latest = 1\n        AND json_extract(projects.json, '$.sidebar.archived')\n        AND json_extract(projects.json, '$.sidebar.archived_at') IS NULL;\n    ",
+    ] }
+}
+
+pub fn Db.begin(db: Db) needs { Sqlite } fails { Error } { db.batch("BEGIN")? }
+pub fn Db.commit(db: Db) needs { Sqlite } fails { Error } { db.batch("COMMIT")? }
+pub fn Db.rollback(db: Db) needs { Sqlite } { db.batch("ROLLBACK") ?? () }
+
+pub fn Db.integer(db: Db, sql: str, args: Vec<Value>) -> i64 needs { Sqlite } fails { Error } {
+    let rows = db.query(sql, args)?
+    if rows.len() != 1 || rows[0].is_empty() { fail .Invalid }
+    let .Integer(n) = rows[0][0] else { fail .Invalid }
+    n
+}
+
+priv fn seed(db: Db, subject: Subject, index: u64) needs { Sqlite } fails { Error } {
+    let version: i64 = if index < subject.legacy.len() { subject.legacy[index] } else { 0 }
+    let _ = db.execute("INSERT INTO schema_versions (subject, version) VALUES (?1, ?2)", [.Text(subject.name.clone()), .Integer(version)])?
+}
+
+priv fn upgrade(db: Db, subject: Subject) needs { Sqlite } fails { Error } {
+    let version = db.integer("SELECT coalesce((SELECT version FROM schema_versions WHERE subject=?1),0)", [.Text(subject.name.clone())])?
+    if version < 0 || version.to_u64() > subject.steps.len() { fail .Newer }
+    for i in version.to_u64()..subject.steps.len() {
+        db.begin()?
+        errdefer db.rollback()
+        db.batch(subject.steps[i])?
+        let _ = db.execute("INSERT INTO schema_versions (subject,version) VALUES (?1,?2) ON CONFLICT(subject) DO UPDATE SET version=excluded.version", [.Text(subject.name.clone()), .Integer(i.to_i64() + 1)])?
+        db.commit()?
+    }
+}
+
+pub fn Db.migrate(db: Db, subjects: Vec<Subject>) needs { Sqlite } fails { Error } {
+    let log = log_subject()
+    let version = db.integer("PRAGMA user_version", [])?
+    if version != 100 {
+        if version < 0 || version > 4 { fail .Newer }
+        db.begin()?
+        errdefer db.rollback()
+        db.batch("CREATE TABLE schema_versions (subject TEXT PRIMARY KEY, version INTEGER NOT NULL);")?
+        seed(db, log, version.to_u64())?
+        for s in subjects { seed(db, s, version.to_u64())? }
+        db.batch("PRAGMA user_version=100")?
+        db.commit()?
+    }
+    upgrade(db, log)?
+    for s in subjects { upgrade(db, s)? }
+}
+
+pub fn Db.log(db: Db) -> str needs { Sqlite } fails { Error } {
+    let rows = db.query("SELECT value FROM meta WHERE key='log'", [])?
+    if rows.is_empty() { fail .Invalid }
+    let .Text(s) = rows[0][0] else { fail .Invalid }
+    s.clone()
+}
+
+priv fn init(path: str, create: bool, subjects: Vec<Subject>, mirror: Option<str>) -> Db needs { Sqlite, std.sys.Random } fails { Error } {
+    let db = connect(path, create)?
+    errdefer close(move db)
+    db.batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON")?
+    db.migrate(subjects)?
+    if db.integer("SELECT count(*) FROM meta WHERE key='log'", [])? == 0 {
+        let id = match mirror {
+            .Some(s) => s.clone()
+            .None => {
+                let uuid = std.Uuid.v4() catch { _ => fail .Invalid }
+                let hex = uuid.text().replace("-", "")
+                "log_$hex"
+            }
+        }
+        let _ = db.execute("INSERT INTO meta(key,value) VALUES ('log',?1)", [.Text(move id)])?
+    }
+    if mirror is .Some(s) {
+        if db.log()? != s { fail .WrongLog }
+    }
+    move db
+}
+
+pub fn open(path: str, subjects: Vec<Subject>) -> Db needs { Sqlite, std.sys.Random } fails { Error } {
+    init(path, true, subjects, .None)?
+}
+
+pub fn open_mirror(path: str, log: str, create: bool) -> Db needs { Sqlite, std.sys.Random } fails { Error } {
+    init(path, create, [], .Some(log.clone()))?
+}
