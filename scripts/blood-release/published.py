@@ -208,6 +208,11 @@ def run(stack, home, old, args):
     if joined.returncode:
         raise RuntimeError("Published satellite could not pair")
 
+    # Joining on a cold runner can outlast an idle observer connection.
+    client, stream, current, running = connect(stack, port, data, protocol)
+    if current != machine or running != version:
+        raise RuntimeError("Unexpected service change during pairing")
+
     def device():
         return next(d["id"] for d in call("device.list")["devices"] if d["name"] == "sleeper")
 

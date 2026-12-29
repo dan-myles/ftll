@@ -236,6 +236,23 @@ the updater reports a running turn. Each run first checks the satellite
 and project in a separate home without OpenCode. Use --missing to run only
 that check. Select systemd_only in the manual workflow to skip packaging.
 
+## Restart with an existing thread
+
+Run `python3 -B scripts/blood-release/restart.py BEFORE AFTER` with two
+Blood CLI builds and OpenCode on PATH. Omit AFTER to restart the same
+build. Repeat with `--pinned` to select a specific login. The normal case
+allows OpenCode reuse. The slow and interrupted cases stop both disposable
+servers and hold the replacements until both have started. The interrupted
+case also cuts off an active turn. The first send after reconnecting must
+work without polling for a new account receipt, and a second send must
+produce another answer. Use `--case normal`, `--case slow` or
+`--case interrupted` to isolate a failure.
+
+On a Mac with a graphical session, `python3 -B scripts/blood-release/window.py
+/path/to/FTLL.app` opens the signed installation on a temporary fleet with
+50 projects and 400 threads. The native window must draw and stay alive
+for ten seconds. This covers menu installation after the first frame.
+
 ## Dependency audit
 
 Run `python3 scripts/blood-release/audit.py` on Apple silicon with Zig 0.17.1.

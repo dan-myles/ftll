@@ -178,6 +178,7 @@ def exercise(stack, home, builds, missing=False):
                 with closing(sqlite3.connect(uri, uri=True)) as db:
                     print("Run status", db.execute("SELECT status FROM runs WHERE id=?", (run,)).fetchone())
                     print("Last events", db.execute("SELECT json_extract(json,'$.event') FROM events ORDER BY seq DESC LIMIT 10").fetchall())
+                client, stream, _, _ = connect(stack, port, data)
                 print("Updater phase", call("update.status")["status"]["phase"]["phase"])
             raise
         server.visible = False
