@@ -54,6 +54,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
 }
 
 priv linear struct Worker {
+    equipment: std.sync.Shared<std.sync.Mutex<Equipment>>
     data: str
     env: std.sys.EnvMap
     receiver: std.sync.Receiver<Work>
@@ -62,17 +63,20 @@ priv linear struct Worker {
 }
 
 priv fn dispose_worker(move worker: Worker) {
-    let Worker { receiver, sender, .. } = move worker
+    let Worker { receiver, sender, equipment, .. } = move worker
+    std.sync.Shared.release_mutex(move equipment)
     std.sync.Receiver.release(move receiver)
     std.sync.Sink.release(move sender)
 }
 
 priv fn work_loop(move worker: Worker)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, ftll.link.OpenSsl } {
     let leases = Vec.new_linear<ftll.files.EditorLease>()
     defer Vec.drain_with(move leases) { move lease => lease.close() }
     defer dispose_worker(move worker)
     provide { std.sys.Env.Fixed(worker.env.clone()) } {
+    let equipment = worker.equipment.share()
+    provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
         if perform(mut leases,worker.data,job,worker.limit) is .Some(done) {
@@ -80,10 +84,11 @@ priv fn work_loop(move worker: Worker)
         }
     }
     }
+    }
 }
 
-priv fn start_workers(data: str, count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
-    -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices }
+priv fn start_workers(equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
+    -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, ftll.link.OpenSsl }
     fails { std.sys.IoError } {
     let workers = Vec.new_linear<std.sys.Thread<()>>()
     errdefer {
@@ -93,7 +98,7 @@ priv fn start_workers(data: str, count: u64, queue: std.sync.Channel<Work>, jobs
     let source = queue.with_receiver { r => r.share() }
     defer std.sync.Receiver.release(move source)
     for _ in 0..count {
-        let worker = Worker { data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
+        let worker = Worker { equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
         match std.sys.Thread.spawn(move worker,{ move input => work_loop(move input) }) {
             .Ok(thread) => workers.push_linear(move thread)
             .Err(e) => { dispose_worker(move e.arg); fail e.error }

@@ -1,7 +1,7 @@
 namespace ftll.satellite
 
 test "a thread file save checks its base and a replaced workspace never redirects reads" {
-    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, CoreOnly } {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, Unavailable } {
         let leases = Vec.new_linear<ftll.files.EditorLease>()
         defer Vec.drain_with(move leases) { move lease => lease.close() }
         let root = std.r#test.TempDir.new()?

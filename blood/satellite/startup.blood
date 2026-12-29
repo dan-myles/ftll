@@ -1,16 +1,5 @@
 namespace ftll.satellite
 
-// The standalone core can serve stored data before the optional machine
-// services are wired. Unsupported operations must fail before any mutation.
-pub layer CoreOnly: MachineServices {
-    fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError } {
-        fail unsupported_feature("This command needs machine services")
-    }
-    fn commit(db: ftll.store.Db, call: MachineCall, result: MachineResult) fails { ftll.store.Error, ftll.protocol.RpcError } {
-        fail unsupported_feature("This command needs machine services")
-    }
-}
-
 pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
     needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
         std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite }
@@ -51,8 +40,13 @@ pub fn standalone(args: [str]) -> u8
     let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
     let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
     defer { let _ = Listener.close(move listener) }
-    provide { WithoutAgent, CoreOnly } {
-        serve(config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+    let equipment = std.sync.Shared.new_mutex(Equipment.open(config))
+    defer std.sync.Shared.release_mutex(move equipment)
+    let owner = equipment.share()
+    provide { WithoutAgent } {
+    provide { SatelliteServices(move owner) } {
+        serve(equipment,config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+    }
     }
     0
 }

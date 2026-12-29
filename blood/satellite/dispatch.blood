@@ -141,10 +141,15 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
     }
 }
 
-pub fn refuse_call(db: ftll.store.Db, call: MachineCall, error: ftll.protocol.RpcError)
+pub fn refuse_call(db: ftll.store.Db, request: ftll.protocol.RequestId, error: ftll.protocol.RpcError)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ => .Err(.Refused(error.clone())) })?
+}
+
+priv fn refusal(db: ftll.store.Db, call: MachineCall, error: ftll.protocol.RpcError)
     -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     if call.command is .Credentials(_) { return "{\"Err\":${std.json.encode(error)}}" }
-    transact(db,call.request,{ => .Err(.Refused(error.clone())) })?
+    refuse_call(db,call.request,error)?
 }
 
 pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now: i64, limit: Option<u64>)

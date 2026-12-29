@@ -78,6 +78,10 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             complete(mut run,listener,request,previous)?
             continue
         }
+        if machine_immediate(db,pending.call,run.state.max_mode,now)? is .Some(outcome) {
+            complete(mut run,listener,request,outcome)?
+            continue
+        }
         if immediate(db,pending.call,now)? is .Some(result) {
             if result.withdraw is .Some(job) && queue.try_send(.Withdraw(job.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
             complete(mut run,listener,request,result.outcome)?
@@ -85,7 +89,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         let task = plan_call(db,pending.call) catch {
             ftll.protocol.RpcError { code, message } => {
-                let outcome = refuse_call(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
+                let outcome = refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                 complete(mut run,listener,request,outcome)?
                 continue
             }
@@ -134,10 +138,10 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             run.active -= 1
             let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
             let outcome = match result {
-                .Err(error) => refuse_call(db,pending.call,error)?
+                .Err(error) => refusal(db,pending.call,error)?
                 .Ok(prepared) => {
                     let receipt = commit_call(db,pending.call,prepared,now,run.state.limit) catch {
-                        ftll.protocol.RpcError { code, message } => refuse_call(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
+                        ftll.protocol.RpcError { code, message } => refusal(db,pending.call,ftll.protocol.RpcError { code, message: message.clone() })?
                         e => fail e
                     }
                     if prepared is .Message(message,_) && receipt.starts_with("{\"Ok\":") { dispatch_send(db,message,queue)? }

@@ -52,12 +52,12 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. Missing combined listener and uplink, backend startup and machine service integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
+| src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Missing combined listener and uplink, backend startup and remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. Missing backend supervision and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
 | src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
-| files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Missing shared indexes, grep subscriptions, notifications and artifact publication. |
+| files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
 | git, repos | Git actions, PR and candidate workers, locks and transfer |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
 

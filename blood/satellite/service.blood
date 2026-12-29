@@ -50,13 +50,13 @@ priv fn handle_job(mut run: Scheduler, db: ftll.store.Db, listener: Listener, qu
 
 // Run from the process entry thread. It is the sole database writer. The
 // socket poller and blocking command workers wake it by sending channel jobs.
-pub fn serve(data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
+pub fn serve(equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
     needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
-        ftll.store.Sqlite, ftll.backend.Backend, MachineServices }
+        ftll.store.Sqlite, ftll.backend.Backend, ftll.link.OpenSsl, MachineServices }
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
     let queue = std.sync.Channel.new<Work>(256)
     defer std.sync.Channel.release(move queue)
-    let workers = start_workers(data,16,queue,listener.jobs,state.max_mode)?
+    let workers = start_workers(equipment,data,16,queue,listener.jobs,state.max_mode)?
     defer {
         listener.jobs.close()
         queue.close()

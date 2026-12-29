@@ -22,7 +22,9 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         defer { let _ = Listener.close(move host) }
         let queue = std.sync.Channel.new<Work>(16)
         defer std.sync.Channel.release(move queue)
-        let workers = start_workers(root.path(),2,queue,host.jobs,.None)?
+        let equipment = std.sync.Shared.new_mutex(Equipment.open(Config { data_dir: root.path().clone(), opencode: .None }))
+        defer std.sync.Shared.release_mutex(move equipment)
+        let workers = start_workers(equipment,root.path(),2,queue,host.jobs,.None)?
         defer {
             queue.close()
             Vec.drain_with(move workers) { move worker => std.sys.Thread.join(move worker) }
@@ -55,7 +57,7 @@ test "credential replies and failures stay out of receipts and pending calls can
         let call = MachineCall { peer: .Commander, request: request.clone(), command: .Credentials(.Export { ids: [] }) }
         let result = MachineResult { reply: .Core(.Accepted) }
         assert commit_call(db,call,.Machine(move result),1,.None)?.starts_with("{\"Ok\":")
-        assert refuse_call(db,call,unsupported_feature("denied"))?.starts_with("{\"Err\":")
+        assert refusal(db,call,unsupported_feature("denied"))?.starts_with("{\"Err\":")
         assert db.receipt(request.value)?.is_none()
         let state = Scheduler { state: Orchestrator {} }
         assert submit(mut state,1,1,call).is_none()
