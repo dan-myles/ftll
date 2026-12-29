@@ -44,9 +44,17 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   startup. Verified launchd on a disposable label. R1 verified install,
   signed upgrades, rollback and cleanup under systemd on Linux x86_64
   and arm64 in [run 52464437474](https://github.com/dan-myles/ftll/actions/runs/52464437474)
-  with up --no-opencode. Login-shell discovery under systemd and standalone
-  satellite recovery still need a run. Verified --replace with a foreground FTLL and an unrelated
-  listener, plus rotation of a 16 MiB log through three copies.
+  with up --no-opencode. In [run 52473719059](https://github.com/dan-myles/ftll/actions/runs/52473719059)
+  both architectures ran up with OpenCode 2.4.6 available only through a
+  login profile symlink. The second upgrade waited for an active turn to
+  finish. The rehearsal checked the turn in SQLite, the service PID, the
+  original machine and project, rollback, failed version tracking and removal.
+  [Run 52474511673](https://github.com/dan-myles/ftll/actions/runs/52474511673)
+  repeated the live turn, upgrades and rollback on both Linux architectures
+  and checked startup with OpenCode missing. R1 verified the missing-OpenCode
+  case under launchd too. Standalone satellite service recovery still needs a run.
+  Verified --replace with a foreground FTLL and an unrelated listener,
+  plus rotation of a 16 MiB log through three copies.
 - update.rs and release.rs, update.blood handles local binary and Blood checkout
   updates, channel checks and signed installs. Local binary rollback and fresh
   readiness were verified with launchd. R1 verified signed installs, invalid signatures
