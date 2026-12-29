@@ -1,6 +1,7 @@
 """Exercise automatic updates in a disposable launchd or systemd user service."""
 from contextlib import ExitStack
 from http.server import ThreadingHTTPServer
+import argparse
 import itertools
 import json
 import os
@@ -12,7 +13,7 @@ import subprocess
 import tempfile
 import threading
 
-from rehearse import Handler, LINUX, connect, offer, request, test_build, wait_for, wire
+from rehearse import Handler, LINUX, connect, login_opencode, offer, request, test_build, wait_for, wire
 
 
 class Model(Handler):
@@ -35,17 +36,17 @@ class Model(Handler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-def build(home):
+def build(home, missing=False):
     subprocess.run(["minisign", "-G", "-W", "-p", "key.pub", "-s", "key.sec"],
                    cwd=home, check=True, stdout=subprocess.DEVNULL)
     public = (home / "key.pub").read_text().splitlines()[-1]
-    for number in range(98, 102):
+    for number in range(98, 99 if missing else 102):
         dest = home / str(number)
         dest.mkdir()
         test_build(dest, f"v{number}.0.0", public, broken=number == 101)
 
 
-def exercise(stack, home, builds):
+def exercise(stack, home, builds, missing=False):
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Model))
     server.visible = False
     server.files = {}
@@ -89,9 +90,11 @@ def exercise(stack, home, builds):
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    agent = ["--no-opencode"] if LINUX else ["--opencode-bin", shutil.which("opencode")]
+    link, opencode = login_opencode(home, env)
+    if not missing:
+        link.symlink_to(opencode)
     service("install", "--binary", str(exe), "--role", "up", "--data-dir", str(data.parent),
-            "--", "--name", "worker", *agent, "--port", str(port),
+            "--", "--name", "worker", "--port", str(port),
             "--listen", "loopback", "--transport", "tcp", "--relay", "off")
     ready = data / "update-ready"
     client, stream, machine, version = connect(stack, port, data)
@@ -105,10 +108,16 @@ def exercise(stack, home, builds):
 
     project = wire["project_check"](client, stream, home, machine)
     wire["wait_for_mirror"](client, stream, 8, "project", project)
+    if missing:
+        pid = ready.read_text().strip()
+        if f"pid {pid}" not in service("status") or call("update.status")["status"]["current"] != version:
+            raise RuntimeError("The service did not stay available without OpenCode")
+        print("Service usable without OpenCode", flush=True)
+        return
     for number in (99, 100, 101):
         pid = ready.read_text().strip()
         tag = f"v{number}.0.0"
-        busy = number == 100 and not LINUX
+        busy = number == 100
         if busy:
             call("project.trust.set", project=project, trust="trusted")
             call("account.add_endpoint", endpoint=dict(id="local", name="Disposable", base_url=api + "/v1",
@@ -173,7 +182,10 @@ def exercise(stack, home, builds):
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--missing", action="store_true", help="Start without OpenCode and check the satellite")
+    args = parser.parse_args()
     with ExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-        build(home)
-        exercise(stack, home, home)
+        build(home, args.missing)
+        exercise(stack, home, home, args.missing)

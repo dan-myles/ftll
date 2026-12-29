@@ -161,6 +161,18 @@ def stop_restarted(home):
                 pass
 
 
+def login_opencode(home, env):
+    opencode = shutil.which("opencode")
+    if not opencode or shutil.which("opencode", path=env["PATH"]):
+        raise RuntimeError("Expected OpenCode outside the service PATH")
+    env["SHELL"] = "/bin/bash" if LINUX else "/bin/zsh"
+    profile = home / (".bash_profile" if LINUX else ".zprofile")
+    profile.write_text('export PATH="$HOME/.local/bin:/usr/bin:/bin"\n')
+    link = home / ".local/bin/opencode"
+    link.parent.mkdir(parents=True)
+    return link, opencode
+
+
 def service_update(stack, home, args, server, public, env):
     src = test_build(home, "v98.0.0", public)
     exe = home / "ftll"
@@ -268,7 +280,9 @@ def run(args):
         listener.listen()
         port = listener.getsockname()[1]
         stack.callback(stop_restarted, home)
-        role = ["up", "--opencode-bin", shutil.which("opencode"), "--name", "worker", "--listen", "loopback",
+        link, opencode = login_opencode(home, env)
+        link.symlink_to(opencode)
+        role = ["up", "--name", "worker", "--listen", "loopback",
                 "--transport", "tcp", "--relay", "off", "--port", str(port)]
         child = subprocess.Popen([exe, *role], cwd=home, env=dict(env, FTLL_LISTEN_ON_STDIN="1"),
                                  stdin=listener, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -307,6 +321,20 @@ def run(args):
                 return row[0]
 
         sealed = sealed_account()
+        from catalog_roundtrip import catalog_server, catalog_step
+        catalog, endpoint = catalog_server(stack)
+        serial = 100
+
+        def check_catalog(**options):
+            def call(command, **values):
+                nonlocal serial
+                serial += 1
+                return request(client, stream, serial, f"catalog-{serial}", command=command, **values)
+
+            catalog_step(catalog, endpoint, call, machine, **options)
+            print("Verified vault, loadout, Executor and gateway URLs", len(catalog.urls), flush=True)
+
+        check_catalog(create=True, count=1)
 
         def pair(name, number):
             pairing = request(client, stream, number, "pair-" + name, command="device.pair", role="satellite",
@@ -392,6 +420,7 @@ def run(args):
             raise RuntimeError("Lost account")
         wire["wait_for_mirror"](client, stream, 15, "project", project)
         wire["wait_for_mirror"](client, stream, 16, "thread", thread)
+        check_catalog(count=1)
         print("Reconnected with original machine, pairing, account, project and thread", flush=True)
         if outcome == "rollback" and "Rehearsal stopped before readiness" not in log.read_text(errors="replace"):
             raise RuntimeError("Blood failed before the intended recovery checkpoint")
@@ -430,6 +459,7 @@ def run(args):
             wait_machine("sleeper", version, 44)
             return
         if outcome == "updated":
+            check_catalog(rotate=True, count=2)
             new = request(client, stream, 31, "after", command="thread.create", project=project,
                           title="After update", model="local/local", workspace={"mode": "local"})
             after = new["thread"]["id"]
@@ -441,6 +471,7 @@ def run(args):
                 raise RuntimeError("Downgrade lost machine or pairing")
             wire["wait_for_mirror"](client, stream, 34, "thread", after)
             wire["wait_for_mirror"](client, stream, 35, "thread", thread)
+            check_catalog(count=2)
             print("Rust reopened both the Rust and Blood threads", flush=True)
 
 

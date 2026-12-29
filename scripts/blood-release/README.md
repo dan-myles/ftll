@@ -32,6 +32,7 @@ python3 scripts/blood-release/rehearse.py "$rust" --fleet
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
 python3 -Bu scripts/blood-release/automatic.py
+python3 -Bu scripts/blood-release/automatic.py --missing
 ```
 
 To check the catalog across a rollback without installing an update, run
@@ -57,6 +58,10 @@ restores the original app on a launch failure, then opens the new desktop
 directly in snapshot mode. The separate --app check starts with Rust inside
 FTLL.app and verifies the installed bundle, the previous copy and a snapshot launched
 through macOS Launch Services.
+
+The signed handoff also carries the catalog fixture through the watchdog.
+It checks the original gateway, rotates its vault secret on Blood, deploys
+a second app and calls both URLs from Rust after reverting the executable.
 
 The local server binds loopback. Rust creates a project, a thread, an endpoint
 account and a paired satellite. The rehearsal requests a signed fleet update,
@@ -97,10 +102,11 @@ they can contain plaintext gateway tokens.
 The --service rehearsal invokes ftll update explicitly.
 automatic.py only requests release checks. The service decides when to
 install. It should move from 98 to 99 to 100, then return to 100 when 101
-fails after database recovery. On macOS, OpenCode sends a turn to a local
-endpoint during the second upgrade. The endpoint holds its response until
-the updater reports a running turn. Linux runs both upgrades idle on the
-disposable GitHub runners under the real systemd user manager. Select
+fails after database recovery. On all three platforms the service
+starts with a minimal PATH. Its login profile finds a symlink to OpenCode.
+A local endpoint holds an OpenCode turn during the second upgrade until
+the updater reports a running turn. The separate --missing check leaves
+out the symlink and requires a working satellite and project. Select
 systemd_only in the manual workflow to skip packaging.
 
 ## Dependency audit

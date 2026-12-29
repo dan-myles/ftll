@@ -64,7 +64,16 @@ jobs:
           sudo systemctl start "user@$(id -u).service"
           export XDG_RUNTIME_DIR="/run/user/$(id -u)" XDG_CONFIG_HOME="$(getent passwd "$(id -u)" | cut -d: -f6)/.config"
           systemctl --user set-environment XDG_CONFIG_HOME="$XDG_CONFIG_HOME"
-          python3 -Bu scripts/blood-release/automatic.py
+          case "${{ matrix.platform }}" in
+            linux-x86_64) arch=x64; digest=fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9 ;;
+            linux-arm64) arch=arm64; digest=80cc40d5e38bdd55b70582cb640b94a2f66d336868d3683d1265304119df65b1 ;;
+          esac
+          archive=opencode-linux-$arch.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/opencode/releases/download/v2.4.6/$archive"
+          echo "$digest  $archive" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/agent"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/agent"
+          PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/blood-release/automatic.py
       - name: Package and clean install in a disposable home
         if: ${{ !inputs.systemd_only }}
         run: |

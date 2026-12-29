@@ -85,21 +85,53 @@ def probe(url):
             raise RuntimeError(f"Gateway did not reach authenticated tool (HTTP {response.status})")
 
 
+def catalog_server(stack):
+    server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Fixture))
+    server.urls = {}
+    original_secret = secrets.token_hex(32)
+    server.secret = original_secret
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    stack.callback(server.shutdown)
+    api = f"http://127.0.0.1:{server.server_port}"
+    return server, api
+
+
+def catalog_step(server, api, call, machine, *, create=False, rotate=False, count):
+    loadout = dict(name="portable", items=[dict(kind="rule", name="style", text="Use local fixtures")])
+    if create:
+        call("secret.create", name="CATALOG_KEY", value=server.secret, scope=dict(projects=[], machines=[], kinds=[]))
+        call("config.loadout_put", loadout=loadout, expect={"expect": "any"})
+        call("config.assign", assignment=dict(loadout="portable", scope="global"))
+        call("executor.configure", mode=dict(mode="attach", url=api + "/mcp"))
+    if call("config.loadout_get", name="portable")["saved"]["loadout"]["items"] != loadout["items"]:
+        raise RuntimeError("Rule changed")
+    if not call("config.resolve", machine=machine)["effective"]["items"]:
+        raise RuntimeError("Global assignment disappeared")
+    wait_for("Executor", lambda: call("executor.status")["status"]["state"] == "running")
+    if rotate:
+        server.secret = secrets.token_hex(32)
+        call("secret.set", name="CATALOG_KEY", value=server.secret, expect=1)
+    if create or rotate:
+        name = "original" if create else "added"
+        call("config.mcp_put", server=dict(name=name, type="remote", url=api + "/upstream",
+                                           headers={"Authorization": "Bearer {secret:CATALOG_KEY}"}),
+             expect={"expect": "any"})
+        call("catalog.to_executor", name=name)
+    if set(call("catalog.exposed")["exposed"]) != set(server.urls) or len(server.urls) != count:
+        raise RuntimeError("Registration changed")
+    for url in server.urls.values():
+        probe(url)
+
+
 def run(rust, blood):
     with ExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         data = home / "data/commander"
-        server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Fixture))
-        server.urls = {}
-        original_secret = secrets.token_hex(32)
-        server.secret = original_secret
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        stack.callback(server.shutdown)
-        api = f"http://127.0.0.1:{server.server_port}"
+        server, api = catalog_server(stack)
+        original_secret = server.secret
         env = dict(HOME=str(home), PATH="/usr/bin:/bin", FTLL_KEYCHAIN="file", FTLL_DATA_DIR=str(data.parent),
                    FTLL_LISTEN_ON_STDIN="1", FTLL_UPDATE_SOURCE=api)
         key = secrets.token_hex(32)
-        loadout = dict(name="portable", items=[dict(kind="rule", name="style", text="Use local fixtures")])
         for turn, binary in enumerate((rust, blood, rust, blood, blood, rust)):
             role = "Blood" if binary == blood else "Rust"
             if turn == 4:
@@ -144,30 +176,9 @@ def run(rust, blood):
                     original = machine
                     account = call("account.add_endpoint", key=key, endpoint=dict(
                         id="local", name="Disposable", base_url=api + "/v1", models=[dict(id="local")]))["account"]["id"]
-                    call("secret.create", name="CATALOG_KEY", value=server.secret, scope=dict(projects=[], machines=[], kinds=[]))
-                    call("config.loadout_put", loadout=loadout, expect={"expect": "any"})
-                    call("config.assign", assignment=dict(loadout="portable", scope="global"))
-                    call("executor.configure", mode=dict(mode="attach", url=api + "/mcp"))
                 if machine != original or account not in [x["id"] for x in call("account.list")["accounts"]]:
                     raise RuntimeError("Machine or account changed")
-                if call("config.loadout_get", name="portable")["saved"]["loadout"]["items"] != loadout["items"]:
-                    raise RuntimeError("Rule changed")
-                if not call("config.resolve", machine=machine)["effective"]["items"]:
-                    raise RuntimeError("Global assignment disappeared")
-                wait_for("Executor", lambda: call("executor.status")["status"]["state"] == "running")
-                if turn == 1:
-                    server.secret = secrets.token_hex(32)
-                    call("secret.set", name="CATALOG_KEY", value=server.secret, expect=1)
-                if turn < 2:
-                    name = ("original", "added")[turn]
-                    call("config.mcp_put", server=dict(name=name, type="remote", url=api + "/upstream",
-                                                       headers={"Authorization": "Bearer {secret:CATALOG_KEY}"}),
-                         expect={"expect": "any"})
-                    call("catalog.to_executor", name=name)
-                if set(call("catalog.exposed")["exposed"]) != set(server.urls) or len(server.urls) != min(turn+1, 2):
-                    raise RuntimeError("Registration changed")
-                for url in server.urls.values():
-                    probe(url)
+                catalog_step(server, api, call, machine, create=turn == 0, rotate=turn == 1, count=min(turn+1, 2))
                 with closing(sqlite3.connect((data / "commander.sqlite").as_uri() + "?mode=ro", uri=True)) as db:
                     row = db.execute("SELECT sealed FROM credentials WHERE id=?", (account,)).fetchone()
                     if not row or not row[0] or (turn and row[0] != sealed):
