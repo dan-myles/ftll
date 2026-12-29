@@ -6,6 +6,7 @@ priv struct HomeGroup {
 }
 
 priv struct HomeSummary {
+    swarms: Vec<u64> = []
     machines: u64 = 0
     listed: u64 = 0
     projects: u64 = 0
@@ -24,8 +25,19 @@ priv fn HomeGroup.add(mut section: HomeGroup, list: SideList, slot: u64) {
     section.slots.insert(i, slot) ?? ()
 }
 
-priv fn home_summary(list: SideList) -> HomeSummary {
+priv fn home_summary(list: SideList, snapshot: ftll.protocol.hub.project.Hubs) -> HomeSummary {
     let result = HomeSummary {}
+    let covered: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    for i in 0..snapshot.hubs.len() {
+        let hub = snapshot.hubs[i]
+        if !hub.enabled || !list.project_index.contains(hub.project) { continue }
+        let (state, _) = hub_standing(hub)
+        if state != .Waiting { continue }
+        result.swarms.push(i)
+        for worker in hub.workers {
+            if worker.status is .NeedsInput || worker.status is .NeedsApproval { covered.insert(worker.thread.clone(), true) }
+        }
+    }
     let machines: Map<ftll.protocol.MachineId, bool> = Map.new()
     let unknown = false
     for project in list.projects { if !project.sidebar.archived && !project.sidebar.scratch { result.projects += 1 } }
@@ -35,7 +47,7 @@ priv fn home_summary(list: SideList) -> HomeSummary {
         if list.project_index.lookup(row.data.project) is .Some(p) && list.projects[p].sidebar.archived { continue }
         result.listed += 1
         match row.data.status {
-            .NeedsInput | .NeedsApproval => result.waiting.add(list, i)
+            .NeedsInput | .NeedsApproval => if !covered.contains(row.data.id) { result.waiting.add(list, i) }
             .Running => {
                 result.running.add(list, i)
                 if row.data.machine is .Some(id) { machines.insert(id.clone(), true) } else { unknown = true }
@@ -103,26 +115,23 @@ priv fn home_group(app: App, mut v: ui.View<Msg>, title: str, section: HomeGroup
 
 priv fn home_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    if !app.side.loaded && (app.connection == "Connecting" || app.connection == "Disconnected") {
-        ftll.design.label(mut v, t, "state", if app.connection == "Connecting" { "Connecting to the Construct…" } else { "The Construct is offline" }, ftll.design.BRAND_PAGE_TITLE, t.ink)
-        if app.connection == "Disconnected" {
-            ftll.design.button(mut v, t, "retry", "Try again", .Preferences(.Connection(.Retry)))
+    if !app.side.loaded {
+        let failed = app.hub.timed_out || app.connection == "Disconnected"
+        let title = if failed { "Can’t reach the Construct" } else if app.connection == "Connected" { "Loading your projects…" } else { "Connecting to the Construct…" }
+        if app.home_mark is .Some(art) { ftll.design.artwork(mut v, "symbol", art, ftll.design.SIZE_HOME_SYMBOL) }
+        ftll.design.label(mut v, t, "state", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
+        v.describe_heading()
+        if failed {
+            if app.problem.is_empty() { ftll.design.paragraph(mut v, t, "check", "Check that your Construct is online.", t.ink2) }
+            ftll.design.button(mut v, t, "retry", "Try again", .Hub(.Retry), ftll.design.Button { tone: .Primary })
         }
         ftll.design.button(mut v, t, "settings", "Machine settings", .Preferences(.Connection(.Settings(.Machines))))
         return
     }
     let summary = app.hub.home
-    let waiting: Vec<u64> = []
-    if !app.files.loaded {
-        for i in 0..app.hub.snapshot.hubs.len() {
-            let hub = app.hub.snapshot.hubs[i]
-            if !hub.enabled { continue }
-            let (state, _) = hub_standing(hub)
-            if state == .Waiting { waiting.push(i) }
-        }
-    }
+    let waiting = summary.swarms
     let n = if app.files.loaded { app.files.inbox.rows.len() } else { summary.waiting.count + waiting.len() }
-    let decisions = waiting.is_empty() && for row in app.files.inbox.rows {
+    let decisions = (app.files.loaded || waiting.is_empty()) && for row in app.files.inbox.rows {
         if row.ask is .Notice || row.ask is .Restricted { break false }
     } else { true }
     let runs = summary.running.count
@@ -167,7 +176,8 @@ priv fn home_view(app: App, mut v: ui.View<Msg>) {
                     }
                 }
             } else {
-                for i in waiting {
+                for index in 0..std.num.min(5, waiting.len()) {
+                    let i = waiting[index]
                     let hub = app.hub.snapshot.hubs[i]
                     let .Some(p) = app.side.list.project_index.lookup(hub.project) else { continue }
                     let name = app.side.list.projects[p].name

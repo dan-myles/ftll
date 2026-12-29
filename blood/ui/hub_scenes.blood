@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
-    let home = name == "home" || name == "home-review"
+    let home = name == "home" || name == "home-review" || name == "home-offline"
     let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
     let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
     if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
@@ -10,6 +10,11 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     app.hub.project = app.project_id.clone()
     app.hub.name = app.project.clone()
     app.nav.page = .Some(Route { area: .Hub, path: if home { "home" } else { "overview" } })
+    if name == "home-offline" {
+        app.connection = "Connecting"
+        app.hub.timed_out = true
+        return .Some(move app)
+    }
     if name == "hub-automations" {
         app.hub.rules.creating = true
     }
@@ -44,6 +49,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
             shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "thread-$i" }, title: title.clone(), project: project.clone(), backend: "opencode", status: .Idle, created_at: 0, updated_at: 1000000 - i.to_i64() * 60000 })
         }
         hub.project = parity.clone()
+        hub.workers[0].thread = ftll.protocol.ThreadId { value: "parity-review" }
         let other = hub.clone()
         other.project = move second
         other.workers[0].status = .Running
@@ -65,7 +71,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     }
     app.side.loaded = true
     app.side.list.load(shell)
-    app.hub.home = home_summary(app.side.list)
+    app.hub.home = home_summary(app.side.list, app.hub.snapshot)
     if extra.contains(name) {
         let path = match name { "hub-threads" => "threads", "hub-activity-tools" => "history", "hub-automations" => "automations", "hub-activity" => "history", "hub-usage" => "usage", "dreaming" | "dream-settings" => "dreams", _ => "memory" }
         app.nav.page = .Some(Route { area: .Hub, path: move path })

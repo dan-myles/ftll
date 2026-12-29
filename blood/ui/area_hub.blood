@@ -19,6 +19,8 @@ pub struct HubArea {
     reader: Reader = Reader {}
     studio: StudioPage = StudioPage {}
     generation: u64 = 0
+    contact_due: i64 = 0
+    timed_out: bool = false
     home_dirty: bool = true
     home: HomeSummary = HomeSummary {}
     feed: u64 = 0
@@ -27,6 +29,7 @@ pub struct HubArea {
 }
 
 pub enum HubMsg {
+    Retry
     Activity(u64, u64)
     Workers(u64)
     Choose
@@ -59,6 +62,11 @@ pub fn hub_start() -> Option<Route> { .Some(Route { area: .Hub, path: "home" }) 
 
 priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
+        .Retry => {
+            app.hub.contact_due = 0
+            app.hub.timed_out = false
+            cmds.send(.Preferences(.Connection(.Retry)))
+        }
         .Workers(start) => app.hub.activity.workers = start
         .Activity(filter, offset) => { app.hub.activity.dirty = app.hub.activity.dirty || filter != app.hub.activity.filter; app.hub.activity.filter = filter; app.hub.activity.offset = offset }
         .Choose => app.hub.choosing = !app.hub.choosing
@@ -210,6 +218,10 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 app.hub.project = app.project_id.clone()
                 app.hub.name = app.project.clone()
             }
+            if code == 11 {
+                cmds.send(.Navigate(Route { area: .Construct, path: "swarms-batch/${app.hub.project.value}" }))
+                return
+            }
             if code == 9 { cmds.send(.Hub(.Wake)); return }
             if code == 10 {
                 for hub in app.hub.snapshot.hubs {
@@ -243,6 +255,7 @@ priv fn hub_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     if inside && app.connection == "Connected" {
         for hub in app.hub.snapshot.hubs {
             if hub.project != app.hub.project || !hub.enabled { continue }
+            entries.push(CommandEntry { id: "swarm.batch", title: "Start a batch", command: .Area(.Hub, 11) })
             if hub.paused { entries.push(CommandEntry { id: "swarm.resume", title: "Resume the swarm", command: .Area(.Hub, 10) }) }
             else { entries.push(CommandEntry { id: "swarm.wake", title: "Wake the swarm", command: .Area(.Hub, 9) }) }
         }
@@ -262,7 +275,8 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Thread(snapshot) => remember_turns(mut app.hub.activity, snapshot)
-        .Sidebar(_) => {
+        .Sidebar(record) => {
+            if record.event is .Core(.ItemTextAppended | .ItemUpserted) { return }
             app.hub.home_dirty = true
             app.hub.studio.dirty = true
         }
@@ -365,8 +379,12 @@ priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> 
         app.hub.activity.dirty = false
         return true
     }
+    if !app.side.loaded && app.now_ms > 0 && !app.hub.timed_out {
+        if app.hub.contact_due == 0 { app.hub.contact_due = app.now_ms + 5000 }
+        if app.now_ms >= app.hub.contact_due { app.hub.timed_out = true; return true }
+    }
     if app.hub.home_dirty && app.nav.page is .Some(route) && route.path == "home" {
-        app.hub.home = home_summary(app.side.list)
+        app.hub.home = home_summary(app.side.list, app.hub.snapshot)
         app.hub.home_dirty = false
         return true
     }
@@ -477,6 +495,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         if hub.alert is .Some(alert) { ftll.design.label(mut v, t, "alert", alert.message, ftll.design.TEXT_UI, t.failure) }
         ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
         if hub.enabled {
+            ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)))
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
                 ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
