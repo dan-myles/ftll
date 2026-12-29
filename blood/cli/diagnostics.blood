@@ -1,10 +1,10 @@
 namespace ftll.cli
 
-priv fn span_slot() -> std.sync.Mutex<Option<ftll.otlp.Span>> {
-    std.sync.Mutex.new(.None)
+priv fn span_slot() -> std.sync.Mutex<Map<u64,ftll.otlp.Span>> {
+    std.sync.Mutex.new(Map.new())
 }
 
-priv fn close_slot(move slot: std.sync.Mutex<Option<ftll.otlp.Span>>) {
+priv fn close_slot(move slot: std.sync.Mutex<Map<u64,ftll.otlp.Span>>) {
     let _ = std.sync.Mutex.into_inner(move slot)
 }
 
@@ -13,22 +13,22 @@ priv layer Diagnostics(env: std.sys.EnvMap, move handle: ftll.otlp.Export): ftll
     let exporter: ftll.otlp.Export = move handle
     defer ftll.otlp.close(move exporter)
     defer ftll.otlp.Export.stop(exporter)
-    let current: std.sync.Mutex<Option<ftll.otlp.Span>> = span_slot()
+    let current: std.sync.Mutex<Map<u64,ftll.otlp.Span>> = span_slot()
     defer close_slot(move current)
 
     fn set(address: str, dir: str) {
         provide { std.sys.Env.Fixed(env.clone()) } { let _ = exporter.set(address,dir) }
     }
 
-    fn begin() {
+    fn begin(id: u64) {
         if !exporter.enabled() { return }
         std.sync.Mutex.with(current) { mut slot =>
-            slot = exporter.start("ftll.construct",.Info,"request",.None)
+            if exporter.start("ftll.construct",.Info,"request",.None) is .Some(span) { slot.insert(id,move span) }
         }
     }
 
-    fn finish(failed: bool) {
-        let span = std.sync.Mutex.with(current) { mut slot => slot.take() }
+    fn finish(id: u64, failed: bool) {
+        let span = std.sync.Mutex.with(current) { mut slot => slot.remove(id) }
         let .Some(trace) = move span else { return }
         if failed {
             trace.fields.put("otel.status_code","ERROR")

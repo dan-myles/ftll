@@ -3,12 +3,12 @@ namespace ftll.construct
 // Only the listener brackets requests. No request fields cross this boundary.
 pub service Diagnostics default Diagnostics.Off {
     fn set(address: str, dir: str)
-    fn begin()
-    fn finish(failed: bool)
+    fn begin(id: u64)
+    fn finish(id: u64, failed: bool)
 }
 
 pub layer Diagnostics.Off: Diagnostics {
     fn set(_address: str, _dir: str) {}
-    fn begin() {}
-    fn finish(_failed: bool) {}
+    fn begin(_id: u64) {}
+    fn finish(_id: u64, _failed: bool) {}
 }

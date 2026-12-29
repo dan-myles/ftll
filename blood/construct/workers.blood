@@ -260,6 +260,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                             .Subject | .Transfer => submit(jobs, mut charges, move account, move job)
                         }
                         if submitted {
+                            Diagnostics.begin(stamp)
                             pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
                         } else {
                             send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
@@ -292,7 +293,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             }
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let request = input is .Frame(.Request(_,_,_))
-            if request { Diagnostics.begin() }
+            if request { Diagnostics.begin(0) }
             let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
             defer close_mirrors(move mirrors)
             let result = turn(mut state, mut mirrors, slot, input, listener, db)?
@@ -302,7 +303,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                 if result is .Frames(frames) {
                     for frame in frames { if frame is .Error(_,_) { failed = true; break } }
                 }
-                Diagnostics.finish(failed)
+                Diagnostics.finish(0,failed)
             }
             if input is .Hello(_,_) | .Left {
                 listener.device_links = Map.new()
@@ -348,6 +349,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             }
             if done.refresh { sync_export(db,listener.dir,mut export_revision); state.fleet = .None; state.revision += 1 }
             if done.notice { continue }
+            Diagnostics.finish(done.stamp,done.frame is .Error)
             if abort_tail(mut state, done.slot, done.stamp) is .Some(reset) {
                 send_peer(mut host,mut transport,done.slot,reset)
                 continue
