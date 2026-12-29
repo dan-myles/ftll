@@ -21,6 +21,7 @@ pub enum ReaderAction {
     Source
     Copy
     Share(ftll.protocol.hub.artifact.Share)
+    IncludeComments(bool)
     CloseShare
 }
 
@@ -28,6 +29,7 @@ priv struct ShareDetails {
     generation: str
     link: Option<str>
     comments: u32
+    include: bool = false
 }
 
 priv fn reader_action(mut app: App, move action: ReaderAction) {
@@ -104,6 +106,12 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
             .List { project: move project, archived: .Some(app.hub.reader.archived) }
         }
         .Share(share) => .Share { project: move project, slug: move slug, version: r.version, share: move share }
+        .IncludeComments(enabled) => {
+            let .Some(details) = r.share else { return }
+            if details.link.is_some() { return }
+            app.hub.reader.share = .Some(ShareDetails { generation: details.generation.clone(), link: .None, comments: 0, include: enabled })
+            return
+        }
         .CloseShare => { app.hub.reader.share = .None; return }
         .Copy => { app.clipboard = .Some(r.text.clone()); return }
         .Source => {
@@ -142,15 +150,51 @@ priv fn reader_image(mut app: App, mut window: ui.Window) -> bool needs { ui.Win
 
 priv fn reader_share(app: App, mut v: ui.View<Msg>, details: ShareDetails) {
     let t = app.theme
-    v.col("share", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+    let reader = app.hub.reader
+    v.col("share", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
+        ftll.design.paragraph(mut v, t, "info", "Anyone who can reach the Construct with this link can read this version for up to 24 hours. Check for private details before sharing.", t.ink2)
+        if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
         if details.link is .Some(link) {
             ftll.design.paragraph(mut v, t, "link", link, t.ink)
-            ftll.design.button(mut v, t, "copy-link", "Copy link", .Hub(.Reader(.CopyLink)))
-            ftll.design.button(mut v, t, "revoke", "Revoke link", .Hub(.Reader(.Share(.Revoke { generation: details.generation.clone() }))))
-        } else {
-            ftll.design.paragraph(mut v, t, "info", "Anyone with the link can see this version. Comments stay private.", t.ink2)
-            ftll.design.button(mut v, t, "create", "Create link", .Hub(.Reader(.Share(.Create { generation: details.generation.clone() }))))
+            ftll.design.heading(mut v, t, "count", "Shared comments", "${details.comments}")
+            ftll.design.rule(mut v, t, "line")
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+                ftll.design.button(mut v, t, "close", "Close", .Hub(.Reader(.CloseShare)))
+                ftll.design.button(mut v, t, "revoke", "Revoke link", .Hub(.Reader(.Share(.Revoke { generation: details.generation.clone() }))))
+                ftll.design.button(mut v, t, "copy-link", "Copy link", .Hub(.Reader(.CopyLink)), ftll.design.Button { tone: .Primary })
+            }
+            return
         }
-        ftll.design.button(mut v, t, "close", "Close", .Hub(.Reader(.CloseShare)))
+        ftll.design.label(mut v, t, "access-label", "Access", ftll.design.TEXT_UI_STRONG, t.ink)
+        v.row("access", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+            ftll.design.label(mut v, t, "scope", "Anyone with the link", ftll.design.TEXT_UI, t.ink)
+        }
+        // Bound the snapshot to the revision and last comment shown here.
+        let through: u64 = 0
+        let count: u64 = 0
+        for comment in reader.comments {
+            if comment.version != reader.version { continue }
+            count += 1
+            through = std.num.max(through, comment.id)
+        }
+        if count != 0 {
+            ftll.design.switch(mut v, t, "include", "Include review comments ($count)", details.include, .Hub(.Reader(.IncludeComments(!details.include))))
+            if details.include {
+                for comment in reader.comments {
+                    if comment.version != reader.version { continue }
+                    ftll.design.paragraph(mut v, t, "comment-${comment.id}", comment.text, t.ink)
+                }
+            }
+        }
+        ftll.design.rule(mut v, t, "line")
+        if reader.request == 0 {
+            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+                ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Reader(.CloseShare)))
+                let share: ftll.protocol.hub.artifact.Share = if details.include && through != 0 {
+                    .CreateWithComments { generation: details.generation.clone(), through }
+                } else { .Create { generation: details.generation.clone() } }
+                ftll.design.button(mut v, t, "create", "Create link", .Hub(.Reader(.Share(move share))), ftll.design.Button { tone: .Primary })
+            }
+        }
     }
 }

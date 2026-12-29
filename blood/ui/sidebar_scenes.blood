@@ -49,6 +49,9 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
             app.side.edit = "octocat/Hello-World"
             app.problem = "GitHub rate limit reached. Try again in 2 minutes."
         } else {
+            let machine = ftll.protocol.MachineId { value: "Iris" }
+            app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: machine.clone(), path: "~/Developer/ftll" })
+            app.side.setup.machine = .Some(move machine)
             app.side.edit = "https://github.com/dan/ftll"
             app.side.setup.parent = "~/Developer"
         }

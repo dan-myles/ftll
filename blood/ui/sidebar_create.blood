@@ -191,12 +191,24 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
 
 priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    side_option(mut v, t, "Refresh", .Jobs)
+    if app.side.setup.jobs.is_empty() {
+        ftll.design.label(mut v, t, "empty", if app.side.setup.pending.is_some() { "Loading clones…" } else { "No clones" }, ftll.design.TEXT_UI, t.ink2)
+    }
     for i in 0..app.side.setup.jobs.len() {
         let job = app.side.setup.jobs[i]
         let state = match job.state { .Running => job.stage.label(), .Done => "Done", .Cancelled => "Cancelled", .Failed => job.error.clone() ?? "Failed" }
-        ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: state.clone() })
+        let machine = side_machine_name(app, job.machine.clone())
+        ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: "$state · $machine",
+            meta: if job.percent is .Some(n) && !job.state.ended() { "$n%" } else { "" } })
+        if !job.state.ended() && job.percent is .Some(n) {
+            ftll.design.segmented_progress(mut v, t, "progress-$i", n)
+        }
         if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(i), ftll.design.GLYPH_X, "") }
+    }
+    ftll.design.rule(mut v, t, "divider")
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+        ftll.design.button(mut v, t, "refresh", "Refresh", .Side(.Jobs))
+        ftll.design.button(mut v, t, "hide", "Hide", .Side(.Cancel), ftll.design.Button { tone: .Primary })
     }
 }
 

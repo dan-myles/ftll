@@ -76,7 +76,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Attach => "Attach checkout"
         .Add => "Add project"
         .Create => "New project"
-        .Clone => "Clone repository"
+        .Clone => "Clone a repository"
         .GitHub => "GitHub repositories"
         .Jobs => "Clones"
         .Import => "Import conversation"
@@ -201,13 +201,27 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             }
             _ => {
                 if menu is .EditProject { ftll.design.label(mut v, t, "name", "Display name", ftll.design.TEXT_UI_STRONG, t.ink) }
+                if menu == .Clone { ftll.design.label(mut v, t, "repo", "Repository URL", ftll.design.TEXT_UI_STRONG, t.ink) }
                 let hint = match menu { .Clone => "Repository URL", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
                 ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
+                if menu == .Clone {
+                    ftll.design.label(mut v, t, "machine", "Machine", ftll.design.TEXT_UI_STRONG, t.ink)
+                    side_machines(app, mut v, .None)
+                    if app.machines.fleet.is_none() && app.side.setup.machine.is_none() {
+                        ftll.design.label(mut v, t, "automatic", "Automatic selection", ftll.design.TEXT_UI, t.ink2)
+                    }
+                    ftll.design.label(mut v, t, "parent-label", "Parent folder", ftll.design.TEXT_UI_STRONG, t.ink)
+                }
                 if menu == .Create || menu == .Clone {
                     ftll.design.field(mut v, t, "parent", "Parent folder (optional)", app.side.setup.parent, { move text => .Side(.Parent(move text)) })
                 }
-                if menu == .Add || menu is .Attach || menu == .Clone || menu == .Create { side_machines(app, mut v, .None) }
+                if menu == .Clone && !app.side.setup.parent.trim().is_empty() && ftll.protocol.repo_name(app.side.edit) is .Some(repo) {
+                    let parent = app.side.setup.parent.trim()
+                    let joiner = if parent.ends_with("/") { "" } else { "/" }
+                    ftll.design.paragraph(mut v, t, "destination", "Clone into $parent$joiner$repo", t.ink2)
+                }
+                if menu == .Add || menu is .Attach || menu == .Create { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
                 if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
                 let submit = match menu { .EditProject => "Save changes", .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }

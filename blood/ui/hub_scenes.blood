@@ -4,13 +4,6 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "hub-decision" {
         let app = hub_area_scene("hub-overview", dark)?
         app.nav.page = .Some(Route { area: .Hub, path: "inbox" })
-        app.files.loaded = true
-        refresh_inbox(mut app.files.inbox, mut app.files.revision, [
-            ftll.protocol.QueueEntry { key: "notice:n:merge", at: 0, title: "Which lands first, the protocol split or the event log?",
-                detail: "The protocol split moves every message type. Shipping the split first means rebasing the event log once.",
-                kind: .Question, project: .Some(app.hub.project.clone()), swarm: .Some(true),
-                options: ["Merge the protocol split first", "Hold it until the event log lands", "Ask me again tomorrow"] }
-        ])
         app.hub.ticket = .Some(app.files.inbox.rows[0].revision)
         return .Some(move app)
     }
@@ -25,6 +18,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         hub.pm = .Some(ftll.protocol.ThreadId { value: "t-pm" })
         hub.turns = 7
         if name == "hub-empty" {
+            app.files.inbox.rows.clear()
             hub.enabled = false
             hub.state = .Idle
             hub.settings.goal = .None
@@ -108,6 +102,20 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         app.recent.push(names[i].clone())
     }
     if name == "hub-overview" {
+        app.files.loaded = true
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [
+            ftll.protocol.QueueEntry { key: "notice:n:merge", at: 0, title: "Which lands first, the protocol split or the event log?",
+                detail: "The protocol split moves every message type. Shipping the split first means rebasing the event log once.",
+                kind: .Question, project: .Some(app.hub.project.clone()), swarm: .Some(true),
+                options: ["Merge the protocol split first", "Hold it until the event log lands", "Ask me again tomorrow"] }
+        ])
+        let agents = ["Stream replies into the transcript", "Event log in SQLite", "Split the protocol into modules"]
+        for i in 0..agents.len() {
+            hub.workers[i].title = agents[i].clone()
+            hub.workers[i].status = if i == 0 { .Running } else if i == 1 { .Idle } else { .NeedsInput }
+            shell.threads[i].title = agents[i].clone()
+            shell.threads[i].status = hub.workers[i].status
+        }
         hub.settings.goal = .Some("Ship the protocol split and event log")
         let intervals: Vec<Vec<i64>> = [[14, 11, 9, 6, 5, 0], [12, 9, 8, 6, 4, 1], [10, 9, 8, 5, 3, 0]]
         for i in 0..intervals.len() {
@@ -330,6 +338,14 @@ priv fn artifact_fixture(mut app: App, name: str) {
         text: "# Login page plan\n\nWe ship the login page first, then the session API. The page posts to `/api/session` and keeps the old `/signin` URL working.\n\n## Steps\n\n- Build the form with the design tokens; no new components.\n- Rate-limit failed sign-ins: five a minute for each address.\n- Keep the remember-me box off by default.\n\n## Open questions\n\nPasskeys can wait for the second version. Magic links stay out: they need an email provider." }
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 1, version: 2, actor: .User, at_: 5280000,
         anchor: .Text { quote: "Rate-limit failed sign-ins: five a minute for each address" }, text: "Five feels tight for shared offices. Per address and account?" })
+    app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 2, parent: .Some(1), version: 3, actor: .Worker, at_: 5700000,
+        anchor: .Document, text: "Per account too: ten a minute. Updated in version 3." })
+    app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 3, version: 3, actor: .Worker, at_: 5820000, for_user: .Some(true),
+        anchor: .Text { quote: "Passkeys can wait for the second version" }, text: "Should passkeys ship in this version after all? The library is ready." })
+    app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 4, version: 1, actor: .User, at_: 3600000, outdated: .Some(true),
+        anchor: .Text { quote: "a separate signup page" }, text: "Is signup in scope?" })
+    app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 5, version: 2, actor: .User, at_: 2400000, resolved: .Some(true),
+        anchor: .Document, text: "Looks right overall." })
     if name == "hub-artifacts-expanded" {
         app.hub.reader.expanded = true
         app.hub.reader.quote = "keeps the old `/signin` URL working"
@@ -348,7 +364,7 @@ priv fn artifact_fixture(mut app: App, name: str) {
     }
     if name == "hub-artifacts-share" || name == "hub-artifacts-shared" {
         let link: Option<str> = if name == "hub-artifacts-shared" { .Some("http://studio.local/shared/example") } else { .None }
-        app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: move link, comments: 1 })
+        app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: move link, comments: 0 })
     }
 }
 

@@ -511,18 +511,39 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
         ftll.design.rule(mut v, t, "tabs-rule")
     }
     if route.path == "artifacts" && !app.hub.studio.slug.is_empty() {
-        ftll.design.button(mut v, t, "close", "Close Studio", .Hub(.Studio(false)))
-        if app.hub.studio.cdns.is_empty() {
-            let hosts = studio_libraries(app.hub.studio.html)
-            if !hosts.is_empty() {
-                let names = std.text.join(hosts, ", ")
-                ftll.design.paragraph(mut v, t, "consent", "This page requests scripts from $names. They can read the data available to this page.", t.ink2)
-                ftll.design.button(mut v, t, "libraries", "Allow for this page", .Hub(.Libraries(app.hub.generation)))
+        v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
+        let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X6 }
+        v.col("studio-header", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.row("title", ui.Box { align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "name", app.hub.reader.title, ftll.design.TEXT_TITLE, t.ink)
+                v.spacer("space", .Fill, .Hug)
+                ftll.design.button(mut v, t, "close", "Close Studio", .Hub(.Studio(false)))
+            }
+            ftll.design.label(mut v, t, "revision", "Revision ${app.hub.reader.version}", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.rule(mut v, t, "line")
+        }
+        if app.hub.studio.monitor {
+            v.col("example", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+                v.col("frame", ui.Box { style: v.style(ui.Style { bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+                    sample_monitor(mut v, t)
+                }
+            }
+        } else { v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height }) }
+        v.col("permissions", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
+            if app.hub.studio.cdns.is_empty() {
+                let hosts = studio_libraries(app.hub.studio.html)
+                if !hosts.is_empty() {
+                    let names = std.text.join(hosts, ", ")
+                    ftll.design.label(mut v, t, "libraries", "Allow external libraries?", ftll.design.TEXT_UI_STRONG, t.ink)
+                    ftll.design.paragraph(mut v, t, "consent", "Scripts from $names can read the data available to this page.", t.ink2)
+                    if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", "Allow for this page", .Hub(.Libraries(app.hub.generation))) }
+                }
+            }
+            if !app.hub.studio.topics.is_empty() {
+                ftll.design.rule(mut v, t, "line")
+                ftll.design.heading(mut v, t, "topics", "Shared with this page", std.text.join(app.hub.studio.topics, " · "))
             }
         }
-        v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
-        if app.hub.studio.monitor { sample_monitor(mut v, t); return }
-        v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height })
         return
     }
     v.scroll("hub-${route.path}", ui.Box { h: .Fill }) { mut v =>
@@ -556,15 +577,32 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
         let goal = hub.settings.goal.clone() ?? "Overview"
-        ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.BRAND_PAGE_TITLE)
-        if hub.alert is .Some(alert) { ftll.design.label(mut v, t, "alert", alert.message, ftll.design.TEXT_UI, t.failure) }
-        ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
-        if hub.enabled {
-            ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)))
-            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
-                ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
-                if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
+        let wide = app.hub.width >= 710.0
+        v.col("summary", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            v.row("heading", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                v.col("goal", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.BRAND_PAGE_TITLE)
+                    ftll.design.label(mut v, t, "count", "${app.hub.name} · ${hub.workers.len()} agents", ftll.design.TEXT_UI, t.ink2)
+                }
+                if wide && hub.enabled {
+                    ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                    ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)), ftll.design.Button { tone: .Primary })
+                }
+            }
+            if !wide && hub.enabled {
+                v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                    ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)))
+                }
+            }
+            if hub.alert is .Some(alert) { ftll.design.paragraph(mut v, t, "alert", alert.message, t.failure) }
+            for ticket in app.files.inbox.rows {
+                if !project_ticket(app, ticket) { continue }
+                ftll.design.rule(mut v, t, "line")
+                ftll.design.paragraph(mut v, t, "question", ticket.title, t.ink, ftll.design.TEXT_UI_STRONG)
+                if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
+                ftll.design.button(mut v, t, "answer", "Review request", .Hub(.Ticket(ticket.revision)))
+                break
             }
         }
         v.row("links", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -574,6 +612,11 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         }
         if !hub.workers.is_empty() { activity_chart(app, mut v, hub) }
         hub_workers(app, mut v, hub, false)
+        v.row("settings", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
+            if hub.enabled && !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
+            if hub.enabled && hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
+        }
         return
     }
     ftll.design.label(mut v, t, "empty", "No swarm for this project", ftll.design.FONT_HEADING, t.ink2)

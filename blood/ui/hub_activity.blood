@@ -132,7 +132,7 @@ priv fn activity_lane(app: App, mut v: ui.View<Msg>, index: u64, worker: ftll.pr
         v.row("track", ui.Box { h: .Fixed(12.0) }) { mut v =>
             let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
             let unit = std.num.max(0.0, app.hub.width - pad * 2.0 - 154.0 - ftll.design.SPACE_X3) / 60.0
-            let colors = [t.well, t.ink3, t.live, t.palette.chart_3, t.failure]
+            let colors = [t.well, t.ink3, t.palette.live, t.palette.chart_3, t.failure]
             let start: u64 = 0
             while start < marks.len() {
                 let end = start + 1
@@ -153,7 +153,7 @@ priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.pro
         ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.TEXT_UI_STRONG, t.ink)
         for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i]) }
         v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.label(mut v, t, "live", "Running", ftll.design.TEXT_CAPTION, t.live)
+            ftll.design.label(mut v, t, "live", "Running", ftll.design.TEXT_CAPTION, t.palette.live)
             ftll.design.label(mut v, t, "done", "Finished", ftll.design.TEXT_CAPTION, t.palette.chart_3)
             ftll.design.label(mut v, t, "event", "Event", ftll.design.TEXT_CAPTION, t.ink3)
         }
