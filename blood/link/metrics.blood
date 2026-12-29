@@ -1,0 +1,69 @@
+namespace ftll.link
+
+/// A live slot's path and most recent matched keepalive round trip.
+/// The wire format rounds positive sub-millisecond measurements up to 1 ms.
+@derive(Copy,Eq)
+pub struct SlotMetrics {
+    pub route: ftll.protocol.machine.Route
+    pub rtt_us: Option<u64> = .None
+    pub rtt_ms: Option<u32> = .None
+}
+
+priv fn measured(route: ftll.protocol.machine.Route,us: Option<u64>) -> SlotMetrics {
+    let .Some(sample) = us else { return SlotMetrics { route } }
+    SlotMetrics { route,rtt_us: us,rtt_ms: .Some(std.num.clamp(sample/1000,1,4294967295).to_u32()) }
+}
+
+priv struct RoundTrip {
+    sent: u64 = 0
+    us: Option<u64> = .None
+}
+
+priv fn record_ack(mut ping: RoundTrip,nonce: u64,now: u64) -> bool {
+    if nonce == 0 || nonce != ping.sent || now < nonce { return false }
+    ping.sent = 0
+    ping.us = .Some(std.num.max(1,(now-nonce)/1000))
+    true
+}
+
+priv fn ip_route(bytes: [u8],quic: bool) -> ftll.protocol.machine.Route {
+    let loopback = false
+    if bytes.len == 4 {
+        loopback = bytes[0] == 127
+        if bytes[0] == 10 || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+           (bytes[0] == 192 && bytes[1] == 168) || (bytes[0] == 169 && bytes[1] == 254) { return .Lan }
+    } else if bytes.len == 16 {
+        if (bytes[0] & 254) == 252 || (bytes[0] == 254 && (bytes[1] & 192) == 128) { return .Lan }
+        loopback = bytes[15] == 1
+        for i in 0..15 { if bytes[i] != 0 { loopback = false; break } }
+    }
+    if loopback { return if quic { .Lan } else { .Local } }
+    .Direct
+}
+
+priv fn address_route(address: std.sys.SocketAddr,quic: bool) -> ftll.protocol.machine.Route {
+    match address {
+        .V4 { ip,.. } => ip_route(ip.octets(),quic)
+        .V6 { ip,.. } => ip_route(ip.octets(),quic)
+    }
+}
+
+pub fn Host.metrics(host: Host,id: u64) -> Option<SlotMetrics> {
+    for peer in host.peers {
+        if peer.id == id && peer.live && peer.until != 0 { return .Some(measured(peer.route,peer.rtt.us)) }
+    }
+    .None
+}
+
+pub fn HostBridge.metrics(bridge: HostBridge,id: u64) -> Option<SlotMetrics> {
+    std.sync.Shared.with_mutex(bridge.samples) { mut samples => samples.lookup(id) }
+}
+
+pub fn Host.slot_metrics(host: Host,bridge: HostBridge,id: u64) -> Option<SlotMetrics> {
+    if id >= BRIDGE_FIRST { return bridge.metrics(id) }
+    host.metrics(id)
+}
+
+pub fn HostBridge.clear_metrics(bridge: HostBridge) {
+    std.sync.Shared.with_mutex(bridge.samples) { mut samples => samples.clear() }
+}

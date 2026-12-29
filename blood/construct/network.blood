@@ -109,6 +109,7 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
     }
     let host = ftll.link.QuicHost.open(udp,listener.machine_key,welcome,state.next_peer,.{})?
     defer {
+        bridge.clear_metrics()
         state.next_peer = host.next_id()
         ftll.link.QuicHost.close(move host)
     }
@@ -199,7 +200,7 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
                 let until = announce_at
                 if !servers.is_empty() { until = std.num.min(until,servers[0].tick(bridge,mut poll)?) }
                 host.tick(bridge)?
-                if host.routes(paths,route,info.relay_url) is .Some(links) {
+                if host.routes(bridge,paths,route,info.relay_url) is .Some(links) {
                     info.links = links.clone()
                     report_network(bridge,info)
                 }

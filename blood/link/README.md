@@ -38,3 +38,13 @@ relay. A custom dispatcher taking over after `Paths.upgrade` can use
 
 For TCP, pinned TLS or local streams use `Reconnect.run`. See
 [the port inventory](PORT.md) for the wire format, limits and verification.
+
+## Accepted connections
+
+Call `host.slot_metrics(bridge, slot)` to read the current route and RTT for
+an admitted slot. `host.metrics(slot)` covers TCP, TLS and SSH child sockets.
+`bridge.metrics(slot)` covers QUIC. Missing sessions return `.None`.
+Both `rtt_us` and `rtt_ms` are optional until a matching keepalive response
+or a verified direct path measurement arrives. A route change discards
+the old sample. Use the route for display only. Authentication still checks
+the transport, credentials and peer key independently.

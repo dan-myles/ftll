@@ -21,7 +21,7 @@ pub shareable extern service OpenSsl {
     priv fn finish(p: std.ffi.MutPtr<u8>, @ptr mut digest: [u8], mut len: u32) -> i32 = "EVP_DigestFinal_ex"
     priv fn quic(fd: i32, seed: [u8], ip: [u8], port: u16) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_quic"
     priv fn public_key(seed: [u8], mut out: [u8]) -> i32 = "ftll_ssl_public"
-    priv fn peer_port(p: std.ffi.MutPtr<u8>) -> u16 = "ftll_ssl_peer_port"
+    priv fn peer_address(p: std.ffi.MutPtr<u8>,mut out: [u8]) -> u64 = "ftll_ssl_peer_address"
     priv fn remote(p: std.ffi.MutPtr<u8>, mut out: [u8]) -> i32 = "ftll_ssl_remote"
     priv fn connection(p: std.ffi.MutPtr<u8>) -> Option<std.ffi.MutPtr<u8>> = "ftll_ssl_accept_connection"
     priv fn conclude(p: std.ffi.MutPtr<u8>,flags: u64) -> i32 = "SSL_stream_conclude"

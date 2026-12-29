@@ -31,6 +31,8 @@ priv linear struct SocketState {
     refusal: Option<str> = .None
     until: u64
     ping: u64 = 0
+    rtt: RoundTrip = RoundTrip {}
+    route: ftll.protocol.machine.Route = .Ssh
     local: u32 = MAX_HANDSHAKE
     limit: u32 = MAX_HANDSHAKE
     input: Vec<u8> = []
@@ -269,7 +271,8 @@ priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll
             .Handshake(_) => fail .InvalidHandshake
             .Goodbye(_) => { peer.until = 0; return }
             .Ping(nonce) => queue_frame(mut peer, .Pong(nonce), now)?
-            .Pong(_) | .Unknown(_) => ()
+            .Pong(nonce) => { let _ = record_ack(mut peer.rtt,nonce,now) }
+            .Unknown(_) => ()
             _ => events.push(.Message(peer.id, move frame))
         }
     }
@@ -279,8 +282,12 @@ priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll
 priv fn attach(mut host: Host, move fd: std.os.Fd, now: u64) needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
     let id = host.next
     host.next += 1
-    let remote = (std.os.peer_addr(fd) ?? 0) >> 24 != 127
-    let peer = SocketState { fd, id, remote, until: now + host.limits.handshake_ns }
+    let address = socket_address(fd) catch {
+        std.os.Errno { .. } => { std.os.close_quiet(move fd); fail .Closed }
+    }
+    // Keep local credential eligibility restricted to IPv4 loopback.
+    let remote = match address { .V4 { ip,.. } => ip.octets()[0] != 127, _ => true }
+    let peer = SocketState { fd, id, remote, route: address_route(address,false), until: now + host.limits.handshake_ns }
     errdefer dispose_peer(move peer)
     let active: u64 = 0
     for other in host.peers { if other.live { active += 1 } }
@@ -306,6 +313,7 @@ priv fn advance(mut peer: SocketState, mut poll: std.sys.Poller, identity: Serve
     if now >= peer.until || now >= peer.write_end { fail .Timeout }
     if peer.live && now >= peer.ping {
         queue_frame(mut peer, .Ping(now), now)?
+        peer.rtt.sent = now
         peer.ping = now + KEEPALIVE_NS
     }
     if !peer.stalled && (readable || peer.pending || (writable && peer.want_write)) {
@@ -350,14 +358,18 @@ pub fn Host.wait_http(mut host: Host, listener: std.os.Fd, identity: ServerIdent
     wait_sockets(mut host, listener, identity, welcome, until, true, mut http, peek)?
 }
 
-priv fn handoff(mut poll: std.sys.Poller, move socket: SocketState, mut http: Vec<HttpSocket>)
-    needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, std.os.Errno } {
+priv fn socket_address(fd: std.os.Fd) -> std.sys.SocketAddr needs { std.os.Libc } fails { std.os.Errno } {
     let address = std.os.SockAddrIn { len: 0, family: 0, port: 0, addr: 0, zero: [0;120] }
     let len = std.os.SockLen { len: 128 }
+    let _ = std.os.Libc.getpeername(fd.borrow().raw_fd(), mut address, mut len)?
+    std.os.sockaddr_decode(address, len.len)?
+}
+
+priv fn handoff(mut poll: std.sys.Poller, move socket: SocketState, mut http: Vec<HttpSocket>)
+    needs { std.sys.Poll, std.os.Libc, OpenSsl } fails { std.sys.IoError, std.os.Errno } {
     errdefer dispose_peer(move socket)
     std.sys.Poll.deregister_fd(mut poll, socket.fd.borrow())?
-    let _ = std.os.Libc.getpeername(socket.fd.borrow().raw_fd(), mut address, mut len)?
-    let peer = std.os.sockaddr_decode(address, len.len)?
+    let peer = socket_address(socket.fd)?
     let SocketState { fd, until, .. } = move socket
     http.push_linear(HttpSocket { fd, peer, until })
 }
@@ -462,6 +474,7 @@ pub enum BridgeOutput {
 }
 
 pub struct HostBridge {
+    priv samples: std.sync.Shared<std.sync.Mutex<Map<u64,SlotMetrics>>>
     priv driver: std.sync.Shared<std.sync.Mutex<Option<std.sys.Waker>>>
     pub rebind: std.sync.Channel<str>
     pub network: std.sync.Channel<ftll.protocol.machine.Network>
@@ -471,7 +484,7 @@ pub struct HostBridge {
 }
 
 pub fn HostBridge.new(waker: std.sys.Waker) -> HostBridge {
-    HostBridge { driver: std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None), rebind: std.sync.Channel.new<str>(4), network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
+    HostBridge { samples: std.sync.Shared.new_mutex(Map.new<u64,SlotMetrics>()), driver: std.sync.Shared.new_mutex<Option<std.sys.Waker>>(.None), rebind: std.sync.Channel.new<str>(4), network: std.sync.Channel.new<ftll.protocol.machine.Network>(16), ingress: std.sync.Channel.new<BridgeEvent>(1024), egress: std.sync.Channel.new<BridgeOutput>(1024), waker: waker.share() }
 }
 
 // Close both channels before joining a driver that may be waiting on either.
@@ -484,7 +497,8 @@ pub fn HostBridge.stop(bridge: HostBridge) {
 }
 
 pub fn HostBridge.release(move bridge: HostBridge) {
-    let HostBridge { driver, rebind, network, ingress, egress, waker } = move bridge
+    let HostBridge { samples, driver, rebind, network, ingress, egress, waker } = move bridge
+    std.sync.Shared.release_mutex(move samples)
     std.sync.Shared.release_mutex_with(move driver) { move old =>
         match move old { .Some(wake) => std.sys.Waker.release(move wake), .None => () }
     }

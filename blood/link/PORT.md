@@ -23,7 +23,7 @@ processes use `std.sys.ProcSys`.
 | src/rng.rs | reconnect.blood uses std.sys.Random and ftll.retry |
 | src/stdio.rs | stdio.blood, transport.blood |
 | src/tls.rs | tls.blood, openssl.c, tls_tests.blood, tests/roots.c, rebuild-openssl.sh. The construct peeks at the first byte in its listen.blood |
-| src/traffic.rs | traffic.blood |
+| src/traffic.rs | traffic.blood, metrics.blood, host.blood, quic_host.blood |
 | src/transport.rs | transport.blood, quic.blood |
 | tests/it/main.rs | Blood discovers package tests |
 | tests/it/behavior.rs | behavior_tests.blood |
