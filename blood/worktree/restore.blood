@@ -20,29 +20,6 @@ priv fn changes(dir: str, from_tree: str, to_tree: str) -> Vec<ftll.protocol.Res
     rows
 }
 
-pub fn restore_plan(dir: str, run: ftll.protocol.RunId, before: str, last: str, later_turns: u32) -> ftll.protocol.RestorePlan
-    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
-    let now = capture(dir)?
-    let personal = Set.new<str>()
-    for row in changes(dir, last, now)? { let _ = personal.insert(row.path.clone()) }
-    let rows = changes(dir, now, before)?
-    let files: Vec<ftll.protocol.RestoreFile> = []
-    let yours: u32 = 0
-    for first in [true, false] {
-        for row in rows {
-            if personal.contains(row.path) != first { continue }
-            if first { yours += 1 }
-            if files.len() < ftll.protocol.MAX_RESTORE_FILES {
-                let item = row.clone()
-                item.yours = first
-                files.push(item)
-            }
-        }
-    }
-    let more = (rows.len() - files.len()).to_u32()
-    ftll.protocol.RestorePlan { run: run.clone(), now, files, more, yours, later_turns }
-}
-
 priv fn remove_leaf(dir: std.os.DirFd, names: [str], at: u64) needs { std.os.Libc } fails { std.os.Errno } {
     if at + 1 == names.len() { dir.unlink_at(names[at], 0)?; return }
     let sub = dir.open_dir_at_nofollow(names[at])?

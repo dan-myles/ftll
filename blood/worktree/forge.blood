@@ -103,12 +103,6 @@ priv fn api(repo: GitLab, suffix: str, method: str, fields: [str]) -> str needs 
     cli(repo.bin, repo.dir, args)?
 }
 
-pub fn gh_view(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
-    if number == 0 { fail .Invalid }
-    let fields = "number,url,title,state,updatedAt,closedAt,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles"
-    cli(std.sys.Env.var("FTLL_GH") ?? "gh", dir, ["pr", "view", "$number", "--json", fields])?
-}
-
 pub fn local_forge(dir: str) -> ftll.protocol.Forge needs { std.sys.Process, std.sys.Env, std.os.Libc } {
     let found: Option<GitLab> = try gitlab(dir)
     let .Some(repo) = found else { return .Unknown }

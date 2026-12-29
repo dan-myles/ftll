@@ -5,11 +5,17 @@ priv layer Fixture: GitHub {
     fn diff(_path: str) -> str fails { ftll.construct.Rejected } { fail incomplete() }
     fn request(method: str, path: str, body: str, _fresh: bool) -> str fails { ftll.construct.Rejected } {
         if method == "POST" && path == "/graphql" {
+            if body.contains("ReviewedHead") {
+                return r#"{"data":{"repository":{"pullRequest":{"number":3,"id":"PR","state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}"#
+            }
+            if body.contains("mutation Merge") && body.contains(r#""expectedHeadOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""#) {
+                return r#"{"data":{"mergePullRequest":{"pullRequest":{"merged":true}}}}"#
+            }
             if body.contains("ThreadIssue") { return r#"{"data":{"repository":{"issue":{"number":3}}}}"# }
             if body.contains("ReviewPage") { return r#"{"data":{"repository":{"pullRequest":{"number":3,"headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","files":{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"next"}}}}}}"# }
             if body.contains("ReviewFiles") { return r#"{"data":{"repository":{"pullRequest":{"headRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","files":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}}}"# }
         }
-        if path == "/repos/org/app/issues/3/comments" && method == "POST" && body == r#"{"body":"hello"}"# { return "{}" }
+        if path == "/repos/org/app/issues/3/comments" && method == "POST" && body == r#"{"body":"--body-file=/private/file"}"# { return "{}" }
         fail incomplete()
     }
 }
@@ -28,15 +34,19 @@ test "forge edits replay committed outcomes and refuse ambiguous or changed requ
         defer ftll.store.close(move db)
         for sql in forge_edits_subject().steps { db.batch(sql)? }
         let .Some(key) = ftll.protocol.RepoKey.parse("github.com/org/app") else { fail incomplete() }
-        let cmd = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 3, act: .Comment { body: "hello" } })
+        let cmd = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 3, act: .Comment { body: "--body-file=/private/file" } })
         provide { Fixture } {
             edit(db,"r",key,cmd,1)?
+            pull_change(key,3,.Comment { body: "--body-file=/private/file" })?
+            pull_change(key,3,.Merge { method: .Squash, head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" })?
+            let .Err(stale) = try pull_change(key,3,.Merge { method: .Squash, head: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }) else { fail incomplete() }
+            assert stale.message.contains("Refresh")
             let .Err(error) = try review(key,.Page { number: 3 }) else { fail incomplete() }
             assert error.message.contains("changed")
         }
         provide { Offline } {
             edit(db,"r",key,cmd,2)?
-            let changed = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 4, act: .Comment { body: "hello" } })
+            let changed = ftll.protocol.Command.Issues(.Act { project: ftll.protocol.ProjectId { value: "p" }, number: 4, act: .Comment { body: "--body-file=/private/file" } })
             let replay: Option<()> = try edit(db,"r",key,changed,2)
             assert replay.is_none()
             db.batch("UPDATE forge_edits SET outcome=NULL")?
