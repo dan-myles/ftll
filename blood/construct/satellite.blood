@@ -81,6 +81,17 @@ priv fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, cursor: Cur
                     .Ok { reply: move value }
                 }
                 let _ = delivered(db, request, outcome, now_ms())?
+                if request.starts_with("queue/") {
+                    for item in pending_answers(db)? {
+                        if item.request == request {
+                            let _ = finish_answer(db, item.entry, item.attempt, outcome, now_ms()) catch {
+                                Rejected { .. } => fail ftll.store.Error.Invalid
+                                _ => ?
+                            }
+                            break
+                        }
+                    }
+                }
                 pending = send_next(db, machine, mut link, stream)?
             }
             _ => fail ftll.link.LinkError.Protocol("Unexpected satellite frame")

@@ -133,4 +133,5 @@ pub fn recover(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite,
         let _ = relay_shell(db, mirror)?
     }
     recover_registry(db, now)?
+    resume_answers(db, dir, now)?
 }

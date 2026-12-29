@@ -139,3 +139,56 @@ pub fn finish_answer(db: ftll.store.Db, entry: str, attempt: i64, outcome: Outco
     db.commit()?
     true
 }
+
+priv struct Holder {
+    machine: str
+    log: str
+}
+
+priv fn holder(db: ftll.store.Db, dir: str, thread: str) -> Option<Holder> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let pin = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(thread.clone())])?
+    let found: Option<Holder> = .None
+    for row in db.query("SELECT mirrors.log,mirrors.machine FROM mirrors JOIN machines ON machines.id=mirrors.machine AND mirrors.log=json_extract(machines.json,'$.log')", [])? {
+        let log = row[0].text()?
+        if pin is .Some(current) {
+            if current != log { continue }
+        }
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.thread(thread)?.is_none() { continue }
+        if found.is_some() { fail Rejected { code: "conflict", message: "More than one machine holds thread $thread" } }
+        found = .Some(Holder { machine: row[1].text()?, log: log.clone() })
+    }
+    found
+}
+
+pub fn resume_answers(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    for pending in pending_answers(db)? {
+        let thread = pending.route.thread.value
+        if outbox_state(db, pending.request)? is .Some(state) {
+            if state is .Delivered(outcome) {
+                let _ = finish_answer(db, pending.entry, pending.attempt, outcome, now)?
+            }
+            continue
+        }
+        let .Some(target) = holder(db, dir, thread)? else { continue }
+        let command = std.json.Value.parse(std.json.encode(pending.route.command)) catch { _ => fail .Invalid }
+        let _ = enqueue(db, pending.request, target.machine, command, .Some(thread.clone()), DAY_MS, now) catch {
+            Rejected { code: "conflict", .. } => continue
+            _ => ?
+        }
+    }
+}
+
+priv fn queue_request(db: ftll.store.Db, dir: str, command: ftll.protocol.QueueCommand, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Answer { entry, answer } = command else { fail unsupported() }
+    if entry.len() > 512 { fail bad_request() }
+    let parts = entry.split(":")
+    if parts.len() != 3 || (parts[0] != "approval" && parts[0] != "input") { fail unsupported() }
+    let .Some(target) = holder(db, dir, parts[1])? else { fail Rejected { code: "not_found", message: "No such thread" } }
+    let mirror = ftll.store.open_mirror(mirror_path(dir, target.log)?, target.log, false)?
+    defer ftll.store.close(move mirror)
+    let _ = claim_answer(db, mirror, entry, answer, now)?
+    resume_answers(db, dir, now)?
+    std.json.encode(ftll.protocol.CoreReply.Accepted)
+}
