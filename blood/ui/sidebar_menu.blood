@@ -51,6 +51,9 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .EditProject => "Edit project"
         .Add => "Add project"
         .Create => "Create project"
+        .Clone => "Clone repository"
+        .Jobs => "Clones"
+        .Workspace => "Choose workspace"
         .Archive => "Archive threads?"
         .Restore => "Restore threads?"
         .Confirm => "Delete threads?"
@@ -65,10 +68,13 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         match menu {
             .None => ()
             .Thread => side_thread_menu(app, mut v)
+            .Workspace(p) => side_workspace_menu(app, mut v, p)
+            .Jobs => side_clone_menu(app, mut v)
             .Project(p) => {
                 let project = s.projects[p]
                 side_option(mut v, t, "New thread", .New(p, false))
                 if project.git != .Some(false) { side_option(mut v, t, "New worktree", .New(p, true)) }
+                side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
                 side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
                 side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
                 side_option(mut v, t, "Archive project", .ProjectArchive(p))
@@ -77,6 +83,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 for p in 0..s.projects.len() {
                     let project = s.projects[p]
                     if project.sidebar.archived || project.sidebar.scratch { continue }
+                    if menu == .Move && !side_can_move(s, p) { continue }
                     side_link(mut v, t, "project-$p", project.name, if menu == .Move { .Move(p) } else { .New(p, false) }, ftll.design.GLYPH_FOLDER, "")
                 }
                 if menu == .New { side_option(mut v, t, "Add project", .Show(.Add), ftll.design.GLYPH_PLUS) }
@@ -108,14 +115,22 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, "Cancel", .Cancel)
             }
             _ => {
-                let hint = match menu { .Add => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
+                let hint = match menu { .Clone => "Repository URL", .Add => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
                 ftll.design.field(mut v, t, "edit", hint, app.side.edit, { move text => .Side(.Edit(move text)) })
                 v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
+                if menu == .Create || menu == .Clone {
+                    ftll.design.field(mut v, t, "parent", "Parent folder (optional)", app.side.setup.parent, { move text => .Side(.Parent(move text)) })
+                }
+                if menu == .Add || menu == .Clone || menu == .Create { side_machines(app, mut v, .None) }
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
                 if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
-                let submit = match menu { .Add => "Add project", .Create => "Create project", _ => "Save" }
+                let submit = match menu { .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
                 ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
-                if menu == .Add { side_option(mut v, t, "Create a new project", .Show(.Create)) }
+                if menu == .Add {
+                    side_option(mut v, t, "Create a new project", .Show(.Create))
+                    side_option(mut v, t, "Clone repository", .Show(.Clone))
+                    side_option(mut v, t, "View clones", .Jobs)
+                }
             }
         }
     }

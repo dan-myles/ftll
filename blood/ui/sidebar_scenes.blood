@@ -26,7 +26,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
     side_area_receive(mut app, .Shell(move shell))
     app.headless = true
     app.side.list.working = name == "sidebar-working"
-    if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false) }
+    if name == "sidebar-settled" { app.side.list.collapsed.insert("settled", false); app.side.list.scroll = ftll.design.SIZE_THREAD * 3.0 }
     if name == "sidebar-grouped" { app.side.list.order = .Time }
     if name == "sidebar-search" { app.side.list.page = .Search; app.side.list.query = "event" }
     if name == "sidebar-archived" { app.side.list.page = .Archive }

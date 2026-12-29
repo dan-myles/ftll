@@ -107,7 +107,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 }
                 side_pick(mut app.side.list, i, .None, false, false)
                 side_organize(mut app, .Shelve(next))
-            } else if code == 4 { app.side.menu = .Add }
+            } else if code == 4 { app.side.setup = SideSetup {}; app.side.menu = .Add }
             else { side_page(mut app.side, match code { 1 => .Inbox, 2 => .Search, 3 => .Archive, _ => .Threads }) }
         }
         .Page(page) => side_page(mut app.side, page)
@@ -210,6 +210,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.menu_x = ftll.design.SIZE_RAIL + ftll.design.SPACE_X3
                 app.side.menu_y = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X4
             }
+            if menu == .Add || menu is .Workspace { app.side.setup = SideSetup {} }
             app.side.menu = menu
             app.side.edit = ""
             if menu is .EditProject(p) {
@@ -224,12 +225,25 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Icon(icon) => app.side.icon = icon
         .Color(color) => app.side.color = .Some(color)
         .Edit(text) => app.side.edit = move text
+        .Parent(text) => app.side.setup.parent = move text
+        .Machine(machine) => app.side.setup.machine = move machine
+        .Jobs => side_jobs(mut app, .None)
+        .StopClone(n) => side_jobs(mut app, .Some(n))
+        .Member(p) => {
+            if app.side.setup.members.remove(p).is_none() { app.side.setup.members.insert(p, true) }
+        }
+        .Workspace(p, worktree) => side_workspace(mut app, p, worktree)
+        .Submit => {
+            if app.side.menu == .Clone || app.side.menu == .Create || app.side.menu == .Add { side_create(mut app) }
+            else { side_organize(mut app, .Submit) }
+        }
         .New(p, worktree) => {
             if app.side.opening.is_some() || p >= app.side.list.projects.len() { return }
             let project = app.side.list.projects[p].id.clone()
             let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project: move project, workspace: if worktree { .NewWorktree {} } else { .Local } }))
             app.side.opening = .Some(serial)
             app.side.menu = .None
+            app.side.list.release_order()
         }
         .Undo => {
             let changes = std.mem.replace(mut app.side.undo, [])
@@ -244,6 +258,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
 priv fn side_organize(mut app: App, action: SideMsg) {
     let name = app.side.edit.trim()
     let menu = app.side.menu
+    if action is .Move(p) && !side_can_move(app.side.list, p) { app.problem = "Choose a checkout on the same machine after the turn finishes"; return }
     if action is .Shelve(shelf) {
         app.side.restores.clear()
         for id in app.side.list.selected.keys_view() {
@@ -280,15 +295,10 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     }
     if action is .Submit && menu != .Group && menu != .Confirm && name.is_empty() { app.problem = "Enter a name or folder path"; return }
     if action is .Shelve { app.side.undo.clear(); app.side.placing.clear() }
-    if action is .Submit && (menu == .Add || menu == .Create || menu is .EditProject) {
-        let cmd: ftll.protocol.Command = if menu == .Add { .Core(.ProjectAdd { path: name.clone() }) }
-        else {
-            let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
-            if menu is .EditProject(p) {
-                let project = app.side.list.projects[p]
-                .Core(.ProjectIdentity { project: project.id.clone(), name: move title, icon: app.side.icon, color: app.side.color })
-            } else { .Repo(.ProjectCreate { name: move title }) }
-        }
+    if action is .Submit && menu is .EditProject(p) {
+        let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = move message; return } }
+        let project = app.side.list.projects[p].id.clone()
+        let cmd: ftll.protocol.Command = .Core(.ProjectIdentity { project: move project, name: move title, icon: app.side.icon, color: app.side.color })
         let _ = area_request(mut app, .Side, move cmd)
     } else if action is .ProjectPin(p) {
         let project = app.side.list.projects[p]

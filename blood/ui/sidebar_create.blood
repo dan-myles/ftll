@@ -1,0 +1,153 @@
+namespace ftll.ui
+
+pub struct SideSetup {
+    machine: Option<ftll.protocol.MachineId> = .None
+    parent: str = ""
+    pending: Option<u64> = .None
+    jobs: Vec<ftll.protocol.CloneJob> = []
+    members: Map<u64, bool> = Map.new()
+}
+
+priv fn side_can_move(s: SideList, p: u64) -> bool {
+    if s.selected.len() != 1 || p >= s.projects.len() { return false }
+    let .Some(i) = s.index.lookup(s.selected.keys_view()[0]) else { return false }
+    let thread = s.rows[i].data
+    let project = s.projects[p]
+    if thread.status.is_running() || project.id == thread.project || project.sidebar.archived || project.sidebar.scratch { return false }
+    let .Some(machine) = thread.machine else { return true }
+    for checkout in project.checkouts { if checkout.machine == machine { return true } }
+    false
+}
+
+priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
+    let seen: Set<str> = Set.new()
+    let selected = app.side.setup.machine
+    for p in 0..app.side.list.projects.len() {
+        if owner.is_some() && owner != .Some(p) { continue }
+        for checkout in app.side.list.projects[p].checkouts {
+            let machine = checkout.machine
+            if !seen.insert(machine.value.clone()) { continue }
+            if seen.len() == 1 {
+                side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
+            }
+            side_link(mut v, app.theme, "machine-${machine.value}", machine.value, .Machine(.Some(machine.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(machine.clone()) { "✓" } else { "" })
+        }
+    }
+}
+
+priv fn side_workspace_menu(app: App, mut v: ui.View<Msg>, owner: u64) {
+    let t = app.theme
+    let projects = app.side.list.projects
+    side_machines(app, mut v, .Some(owner))
+    for p in 0..projects.len() {
+        let project = projects[p]
+        if p == owner || project.sidebar.scratch || project.sidebar.archived { continue }
+        side_link(mut v, t, "member-$p", project.name, .Member(p), ftll.design.GLYPH_FOLDER, if app.side.setup.members.contains(p) { "✓" } else { "" })
+    }
+    if app.side.setup.members.is_empty() {
+        side_option(mut v, t, "Use checkout", .Workspace(owner, false))
+        if projects[owner].git != .Some(false) {
+            ftll.design.field(mut v, t, "base", "Base branch (optional)", app.side.edit, { move text => .Side(.Edit(move text)) })
+            side_option(mut v, t, "New worktree", .Workspace(owner, true))
+        }
+    } else { side_option(mut v, t, "Start with ${app.side.setup.members.len() + 1} repositories", .Workspace(owner, false)) }
+}
+
+priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
+    if app.side.opening.is_some() || app.side.menu != .Workspace(owner) { return }
+    let project = app.side.list.projects[owner].id.clone()
+    let workspace: ftll.protocol.WorkspaceChoice = .Local
+    if !app.side.setup.members.is_empty() {
+        let members: Vec<ftll.protocol.Repository> = []
+        let indexes: Vec<u64> = [owner]
+        for i in 0..app.side.list.projects.len() { if app.side.setup.members.contains(i) { indexes.push(i) } }
+        for i in indexes {
+            let item = app.side.list.projects[i]
+            let .Some(folder) = ftll.protocol.project_slug(item.name) else { app.problem = "Choose a project with a valid folder name"; return }
+            members.push(ftll.protocol.Repository { project: item.id.clone(), folder: move folder })
+        }
+        ftll.protocol.check_layout(project, members) catch { e => { app.problem = e.message.clone(); return } }
+        workspace = .Repositories { members: move members }
+    } else if worktree {
+        let base = app.side.edit.trim()
+        workspace = .NewWorktree { base: if base.is_empty() { .None } else { .Some(base.clone()) } }
+    }
+    let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
+    let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: move project, workspace: move workspace, on_: move on_ }))
+    app.side.opening = .Some(serial)
+    app.side.menu = .None
+    app.side.list.release_order()
+}
+
+priv fn side_create(mut app: App) {
+    if app.side.setup.pending.is_some() { return }
+    let text = app.side.edit.trim()
+    if text.is_empty() { app.problem = "Enter a name, path or URL"; return }
+    if app.side.menu == .Clone && !ftll.protocol.clone_url_ok(text) { app.problem = "Enter a valid repository URL"; return }
+    let machine = app.side.setup.machine.clone()
+    let path = app.side.setup.parent.trim()
+    let parent: Option<str> = if path.is_empty() { .None } else { .Some(path.clone()) }
+    let command: ftll.protocol.Command = match app.side.menu {
+        .Add if machine.is_none() => .Core(.ProjectAdd { path: text.clone() })
+        .Add => .Placement(.ProjectAdd { path: text.clone(), machine: move machine })
+        .Clone => .Repo(.CloneStart { url: text.clone(), parent: move parent, machine: move machine })
+        .Create => {
+            let name = ftll.protocol.project_name(text) catch { e => { app.problem = e.message.clone(); return } }
+            .Repo(.ProjectCreate { name: move name, parent: move parent, machine: move machine })
+        }
+        _ => return
+    }
+    let serial = area_request(mut app, .Side, move command)
+    app.side.setup.pending = .Some(serial)
+}
+
+priv fn side_jobs(mut app: App, cancel: Option<u64>) {
+    if app.side.setup.pending.is_some() { return }
+    let cmd: ftll.protocol.RepoCommand = if cancel is .Some(n) {
+        let .Some(job) = app.side.setup.jobs.get_view(n) else { return }
+        .CloneCancel { job: job.id.clone(), machine: job.machine.clone() }
+    } else { .CloneList { machine: app.side.setup.machine.clone() } }
+    let serial = area_request(mut app, .Side, .Repo(move cmd))
+    app.side.setup.pending = .Some(serial)
+    app.side.menu = .Jobs
+}
+
+priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) {
+    if app.side.setup.pending != .Some(serial) { return }
+    app.side.setup.pending = .None
+    if app.side.menu != .Create && app.side.menu != .Add && app.side.menu != .Clone && app.side.menu != .Jobs { return }
+    match reply {
+        .Repo(.Clones { jobs }) => app.side.setup.jobs = jobs.clone()
+        .Repo(.Clone { job }) => {
+            app.side.menu = .Jobs
+            if app.side.setup.jobs.is_empty() { app.side.setup.jobs.push(job.clone()) }
+            else {
+                for i in 0..app.side.setup.jobs.len() {
+                    if app.side.setup.jobs[i].id == job.id { app.side.setup.jobs[i] = job.clone(); break }
+                }
+            }
+        }
+        .Repo(.Created { project, note }) => {
+            app.side.menu = .None
+            app.side.list.release_order()
+            app.notice = .Some(note.clone() ?? "Added ${project.name}")
+            if app.side.opening.is_none() {
+                let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone() }))
+                app.side.opening = .Some(id)
+            }
+        }
+        .Core(.Project) => { app.side.menu = .None; app.side.list.release_order() }
+        _ => app.problem = "Unexpected project response"
+    }
+}
+
+priv fn side_clone_menu(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    side_option(mut v, t, "Refresh", .Jobs)
+    for i in 0..app.side.setup.jobs.len() {
+        let job = app.side.setup.jobs[i]
+        let state = match job.state { .Running => job.stage.label(), .Done => "Done", .Cancelled => "Cancelled", .Failed => job.error.clone() ?? "Failed" }
+        ftll.design.row(mut v, t, "clone-$i", job.path, ftll.design.Row { detail: state.clone() })
+        if !job.state.ended() { side_link(mut v, t, "cancel-$i", "Cancel clone", .StopClone(i), ftll.design.GLYPH_X, "") }
+    }
+}

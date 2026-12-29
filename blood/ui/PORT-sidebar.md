@@ -18,7 +18,7 @@ from the reply. A disconnected or unsupported request goes to app.problem.
 | organize/mod.rs, threads.rs, view.rs, when.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Group, pin, settle, snooze presets and archive. Missing free-form civil times and saved view preferences. |
 | organize/identity.rs, relocate.rs, projects/ | sidebar_identity.blood, sidebar_menu.blood, sidebar_actions.blood | Partial. Project name, icon, color, pin, archive, restore and thread move. Missing checkout management, multi-machine transfer and project browser. |
 | organize/import.rs | | Missing transcript import. |
-| create/mod.rs, view.rs | sidebar_actions.blood, sidebar_menu.blood | Partial. Add folder, create project and create local or new-worktree threads. Missing repository selection, clone and publish flow. |
+| create/mod.rs, view.rs | sidebar_create.blood, sidebar_menu.blood | Partial. Add a folder, create or clone on a known machine, refresh or cancel clones, select checkout, base branch or repository group. Missing GitHub browser and custom repository folder names. |
 | create/publish.rs | | Missing publish review and hook approvals. |
 | speech.rs | Desktop and composer owner U0 | Separate work. |
 

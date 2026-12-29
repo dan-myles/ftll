@@ -78,6 +78,14 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
             row.data.status = status
             row.data.activity = .None
         }
+        .ThreadWorktreeParked { branch, .. } => {
+            if row.data.workspace is .Some(workspace) {
+                let updated = workspace.clone()
+                updated.parked = branch.clone()
+                row.data.workspace = .Some(move updated)
+            }
+            return false
+        }
         .ThreadPlaced { place, .. } => { row.data.sidebar.place(place, at); return true }
         .ThreadUnreadSet { unread, .. } => { row.data.sidebar.unread = unread; return false }
         .ThreadSlotWait { waiting, .. } => { row.data.sidebar.waiting_for_slot = .Some(waiting); return false }
