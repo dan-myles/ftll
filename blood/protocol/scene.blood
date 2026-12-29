@@ -1,0 +1,151 @@
+namespace ftll.protocol
+
+@derive(Eq, std.Json)
+pub struct SceneTake {
+    pub n: u32,
+    pub tool: str,
+    pub summary: str,
+    pub at: i64,
+}
+
+@derive(Eq, std.Json)
+pub struct SceneStage {
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    pub takes: Vec<SceneTake> = [],
+    @std.Json(omit_empty) pub busy: Option<str> = .None,
+    @std.Json(omit_empty) pub baku: Option<str> = .None,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum SceneQuality {
+    Draft,
+    Final,
+}
+
+@derive(std.Json)
+pub struct FrameHead {
+    pub take: u32,
+    pub width: u32,
+    pub height: u32,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub quality: SceneQuality,
+    pub render_ms: u32,
+    @std.Json(omit_empty) pub reframed: Option<bool> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "up", rename_all: "snake_case")
+pub enum SceneUp {
+    View {
+        width: u32,
+        height: u32,
+    },
+    Orbit {
+        yaw: f32,
+        pitch: f32,
+        done: bool,
+    },
+}
+
+pub const MAX_DOWN: u64 = 8 * 1024 * 1024
+pub const MAX_UP: u64 = 4 * 1024
+pub const MAX_VIEW_WIDTH: u32 = 1280
+pub const MAX_VIEW_HEIGHT: u32 = 720
+pub const MAX_TAKES: u64 = 200
+
+pub enum SceneDown {
+    Stage(SceneStage),
+    Frame(FrameHead, Vec<u8>),
+}
+
+pub fn SceneDown.framed(message: SceneDown) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    match message {
+        .Stage(stage) => {
+            let body = std.json.encode(stage)
+            bytes.push_u32_be(1 + body.len().to_u32())
+            bytes.push(83)
+            bytes.push_str(body)
+        },
+        .Frame(head, png) => {
+            let text = std.json.encode(head)
+            bytes.push_u32_be(5 + text.len().to_u32() + png.len().to_u32())
+            bytes.push(70)
+            bytes.push_u32_be(text.len().to_u32())
+            bytes.push_str(text)
+            bytes.append_copy(png)
+        },
+    }
+    bytes
+}
+
+pub fn SceneUp.framed(message: SceneUp) -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    let text = std.json.encode(message)
+    bytes.push_u32_be(text.len().to_u32())
+    bytes.push_str(text)
+    bytes
+}
+
+priv fn take_packet(mut buffer: Vec<u8>, limit: u64) -> Option<Vec<u8>> fails { InvalidFrame } {
+    if buffer.len() < 4 { return .None }
+    let len = std.bytes.load_u32_be(buffer, 0).to_u64()
+    if len > limit || len == 0 { fail InvalidFrame { message: "invalid scene message length $len" } }
+    if buffer.len() < 4 + len { return .None }
+    let packet = buffer.slice(4, 4 + len)
+    buffer = buffer.slice(4 + len, buffer.len())
+    .Some(move packet)
+}
+
+pub fn SceneUp.take(mut buffer: Vec<u8>) -> Option<SceneUp> fails { InvalidFrame, std.json.Bad } {
+    let .Some(packet) = take_packet(mut buffer, MAX_UP)? else { return .None }
+    .Some(std.json.decode_bytes<SceneUp>(packet)?)
+}
+
+pub fn SceneDown.take(mut buffer: Vec<u8>) -> Option<SceneDown> fails { InvalidFrame, std.json.Bad } {
+    let .Some(packet) = take_packet(mut buffer, MAX_DOWN)? else { return .None }
+    if packet[0] == 83 {
+        return .Some(.Stage(std.json.decode_bytes<SceneStage>(packet.view_of()[1..packet.len()])?))
+    }
+    if packet[0] != 70 || packet.len() < 5 {
+        fail InvalidFrame { message: "unknown or truncated stage message" }
+    }
+    let end = 5 + std.bytes.load_u32_be(packet, 1).to_u64()
+    if end > packet.len() { fail InvalidFrame { message: "a frame's head runs past its message" } }
+    let head = std.json.decode_bytes<FrameHead>(packet.view_of()[5..end])?
+    .Some(.Frame(move head, packet.slice(end, packet.len())))
+}
+
+test "stage and viewer messages survive a lane cut anywhere" {
+    let legacy = r#"{"takes":[],"busy":"run"}"#
+    assert(std.json.encode(decode<SceneStage>(legacy)?) == legacy)
+    let stage = SceneDown.Stage(SceneStage {
+        name: .Some("Tower.blend"),
+        takes: [SceneTake { n: 1, tool: "run", summary: "added Rock", at: 5 }],
+        busy: .Some("run"),
+        baku: .Some("0.6.1"),
+    })
+    let frame = SceneDown.Frame(FrameHead {
+        take: 1, width: 4, height: 2, yaw: 0.5, pitch: 0.3,
+        quality: .Final, render_ms: 42, reframed: .Some(true),
+    }, [1, 2, 3])
+    let expected = [stage.framed(), frame.framed()]
+    let buffer: Vec<u8> = []
+    let got: Vec<Vec<u8>> = []
+    for bytes in expected {
+        for b in bytes {
+            buffer.push(b)
+            while SceneDown.take(mut buffer)? is .Some(message) { got.push(message.framed()) }
+        }
+    }
+    assert(got == expected)
+    let up = SceneUp.Orbit { yaw: 1.0, pitch: 0.2, done: true }
+    let wire = up.framed()
+    let .Some(back) = SceneUp.take(mut wire)? else { fail InvalidFrame { message: "missing viewer packet" } }
+    assert(back.framed() == up.framed())
+    let huge: Vec<u8> = [255, 255, 255, 255]
+    let rejected: Option<Option<SceneDown>> = try SceneDown.take(mut huge)
+    assert(rejected.is_none())
+}

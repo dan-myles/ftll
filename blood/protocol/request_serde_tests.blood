@@ -10,6 +10,9 @@ test "Rust Request fixtures round trip" {
         r#"{"kind":"blob_put","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":3,"ticket":{"lane":7,"kind":"blob","route":"link"}}"#,
         r#"{"kind":"subscribe_log","after":null,"at":5}"#,
         r#"{"kind":"subscribe_live","thread":"thr_1"}"#,
+        r#"{"kind":"terminal_attach","thread":"thr_1","terminal":"t1","size":{"cols":80,"rows":24},"after":9}"#,
+        r#"{"kind":"terminal_resize","thread":"thr_1","terminal":"t1","size":{"cols":80,"rows":24}}"#,
+        r#"{"kind":"terminal_close","thread":"thr_1","terminal":"t1"}"#,
         r#"{"kind":"terminal_list","thread":"thr_1"}"#,
         r#"{"kind":"subscribe_fleet"}"#,
         r#"{"kind":"subscribe_flows"}"#,
@@ -18,6 +21,8 @@ test "Rust Request fixtures round trip" {
         r#"{"kind":"subscribe_queue"}"#,
         r#"{"kind":"device_watch","lease":"ftll-t-1"}"#,
         r#"{"kind":"scene_watch","thread":"t1"}"#,
+        r#"{"kind":"subscribe_board","view":{"project":"p1","tab":"tasks","sort":"priority","offset":0,"limit":20}}"#,
+        r#"{"kind":"subscribe_canvas","conversation":"chief","after":41}"#,
     ] {
         let message = decode<Request>(line)?
         assert(std.json.encode(message) == line)

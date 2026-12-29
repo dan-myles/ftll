@@ -276,12 +276,23 @@ pub enum Command {
     Core(CoreCommand),
     Config(ftll.protocol.config.Command),
     Hub(ftll.protocol.hub.Command),
+    Automation(ftll.protocol.automation.Command),
     Board(ftll.protocol.hub.board.Command),
+    Captain(ftll.protocol.captain.Command),
+    Swarm(ftll.protocol.swarm.Command),
+    Executor(ftll.protocol.executor.Command),
+    Catalog(ftll.protocol.catalog.Command),
+    Setup(ftll.protocol.setup.Command),
     Settings(ftll.protocol.settings.Command),
     Provider(ftll.protocol.provider.Command),
     Memory(ftll.protocol.hub.memory.Command),
+    Feedback(ftll.protocol.feedback.Command),
+    Chief(ftll.protocol.chief.Command),
     Artifact(ftll.protocol.hub.artifact.Command),
     Dream(ftll.protocol.hub.dream.Command),
+    Backup(ftll.protocol.backup.Command),
+    Fleet(ftll.protocol.fleet.Command),
+    Device(ftll.protocol.fleet.Device),
 }
 
 impl std.Json for Command {
@@ -290,12 +301,23 @@ impl std.Json for Command {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
             .Hub(value) => std.Json.to_json(value, mut out, mut at),
+            .Automation(value) => std.Json.to_json(value, mut out, mut at),
             .Board(value) => std.Json.to_json(value, mut out, mut at),
+            .Captain(value) => std.Json.to_json(value, mut out, mut at),
+            .Swarm(value) => std.Json.to_json(value, mut out, mut at),
+            .Executor(value) => std.Json.to_json(value, mut out, mut at),
+            .Catalog(value) => std.Json.to_json(value, mut out, mut at),
+            .Setup(value) => std.Json.to_json(value, mut out, mut at),
             .Settings(value) => std.Json.to_json(value, mut out, mut at),
             .Provider(value) => std.Json.to_json(value, mut out, mut at),
             .Memory(value) => std.Json.to_json(value, mut out, mut at),
+            .Feedback(value) => std.Json.to_json(value, mut out, mut at),
+            .Chief(value) => std.Json.to_json(value, mut out, mut at),
             .Artifact(value) => std.Json.to_json(value, mut out, mut at),
             .Dream(value) => std.Json.to_json(value, mut out, mut at),
+            .Backup(value) => std.Json.to_json(value, mut out, mut at),
+            .Fleet(value) => std.Json.to_json(value, mut out, mut at),
+            .Device(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -306,12 +328,23 @@ impl std.Json for Command {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.config.Command>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         if read_variant<ftll.protocol.hub.Command>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
+        if read_variant<ftll.protocol.automation.Command>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
         if read_variant<ftll.protocol.hub.board.Command>(bytes, mut at, depth) is .Some(value) { return .Board(move value) }
+        if read_variant<ftll.protocol.captain.Command>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
+        if read_variant<ftll.protocol.swarm.Command>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
+        if read_variant<ftll.protocol.executor.Command>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
+        if read_variant<ftll.protocol.catalog.Command>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
+        if read_variant<ftll.protocol.setup.Command>(bytes, mut at, depth) is .Some(value) { return .Setup(move value) }
         if read_variant<ftll.protocol.settings.Command>(bytes, mut at, depth) is .Some(value) { return .Settings(move value) }
         if read_variant<ftll.protocol.provider.Command>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
         if read_variant<ftll.protocol.hub.memory.Command>(bytes, mut at, depth) is .Some(value) { return .Memory(move value) }
+        if read_variant<ftll.protocol.feedback.Command>(bytes, mut at, depth) is .Some(value) { return .Feedback(move value) }
+        if read_variant<ftll.protocol.chief.Command>(bytes, mut at, depth) is .Some(value) { return .Chief(move value) }
         if read_variant<ftll.protocol.hub.artifact.Command>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
         if read_variant<ftll.protocol.hub.dream.Command>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
+        if read_variant<ftll.protocol.backup.Command>(bytes, mut at, depth) is .Some(value) { return .Backup(move value) }
+        if read_variant<ftll.protocol.fleet.Command>(bytes, mut at, depth) is .Some(value) { return .Fleet(move value) }
+        if read_variant<ftll.protocol.fleet.Device>(bytes, mut at, depth) is .Some(value) { return .Device(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
@@ -373,12 +406,40 @@ pub enum CoreReply {
     PushHooks {
         hooks: PushHooks,
     },
+    Machines {
+        machines: Vec<ftll.protocol.machine.Machine>,
+    },
     Reach {
         @std.Json(omit_empty) target: Option<str> = .None,
+    },
+    Devices {
+        devices: Vec<ftll.protocol.machine.Device>,
+    },
+    Pairing {
+        pairing: ftll.protocol.machine.Pairing,
+    },
+    Device {
+        device: ftll.protocol.machine.Device,
+    },
+    Revoked {
+        device: ftll.protocol.machine.Device,
+        closed: u32,
     },
     Queued {
         machine: MachineId,
         expires_at: i64,
+    },
+    TerminalAttached {
+        terminal: TerminalInfo,
+        ticket: LaneTicket,
+        @std.Json(rename: "from") from_: u64,
+        reset: bool,
+    },
+    Terminals {
+        terminals: Vec<TerminalInfo>,
+    },
+    ExecutorMcp {
+        response: ftll.protocol.executor.McpResponse,
     },
     MessageQueued {
         id: QueuedId,
@@ -396,10 +457,20 @@ pub enum CoreReply {
 pub enum Reply {
     Core(CoreReply),
     Config(ftll.protocol.config.Reply),
+    Executor(ftll.protocol.executor.Reply),
+    Catalog(ftll.protocol.catalog.Reply),
+    Setup(ftll.protocol.setup.Reply),
     Provider(ftll.protocol.provider.Reply),
+    Automation(ftll.protocol.automation.Reply),
     Memory(ftll.protocol.hub.memory.Reply),
+    Feedback(ftll.protocol.feedback.Reply),
+    Chief(ftll.protocol.chief.Reply),
     Artifact(ftll.protocol.hub.artifact.Reply),
     Dream(ftll.protocol.hub.dream.Reply),
+    Captain(ftll.protocol.captain.Reply),
+    Backup(ftll.protocol.backup.Reply),
+    Swarm(ftll.protocol.swarm.Reply),
+    Fleet(ftll.protocol.fleet.Reply),
 }
 
 impl std.Json for Reply {
@@ -407,10 +478,20 @@ impl std.Json for Reply {
         match x {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
+            .Executor(value) => std.Json.to_json(value, mut out, mut at),
+            .Catalog(value) => std.Json.to_json(value, mut out, mut at),
+            .Setup(value) => std.Json.to_json(value, mut out, mut at),
             .Provider(value) => std.Json.to_json(value, mut out, mut at),
+            .Automation(value) => std.Json.to_json(value, mut out, mut at),
             .Memory(value) => std.Json.to_json(value, mut out, mut at),
+            .Feedback(value) => std.Json.to_json(value, mut out, mut at),
+            .Chief(value) => std.Json.to_json(value, mut out, mut at),
             .Artifact(value) => std.Json.to_json(value, mut out, mut at),
             .Dream(value) => std.Json.to_json(value, mut out, mut at),
+            .Captain(value) => std.Json.to_json(value, mut out, mut at),
+            .Backup(value) => std.Json.to_json(value, mut out, mut at),
+            .Swarm(value) => std.Json.to_json(value, mut out, mut at),
+            .Fleet(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -420,10 +501,20 @@ impl std.Json for Reply {
 
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.config.Reply>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
+        if read_variant<ftll.protocol.executor.Reply>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
+        if read_variant<ftll.protocol.catalog.Reply>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
+        if read_variant<ftll.protocol.setup.Reply>(bytes, mut at, depth) is .Some(value) { return .Setup(move value) }
         if read_variant<ftll.protocol.provider.Reply>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
+        if read_variant<ftll.protocol.automation.Reply>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
         if read_variant<ftll.protocol.hub.memory.Reply>(bytes, mut at, depth) is .Some(value) { return .Memory(move value) }
+        if read_variant<ftll.protocol.feedback.Reply>(bytes, mut at, depth) is .Some(value) { return .Feedback(move value) }
+        if read_variant<ftll.protocol.chief.Reply>(bytes, mut at, depth) is .Some(value) { return .Chief(move value) }
         if read_variant<ftll.protocol.hub.artifact.Reply>(bytes, mut at, depth) is .Some(value) { return .Artifact(move value) }
         if read_variant<ftll.protocol.hub.dream.Reply>(bytes, mut at, depth) is .Some(value) { return .Dream(move value) }
+        if read_variant<ftll.protocol.captain.Reply>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
+        if read_variant<ftll.protocol.backup.Reply>(bytes, mut at, depth) is .Some(value) { return .Backup(move value) }
+        if read_variant<ftll.protocol.swarm.Reply>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
+        if read_variant<ftll.protocol.fleet.Reply>(bytes, mut at, depth) is .Some(value) { return .Fleet(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 

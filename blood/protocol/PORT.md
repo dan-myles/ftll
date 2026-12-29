@@ -14,3 +14,5 @@
 | src/sidebar.rs | sidebar.blood | Placement, status, naming and search records. |
 | src/transcript.rs | transcript.blood | Imported messages and validation. |
 | src/git.rs | git.blood | Workspace validation, status, branch, diff, commit, push and pull request types and actions. |
+| src/terminal.rs | terminal.blood | Terminal identifiers, sizes, status, incremental binary codec and split tests. |
+| src/scene.rs | scene.blood | Stage and viewer messages, limits and incremental lane decoding. |

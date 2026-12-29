@@ -172,7 +172,12 @@ pub enum Event {
     Machine(ftll.protocol.machine.Event),
     Config(ftll.protocol.config.Event),
     Hub(ftll.protocol.hub.Event),
+    Automation(ftll.protocol.automation.Event),
     Board(ftll.protocol.hub.board.Event),
+    Captain(ftll.protocol.captain.Event),
+    Swarm(ftll.protocol.swarm.Event),
+    Executor(ftll.protocol.executor.Event),
+    Catalog(ftll.protocol.catalog.Event),
 }
 
 impl std.Json for Event {
@@ -182,7 +187,12 @@ impl std.Json for Event {
             .Machine(value) => std.Json.to_json(value, mut out, mut at),
             .Config(value) => std.Json.to_json(value, mut out, mut at),
             .Hub(value) => std.Json.to_json(value, mut out, mut at),
+            .Automation(value) => std.Json.to_json(value, mut out, mut at),
             .Board(value) => std.Json.to_json(value, mut out, mut at),
+            .Captain(value) => std.Json.to_json(value, mut out, mut at),
+            .Swarm(value) => std.Json.to_json(value, mut out, mut at),
+            .Executor(value) => std.Json.to_json(value, mut out, mut at),
+            .Catalog(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -194,7 +204,12 @@ impl std.Json for Event {
         if read_variant<ftll.protocol.machine.Event>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
         if read_variant<ftll.protocol.config.Event>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         if read_variant<ftll.protocol.hub.Event>(bytes, mut at, depth) is .Some(value) { return .Hub(move value) }
+        if read_variant<ftll.protocol.automation.Event>(bytes, mut at, depth) is .Some(value) { return .Automation(move value) }
         if read_variant<ftll.protocol.hub.board.Event>(bytes, mut at, depth) is .Some(value) { return .Board(move value) }
+        if read_variant<ftll.protocol.captain.Event>(bytes, mut at, depth) is .Some(value) { return .Captain(move value) }
+        if read_variant<ftll.protocol.swarm.Event>(bytes, mut at, depth) is .Some(value) { return .Swarm(move value) }
+        if read_variant<ftll.protocol.executor.Event>(bytes, mut at, depth) is .Some(value) { return .Executor(move value) }
+        if read_variant<ftll.protocol.catalog.Event>(bytes, mut at, depth) is .Some(value) { return .Catalog(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 

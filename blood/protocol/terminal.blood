@@ -1,0 +1,211 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, Hash, std.Json)
+pub struct TerminalSize {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+@derive(Eq, std.Json)
+pub struct TerminalOpen {
+    @std.Json(omit_empty) pub command: Option<str> = .None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(tag: "state", rename_all: "snake_case")
+pub enum TerminalStatus {
+    Running,
+    Exited {
+        code: Option<i32> = .None,
+    },
+}
+
+pub const MAX_COLS: u16 = 1000
+pub const MAX_ROWS: u16 = 500
+pub const MAX_TERMINALS_PER_THREAD: u64 = 16
+pub const MAX_TERMINALS: u64 = 64
+pub const MAX_TERMINAL_COMMAND: u64 = 8192
+pub const MAX_TERMINAL_ID: u64 = 128
+pub const HISTORY_LINES: u64 = 5000
+pub const HISTORY_BYTES: u64 = 8 * 1024 * 1024
+pub const MAX_OUTPUT: u64 = 64 * 1024
+pub const MAX_TERMINAL_FRAME: u64 = 1024 * 1024
+
+pub fn TerminalSize.valid(size: TerminalSize) -> bool {
+    size.cols > 0 && size.cols <= MAX_COLS && size.rows > 0 && size.rows <= MAX_ROWS
+}
+
+@derive(Eq, Ord, Hash)
+pub struct TerminalId { priv value: str }
+
+pub fn TerminalId.parse(id: str) -> Option<TerminalId> {
+    if id.is_empty() || id.len() > MAX_TERMINAL_ID || !is_plain(id) { return .None }
+    .Some(TerminalId { value: id.clone() })
+}
+
+pub fn TerminalId.as_str(id: TerminalId) -> view str { id.value }
+
+impl std.Json for TerminalId {
+    fn to_json(id: Self, mut out: [u8], mut at: u64) {
+        std.Json.to_json(id.value, mut out, mut at)
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let text = std.json.get_str(bytes, mut at)?
+        let .Some(id) = TerminalId.parse(text) else {
+            fail std.json.Bad { at: start, expected: "terminal id", found: .Str }
+        }
+        id
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, _depth: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json(bytes, mut at)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "terminal id", found: .Missing }
+    }
+}
+
+@derive(Eq, std.Json)
+pub struct TerminalInfo {
+    pub thread: ThreadId,
+    pub id: TerminalId,
+    pub label: str,
+    pub cwd: str,
+    pub size: TerminalSize,
+    pub status: TerminalStatus,
+    @std.Json(omit_empty) pub command: Option<str> = .None,
+    pub created_at: i64,
+}
+
+@derive(Eq)
+pub enum TerminalFrame {
+    Output(Vec<u8>),
+    Reset { offset: u64, preamble: Vec<u8> },
+    Exited(Option<i32>),
+    Resized(TerminalSize),
+    Closed,
+}
+
+pub fn TerminalFrame.encode(frame: TerminalFrame, mut out: Vec<u8>) {
+    match frame {
+        .Output(bytes) => {
+            out.push(0)
+            out.push_u32_le(bytes.len().to_u32())
+            out.append_copy(bytes)
+        },
+        .Reset { offset, preamble } => {
+            out.push(1)
+            out.push_u32_le(8 + preamble.len().to_u32())
+            out.push_u64_le(offset)
+            out.append_copy(preamble)
+        },
+        .Exited(code) => {
+            out.push(2)
+            out.push_u32_le(5)
+            out.push(if code.is_some() { 1 } else { 0 })
+            out.push_u32_le((code ?? 0).to_u32())
+        },
+        .Resized(size) => {
+            out.push(3)
+            out.push_u32_le(4)
+            out.push_u16_le(size.cols)
+            out.push_u16_le(size.rows)
+        },
+        .Closed => {
+            out.push(4)
+            out.push_u32_le(0)
+        },
+    }
+}
+
+pub fn TerminalFrame.to_bytes(frame: TerminalFrame) -> Vec<u8> {
+    let out: Vec<u8> = []
+    frame.encode(mut out)
+    out
+}
+
+pub struct InvalidFrame { pub message: str }
+
+pub struct TerminalDecoder {
+    priv buffer: Vec<u8> = [],
+    priv at: u64 = 0,
+}
+
+pub fn TerminalDecoder.push(mut decoder: TerminalDecoder, chunk: [u8]) {
+    for b in chunk { decoder.buffer.push(b) }
+}
+
+pub fn TerminalDecoder.next_frame(mut decoder: TerminalDecoder) -> Option<TerminalFrame> fails { InvalidFrame } {
+    if decoder.buffer.len() - decoder.at < 5 { return .None }
+    let kind = decoder.buffer[decoder.at]
+    let len = std.bytes.load_u32_le(decoder.buffer, decoder.at + 1).to_u64()
+    if len > MAX_TERMINAL_FRAME { fail InvalidFrame { message: "a terminal frame of $len bytes is over the limit" } }
+    let start = decoder.at + 5
+    let end = start + len
+    if end > decoder.buffer.len() { return .None }
+    let frame: TerminalFrame = match kind {
+        0 => .Output(decoder.buffer.slice(start, end)),
+        1 if len >= 8 => .Reset {
+            offset: std.bytes.load_u64_le(decoder.buffer, start),
+            preamble: decoder.buffer.slice(start + 8, end),
+        },
+        2 if len == 5 => .Exited(if decoder.buffer[start] == 1 {
+            .Some(std.bytes.load_u32_le(decoder.buffer, start + 1).to_i32())
+        } else { .None }),
+        3 if len == 4 => .Resized(TerminalSize {
+            cols: std.bytes.load_u16_le(decoder.buffer, start),
+            rows: std.bytes.load_u16_le(decoder.buffer, start + 2),
+        }),
+        4 if len == 0 => .Closed,
+        _ => fail InvalidFrame { message: "unknown terminal frame $kind of $len bytes" },
+    }
+    decoder.at = end
+    if end == decoder.buffer.len() {
+        decoder.buffer.clear()
+        decoder.at = 0
+    } else if end > 65536 && end > decoder.buffer.len() / 2 {
+        decoder.buffer = decoder.buffer.slice(end, decoder.buffer.len())
+        decoder.at = 0
+    }
+    .Some(move frame)
+}
+
+test "terminal frames survive any split" {
+    let frames: Vec<TerminalFrame> = [
+        .Output(std.bytes.of_str("hello \u{1b}[31mred\u{1b}[0m\r\n")),
+        .Reset { offset: 1 << 40, preamble: std.bytes.of_str("\u{1b}[?1049h") },
+        .Reset { offset: 0, preamble: [] },
+        .Resized(TerminalSize { cols: 120, rows: 40 }),
+        .Output([]),
+        .Exited(.Some(-2)),
+        .Exited(.None),
+        .Closed,
+    ]
+    let bytes: Vec<u8> = []
+    for frame in frames { frame.encode(mut bytes) }
+    let steps: Vec<u64> = [1, 2, 3, 7, bytes.len()]
+    for step in steps {
+        let decoder = TerminalDecoder {}
+        let got: Vec<TerminalFrame> = []
+        let at: u64 = 0
+        while at < bytes.len() {
+            let end = std.num.min(at + step, bytes.len())
+            decoder.push(bytes.slice(at, end))
+            while decoder.next_frame()? is .Some(frame) { got.push(move frame) }
+            at = end
+        }
+        assert(got == frames)
+    }
+}
+
+test "terminal lanes refuse unknown, oversized and truncated reset payloads" {
+    let invalid: Vec<Vec<u8>> = [[9, 0, 0, 0, 0], [0, 255, 255, 255, 127], [1, 1, 0, 0, 0, 0]]
+    for bytes in invalid {
+        let decoder = TerminalDecoder {}
+        decoder.push(bytes)
+        assert((try decoder.next_frame()).is_err())
+    }
+}
