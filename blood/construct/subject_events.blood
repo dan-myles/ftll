@@ -21,7 +21,11 @@ priv struct EventBatch {
     after: i64
     through: i64
     tags: Vec<str>
-    condition: str = ""
+}
+
+priv enum EventWork {
+    Deliver(EventBatch)
+    Checkpoint(Vec<(str,i64)>)
 }
 
 // Run at most one batch for a subject and source. No event bodies are read
@@ -33,14 +37,33 @@ priv fn schedule_events(db: ftll.store.Db, subjects: Subjects, jobs: std.sync.Ch
         let sql = "WITH logs(source,stop) AS (SELECT '',coalesce(max(seq),0) FROM events UNION ALL SELECT log,relayed FROM mirrors WHERE ?2)
             SELECT logs.source,coalesce(c.sent,0),stop FROM logs LEFT JOIN subject_cursors c ON c.source=logs.source AND c.subject=?1
             WHERE stop>coalesce(c.sent,0) ORDER BY coalesce(c.sent,0),logs.source"
-        for row in db.query(sql,[.Text(subject.name.clone()),.Integer(if subject.registry_events_only { 0 } else { 1 })])? {
+        let rows = db.query(sql,[.Text(subject.name.clone()),.Integer(if subject.registry_events_only { 0 } else { 1 })])?
+        if rows.is_empty() { continue }
+        let idle = false
+        if !subject.events_when.is_empty() {
+            let enabled: Option<i64> = try db.integer(subject.events_when,[])
+            let .Some(value) = enabled else { continue }
+            idle = value == 0
+        }
+        let checkpoints: Vec<(str,i64)> = []
+        for row in rows {
             let source = row[0].text()?
             let key = ("events:${subject.name}",source.clone())
             if running.contains(key) { continue }
+            if idle {
+                checkpoints.push((move source,row[2].integer()?))
+                continue
+            }
             stamp += 1
-            let batch = EventBatch { source: source.clone(), after: row[1].integer()?, through: row[2].integer()?, tags: subject.events.clone(), condition: subject.events_when.clone() }
-            let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Event { log: source, seq: 0, json: "" }, batch: .Some(move batch), notice: true }
+            let batch = EventBatch { source: source.clone(), after: row[1].integer()?, through: row[2].integer()?, tags: subject.events.clone() }
+            let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Event { log: source, seq: 0, json: "" }, batch: .Some(.Deliver(move batch)), notice: true }
             if submit(jobs,mut charges,"events",move task) { running.insert(move key,stamp) }
+        }
+        if checkpoints.is_empty() { continue }
+        stamp += 1
+        let task = Task { slot: 0, id: 0, stamp, subject: subject.name.clone(), work: .Event { log: "", seq: 0, json: "" }, batch: .Some(.Checkpoint(checkpoints.clone())), notice: true }
+        if submit(jobs,mut charges,"events",move task) {
+            for (source,_) in checkpoints { running.insert(("events:${subject.name}",source.clone()),stamp) }
         }
     }
 }
@@ -76,16 +99,24 @@ priv fn advance_events(db: ftll.store.Db, subject: str, source: str, sent: i64) 
         [.Text(subject.clone()),.Text(source.clone()),.Integer(sent)])?
 }
 
-priv fn deliver_events(db: ftll.store.Db, dir: str, subject: str, batch: EventBatch, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
+priv fn deliver_events(db: ftll.store.Db, dir: str, subject: str, work: EventWork, live: Live) -> str needs { ftll.store.Sqlite, Handlers } fails { Rejected } {
     try {
-        if !batch.condition.is_empty() && db.integer(batch.condition,[])? == 0 {
-            advance_events(db,subject,batch.source,batch.through)?
-        } else if batch.source.is_empty() {
-            event_batch(db,db,subject,batch,.Some(live))?
-        } else {
-            let mirror = ftll.store.connect(mirror_path(dir,batch.source)?,false)?
-            defer ftll.store.close(move mirror)
-            event_batch(db,mirror,subject,batch,.Some(live))?
+        match work {
+            .Checkpoint(checkpoints) => {
+                db.batch("BEGIN IMMEDIATE")?
+                errdefer db.rollback()
+                for (source,through) in checkpoints { advance_events(db,subject,source,through)? }
+                db.commit()?
+            }
+            .Deliver(batch) => {
+                if batch.source.is_empty() {
+                    event_batch(db,db,subject,batch,.Some(live))?
+                } else {
+                    let mirror = ftll.store.connect(mirror_path(dir,batch.source)?,false)?
+                    defer ftll.store.close(move mirror)
+                    event_batch(db,mirror,subject,batch,.Some(live))?
+                }
+            }
         }
         ""
     } catch {

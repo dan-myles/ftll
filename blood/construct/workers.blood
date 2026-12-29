@@ -25,7 +25,7 @@ priv struct Task {
     work: Work
     loads: Map<str,ftll.protocol.machine.Load> = Map.new()
     search: Option<WindowSearch> = .None
-    batch: Option<EventBatch> = .None
+    batch: Option<EventWork> = .None
     worker: Worker = .Subject
     notice: bool = false
     blob: Option<ftll.protocol.BlobId> = .None
@@ -407,14 +407,13 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                 continue
             }
             if done.notice {
-                let finished: Option<(str,str)> = .None
-                for job in running.keys_view() {
-                    if running.lookup(job) == .Some(done.stamp) { finished = .Some(job.clone()); break }
+                let finished: Option<str> = .None
+                running.retain { job,stamp =>
+                    if stamp != done.stamp { return true }
+                    if job.0 == "" { finished = .Some(job.1.clone()) }
+                    false
                 }
-                if finished is .Some(key) {
-                    let _ = running.remove(key)
-                    if key.0 == "" { follow_move(mut state,db,key.1)? }
-                }
+                if finished is .Some(thread) { follow_move(mut state,db,thread)? }
             }
             if done.refresh { sync_export(db,listener.dir,mut export_revision); state.fleet = .None; state.revision += 1 }
             if done.notice { continue }

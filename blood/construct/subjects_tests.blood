@@ -51,6 +51,47 @@ priv layer StopThird: Handlers {
     }
 }
 
+test "idle event checkpoints preserve in-flight work and stop at the scheduled log heads across restart" {
+    provide { std.sys.Host, ftll.store.Sqlite, StopThird } {
+        let subjects = Subjects.new()
+        subjects.register(Subject { name: "consumer", steps: [], commands: [], events: ["example"], events_when: "SELECT 0", jobs: [] })?
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/registry.sqlite"
+        {
+            let db = open(path,subjects)?
+            defer ftll.store.close(move db)
+            initialize_events(db,subjects)?
+            db.batch("INSERT INTO mirrors(log,machine,relayed) VALUES('a','one',2),('b','two',3),('c','three',4)")?
+            let running: Map<(str,str),u64> = Map.new()
+            running.insert(("events:consumer","b"),1)
+            let charges: Map<u64,str> = Map.new()
+            let stamp: u64 = 1
+            let jobs = std.sync.Channel.new<Task>(4)
+            defer jobs.close_drain { move task => erase_task(move task) }
+            schedule_events(db,subjects,jobs,mut running,mut charges,mut stamp)?
+            db.batch("UPDATE mirrors SET relayed=5")?
+            let poll = std.sys.Poll.open()?
+            defer { std.sys.Poll.close(mut poll) ?? () }
+            let owner = LiveOwner { home: .None, calls: std.sync.Channel.new<LiveCall>(1), wake: poll.waker(std.sys.WAKE_TOKEN)? }
+            defer shutdown_live(move owner)
+            while jobs.try_recv() is .Ok(task) {
+                defer erase_task(move task)
+                let live = scoped_live(owner,task)
+                defer release_live(move live)
+                let .Some(work) = task.batch else { fail bad_request() }
+                let _ = deliver_events(db,"",task.subject,work,live)?
+            }
+        }
+        let reopened = open(path,subjects)?
+        defer ftll.store.close(move reopened)
+        initialize_events(reopened,subjects)?
+        assert reopened.integer("SELECT sent FROM subject_cursors WHERE source='a'",[])? == 2
+        assert reopened.integer("SELECT count(*) FROM subject_cursors WHERE source='b'",[])? == 0
+        assert reopened.integer("SELECT sent FROM subject_cursors WHERE source='c'",[])? == 4
+    }
+}
+
 test "an event handler failure resumes at the failed row after restart without replaying old history" {
     provide { std.sys.Host, ftll.store.Sqlite, StopThird } {
         let subjects = Subjects.new()

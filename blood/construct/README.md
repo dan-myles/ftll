@@ -8,6 +8,9 @@ names. The optional registry belongs to the calling worker. It is read-only
 for context requests and writable within an event delivery. Never retain it.
 A subject can set `events_when` to an SQL query returning zero only when
 it can safely advance its cursor without processing any events in the batch.
+The listener checks this once after reading the log heads. When the query
+returns zero, one worker commits those cursors together, excluding sources
+already in flight. Query errors leave the cursors for the next tick.
 Set `registry_events_only` when every subscribed tag originates in the
 Construct. That subject never opens satellite mirrors for event delivery.
 This keeps construct independent of the feature packages.

@@ -8,7 +8,7 @@ pub struct Subject {
     pub events: Vec<str>
     pub registry_events_only: bool = false
     // A subject may discard a whole batch only when no configured consumer
-    // could act on it. The check runs on the registry worker before opening a mirror.
+    // could act on it. Check after reading the log bounds, before queuing work.
     pub events_when: str = ""
     pub jobs: Vec<str>
 }
