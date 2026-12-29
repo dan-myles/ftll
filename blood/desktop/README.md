@@ -12,6 +12,13 @@ Return to the input method during composition. The host ignores replacement
 ranges, so corrections to earlier text can append. The key-repeat preference
 is process-local to avoid duplicate accents.
 
+The composer looks up typed words in `NSSpellChecker.userReplacementsDictionary`
+at a space, punctuation or inserted newline. Return that sends uses the visible
+text as-is. Undo restores the shortcut and separator together. Check the system
+switch and a changed shortcut without restarting the app. On Sequoia the
+checker can report enabled even with `NSAutomaticTextReplacementEnabled`
+explicitly off, so either setting can veto a substitution.
+
 A Finder file URL takes precedence over a preview. The built-in TIFF conversion
 blocks the main queue. Capture the pasteboard name, type and change count
 and let the picture worker check them again before decoding. Reject images

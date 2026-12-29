@@ -237,7 +237,11 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if desk.pages[i].id != id { continue }
                 let effects = ui.Cmds.new<ftll.ui.Msg>()
                 if msg is .Edit(_) { desk.pages[i].state.serial += 1 }
+                let typing = msg is .DraftInput
                 ftll.ui.update(mut desk.pages[i].state, move msg, mut effects)
+                if typing {
+                    ftll.ui.replace_typed_word(mut desk.pages[i].state) { word => text_replacement(word) }
+                }
                 if desk.pages[i].state.delivery.command.is_some() {
                     prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, 0)
                 }

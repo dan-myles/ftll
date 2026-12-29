@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub struct PromptEditor {
     spelling: Spelling = Spelling {}
+    priv typing: Typing = .Idle
     thread: str = ""
     doc: ui.doc.Document = ui.doc.Document.new("", ui.doc.HistoryLimit {})
     selection: ui.doc.Selection = ui.doc.Selection {}
@@ -189,6 +190,7 @@ priv fn draft_reply(e: PromptEditor, field: ui.Id, move event: ui.InputEvent, go
 }
 
 priv fn draft_edit(mut e: PromptEditor, move edit: ui.doc.Edit) {
+    e.typing = .Idle
     let rev = e.doc.rev()
     let .Some(change) = e.doc.apply(rev, edit) else { return }
     e.selection = collapse(change.at + change.inserted_len)
@@ -262,7 +264,9 @@ priv fn draft_input(mut app: App, move event: ui.InputEvent) needs { ui.WindowHo
         return
     }
     let before = app.prompt_editor.doc.rev()
+    let typing = typed_input(app.prompt_editor, event)
     editor_input(mut app.prompt_editor, mut app.clipboard, app.transcript.host, move event)
+    app.prompt_editor.typing = typing
     if before != app.prompt_editor.doc.rev() {
         app.draft = app.prompt_editor.doc.to_str()
         if app.editing.is_none() { retain_mentions(mut app) }

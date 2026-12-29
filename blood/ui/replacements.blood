@@ -1,0 +1,71 @@
+namespace ftll.ui
+
+@derive(Copy)
+priv enum Typing {
+    Idle
+    Composing
+    Word(u64)
+    Boundary(ui.doc.Selection)
+}
+
+priv fn word_separator(c: u8) -> bool {
+    c <= 32 || c == '.' || c == ',' || c == '!' || c == '?' || c == ':' || c == ';' || c == ')' || c == '"'
+}
+
+priv fn typed_input(e: PromptEditor, event: ui.InputEvent) -> Typing {
+    if event.kind is .Composing { return .Composing }
+    if !e.marked.is_empty() || e.typing is .Composing { return .Idle }
+    let at = e.selection.start()
+    let boundary = match event.kind {
+        .Key { key: .Space, .. } | .Key { key: .Enter, .. } => true
+        .Text { text } if !text.is_empty() && text.floor_char_boundary(text.len() - 1) == 0 => {
+            let c = text.byte(0)
+            c <= 32 || c == '"' || c == '(' || (e.typing is .Word && word_separator(c))
+        }
+        .Wheel => return e.typing
+        _ => return .Idle
+    }
+    if !boundary {
+        if e.typing is .Word { return e.typing }
+        if at == 0 || word_separator(e.doc.text().byte(at - 1)) || e.doc.text().byte(at - 1) == '(' { return .Word(at) }
+    } else if e.typing is .Word(start) && start < at {
+        return .Boundary(ui.doc.Selection { anchor: start, caret: at })
+    }
+    .Idle
+}
+
+priv fn protected_word(prefix: str) -> bool {
+    if prefix.trim().starts_with("/") { return true }
+    let line = if (try std.text.rfind(prefix, "\n")) is .Ok(i) { i + 1 } else { 0 }
+    let current = prefix[line..prefix.len()]
+    if current.trim().starts_with("/") { return true }
+    if (try std.text.rfind(current, "@\"")) is .Ok(quote) && !current[quote + 2..current.len()].contains("\"") { return true }
+    let ticks: u64 = 0
+    let i: u64 = 0
+    while i < prefix.len() {
+        let .Ok(offset) = try prefix[i..prefix.len()].find("`") else { break }
+        let start = i + offset
+        i = start + 1
+        while i < prefix.len() && prefix.byte(i) == '`' { i += 1 }
+        if ticks == 0 { ticks = i - start } else if ticks == i - start { ticks = 0 }
+    }
+    if ticks != 0 { return true }
+    let start = prefix.len()
+    while start > line && prefix.byte(start - 1) > 32 { start -= 1 }
+    let token = prefix[start..prefix.len()]
+    token.contains("@") || token.contains("/")
+}
+
+pub fn replace_typed_word(mut app: App, lookup: |str| -> Option<str>) {
+    let .Boundary(word) = app.prompt_editor.typing else { return }
+    app.prompt_editor.typing = .Idle
+    let end = app.prompt_editor.selection.caret
+    if end <= word.end() { return }
+    let original = app.draft[word.start()..word.end()].clone()
+    let .Some(value) = lookup(original) else { return }
+    if value.is_empty() || value == original || protected_word(app.draft[0..word.end()]) { return }
+    let selection = ui.doc.Selection { anchor: word.start(), caret: end }
+    let text = "$value${app.draft[word.end()..end]}"
+    draft_edit(mut app.prompt_editor, .Replace { selection, text: move text })
+    corrected_prompt(mut app)
+}

@@ -4,6 +4,18 @@ namespace ftll.desktop
 @repr(C)
 priv struct WordRange { start: u64, length: u64 }
 
+priv fn text_replacement(word: str) -> Option<str> needs { Cocoa } {
+    let pool = Cocoa.pool()
+    defer Cocoa.drain(pool)
+    if Cocoa.replacements_enabled(Cocoa.spelling()) == 0 { return .None }
+    let defaults = Cocoa.standard_defaults(Cocoa.defaults())
+    if Cocoa.object_for_key(defaults, ns(c"NSAutomaticTextReplacementEnabled")) is .Some(setting) && Cocoa.bool_value(setting) == 0 { return .None }
+    let .Some(checker) = Cocoa.checker(Cocoa.spelling()) else { return .None }
+    let .Some(entries) = Cocoa.replacements(checker) else { return .None }
+    let .Some(value) = Cocoa.object_for_key(entries, native_text(word)) else { return .None }
+    native_string(value)
+}
+
 @c_fn("ftll_correct")
 pub fn choose_correction(_target: Object, cmd: Selector, item: Object) {
     provide { Cocoa } {

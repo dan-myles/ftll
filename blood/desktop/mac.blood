@@ -15,6 +15,10 @@ priv struct Selector { priv raw: u64 }
 pub extern service Cocoa {
     @objc_class("NSSpellChecker") fn spelling() -> Class
     @objc("sharedSpellChecker") fn checker(cls: Class) -> Option<Object>
+    @objc("isAutomaticTextReplacementEnabled") fn replacements_enabled(cls: Class) -> u8
+    @objc("userReplacementsDictionary") fn replacements(checker: Object) -> Option<Object>
+    @objc("objectForKey:") fn object_for_key(obj: Object, key: Object) -> Option<Object>
+    @objc("boolValue") fn bool_value(obj: Object) -> u8
     @objc("length") fn text_length(text: Object) -> u64
     fn check_word(obj: Object, sel: Selector, text: Object, start: u64) -> WordRange = "objc_msgSend"
     fn corrections(obj: Object, sel: Selector, move range: WordRange, text: Object, language: Option<Object>, tag: i64) -> Option<Object> = "objc_msgSend"
