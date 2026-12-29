@@ -1,0 +1,43 @@
+namespace ftll.construct
+
+priv fn client(auth: str) -> ftll.protocol.Hello {
+    ftll.protocol.Hello { protocol: 156, name: "phone", role: .Client, auth: .Some(auth.clone()) }
+}
+
+test "pairing is single use, lost answers replay, and revocation blocks reconnect" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let peer = Peer { remote: true, secure: true }
+        let code = issue(db, .Owner, .Client, [], 60, 0, .None)?
+        let token = fresh(32)?
+        let hello = client("code:$code:$token")
+        let .Device { id, scopes } = admit(db, hello, peer, "", 1)? else { fail ftll.store.Error.Invalid }
+        assert scopes == ["read", "operate"]
+        assert admit(db, hello, peer, "", 2)? is .Device { .. }
+        let other = client("code:$code:${fresh(32)?}")
+        assert refused(db, other, peer)?
+        assert db.integer("SELECT count(*) FROM devices WHERE length(token_hash)=32 AND typeof(token_hash)='blob'", [])? == 1
+        assert revoke(db, "phone", 4)? == id
+        assert refused(db, client("token:$token"), peer)?
+    }
+}
+
+priv fn refused(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    try { let _ = admit(db, hello, peer, "", 3)?; false } catch { Rejected { .. } => true, _ => ? }
+}
+
+test "pending devices have no access until approval and remote plaintext is refused" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let token = fresh(32)?
+        let peer = Peer { remote: true, secure: true }
+        assert refused(db, client("ask:$token"), peer)?
+        assert refused(db, client("token:$token"), peer)?
+        approve(db, "phone", .Some([.Read]))?
+        let .Device { scopes, .. } = admit(db, client("token:$token"), peer, "", 4)? else { fail ftll.store.Error.Invalid }
+        assert scopes == ["read"]
+        assert refused(db, client("token:$token"), Peer { remote: true, secure: false })?
+    }
+}

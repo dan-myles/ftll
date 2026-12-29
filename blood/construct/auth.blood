@@ -1,0 +1,211 @@
+namespace ftll.construct
+
+pub const DEFAULT_TTL_SECS: i64 = 900
+pub const MAX_OPEN_CODES: i64 = 64
+pub const MAX_PENDING: i64 = 16
+priv const DAY_MS: i64 = 86400000
+
+pub struct Peer {
+    pub remote: bool
+    pub secure: bool
+    pub endpoint: Option<Vec<u8>> = .None
+}
+
+priv fn secret_hash(secret: str) -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("ftll-secret-v1")
+    bytes.push_byte(0)
+    bytes.push_str(secret)
+    let digest = std.crypto.sha256(bytes)
+    let out: Vec<u8> = []
+    for b in digest { out.push(b) }
+    out
+}
+
+priv fn base32(bytes: [u8]) -> str {
+    std.text.ascii_lower_str(std.enc.base32_str(bytes, .StandardNoPad))
+}
+
+priv fn fresh(n: u64) -> str needs { std.sys.Random } fails { Rejected } {
+    let bytes = std.sys.Random.bytes(n) catch { _ => fail Rejected { code: "internal", message: "Random source unavailable" } }
+    base32(bytes)
+}
+
+priv fn valid_secret(text: str, count: u64) -> bool {
+    let bytes = std.enc.base32_decode_vec(std.bytes.of_str(std.text.ascii_upper_str(text)), .StandardNoPad) catch { std.Malformed { .. } => return false }
+    bytes.len() == count && base32(bytes) == text
+}
+
+priv fn auth_error(message: str) -> Rejected {
+    Rejected { code: "auth", message: message.clone() }
+}
+
+priv fn role_name(role: ftll.protocol.Role) -> str fails { Rejected } {
+    match role {
+        .Client => "client"
+        .Satellite => "satellite"
+        .Commander => fail Rejected { code: "role", message: "A fleet has only one construct" }
+    }
+}
+
+priv fn normalized(role: str, scopes: Vec<ftll.protocol.machine.Scope>, defaults: bool) -> Vec<str> fails { Rejected } {
+    if role == "satellite" {
+        if !scopes.is_empty() { fail Rejected { code: "bad_request", message: "Scopes are for clients" } }
+        return []
+    }
+    let names = ["read"]
+    if defaults || scopes.contains(.Operate) { names.push("operate") }
+    if scopes.contains(.Admin) { names.push("admin") }
+    names
+}
+
+pub fn issue(db: ftll.store.Db, issuer: Caller, role: ftll.protocol.Role, scopes: Vec<ftll.protocol.machine.Scope>, ttl_secs: i64, now: i64, fleet: Option<str>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if ttl_secs < 1 || ttl_secs > 86400 { fail Rejected { code: "bad_request", message: "A pairing link lasts between 1 second and 1 day" } }
+    let name = role_name(role)?
+    let grants = normalized(name, scopes, scopes.is_empty())?
+    if issuer is .Device { scopes: held, .. } {
+        if !held.contains("admin") { fail Rejected { code: "forbidden", message: "Pairing needs admin" } }
+        for scope in grants {
+            if !held.contains(scope) { fail Rejected { code: "forbidden", message: "This device cannot grant $scope" } }
+        }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let _ = db.execute("DELETE FROM pairing_codes WHERE expires<?1", [.Integer(std.i64.saturating_sub(now, DAY_MS))])?
+    if db.integer("SELECT count(*) FROM pairing_codes WHERE used_at IS NULL AND expires>?1", [.Integer(now)])? >= MAX_OPEN_CODES {
+        fail Rejected { code: "conflict", message: "Too many unused pairing codes" }
+    }
+    let code = fresh(16)?
+    let duties: ftll.store.Value = match fleet { .None => .Null, .Some(s) => .Text(s.clone()) }
+    let _ = db.execute("INSERT INTO pairing_codes(hash,role,scopes,created,expires,fleet) VALUES(?1,?2,?3,?4,?5,?6)",
+        [.Blob(secret_hash(code)), .Text(name), .Text(std.text.join(grants, ",")), .Integer(now), .Integer(std.i64.saturating_add(now, ttl_secs * 1000)), move duties])?
+    db.commit()?
+    move code
+}
+
+priv fn endpoint(peer: Peer) -> ftll.store.Value {
+    match peer.endpoint { .None => .Null, .Some(key) => .Blob(key.clone()) }
+}
+
+priv fn device_name(name: str) -> str fails { Rejected } {
+    let trimmed = name.trim()
+    let n: u64 = 0
+    for c in trimmed.chars() {
+        n += 1
+        if c < 32 || (c >= 127 && c <= 159) || n > 64 { fail auth_error("Invalid device name") }
+    }
+    if n == 0 { fail auth_error("Missing device name") }
+    trimmed
+}
+
+priv fn login(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer, hash: Vec<u8>, now: i64) -> Option<Caller> needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let rows = db.query("SELECT id,name,role,scopes,status,endpoint FROM devices WHERE token_hash=?1", [.Blob(hash.clone())])?
+    if rows.is_empty() { return .None }
+    let .Text(id) = rows[0][0] else { fail .Invalid }
+    let .Text(name) = rows[0][1] else { fail .Invalid }
+    let .Text(role) = rows[0][2] else { fail .Invalid }
+    let .Text(scopes) = rows[0][3] else { fail .Invalid }
+    if role != role_name(hello.role)? { fail Rejected { code: "role", message: "Device role mismatch" } }
+    if peer.endpoint is .Some(key) {
+        if rows[0][5] is .Blob(bound) {
+            if key != bound { fail auth_error("This token belongs to another device key") }
+        }
+    }
+    if !(rows[0][4] is .Text("active")) { fail Rejected { code: "pending", message: "Waiting for approval ($id)" } }
+    if role == "satellite" {
+        if hello.machine is .Some(machine) {
+            if machine.value != name { fail Rejected { code: "machine", message: "Satellite paired as $name" } }
+        }
+    }
+    let _ = db.execute("UPDATE devices SET last_seen=?1,endpoint=coalesce(endpoint,?3) WHERE id=?2", [.Integer(now), .Text(id.clone()), endpoint(peer)])?
+    .Some(.Device { id: id.clone(), scopes: if role == "client" { scopes.split(",") } else { [] } })
+}
+
+pub fn admit(db: ftll.store.Db, hello: ftll.protocol.Hello, peer: Peer, local: str, now: i64) -> Caller needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let role = role_name(hello.role)?
+    if peer.remote && !peer.secure { fail auth_error("Remote links require TLS") }
+    let .Some(auth) = hello.auth else { fail auth_error("Missing credential") }
+    let credential = ftll.protocol.machine.Credential.parse(auth) catch { e => fail auth_error(e.message) }
+    let code: Option<str> = .None
+    let ask = false
+    let token = match credential {
+        .Local(value) => {
+            if peer.remote || !std.crypto.ct_eq(secret_hash(value), secret_hash(local)) { fail auth_error("Invalid local token") }
+            return .Owner
+        }
+        .Token(value) => value.clone()
+        .Code(c, value) => {
+            if !valid_secret(c, 16) { fail auth_error("Invalid pairing code") }
+            code = .Some(c.clone())
+            value.clone()
+        }
+        .Ask(value) => { ask = true; value.clone() }
+    }
+    if !valid_secret(token, 32) { fail auth_error("Invalid device token") }
+    let name = if ask || code.is_some() { device_name(hello.name)? } else { "" }
+    let hash = secret_hash(token)
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if peer.endpoint is .Some(key) {
+        if key.len() != 32 || db.integer("SELECT count(*) FROM revoked_keys WHERE endpoint=?1", [endpoint(peer)])? != 0 {
+            fail auth_error("Device key refused")
+        }
+    }
+    if login(db, hello, peer, hash, now)? is .Some(caller) {
+        db.commit()?
+        return caller
+    }
+    let id = "dev_${fresh(5)?}"
+    if code is .Some(c) {
+        let digest = secret_hash(c)
+        let n = db.execute("UPDATE pairing_codes SET used_at=?1,device=?2 WHERE hash=?3 AND used_at IS NULL AND expires>?1 AND role=?4",
+            [.Integer(now), .Text(id.clone()), .Blob(digest.clone()), .Text(role.clone())])?
+        if n != 1 { fail auth_error("Unknown, used, expired or wrong-role pairing code") }
+        let _ = db.execute("INSERT INTO devices(id,name,role,scopes,status,token_hash,created,last_seen,endpoint,fleet)
+            SELECT ?1,?2,role,scopes,'active',?3,?4,?4,?5,fleet FROM pairing_codes WHERE hash=?6",
+            [.Text(id.clone()), .Text(name.clone()), .Blob(hash.clone()), .Integer(now), endpoint(peer), .Blob(move digest)])?
+        let .Some(caller) = login(db, hello, peer, hash, now)? else { fail .Invalid }
+        db.commit()?
+        return caller
+    }
+    if !ask { fail auth_error("Unknown or revoked device") }
+    let _ = db.execute("DELETE FROM devices WHERE status='pending' AND created<?1", [.Integer(std.i64.saturating_sub(now, DAY_MS))])?
+    if db.integer("SELECT count(*) FROM devices WHERE status='pending'", [])? >= MAX_PENDING {
+        fail auth_error("Too many devices awaiting approval")
+    }
+    let _ = db.execute("INSERT INTO devices(id,name,role,scopes,status,token_hash,created,last_seen,endpoint)
+        VALUES(?1,?2,?3,'','pending',?4,?5,?5,?6)", [.Text(id.clone()), .Text(name), .Text(role), .Blob(hash), .Integer(now), endpoint(peer)])?
+    db.commit()?
+    fail Rejected { code: "pending", message: "Waiting for approval ($id)" }
+}
+
+priv fn resolve_device(db: ftll.store.Db, wanted: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let rows = db.query("SELECT id FROM devices WHERE id=?1 OR name=?1 ORDER BY id=?1 DESC LIMIT 2", [.Text(wanted.clone())])?
+    if rows.is_empty() { fail Rejected { code: "not_found", message: "No device $wanted" } }
+    let .Text(id) = rows[0][0] else { fail .Invalid }
+    if id != wanted && rows.len() > 1 { fail Rejected { code: "conflict", message: "Use a device id for $wanted" } }
+    id.clone()
+}
+
+pub fn approve(db: ftll.store.Db, wanted: str, scopes: Option<Vec<ftll.protocol.machine.Scope>>) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let id = resolve_device(db, wanted)?
+    let rows = db.query("SELECT role FROM devices WHERE id=?1 AND status='pending'", [.Text(id.clone())])?
+    if rows.is_empty() { fail Rejected { code: "conflict", message: "$id is already approved" } }
+    let .Text(role) = rows[0][0] else { fail .Invalid }
+    let names = normalized(role, scopes.clone() ?? [], scopes.is_none())?
+    let _ = db.execute("UPDATE devices SET status='active',scopes=?1 WHERE id=?2", [.Text(std.text.join(names, ",")), .Text(id)])?
+    db.commit()?
+}
+
+pub fn revoke(db: ftll.store.Db, wanted: str, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let id = resolve_device(db, wanted)?
+    let _ = db.execute("INSERT OR REPLACE INTO revoked_keys(endpoint,device,revoked) SELECT endpoint,id,?2 FROM devices WHERE id=?1 AND endpoint IS NOT NULL",
+        [.Text(id.clone()), .Integer(now)])?
+    let _ = db.execute("DELETE FROM devices WHERE id=?1", [.Text(id.clone())])?
+    db.commit()?
+    id
+}
