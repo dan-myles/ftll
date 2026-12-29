@@ -1,0 +1,48 @@
+name: Build release archives
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: [self-hosted, macOS, ARM64, ftll-release]
+            target: aarch64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: scripts/blood-release/toolchain.sh
+      - name: Refuse a release outside the isolated home
+        if: runner.os == 'macOS'
+        run: scripts/blood-release/check-home.sh
+      - name: Package and check the installed release
+        run: |
+          rm -rf dist
+          nice -n 10 scripts/blood-release/build.sh "$TAG" dist
+          test -s "dist/ftll-${{ matrix.target }}.tar.gz"
+          scripts/blood-release/install-test.sh dist "$TAG"
+          if [[ "$RUNNER_OS" == Linux ]]; then rm dist/install.sh; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error

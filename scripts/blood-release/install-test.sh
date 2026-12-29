@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+release_dir=$(cd "$(dirname "$0")" && pwd)
 dist=$(cd "${1:?usage: install-test.sh DIST TAG}" && pwd)
 tag=${2:?missing tag}
 work=$(mktemp -d)
@@ -23,4 +24,6 @@ if [[ $(uname -s) == Darwin ]]; then
   codesign --verify --deep --strict "$HOME/Applications/FTLL.app"
   "$HOME/Applications/FTLL.app/Contents/MacOS/ftll-desktop" --scene demo --snap "$work/demo.png"
   test -s "$work/demo.png"
+  PATH="$PATH:/opt/homebrew/bin" python3 -B "$release_dir/app-start.py" "$HOME/Applications/FTLL.app"
+  PATH="$PATH:/opt/homebrew/bin" python3 -Bu "$release_dir/window.py" "$HOME/Applications/FTLL.app"
 fi

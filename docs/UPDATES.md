@@ -58,7 +58,9 @@ Takeaways:
 
 `.github/workflows/nightly.yml` builds main every night if it changed since the last nightly. It
 uses the same build and publish jobs as a tagged release, marks the release as a prerelease, and
-keeps the newest seven nightlies. A nightly has no local gate behind it, so it runs the full
+keeps the newest seven nightlies. It also preserves the last signed Rust nightly,
+`v0.3.0-nightly.202612221009.g71cd4f7`, for rollback until Rust is retired.
+A nightly has no local gate behind it, so it runs the full
 macOS test step on the self-hosted release Mac, and a failing test means no nightly that night.
 
 ### Signatures
@@ -175,11 +177,12 @@ These names come from `release.yml` (P1); the updater depends on them:
 
 Each tarball holds `ftll` at its root, and nothing else in it is read.
 
-**Macs only, for now (2026-12-15).** Releases and nightlies publish only the Apple silicon assets,
-built on the self-hosted release Mac, so Linux machines get no updates until Linux builds come back.
-`install.sh` on Linux says so and stops. A release's CI checks are fmt, lint, slop, web and
-native-deps; its tests are the local gate on the exact tagged commit (RELEASING.md). Signing is
-unchanged: `SHA256SUMS` over every published asset, signed in CI and checked against the pinned key.
+The Blood releases keep the CLI and app archive names, pinned public key and signature
+format used since Rust v0.1.0. A machine can skip nightlies. Stable waits for a newer
+stable tag. A satellite follows its Construct and needs that exact tag to remain available.
+Protocol 156 first shipped in `v0.3.0-nightly.202612190317.g496f79d`. Earlier satellites
+use the release version in the handshake refusal to fetch a newer signed build.
+Release acceptance alone does not establish that every older database can be downgraded.
 
 ## Limits
 

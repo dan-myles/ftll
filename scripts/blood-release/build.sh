@@ -49,8 +49,4 @@ python3 "$root/scripts/blood-linux-smoke.py" "$bin/ftll" --up
 COPYFILE_DISABLE=1 tar -czf "ftll-$target.tar.gz" -C "$bin" ftll
 mv "ftll-$target.tar.gz" "$out/"
 if [[ $target == aarch64-apple-darwin ]]; then mv FTLL-macos-arm64.zip "$out/"; fi
-sed -e '/# Linux builds are paused/d' \
-    -e '/^  Linux\//c\
-  Linux/x86_64|Linux/aarch64) target=$(uname -m)-unknown-linux-gnu; cli=1 ;;
-' "$root/scripts/install.sh" > "$out/install.sh"
-grep -q 'Linux/x86_64' "$out/install.sh"
+cp "$root/scripts/install.sh" "$out/install.sh"

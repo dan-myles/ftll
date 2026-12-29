@@ -2,8 +2,8 @@ name: Nightly
 
 # Every night, if main changed since the last nightly, builds it and publishes a prerelease
 # vX.Y.Z-nightly.YYYYMMDDHHMM.g<sha7> with the same assets and signature as a release, then keeps
-# the newest seven nightlies. Nothing is published before the first stable release exists. See
-# docs/UPDATES.md.
+# the newest seven nightlies and the last Rust build. Publishing starts after the first stable
+# release. See docs/UPDATES.md.
 
 on:
   schedule:
@@ -51,8 +51,8 @@ jobs:
             echo "build=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # The next version: the workspace's, or its next minor once that is released.
-          version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)"
+          # Use the next minor once the Blood version has shipped.
+          version="$(scripts/blood-release/version.sh)"
           if git rev-parse -q --verify "refs/tags/v$version" >/dev/null; then
             IFS=. read -r major minor _ <<< "$version"
             version="$major.$((minor + 1)).0"
@@ -80,13 +80,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Keep the newest seven nightlies
+      - name: Keep the newest seven nightlies and the last Rust build
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Keep this signed Rust build as the way back until Rust is retired for good.
           gh release list --limit 100 --json tagName,isPrerelease,createdAt \
-            --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | sort_by(.createdAt) | reverse | .[7:] | .[].tagName' |
+            --jq '[.[] | select(.isPrerelease and (.tagName | test("-nightly\\.")))] | sort_by(.createdAt) | reverse | .[7:] | .[].tagName | select(. != "v0.3.0-nightly.202612221009.g71cd4f7")' |
           while read -r tag; do
             echo "removing $tag"
             gh release delete "$tag" --cleanup-tag --yes

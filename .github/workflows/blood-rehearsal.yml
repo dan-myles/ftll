@@ -7,7 +7,8 @@ on:
         type: boolean
         default: false
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   version:
@@ -18,43 +19,34 @@ jobs:
       - id: version
         run: echo "tag=v99.0.0-nightly.$(date -u +%Y%m%d%H%M).g${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
+  checks:
+    if: ${{ !inputs.systemd_only }}
+    uses: ./.github/workflows/release-checks.yml
+
   build:
+    if: ${{ !inputs.systemd_only }}
     needs: version
-    name: Build ${{ matrix.platform }}
+    uses: ./.github/workflows/release-build.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+
+  systemd:
+    name: Automatic update on ${{ matrix.platform }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(inputs.systemd_only && '["linux-x86_64","linux-arm64"]' || '["linux-x86_64","linux-arm64","macos-arm64"]') }}
-    runs-on: ${{ fromJSON('{"linux-x86_64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","macos-arm64":"macos-15"}')[matrix.platform] }}
-    env:
-      TAG: ${{ needs.version.outputs.tag }}
-      BLOOD_JOBS: 3
-      FTLL_KEYCHAIN: file
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: linux-arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
     steps:
-      - name: Fetch the dispatched public commit without credentials
-        run: |
-          git init -q
-          git fetch --depth=1 --no-tags "https://github.com/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
-          git checkout -q --detach FETCH_HEAD
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-      - name: Install Blood 0.0.26
-        run: |
-          archive=blood-0.0.26-${{ matrix.platform }}.tar.gz
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive"
-          case "${{ matrix.platform }}" in
-            macos-arm64) sha=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028 ;;
-            linux-x86_64) sha=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6 ;;
-            linux-arm64) sha=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870 ;;
-          esac
-          echo "$sha  $archive" | shasum -a 256 -c -
-          mkdir -p toolchain home
-          tar -xzf "$archive" -C toolchain
-          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
-          echo "HOME=$RUNNER_TEMP/home" >> "$GITHUB_ENV"
-          echo "FTLL_DATA_DIR=$RUNNER_TEMP/home/data" >> "$GITHUB_ENV"
-          toolchain/blood --version
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: scripts/blood-release/toolchain.sh
       - name: Exercise signed upgrades and failed restart under systemd
         if: runner.os == 'Linux'
         run: |
@@ -74,20 +66,6 @@ jobs:
           mkdir "$RUNNER_TEMP/agent"
           tar -xzf "$archive" -C "$RUNNER_TEMP/agent"
           PATH="$RUNNER_TEMP/agent:$PATH" python3 -Bu scripts/blood-release/automatic.py --also-foreground
-      - name: Package and clean install in a disposable home
-        if: ${{ !inputs.systemd_only }}
-        run: |
-          scripts/blood-release/build.sh "$TAG" dist
-          scripts/blood-release/install-test.sh dist "$TAG"
-          if [[ "$RUNNER_OS" == Linux ]]; then rm dist/install.sh; fi
-      - if: ${{ !inputs.systemd_only }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: dist-${{ matrix.platform }}
-          path: dist/*
-          retention-days: 1
-          if-no-files-found: error
-
   verify:
     if: ${{ !inputs.systemd_only }}
     needs: [version, build]

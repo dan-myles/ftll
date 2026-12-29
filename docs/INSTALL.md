@@ -1,10 +1,9 @@
 # Install
 
-Releases are on [GitHub Releases](https://github.com/dan-myles/ftll/releases): FTLL.app and the
-`ftll` command for Apple silicon Macs. Linux builds aren't published yet; on Linux, build from
-source ([CONTRIBUTING.md](CONTRIBUTING.md)). `install.sh` checks `SHA256SUMS`, installs FTLL.app in
-/Applications (or ~/Applications), puts `ftll` on your PATH, and installs nothing else unless you
-ask.
+[GitHub Releases](https://github.com/dan-myles/ftll/releases) offers FTLL.app and the
+`ftll` command for Apple silicon Macs, and `ftll` for Linux x86_64 and arm64.
+`install.sh` checks `SHA256SUMS`, installs the app on macOS in /Applications (or
+~/Applications), and puts `ftll` on your PATH. Services are optional.
 
 ```sh
 curl -fsSL https://github.com/dan-myles/ftll/releases/latest/download/install.sh | bash                    # the app only; it asks for this Mac's role

@@ -1,58 +1,41 @@
 # Releasing FTLL
 
-GitHub Actions builds and publishes every release. Nothing is built locally.
+GitHub Actions builds and publishes the archives. Use Blood 0.0.26 on Apple silicon for the local checks.
 
-1. Bump `[workspace.package] version` in `Cargo.toml` in a PR, and merge it.
-2. Write the notes at `docs/releases/vX.Y.Z.md` (the main changes, grouped and short, and the known
-   limits) in a PR, and merge it.
-3. On a clean checkout of `origin/main` (the branch or a detached HEAD):
+1. Set `VERSION` in [blood/link/build.blood](blood/link/build.blood) to the new stable version.
+2. Write the notes at `docs/releases/vX.Y.Z.md` and land both changes on main.
+3. On a clean checkout of `origin/main`, run `scripts/release.sh vX.Y.Z`. It checks the version,
+   notes and tag, then runs `scripts/blood-check.sh --full` in a temporary home and
+   `scripts/slop-check.sh`. It records the checked commit in the annotated tag and pushes the tag.
+4. [Release](.github/workflows/release.yml) checks that record and the version. Both stable tags
+   and scheduled nightlies run the Blood workspace gate, web checks and text checks.
+   [Build release archives](.github/workflows/release-build.yml) builds and installs each target
+   from the same commit in an isolated home. A failed job stops publication.
 
-   ```sh
-   scripts/release.sh vX.Y.Z
-   ```
+   | Runner | Assets |
+   | --- | --- |
+   | Apple silicon `ftll-release` | `FTLL-macos-arm64.zip`, `ftll-aarch64-apple-darwin.tar.gz`, `install.sh` |
+   | Ubuntu x86_64 | `ftll-x86_64-unknown-linux-gnu.tar.gz` |
+   | Ubuntu arm64 | `ftll-aarch64-unknown-linux-gnu.tar.gz` |
 
-   It refuses a dirty tree, a commit that isn't `origin/main`, a tag that isn't the workspace
-   version, missing notes, and a tag that already exists. Then it runs the local gate on that
-   commit (`cargo fmt --check`, `cargo lint`, `cargo test --workspace` with the file keychain and a throwaway HOME,
-   `scripts/slop-check.sh`). If all pass, it tags `vX.Y.Z` with a message recording the pass at
-   that commit, with the test tally, and pushes the tag.
-4. The tag starts [`release.yml`](.github/workflows/release.yml):
-   - **gate**: the tag's message must record a local gate passed at exactly the tagged commit
-     (step 3 writes it). A tag without one never builds.
-   - **checks**: the CI workflow's fmt, lint, slop, web and native-deps checks, with the macOS
-     check on the self-hosted release Mac (`ftll-release`). It skips the test step: the recorded
-     local gate is the release's test run. A failure stops the release.
-   - **build**, on the self-hosted release Mac:
-
-     | Runner | Assets |
-     | --- | --- |
-     | self-hosted, `ftll-release` | `FTLL-macos-arm64.zip` (FTLL.app, `ditto -c -k --keepParent`, the app's self-update format; the bundle must start its own `ftll up` first), `ftll-aarch64-apple-darwin.tar.gz` |
-
-     Linux builds are paused for now (2026-12-15): releases are Apple silicon only, and
-     `install.sh` on Linux says so.
-
-   - **publish**: `SHA256SUMS` over every asset, `SHA256SUMS.minisig` (minisign, signed with the
-     `FTLL_UPDATE_KEY` secret, trusted comment `ftll vX.Y.Z`, then checked against the public key
-     compiled into `ftll`), `install.sh`, and the release with the notes file, an install line,
-     the asset table and GitHub's generated notes. See [docs/UPDATES.md](docs/UPDATES.md).
-
-   The asset names carry no version and don't change between releases: `install.sh` and
-   updaters fetch them by name (`releases/latest/download/<name>`). Add new assets rather than
-   renaming one.
-5. Watch the run until every job is green. If one fails, fix it on main and cut the next patch
-   version; a tag is never moved.
+5. The publish job signs `SHA256SUMS` for those five files with the trusted comment
+   `ftll vX.Y.Z` (including the full suffix for nightlies). It checks the signature against
+   the pinned public key and publishes the files, checksums, signature and release notes.
+   Keep the names stable for existing updaters. If a tag fails, fix main and cut the next
+   patch version. Never move a tag.
 
 The one secret is `FTLL_UPDATE_KEY`, the minisign key that signs `SHA256SUMS`; only the publish job
 reads it. The macOS app is ad-hoc signed and not notarized, and `install.sh` installs it without
 Gatekeeper's quarantine.
 
-**The self-hosted release Mac** (labels `self-hosted, macOS, ARM64, ftll-release`) runs only
-`release.yml`'s macOS check and build, for tags, nightlies and maintainers; pull requests never
-reach it. It is a maintainer's own account, so its jobs may write only inside the runner's folder:
-`.github/actions/isolate-home` gives them a fresh `HOME` in the runner's temp folder, the file
-keychain, and a `CARGO_HOME` of the runner's own, and fails the job if `HOME` or `CARGO_HOME` is
-the account's. They use the account's `~/.rustup` toolchain and `~/.cargo/bin` rustup proxies
-without changing them, and nothing that caches or cleans `CARGO_HOME` (rust-cache) runs there.
+The self-hosted Mac runs the release checks and archive build for tags, nightlies and
+maintainer dispatches. Pull requests never use it. The toolchain step verifies the pinned
+compiler archive and sets a fresh home, data directory and file keychain under the runner
+temp directory. A separate step checks all three before either Mac job proceeds.
+The installed app must start its bundled Construct and OpenCode with Finder’s PATH.
+Install OpenCode on the runner so the check can link it into a disposable login profile.
+The manual **Blood release rehearsal** runs the same build and checks,
+then signs with a throwaway key. It has no publish job.
 
 ## Checking main
 
@@ -63,10 +46,6 @@ An hourly job on the Mac fetches main and checks a clean copy of the fetched com
 records the commit, formatting, lint, workspace tests, dependency checks and web checks.
 The coordinator routes failures to the owner. These runs cover macOS. Check Linux-specific
 changes on Linux separately.
-
-Only the release workflow calls `release-checks.yml`. Stable tags still require the local
-test record. Nightlies run the macOS workspace tests before building. Both run formatting,
-lint, web, unused dependency and text checks.
 
 ## Check an install
 

@@ -56,8 +56,7 @@ die() { echo "install.sh: $*" >&2; exit 1; }
 # What this machine takes.
 case "$(uname -s)/$(uname -m)" in
   Darwin/arm64) target=aarch64-apple-darwin ;;
-  # Linux builds are paused for now (RELEASING.md); this comes back when they're published again.
-  Linux/*) die "Linux builds aren't published yet; build from source (docs/CONTRIBUTING.md)" ;;
+  Linux/x86_64|Linux/aarch64) target=$(uname -m)-unknown-linux-gnu; cli=1 ;;
   *) die "there's no release build for $(uname -s) $(uname -m); build from source (docs/)" ;;
 esac
 if [ "$cli" = 1 ]; then

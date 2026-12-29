@@ -1,8 +1,7 @@
 # Rehearse the Blood release
 
-The scheduled nightly and stable tags still ship Rust. Keep them there until the
-handover checks pass and the host supports subsequent updates. Nothing here
-creates a release or uses the release secret.
+The rehearsal shares its archive build with stable and nightly releases. It uses a
+disposable signing key and creates no release.
 
 Run **Blood release rehearsal** manually on main. The three native runners
 build the same nightly tag with Blood 0.0.26, install from local archives in
