@@ -134,3 +134,12 @@ pub struct Context {
     pub role: Role,
     pub text: str,
 }
+
+@derive(std.Json)
+pub struct Hubs {
+    @std.Json(omit_empty) pub autopilot: Vec<ftll.protocol.autopilot.Status> = [],
+    @std.Json(omit_empty) pub chief: Option<ftll.protocol.chief.Presence> = .None,
+    pub hubs: Vec<Hub>,
+    @std.Json(omit_empty) pub captains: Vec<ftll.protocol.captain.Captain> = [],
+    @std.Json(omit_empty) pub batches: Vec<ftll.protocol.swarm.Batch> = [],
+}

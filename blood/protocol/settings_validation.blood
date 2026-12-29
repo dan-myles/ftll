@@ -1,0 +1,203 @@
+namespace ftll.protocol.settings
+
+pub struct Invalid { pub message: str }
+
+pub fn Values.len(values: Values) -> u64 { values.entries.len() }
+pub fn Values.is_empty(values: Values) -> bool { values.entries.is_empty() }
+
+pub fn Values.device(json: str) -> Values {
+    let values = std.json.decode<Values>(json) ?? Values { rev: 0 }
+    let entries: Vec<Entry> = []
+    for entry in values.entries {
+        if !(entry.level is .Global) { continue }
+        let .Some(d) = def(entry.key) else { continue }
+        if d.scope == .Device && (try d.check(entry.value)).is_ok() {
+            entries.push(entry.clone())
+            if entries.len() == MAX_ENTRIES { break }
+        }
+    }
+    Values { rev: values.rev, entries: move entries }
+}
+
+priv fn slug(id: str) -> str {
+    let result = ""
+    for c in id.chars() {
+        if result.len() == 48 { break }
+        if c < 128 && std.text.is_ascii_alnum(c.to_u8()) { std.text.push_char(mut result, c) }
+        else { result.push("-") }
+    }
+    result
+}
+
+pub fn loadout_for(level: Level) -> str {
+    match level {
+        .Global => "settings",
+        .Machine { machine } => "settings-machine-${slug(machine.value)}",
+        .Project { project } => "settings-project-${slug(project.value)}",
+    }
+}
+
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '.' && b != '_' && b != '-' && b != ':' && b != '@' { return false }
+    }
+    true
+}
+
+priv fn whitespace(text: str) -> bool {
+    for c in text.chars() { if std.text.is_whitespace(c) { return true } }
+    false
+}
+
+pub fn is_model(model: str) -> bool {
+    let slash = model.find("/") ?? 0
+    slash != 0 && slash + 1 < model.len() && model.len() <= 256 && !model.starts_with("ftll-pin-")
+        && is_name(model[0..slash]) && !whitespace(model)
+}
+
+pub struct OtlpEndpoint { pub host: str, pub port: u16, pub path: str }
+
+pub fn otlp_endpoint(text: str) -> Option<OtlpEndpoint> fails { Invalid } {
+    let url = text.trim()
+    if url.is_empty() { return .None }
+    let local = "Use a local HTTP address such as http://127.0.0.1:4318."
+    if !url.starts_with("http://") { fail Invalid { message: local.clone() } }
+    let slash = url.find_from("/", 7) ?? url.len()
+    let authority = url[7..slash].clone()
+    let host = for h in ["127.0.0.1", "localhost", "[::1]"] {
+        if authority.starts_with(h) { break h.clone() }
+    } else { fail Invalid { message: local.clone() } }
+    let port: u64 = 4318
+    if authority.len() > host.len() {
+        if authority.byte(host.len()) != ':' { fail Invalid { message: local.clone() } }
+        let digits = authority[host.len() + 1..authority.len()].clone()
+        for c in digits.chars() { if c < '0' || c > '9' { fail Invalid { message: local.clone() } } }
+        port = std.num.parse_u64(digits) ?? 0
+        if port == 0 || port > 65535 { fail Invalid { message: local.clone() } }
+    }
+    let end = url.len()
+    while end > slash && url.byte(end - 1) == '/' { end -= 1 }
+    let path = url[slash..end].clone()
+    for c in path.chars() {
+        if c < 33 || c > 126 || c == '?' || c == '#' { fail Invalid { message: "Use a path without spaces, a query or a fragment." } }
+    }
+    .Some(OtlpEndpoint { host: if host == "[::1]" { "::1" } else { host.clone() }, port: port.to_u16(), path: move path })
+}
+
+priv fn valid_slack(key: str, text: str) -> bool {
+    if text.is_empty() { return true }
+    if text.len() < 2 || text.len() > 128 { return false }
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if key == "slack.project" {
+            if !std.text.is_ascii_alnum(b) && b != '-' && b != '_' && b != ':' && b != '.' { return false }
+        } else if !std.text.is_ascii_upper(b) && !std.text.is_ascii_digit(b) { return false }
+    }
+    match key {
+        "slack.user" => text.starts_with("U") || text.starts_with("W"),
+        "slack.channel" => text.starts_with("C") || text.starts_with("G"),
+        "slack.team" => text.starts_with("T"),
+        _ => true,
+    }
+}
+
+priv fn valid_text(key: str, text: str) -> bool {
+    if text.len() > MAX_TEXT || text.contains("\n") || text.contains("\r") { return false }
+    match key {
+        "fleet.labels" => (try ftll.protocol.fleet.parse_labels(text)).is_ok(),
+        "slack.user" | "slack.channel" | "slack.team" | "slack.project" => valid_slack(key, text),
+        "git.branch_prefix" => {
+            for i in 0..text.len() {
+                let b = text.byte(i)
+                if !std.text.is_ascii_alnum(b) && b != '/' && b != '.' && b != '_' && b != '-' { return false }
+            }
+            !text.starts_with("/") && !text.starts_with("-") && !text.starts_with(".") && !text.contains("..") && !text.contains("//")
+        },
+        "attention.quiet_from" | "attention.quiet_to" => ftll.protocol.hub.outbox.parse_clock(text).is_some(),
+        "attention.timezone" => ftll.protocol.hub.outbox.is_timezone(text),
+        "diagnostics.otlp_endpoint" => (try otlp_endpoint(text)).is_ok(),
+        "opencode.url" => text.is_empty() || text.starts_with("http://") || text.starts_with("https://"),
+        _ => true,
+    }
+}
+
+pub fn repositories(value: std.json.Value) -> Vec<ftll.protocol.Repository> fails { Invalid } {
+    let .Ok(layout) = try std.json.decode<Vec<ftll.protocol.Repository>>(value.encode()) else {
+        fail Invalid { message: "Each repository needs a project ID and a folder" }
+    }
+    layout
+}
+
+pub fn Def.check(d: Def, value: std.json.Value) fails { Invalid } {
+    let encoded = value.encode()
+    if encoded.len() > MAX_VALUE { fail Invalid { message: "Setting exceeds 16 KiB" } }
+    let invalid = "Invalid value for ${d.title}"
+    let text = value.as_str() ?? ""
+    let valid = match d.control {
+        .Toggle => value.is_bool(),
+        .Choice(choices) => {
+            for choice in choices { if value.is_str() && choice.value == text { return } }
+            false
+        },
+        .Number { min, max, .. } => {
+            let .Some(n) = value.as_i64() else { fail Invalid { message: invalid.clone() } }
+            n >= min && n <= max
+        },
+        .Text { .. } => value.is_str() && valid_text(d.key, text),
+        .Model => is_model(text),
+        .Secret => value.is_str() && (text.is_empty() || ftll.protocol.config.is_secret_name(text)),
+        .Backdrop => is_name(text),
+        .Repositories => {
+            let layout = repositories(value)?
+            layout.is_empty() || (try ftll.protocol.check_layout(layout[0].project, layout)).is_ok()
+        },
+        .Providers => {
+            let .Ok(ids) = try std.json.decode<Vec<str>>(encoded) else { fail Invalid { message: invalid.clone() } }
+            for id in ids { if !is_name(id) { fail Invalid { message: invalid.clone() } } }
+            ids.len() <= MAX_LIST
+        },
+        .Models => {
+            let .Ok(models) = try std.json.decode<Vec<CustomModel>>(encoded) else { fail Invalid { message: invalid.clone() } }
+            for model in models {
+                if !is_name(model.provider) || model.id.is_empty() || model.id.len() > 256 || whitespace(model.id) || model.name.len() > 256 {
+                    fail Invalid { message: invalid.clone() }
+                }
+            }
+            models.len() <= MAX_LIST
+        },
+        .Prices => {
+            let .Ok(prices) = try std.json.decode<Vec<ftll.protocol.UsagePrice>>(encoded) else { fail Invalid { message: invalid.clone() } }
+            let seen: Set<str> = Set.new()
+            for price in prices {
+                if !price.valid() || !seen.insert(price.model.clone()) { fail Invalid { message: invalid.clone() } }
+            }
+            prices.len() <= MAX_LIST
+        },
+    }
+    if !valid { fail Invalid { message: move invalid } }
+}
+
+pub fn check_set(key: str, level: Level, value: Option<std.json.Value>) -> Def fails { Invalid } {
+    if key.len() > MAX_KEY { fail Invalid { message: "That setting's key is too long" } }
+    let .Some(d) = def(key) else { fail Invalid { message: "Unknown setting" } }
+    if d.scope != .Commander { fail Invalid { message: "This setting belongs to each device" } }
+    if key == ftll.protocol.fleet.THREAD_SLOTS && !(level is .Machine { .. }) {
+        fail Invalid { message: "Choose a machine for the thread limit" }
+    }
+    if key == REPOSITORIES {
+        let .Project { project } = level else { fail Invalid { message: "Choose a project for this layout" } }
+        if value is .Some(v) {
+            d.check(v)?
+            let layout = repositories(v)?
+            ftll.protocol.check_layout(project, layout) catch {
+                ftll.protocol.InvalidLayout { message } => fail Invalid { message: message.clone() },
+            }
+        }
+    } else {
+        if !d.levels.allows(level) { fail Invalid { message: "This setting doesn't allow that override" } }
+        if value is .Some(v) { d.check(v)? }
+    }
+    d
+}

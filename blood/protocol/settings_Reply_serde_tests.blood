@@ -1,0 +1,14 @@
+namespace ftll.protocol.settings
+
+test "serde settings Reply" {
+    for line in [
+        r#"{"reply":"settings.usage","days":1,"models":[],"daily":[]}"#,
+        r#"{"reply":"settings.slack_list","choices":[],"next":null}"#,
+        r#"{"reply":"settings.values","values":{"rev":1,"entries":[]}}"#,
+        r#"{"reply":"settings.assignments","assignments":{}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

@@ -499,3 +499,18 @@ pub fn label_of(name: str) -> Option<str> fails { InvalidName } {
     }
     .Some(move label)
 }
+
+@derive(std.Json)
+pub struct Fleet {
+    pub commander: str,
+    @std.Json(omit_empty) pub home: Option<ftll.protocol.MachineId> = .None,
+    pub machines: Vec<FleetMachine>,
+    @std.Json(omit_empty) pub you: Option<DeviceId> = .None,
+    @std.Json(omit_empty) pub devices: Vec<Device> = [],
+    pub admin: bool = false,
+    @std.Json(omit_empty) pub ssh: Vec<SshJob> = [],
+    @std.Json(omit_empty) pub moves: Vec<ftll.protocol.TransferMove> = [],
+    @std.Json(omit_empty) pub software: Option<str> = .None,
+    @std.Json(omit_empty) pub activity: Option<ftll.protocol.fleet.Activity> = .None,
+    @std.Json(omit_empty) pub rent: Option<ftll.protocol.provision.Rent> = .None,
+}

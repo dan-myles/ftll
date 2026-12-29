@@ -20,3 +20,15 @@ test "settings resolve only allowed overrides and send the project subset" {
     assert(pages().len() == 21)
     assert(!search("model").is_empty())
 }
+
+test "device settings discard invalid entries and commander overrides" {
+    let values = Values.device(r#"{"rev":9,"entries":[{"key":"appearance.theme","level":{"on":"global"},"value":"dark"},{"key":"appearance.theme","level":{"on":"machine","machine":"m"},"value":"light"},{"key":"appearance.motion","level":{"on":"global"},"value":false},{"key":"models.default","level":{"on":"global"},"value":"a/b"}]}"#)
+    assert(values.rev == 9 && values.len() == 1)
+    assert(values.entries[0].key == "appearance.theme")
+    assert((try check_set("threads.slots", .Global, .None)).is_err())
+    assert((try check_set("appearance.theme", .Global, .None)).is_err())
+    assert((try otlp_endpoint("http://localhost.example/")).is_err())
+    assert((try otlp_endpoint("http://127.0.0.1:65536")).is_err())
+    let .Some(endpoint) = otlp_endpoint("http://[::1]/v1/")? else { assert(false); return }
+    assert(endpoint.host == "::1" && endpoint.port == 4318 && endpoint.path == "/v1")
+}

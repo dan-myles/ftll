@@ -5,12 +5,12 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 
 | Rust | Blood | Coverage |
 | --- | --- | --- |
-| machine.rs | machine.blood, machine_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration and uplink notices included. Fleet and uplinks pending. |
-| settings.rs | settings.blood, settings_schema.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies pending. |
+| machine.rs | machine.blood, machine_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration and uplink notices included. Fleet included. Uplinks pending. |
+| settings.rs | settings.blood, settings_schema.blood, settings_validation.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies included. |
 | provider.rs | provider.blood, provider_serde_tests.blood | Catalog, sign-in, validation and routing. Optional flags use None for false. Question conditions use the two-element Pair codec. |
 | config.rs | config.blood, config_validation.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching pending. |
 | hub/mod.rs | hub.blood | Wire types. Domain helpers pending. |
-| hub/project.rs | hub_project.blood | Wire types except Hubs. Domain helpers pending. |
+| hub/project.rs | hub_project.blood | Wire types including Hubs. Domain helpers pending. |
 | hub/inbox.rs | hub_inbox.blood | Wire types. Domain helpers pending. |
 | hub/memory.rs | hub_memory.blood | Wire types. Domain helpers pending. |
 | hub/board.rs | hub_board.blood | Wire types. Domain helpers pending. |

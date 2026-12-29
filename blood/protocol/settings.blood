@@ -244,3 +244,27 @@ pub fn SlackList.key(list: SlackList) -> str {
 pub fn Command.changes(command: Command) -> bool {
     command is .Set { .. } || command is .McpAssign { .. }
 }
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "settings.usage")
+    Usage {
+        days: u8,
+        models: Vec<ftll.protocol.Spending>,
+        daily: Vec<ftll.protocol.UsageDay>,
+    },
+    @std.Json(rename: "settings.slack_list")
+    SlackList {
+        choices: Vec<SlackChoice>,
+        next: Option<str> = .None,
+    },
+    @std.Json(rename: "settings.values")
+    Values {
+        values: Values,
+    },
+    @std.Json(rename: "settings.assignments")
+    Assignments {
+        assignments: Map<str, Vec<Level>>,
+    },
+}

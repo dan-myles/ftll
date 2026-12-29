@@ -289,3 +289,78 @@ pub enum Input {
         orientation: str,
     },
 }
+
+pub const MAX_LABELS: u64 = 32
+pub const MAX_LABEL_LEN: u64 = 64
+pub const MAX_BUILD_SLOTS: u32 = 16
+pub const MAX_THREE_D_SLOTS: u32 = 8
+pub const THREADS: str = "fleet.threads"
+pub const THREAD_SLOTS: str = "threads.slots"
+pub const BUILD: str = "fleet.build"
+pub const BUILD_SLOTS: str = "fleet.build_slots"
+pub const DEVICES: str = "fleet.devices"
+pub const THREE_D: str = "fleet.3d"
+pub const THREE_D_SLOTS: str = "fleet.3d_slots"
+pub const LABELS: str = "fleet.labels"
+pub const CORDON: str = "fleet.cordon"
+
+pub struct InvalidLabel { pub message: str }
+
+pub fn Label.parse(text: str) -> Option<Label> {
+    if text.is_empty() || text.len() > MAX_LABEL_LEN { return .None }
+    let parts = text.split("=")
+    if parts.len() > 2 || parts[0].is_empty() { return .None }
+    for i in 0..parts[0].len() {
+        let b = parts[0].byte(i)
+        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '-' { return .None }
+    }
+    if parts.len() == 2 {
+        if parts[1].is_empty() { return .None }
+        for c in parts[1].chars() { if c < 33 || c > 126 || c == ',' { return .None } }
+    }
+    .Some(Label { key: parts[0].clone(), value: parts.get_cloned(1) })
+}
+
+pub fn parse_labels(text: str) -> Vec<Label> fails { InvalidLabel } {
+    let labels: Vec<Label> = []
+    let seen: Set<str> = Set.new()
+    for word in text.replace(",", " ").split(" ") {
+        if word.is_empty() || !seen.insert(word.clone()) { continue }
+        let .Some(label) = Label.parse(word) else { fail InvalidLabel { message: "Expected lowercase key or key=value" } }
+        labels.push(move label)
+    }
+    if labels.len() > MAX_LABELS { fail InvalidLabel { message: "Too many labels" } }
+    labels
+}
+
+pub fn Roles.full(roles: Roles, running_threads: u32) -> bool {
+    if roles.thread_slots is .Some(limit) { return running_threads >= limit }
+    false
+}
+
+pub fn Roles.dedicated(roles: Roles) -> bool { !roles.threads && (roles.build || roles.devices) }
+
+pub fn roles(values: ftll.protocol.settings.Values, machine: ftll.protocol.MachineId) -> Roles {
+    let id = Option.Some(machine.clone())
+    let slots = values.resolve(THREAD_SLOTS, id, .None).value.as_u64() ?? 0
+    let build = values.resolve(BUILD_SLOTS, id, .None).value.as_u64() ?? 1
+    let scenes = values.resolve(THREE_D_SLOTS, id, .None).value.as_u64() ?? 2
+    Roles {
+        threads: values.resolve(THREADS, id, .None).value.as_bool() ?? true,
+        thread_slots: if slots > 0 && slots <= 4294967295 { .Some(slots.to_u32()) } else { .None },
+        build: values.resolve(BUILD, id, .None).value.as_bool() ?? false,
+        build_slots: std.num.clamp(build, 1, 16).to_u32(),
+        devices: values.resolve(DEVICES, id, .None).value.as_bool() ?? false,
+        three_d: values.resolve(THREE_D, id, .None).value.as_bool() ?? true,
+        three_d_slots: std.num.clamp(scenes, 1, 8).to_u32(),
+        cordon: if values.resolve(CORDON, id, .None).value.as_bool() ?? false { .Some(true) } else { .None },
+    }
+}
+
+pub fn settle(granted: Option<Vec<Duty>>, asked: Option<Vec<Duty>>) -> Option<Vec<Duty>> {
+    let .Some(allowed) = granted else { return asked.clone() }
+    let .Some(requested) = asked else { return granted.clone() }
+    let result = allowed.clone()
+    result.retain { duty => requested.contains(duty) }
+    .Some(move result)
+}
