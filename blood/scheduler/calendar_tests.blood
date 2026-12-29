@@ -6,6 +6,11 @@ test "the missing hour shifts forward and a repeated hour has only one slot" {
         let fall: ftll.protocol.automation.Schedule = .FixedTime { time: "01:30", timezone: "America/Chicago" }
         let gap = std.time.parse_rfc3339("2026-03-08T08:30:00Z")?.ns / 1000000
         let fold = std.time.parse_rfc3339("2026-11-01T06:30:00Z")?.ns / 1000000
+        provide { DreamCalendar } {
+            assert ftll.construct.DreamCalendar.latest("02:30","America/Chicago",gap)? == gap
+            assert ftll.construct.DreamCalendar.latest("01:30","America/Chicago",fold+3600000)? == fold
+            assert ftll.construct.DreamCalendar.latest("01:30","America/Chicago",fold-1)? == fold-86400000
+        }
         assert next_after(spring, 0, gap - 1)? == .Some(gap)
         assert next_after(fall, 0, fold - 1)? == .Some(fold)
         assert next_after(fall, 0, fold)? == .Some(fold + 25 * 3600000)

@@ -131,3 +131,19 @@ pub fn preview(schedule: ftll.protocol.automation.Schedule, now: i64, local: str
     }
     ftll.protocol.automation.Preview { words: words(schedule), next: move result }
 }
+
+/// Nightly work shares the scheduler's treatment of skipped and repeated hours.
+pub layer DreamCalendar: ftll.construct.DreamCalendar needs { std.sys.Fs } {
+    fn latest(clock: str, timezone: str, now: i64) -> i64 fails { ftll.construct.Rejected } {
+        let plan = ftll.protocol.automation.Schedule.FixedTime { time: clock.clone(),timezone: timezone.clone() }
+        let cursor = std.i64.saturating_sub(now,172800000)
+        let last: Option<i64> = .None
+        while next_after(plan,0,cursor)? is .Some(slot) {
+            if slot > now { break }
+            last = .Some(slot)
+            cursor = slot
+        }
+        let .Some(at) = last else { fail invalid("No nightly slot in the previous two days") }
+        at
+    }
+}
