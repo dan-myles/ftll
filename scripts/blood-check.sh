@@ -61,3 +61,13 @@ awk '
 blood check "$@"
 blood lint "$@"
 blood test "$@"
+
+# A build refuses things a check accepts, such as a worker thread that reaches
+# state its caller owns. So a change only passes once both programs build.
+programs=$(mktemp -d)
+trap 'rm -rf "$programs"' EXIT
+for program in ftll.cli.main ftll.desktop.main; do
+  # The app is for macOS.
+  [[ "$program" != ftll.desktop.main || "$(uname -s)" == Darwin ]] || continue
+  blood build "$program" --dev -o "$programs/$program"
+done
