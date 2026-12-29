@@ -55,7 +55,7 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool,nar
     let _ = app.state.tick(0.0)
     if runner.next(mut app,shell,draw,update) {
         let (chat,_) = ftll.canvas.chat_place(doc.chat,.None,app.size)
-        let .Ok(bytes) = try std.sys.Fs.read("blood/design/assets/brand/construct-48.png") else { return false }
+        let .Ok(bytes) = try std.sys.Fs.read("blood/design/assets/${ftll.canvas.mark_asset()}") else { return false }
         let .Ok(pixels) = try image.decode(bytes,image.Caps {}) else { return false }
         let .Some(ground) = ftll.design.construct_print(app.theme,app.size.w.to_u32(),app.size.h.to_u32(),ui.Rect.new(chat.x,chat.y,chat.w,chat.h)) else { return false }
         let _ = runner.with_window(1) { mut window =>

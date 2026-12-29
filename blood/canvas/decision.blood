@@ -88,6 +88,8 @@ priv fn stop_count(n: ftll.protocol.canvas.Node) -> u64 {
     0
 }
 
+pub fn has_choices(s: State) -> bool { !choices(s).is_empty() }
+
 pub fn confirms<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,width: f32,send: |move Event| -> M) {
     let all = choices(s)
     let seen: Map<str,bool> = Map.new()

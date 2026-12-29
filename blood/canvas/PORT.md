@@ -54,7 +54,9 @@ State.tick on the same elapsed clock before ingest and during animation.
 Call construct with Session.state and Session.chat. Resolve the chat rectangle
 with chat_place. On geometry, theme or texture changes, prepare
 ftll.design.construct_print on a worker and upload it once into State.backdrop.
-Set Conversation.mark from the bundled Construct asset. Map Control through
+Set Conversation.mark from mark_asset() relative to the design asset root.
+Use chrome for the floating rail and window controls. Call has_choices to
+hide the fallback question when confirms has an answer to display. Map Control through
 Session.update. Dispatch Command through the authenticated connection, route
 Local and Open in the desktop shell, and clear the draft on acknowledgement.
 Binding reads never open a connection. The desktop must only supply images

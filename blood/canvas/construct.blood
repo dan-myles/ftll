@@ -20,7 +20,10 @@ priv fn shell_style(t: ftll.design.Theme,radius: f32) -> ui.Style {
     ui.Style { radius,bg: .Some(t.raised.with_alpha(0.96)),border: .Some(t.line_strong),border_w: 1.0 }
 }
 
-priv fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
+// Relative to the design asset root. Decode and upload once per window.
+pub fn mark_asset(size: f32 = 40.0) -> str { "brand/${ftll.design.construct_asset(size)}.png" }
+
+pub fn chrome<M>(mut v: ui.View<M>,t: ftll.design.Theme,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
     v.col("lights",position(10.0,7.0)) { mut v =>
         v.rect("glass",ui.Box { style: v.style(shell_style(t,18.0)),..ui.Box.fixed(80.0,36.0) })
     }
@@ -76,9 +79,10 @@ priv fn pending<M>(mut v: ui.View<M>,t: ftll.design.Theme,item: ftll.protocol.Qu
 pub fn construct<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,chat: Conversation,size: ui.Size,send: |move Control| -> M) {
     let (dock,_) = chat_place(s.doc.chat,s.hold,size)
     let width = (dock.w-109.0).max(1.0)
-    let answers = !choices(s).is_empty()
+    let count = choices(s).len()
+    let answers = count > 0
     let queue = !answers && !s.queue.is_empty()
-    let y = dock.y+((dock.h-420.0)*0.5-if queue { 38.0 } else if answers && choices(s).len() <= 2 { -22.0 } else { 0.0 }).max(48.0)
+    let y = dock.y+((dock.h-420.0)*0.5-if queue { 38.0 } else if answers && count <= 2 { -22.0 } else { 0.0 }).max(48.0)
     v.stack("construct",ui.Box.fixed(size.w,size.h)) { mut v =>
         view(mut v,t,s,size) { move event => send(.Canvas(move event)) }
         v.col("chat",position(dock.x+49.0,y)) { mut v =>
