@@ -30,7 +30,7 @@
 | src/mapper/claims.rs | claims.blood, mapper.blood | Five-second claim window, fallback cards, reparenting, checkpoint claims |
 | src/mcp.rs | config.blood | Remote FTLL server and executor config |
 | src/routes.rs | routes.blood | Two lookup tasks per stream. Ordered child queues, 64 hops, one second per request and four seconds per chain |
-| src/server/handoff.rs | handoff.blood | Private atomic file, PID and start time, config digest, adoption. Blood includes isolation paths in its digest. Only ftll.blood records are adopted. A Rust handoff is ignored and left in place when starting a fresh server |
+| src/server/handoff.rs | handoff.blood | Private atomic file, PID and start time, config digest, adoption. Blood includes isolation paths in its digest. Server.arm and resume_server renew a 60-second crash recovery window with a fresh watchdog token. Only ftll.blood records are adopted. A Rust handoff is ignored and left in place when starting a fresh server |
 | src/session.rs | backend.blood, periods.blood, mapper.blood, pump.blood, recovery.blood | Dispatch, requests, sequence brackets, independent executions before prompt delivery, stop deadline, child read-back and checkpoints |
 | src/shell_output.rs | shell_output.blood | Shell cursor reads, retries, claim expiry and per-run cleanup |
 | src/watchdog.rs | watchdog.blood, watchdog_tests.blood | Parent pipe, process group cleanup and authenticated loopback takeover |

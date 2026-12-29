@@ -86,21 +86,7 @@ priv fn take_handoff(path: str) -> Handoff needs { std.sys.Fs } fails { Error } 
 
 pub fn hold_server(move server: Server, config: ServerConfig, pidfile: str)
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
-    let record = Record { pid: server.pid, port: server.api.port, started: process_info(server.pid, "lstart") catch {
-        e => { stop(move server); fail e },
-    } }
-    let hold = server.hold() catch { e => { stop(move server); fail e } }
-    let entry = Handoff {
-        implementation: "ftll.blood", version: 1, server: record, password: server.password.clone(), watchdog: hold.port, token: hold.token.clone(),
-        base: digest(config, false), full: digest(config, true),
-    }
-    write_private("$pidfile.handoff", std.json.encode(entry)) catch {
-        _ => {
-            server.unhold() ?? ()
-            stop(move server)
-            fail .Startup
-        },
-    }
+    server.arm(config,pidfile) catch { e => { stop(move server); fail e } }
     let Server { process, .. } = move server
     let detached = std.sys.IoChild.detach(move process)
     match move detached {
@@ -118,6 +104,7 @@ pub linear struct Adopted {
 pub fn Adopted.close(move adopted: Adopted) needs { std.sys.Net, std.sys.Poll } {
     let Adopted { link, .. } = move adopted
     defer std.sys.Net.close_quiet(move link)
+    std.sys.Net.send(link,"unhold\n") ?? ()
     std.sys.Net.shutdown_write(link) ?? ()
     let _ = readable(link.borrow().raw_fd(), 8000000000) ?? false
 }
@@ -135,4 +122,58 @@ pub fn take_server(config: ServerConfig, pidfile: str) -> Adopted
     let api = client(record.port, entry.password)
     let _ = version(api)?
     Adopted { api, pid: record.pid, link: move link }
+}
+
+// Arm the watchdog before publishing the client. On an abrupt disconnect
+// the server can keep streaming into its own store while FTLL restarts.
+pub fn Server.arm(mut server: Server, config: ServerConfig, pidfile: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let record = Record { pid: server.pid, port: server.api.port, started: process_info(server.pid,"lstart")? }
+    let hold = server.hold()?
+    errdefer { server.unhold() ?? () }
+    let entry = Handoff {
+        implementation: "ftll.blood", version: 1, server: record, password: server.password.clone(),
+        watchdog: hold.port, token: hold.token.clone(), base: digest(config,false), full: digest(config,true)
+    }
+    write_private("$pidfile.handoff",std.json.encode(entry)) catch { _ => fail .Startup }
+}
+
+priv fn rearm(fd: std.os.Fd) -> Hold needs { Network, std.sys.Random } fails { Error } {
+    let token = std.enc.hex_str(std.sys.Random.bytes(32) catch { _ => fail .Entropy })
+    std.sys.Net.send(fd,"hold 60 $token\n") catch { _ => fail .Transport }
+    let bytes = std.bytes.Bytes.new()
+    let started = std.sys.Clock.now()
+    while bytes.len() < 32 {
+        let elapsed = std.sys.Clock.now()-started
+        if elapsed >= 5000000000 || !(readable(fd.borrow().raw_fd(),5000000000-elapsed) ?? false) { fail .Transport }
+        if (std.sys.Net.recv_upto(fd,mut bytes,1) ?? 0) == 0 { fail .Transport }
+        if bytes.view_of()[bytes.len()-1] == 10 { break }
+    }
+    let line = bytes.to_str() ?? ""
+    if !line.starts_with("held ") || !line.ends_with("\n") { fail .Transport }
+    let port = std.num.parse_u16(line[5..line.len()-1]) ?? 0
+    if port == 0 { fail .Transport }
+    Hold { port, token }
+}
+
+pub fn resume_server(config: ServerConfig, pidfile: str) -> Adopted
+    needs { Network, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { Error } {
+    let entry = take_handoff("$pidfile.handoff")?
+    let old = config.clone()
+    old.port = entry.server.port
+    if entry.base != digest(old,false) || entry.full != digest(old,true) ||
+        process_info(entry.server.pid,"lstart")? != entry.server.started { fail .Invalid }
+    let args = process_info(entry.server.pid,"args")?
+    if !args.contains(" serve ") || !args.ends_with("--port ${old.port}") { fail .Invalid }
+    let link = reconnect(Hold { port: entry.watchdog, token: entry.token.clone() })?
+    errdefer std.sys.Net.close_quiet(move link)
+    let api = client(old.port,entry.password)
+    let _ = version(api)?
+    let hold = rearm(link)?
+    entry.token = hold.token.clone()
+    entry.watchdog = hold.port
+    write_private("$pidfile.handoff",std.json.encode(entry)) catch {
+        _ => { std.sys.Net.send(link,"unhold\n") ?? (); fail .Startup }
+    }
+    Adopted { api, pid: entry.server.pid, link: move link }
 }

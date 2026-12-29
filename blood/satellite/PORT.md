@@ -57,7 +57,7 @@ The following files still need implementation or registration.
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. Missing full reconciliation |
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
-| src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. Missing watchdog lifecycle integration. |
+| src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. supervision.blood arms both watchdogs, rebinds the private endpoints and renews the authenticated hold on adoption. |
 | src/mcp.rs, tests/it/mcp.rs | mcp.blood and mcp_tests.blood resolve root and child callers from session metadata and check candidate guards and managed permissions. mcp_host.blood forwards authenticated calls with stable request IDs, adds issue checkout details and bounds reconnect retries. artifacts.blood uploads project files using the verified caller’s workspace. Missing Baku, restricted session mapping and live relink checks. |
 | src/trace.rs | trace.blood returns local counts and percentiles for fixed operation names. trace_tests.blood checks privacy and timing. Uses query-only mode with a deadline between batches, missing SQLite read-only open and progress interrupt. |
 | src/diagnose.rs, src/doctor.rs | diagnose.blood accepts a configured CLI doctor and checks bounded JSON output. doctor.blood reports server, model, installation and data-directory health. Missing CLI registration, install and restart actions. |
@@ -68,6 +68,11 @@ The following files still need implementation or registration.
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
 the Rust construct accepted registration, announced the satellite in its
 fleet and forwarded project.add. Retrying returned the identical project. After a SIGKILL following the receipt, the construct observed offline then online, and replay returned the same project.
-A Blood CLI satellite served both loopback and construct clients with the same project ID. With OpenCode enabled, a loopback client started a big-pickle turn, streamed READY and observed run.finished. Missing approval and mid-run SIGKILL checks.
+A Blood CLI satellite served both loopback and construct clients with the same project ID. With OpenCode enabled, a loopback client started a big-pickle turn, streamed READY and observed run.finished. With the Rust construct, big-pickle streamed READY, requested an edit, received
+a once-only approval and changed the sample from FERN to OAK. A SIGKILL
+during a third reply disconnected the satellite. After restart both OpenCode
+PIDs were unchanged, all three runs completed, the three user messages
+appeared once each and the last answer had 200 distinct lines ending in
+“two hundred”.
 
 needs ftll.link: Host needs the legacy JSON upgrade refusal supported by accept_client.

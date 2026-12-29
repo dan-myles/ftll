@@ -10,17 +10,65 @@ priv fn server_config(program: str, loadout: Loadout, project_config: bool) -> f
     move config
 }
 
-priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
-    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, jobs: view std.sync.Sink<ReadJob>)
-    needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, ftll.backend.EventSink } {
-    let server = ftll.opencode.launch_server(config,runtime) catch { e => { let _ = ready.send(.Err(e)); return } }
-    let client = server.api.clone()
-    std.sync.Shared.with_mutex(shared) { mut state =>
+priv fn watch_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
+    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, pidfile: str)
+    needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.TlsRoots, ftll.backend.EventSink }
+    fails { ftll.opencode.Error } {
+    let first = true
+    let delay: i64 = 250
+    while !std.tasks.scope_cancelled() {
+        let started = std.sys.Clock.now()
+        let recovered: Result<ftll.opencode.Adopted,ftll.opencode.Error> = if first { try ftll.opencode.resume_server(config,pidfile) } else { .Err(.Startup) }
+        let result = try {
+            match move recovered {
+                .Ok(adopted) => {
+                    defer ftll.opencode.Adopted.close(move adopted)
+                    publish_client(shared,config,adopted.api,ready,first)?
+                    first = false
+                    ftll.opencode.watch_client(shared,adopted.api,adopted.pid,!config.project_config)?
+                }
+                .Err(_) => {
+                    let server = ftll.opencode.launch_server(config,runtime)?
+                    defer ftll.opencode.stop(move server)
+                    server.arm(config,pidfile)?
+                    defer { server.unhold() ?? () }
+                    publish_client(shared,config,server.api,ready,first)?
+                    first = false
+                    ftll.opencode.watch_client(shared,server.api,server.pid,!config.project_config)?
+                }
+            }
+        }
+        if result is .Err(e) && (first || e is .Version || e is .Invalid) { fail e }
+        if std.tasks.scope_cancelled() { return }
+        if std.sys.Clock.now()-started > 30000000000 { delay = 250 }
+        std.sys.Clock.sleep(std.time.millis(delay))
+        delay = std.num.min(delay*2,30000)
+    }
+}
+
+priv fn publish_client(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
+    client: ftll.opencode.Client, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, first: bool)
+    needs { ftll.opencode.Network, std.sys.Random, std.sys.TlsRoots } fails { ftll.opencode.Error } {
+    let (native,restricted) = std.sync.Shared.with_mutex(shared) { mut state =>
         if config.project_config { state.normal = client.clone() }
         else { state.restricted = .Some(client.clone()) }
+        (state.normal.clone(),state.restricted.clone())
     }
-    if ready.send(.Ok(())) is .Err(_) { ftll.opencode.stop(move server); return }
-    if (try ftll.opencode.supervise(shared,config,runtime,move server)).is_err() { jobs.close() }
+    if first {
+        if ready.send(.Ok(())) is .Err(_) { fail .Startup }
+    } else if restricted is .Some(other) { ftll.opencode.sync_keys(native,other)? }
+}
+
+priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
+    runtime: Vec<str>, ready: view std.sync.Channel<Result<(),ftll.opencode.Error>>, jobs: view std.sync.Sink<ReadJob>, dir: str, env: std.sys.EnvMap)
+    needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, ftll.backend.EventSink } {
+    let name = if config.project_config { OPENCODE_PIDFILE } else { OPENCODE_RESTRICTED_PIDFILE }
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        watch_server(shared,config,runtime,ready,"$dir/$name") catch { e => {
+            let _ = ready.try_send(.Err(e))
+            jobs.close()
+        } }
+    }
 }
 
 pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move initial: ftll.opencode.State,
@@ -60,7 +108,9 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     defer std.sync.Shared.release_mutex(move shared)
     let machines = std.sync.Shared.new_mutex(move equipment)
     defer std.sync.Shared.release_mutex(move machines)
+    save_endpoints(config.data_dir,Endpoints { tools: endpoint.clone(), executor: executor.clone() }) catch { _ => fail ftll.opencode.Error.Startup }
     let runtime = ftll.opencode.inherited()
+    let context = std.sys.Env.snapshot()
     let ready = std.sync.Channel.new<Result<(),ftll.opencode.Error>>(2)
     defer std.sync.Channel.release(move ready)
     let jobs = listener.events()
@@ -81,8 +131,8 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
         scope {
             let executor_task = fork { serve_executor(executor_socket,executor,tunnel,config.data_dir) }
             let tools = fork { ftll.mcp.serve(socket,endpoint,false) }
-            let normal = fork { run_server(shared,native,runtime,ready,jobs) }
-            let limited = fork { run_server(shared,restricted,runtime,ready,jobs) }
+            let normal = fork { run_server(shared,native,runtime,ready,jobs,config.data_dir,context) }
+            let limited = fork { run_server(shared,restricted,runtime,ready,jobs,config.data_dir,context) }
             let shell = fork { ftll.opencode.shell_output(shared,false) }
             let safe_shell = fork { ftll.opencode.shell_output(shared,true) }
             defer {
