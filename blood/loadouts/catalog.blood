@@ -27,3 +27,28 @@ pub fn exposures(db: ftll.store.Db) -> ftll.protocol.catalog.Reply needs { ftll.
     }
     .Exposures { exposed: move exposed }
 }
+
+pub fn serve_catalog(dir: str, move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
+    let .Command { json, .. } = move work else { fail invalid("Expected a catalog command") }
+    defer json.zeroize()
+    let cmd = std.json.decode<ftll.protocol.catalog.Command>(json) catch { _ => fail invalid("Invalid catalog command") }
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
+    defer ftll.store.close(move db)
+    let reply = match cmd {
+        .Exposed => exposures(db) catch { _ => fail failed() }
+        .Test { name } => {
+            let row = db.optional("SELECT json FROM config_mcp WHERE name=?1",[.Text(name.clone())]) catch { _ => fail failed() }
+            let .Some(raw) = row else { fail missing("Unknown catalog entry") }
+            let server = std.json.decode<ftll.protocol.config.McpServer>(raw) catch { _ => fail failed() }
+            server.validate() catch { _ => fail invalid("Invalid MCP server") }
+            if !server.broker.is_empty() { fail invalid("Deadbolt brokers require a satellite") }
+            match server.transport {
+                .Local { command,env,cwd } => local_test(db,dir,command,env,cwd)?
+                .Remote { .. } => fail invalid("Remote catalog testing unavailable")
+                .Executor => fail invalid("Executor cannot be tested as a catalog server")
+            }
+        }
+        .ToExecutor { .. } => fail invalid("Executor gateway unavailable")
+    }
+    std.json.encode(reply)
+}

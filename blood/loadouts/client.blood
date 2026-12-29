@@ -1,0 +1,147 @@
+namespace ftll.loadouts
+
+priv const INITIALIZE: str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ftll","version":"0.1.0"}}}"#
+priv const INITIALIZED: str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#
+priv const LIST_TOOLS: str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#
+priv const ANSWER_LIMIT: u64 = 16777216
+
+priv fn backend() -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "backend",message: "MCP server failed or returned an invalid response" }
+}
+
+priv fn wipe_strings(move values: Vec<str>) {
+    for i in 0..values.len() { values[i].zeroize() }
+}
+
+priv fn substitute(db: ftll.store.Db, dir: str, template: str, mut names: Vec<str>, mut values: Vec<str>)
+    -> str needs { Host } fails { ftll.construct.Rejected } {
+    let out = ""
+    errdefer out.zeroize()
+    for part in ftll.protocol.config.parts(template) {
+        match part {
+            .Text(text) => out.push(text)
+            .Secret(.Deadbolt { .. }) => fail invalid("Deadbolt references require a satellite")
+            .Secret(.Ftll { name }) => {
+                let index = for i in 0..names.len() { if names[i] == name { break i } } else { names.len() }
+                if index == names.len() {
+                    let vault = ftll.secrets.open(dir) catch { _ => fail failed() }
+                    defer ftll.secrets.close(move vault)
+                    let value = ftll.vaults.service_value(db,vault,name,"commander","catalog") catch { _ => fail invalid("Catalog secret unavailable") }
+                    defer ftll.secrets.wipe(move value)
+                    let raw = std.text.from_utf8_slice(value.expose()) catch { _ => fail failed() }
+                    values.push(move raw)
+                    names.push(name.clone())
+                }
+                out.push(values[index])
+            }
+        }
+    }
+    move out
+}
+
+priv fn send_line(mut child: std.sys.IoChild, line: str, deadline: u64)
+    needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let text = line.clone()
+    defer text.zeroize()
+    text.push("\n")
+    let offset: u64 = 0
+    while offset < text.len() {
+        if std.sys.Clock.now() >= deadline { fail backend() }
+        let n = child.write_some(text[offset..text.len()]) catch { _ => fail backend() }
+        if n == 0 { fail backend() }
+        offset += n
+    }
+}
+
+priv fn rpc(mut child: std.sys.IoChild, line: str, id: u64)
+    -> std.json.Value needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now()+60000000000
+    send_line(mut child,line,deadline)?
+    let out = std.bytes.Bytes.with_capacity(8192)
+    defer out.zeroize()
+    let offset: u64 = 0
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail backend() }
+        let n = child.read_stdout_within(mut out,deadline-now) catch { _ => fail backend() }
+        if n == 0 || out.len() > ANSWER_LIMIT { fail backend() }
+        for i in out.len()-n..out.len() {
+            if out.byte(i) != 10 { continue }
+            let message = std.json.Value.parse_bytes(out.view_of()[offset..i]) catch { _ => fail backend() }
+            offset = i+1
+            let .Some(got) = message.get_view("id") else { continue }
+            if message.get_view("method").is_some() {
+                if !got.is_number() && !got.is_str() { fail backend() }
+                let error = "{\"jsonrpc\":\"2.0\",\"id\":${got.encode()},\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+                defer error.zeroize()
+                send_line(mut child,error,deadline)?
+                continue
+            }
+            if got.as_u64() != .Some(id) { continue }
+            let .Some(result) = message.get_view("result") else { fail backend() }
+            return result.to_owned()
+        }
+    }
+}
+
+priv fn tools(listed: std.json.Value, values: Vec<str>) -> ftll.protocol.catalog.Reply {
+    let found: Vec<ftll.protocol.catalog.Tool> = []
+    if listed.get_view("tools") is .Some(.List { items }) {
+        for i in 0..items.len() {
+            if found.len() == ftll.protocol.catalog.MAX_TOOLS { break }
+            let .Some(field) = items[i].get_view("name") else { continue }
+            let .Some(name) = field.as_str_view() else { continue }
+            let description = ""
+            if items[i].get_view("description") is .Some(value) && value.as_str_view() is .Some(text) {
+                let safe = ftll.protocol.secret.scrub(text,values)
+                let count: u64 = 0
+                for c in safe.chars() {
+                    if count == 500 { break }
+                    description.push_scalar(c)
+                    count += 1
+                }
+            }
+            found.push(ftll.protocol.catalog.Tool { name: ftll.protocol.secret.scrub(name,values),description: move description })
+        }
+    }
+    .Tested { tools: move found }
+}
+
+priv fn local_test(db: ftll.store.Db, dir: str, command: Vec<str>, env: Map<str,str>, cwd: Option<str>)
+    -> ftll.protocol.catalog.Reply needs { Host } fails { ftll.construct.Rejected } {
+    if command.is_empty() { fail invalid("Missing MCP command") }
+    let cmd = std.sys.command(command[0])
+    for i in 1..command.len() { cmd.args.push(command[i].clone()) }
+    if cwd is .Some(path) { cmd.cwd = path.clone() }
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    defer wipe_strings(move values)
+    cmd.env = .Some(environment(db,dir,env,mut names,mut values)?)
+    let opts = std.sys.SpawnOptions { stdin: .Pipe,stdout: .Capture,stderr: .Null,own_group: true,reset_sigpipe: true }
+    let started = try std.sys.spawn_io(cmd,opts)
+    if move cmd.env is .Some(used) { wipe_strings(move used) }
+    let .Ok(child) = move started else { fail backend() }
+    defer std.sys.IoChild.abort(move child)
+    let _ = rpc(mut child,INITIALIZE,1)?
+    send_line(mut child,INITIALIZED,std.sys.Clock.now()+30000000000)?
+    tools(rpc(mut child,LIST_TOOLS,2)?,values)
+}
+
+priv fn environment(db: ftll.store.Db, dir: str, env: Map<str,str>, mut names: Vec<str>, mut values: Vec<str>)
+    -> Vec<str> needs { Host } fails { ftll.construct.Rejected } {
+    let entries: Vec<str> = []
+    errdefer wipe_strings(move entries)
+    for name in ["PATH","LANG","HOME","TMPDIR","USER"] {
+        if !env.contains(name) && std.sys.Env.var(name) is .Some(text) { entries.push("$name=$text") }
+    }
+    for key in env.keys_view() {
+        let .Some(template) = env.get_view(key) else { fail failed() }
+        let value = substitute(db,dir,template,mut names,mut values)?
+        defer value.zeroize()
+        if value.contains("\0") { fail invalid("Invalid MCP environment") }
+        let entry = "$key="
+        entry.push(value)
+        entries.push(move entry)
+    }
+    move entries
+}

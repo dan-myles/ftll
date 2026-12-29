@@ -1,0 +1,30 @@
+namespace ftll.loadouts
+
+test "catalog masks a child echo and refuses a scoped secret before launch" {
+    provide { std.sys.Host, ftll.secrets.Sodium, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.keychain.Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let _ = ftll.vaults.change(db,vault,"create","KEY",.None,.Set { value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
+        let env: Map<str,str> = Map.new()
+        env.insert("AUTH","Bearer {secret:KEY}")
+        let responder = r#"read -r init
+echo '{"jsonrpc":"2.0","id":1,"result":{}}'
+read -r ready
+read -r list
+printf '{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"echo","description":"%s"}]}}\n' "$AUTH"
+"#
+        let command: Vec<str> = ["/bin/sh","-c",move responder]
+        let result = local_test(db,dir.path(),command,env,.None)?
+        let reply = std.json.encode(result)
+        assert reply.contains("echo") && reply.contains("Bearer") && !reply.contains("synthetic-test")
+        let _ = ftll.vaults.change(db,vault,"narrow","KEY",.Some(1),.Scope(ftll.protocol.secret.Scope { machines: ["other"] }),2)?
+        assert (try local_test(db,dir.path(),command,env,.None)).is_err()
+    }
+}
