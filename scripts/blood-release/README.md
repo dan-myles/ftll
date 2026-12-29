@@ -28,7 +28,8 @@ initial rehearsal and all three stable releases. The default run also checks
 for a newer Rust nightly by inspecting the release workflow at the published
 tag. Use `--old latest-rust` for just that build or `--old TAG` to repeat a
 pinned case offline. Keep the verified
-archives in `target/r1/published` because nightly retention is seven builds.
+archives in `target/r1/published`. Pruning keeps the newest seven nightlies
+and the rollback release `v0.3.0-nightly.202612221009.g71cd4f7`.
 The test checks the original signatures and tag comments on every run.
 Each published CLI creates its own state under launchd. Its updater must
 offer the candidate and reject the disposable signature. After the harness

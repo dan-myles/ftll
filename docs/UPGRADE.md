@@ -3,7 +3,8 @@
 The published updater understands the same archive names, signing key and
 protocol 156. Keep a stopped backup of each machine and the last signed
 nightly before changing the fleet. Follow the [rollback guide](../scripts/blood-release/README.md#returning-both-macs-to-rust)
-if you need to return.
+if you need to return. Before rolling back, let Accounts finish syncing on
+each satellite with the corrected relay build. See the [login recovery notes](../scripts/blood-release/README.md#rollback-limits).
 
 ## What changes on purpose
 
