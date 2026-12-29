@@ -1,0 +1,150 @@
+namespace ftll.satellite
+
+priv fn tool_error(message: str) -> ftll.protocol.ToolResult {
+    ftll.protocol.ToolResult { text: message.clone(), error: .Some(true) }
+}
+
+priv fn forward_tool(rpc: ConstructRpc, call: ftll.protocol.ToolCall) -> ftll.protocol.ToolResult
+    needs { std.sys.Clock } {
+    let request = ftll.protocol.machine.Uplink.Request(.ToolCall { value: call.clone() })
+    let start = std.sys.Clock.now()
+    let deadline = start + 2000000000
+    let sent = false
+    loop {
+        let now = std.sys.Clock.now()
+        match try rpc.call(request,TOOL_TIMEOUT_MS) {
+            .Ok(.Core(.ToolResult { result_ })) => return move result_
+            .Ok(_) => return tool_error("The construct returned an unexpected tool result")
+            .Err(error) => {
+                if error.code != .Unreachable { return tool_error(error.message) }
+                if error.message != "The construct is unavailable" && !sent {
+                    deadline = std.sys.Clock.now()+30000000000
+                    sent = true
+                }
+                if std.sys.Clock.now()-now >= TOOL_TIMEOUT_MS.to_u64()*1000000 {
+                    return tool_error("The construct did not confirm the result in time. Check whether the operation ran before trying again.")
+                }
+            }
+        }
+        if std.sys.Clock.now() >= deadline {
+            if sent { return tool_error("The link dropped while the tool ran. Check whether the operation ran before trying again.") }
+            return tool_error("FTLL's construct is unreachable from this machine right now, so nothing ran. Retry in a moment, or carry on without FTLL's tools.")
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn authorize_tool(path: str, machine: ftll.protocol.MachineId, call: ftll.mcp.Call, limit: Option<ftll.protocol.RuntimeMode>)
+    -> ftll.protocol.ToolCall needs { ftll.store.Sqlite, std.sys.Random, std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Fs }
+    fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let db = ftll.store.connect(path,false)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA query_only=ON")?
+    let tool = agent_tool(db,machine,call,limit)?
+    if tool.tool == "3d" { fail unsupported_feature("3D is unavailable on this machine") }
+    if tool.tool == "project_artifact" {
+        let args = std.json.Value.parse(tool.arguments) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid tool arguments") }
+        if args.get_view("action") is .Some(action) && action.as_str() == .Some("publish") && args.get_view("path").is_some() {
+            fail unsupported_feature("File publication requires an artifact upload")
+        }
+    }
+    if tool.tool == "issue" {
+        let scope: Option<FileRoot> = try file_root(db,.Thread(tool.caller.clone()))
+        if scope is .Some(root) && (try root.canonical()) is .Ok(dir) {
+            let status = ftll.worktree.status(dir,false,0)
+            tool.checkout = .Some(ftll.protocol.feedback.Checkout { workspace: dir.clone(), branch: status.branch.clone(), revision: status.head.clone() })
+        }
+    }
+    move tool
+}
+
+priv struct ToolLookup {
+    database: str
+    machine: ftll.protocol.MachineId
+    limit: Option<ftll.protocol.RuntimeMode>
+    call: ftll.mcp.Call
+    env: std.sys.EnvMap
+}
+
+priv fn resolve_tool(move job: ToolLookup) -> Result<ftll.protocol.ToolCall,ftll.protocol.RpcError>
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Fs } {
+    provide { std.sys.Env.Fixed(job.env.clone()) } {
+        let tool = authorize_tool(job.database,job.machine,job.call,job.limit) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(ftll.protocol.RpcError { code, message: message.clone() })
+            _ => return .Err(ftll.protocol.RpcError.internal("Cannot verify the tool caller"))
+        }
+        .Ok(move tool)
+    }
+}
+
+
+priv linear struct ToolJob {
+    lookup: ToolLookup
+    answer: std.sync.Sink<Result<ftll.protocol.ToolCall,ftll.protocol.RpcError>>
+}
+
+priv fn drop_lookup(move job: ToolJob) {
+    let ToolJob { answer, .. } = move job
+    answer.close()
+    std.sync.Sink.release(move answer)
+}
+
+priv fn lookup_loop(move source: std.sync.Receiver<ToolJob>)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Fs } {
+    defer std.sync.Receiver.release(move source)
+    loop {
+            let .Ok(job) = try source.recv() else { return }
+            let ToolJob { lookup, answer } = move job
+            defer std.sync.Sink.release(move answer)
+            let _ = answer.send(resolve_tool(move lookup))
+    }
+}
+
+priv fn lookup_worker(queue: std.sync.Channel<ToolJob>) -> std.sys.Thread<()>
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Process, std.os.Libc, std.sys.Fs, std.sys.Threads } fails { std.sys.IoError } {
+    let source = queue.with_receiver { r => r.share() }
+    match std.sys.Thread.spawn(move source,{ move input => lookup_loop(move input) }) {
+        .Ok(worker) => move worker
+        .Err(e) => { std.sync.Receiver.release(move e.arg); fail e.error }
+    }
+}
+
+// Release the lookup worker before waiting for a remote tool response.
+priv layer AgentHost(move path: str, move machine: ftll.protocol.MachineId, limit: Option<ftll.protocol.RuntimeMode>,
+    move rpc: std.sync.Shared<std.sync.Mutex<ConstructRpc>>, move environment: std.sys.EnvMap, move sink: std.sync.Sink<ToolJob>): ftll.mcp.Host
+    needs { std.sys.Clock } {
+    let database: str = move path
+    let local: ftll.protocol.MachineId = move machine
+    let policy: Option<ftll.protocol.RuntimeMode> = limit
+    let env: std.sys.EnvMap = move environment
+    let client: std.sync.Shared<std.sync.Mutex<ConstructRpc>> = move rpc
+    let jobs: std.sync.Sink<ToolJob> = move sink
+    defer release_tool_client(move client)
+    defer release_lookups(move jobs)
+    fn call(call: ftll.mcp.Call) -> ftll.protocol.ToolResult {
+        let lookup = ToolLookup { database: database.clone(), machine: local.clone(), limit: policy, call: call.clone(), env: env.clone() }
+        let reply = std.sync.Channel.new<Result<ftll.protocol.ToolCall,ftll.protocol.RpcError>>(1)
+        defer std.sync.Channel.release(move reply)
+        if jobs.try_send(ToolJob { lookup: move lookup, answer: reply.sink() }) is .Err(e) {
+            match move e {
+                .Closed { item } | .Full { item } => drop_lookup(move item)
+            }
+            return tool_error("The tool worker is unavailable")
+        }
+        let .Ok(result) = reply.recv_timeout(30000000000) else { return tool_error("Tool lookup timed out") }
+        match move result {
+            .Ok(tool) => {
+                let handle = std.sync.Shared.with_mutex(client) { mut connection => connection.share() }
+                defer ConstructRpc.release(move handle)
+                forward_tool(handle,tool)
+            }
+            .Err(error) => tool_error(error.message)
+        }
+    }
+}
+
+priv fn release_tool_client(move handle: std.sync.Shared<std.sync.Mutex<ConstructRpc>>) {
+    std.sync.Shared.release_mutex_with(move handle) { move rpc => ConstructRpc.release(move rpc) }
+}
+
+priv fn release_lookups(move jobs: std.sync.Sink<ToolJob>) { std.sync.Sink.release(move jobs) }

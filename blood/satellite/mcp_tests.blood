@@ -32,3 +32,30 @@ test "tool identity comes from session metadata and the candidate guard covers c
         assert blocked.is_none()
     }
 }
+
+test "the MCP worker rejects an unowned session before forwarding over the link" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, Socket, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let root = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move root) ?? () }
+        let path = std.path.join(root.path(),DATABASE)
+        let db = ftll.store.open(path,[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let machine = ftll.protocol.MachineId { value: "test" }
+        let local = welcome(machine,ftll.protocol.LogId { value: db.log()? },"test")
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        let host = listen(move socket,ftll.link.ServerIdentity.generate()?,move local)?
+        defer { let _ = Listener.close(move host) }
+        let lookups = std.sync.Channel.new<ToolJob>(64)
+        defer std.sync.Channel.close_drain(move lookups,{ move job => drop_lookup(move job) })
+        let resolver = lookup_worker(lookups)?
+        defer { lookups.close(); std.sys.Thread.join(move resolver) }
+        let client = std.sync.Shared.new_mutex(host.rpc())
+        let env = std.sys.Env.snapshot()
+        let todo = lookups.sink()
+        provide { AgentHost(move path,move machine,.None,move client,move env,move todo) } {
+            let reply = ftll.mcp.Host.call(ftll.mcp.Call { session: .Some("unknown"), tool: "machine", arguments: "{}" })
+            assert reply.error == .Some(true)
+            assert reply.text == "FTLL tools require a session owned by an FTLL thread"
+        }
+    }
+}

@@ -30,8 +30,13 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError, ftll.backend.BackendError, ftll.opencode.Error } {
     let .Some(program) = config.opencode else { fail ftll.opencode.Error.Invalid }
     std.sys.Fs.make_dir_all(equipment.loadout.dir)?
+    let (socket,endpoint) = ftll.mcp.bind(.None) catch { _ => fail ftll.opencode.Error.Startup }
+    defer std.sys.Net.close_quiet(move socket)
     let native = server_config(program,equipment.loadout,true)?
     let restricted = server_config(program,equipment.loadout,false)?
+    let authorization = "Bearer ${endpoint.token}"
+    native.with_server("ftll",endpoint.url,authorization,TOOL_EXECUTION_MS)?
+    restricted.with_server("ftll",endpoint.url,authorization,TOOL_EXECUTION_MS)?
     if native.port == restricted.port { fail ftll.opencode.Error.Startup }
     state.config = .Some(config.clone())
     restore_sessions(db,mut initial)?
@@ -44,9 +49,19 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     defer std.sync.Channel.release(move ready)
     let jobs = listener.events()
     defer std.sync.Sink.release(move jobs)
+    let lookups = std.sync.Channel.new<ToolJob>(64)
+    defer std.sync.Channel.close_drain(move lookups,{ move job => drop_lookup(move job) })
+    let resolver = lookup_worker(lookups)?
+    defer { lookups.close(); std.sys.Thread.join(move resolver) }
     let events = jobs.share()
-    provide { http.DnsLookup, BackendEvents(move events) } {
+    let database = std.path.join(config.data_dir,DATABASE)
+    let machine = ftll.protocol.MachineId { value: config.machine.clone() }
+    let rpc = std.sync.Shared.new_mutex(listener.rpc())
+    let environment = std.sys.Env.snapshot()
+    let todo = lookups.sink()
+    provide { http.DnsLookup, BackendEvents(move events), AgentHost(move database,move machine,state.max_mode,move rpc,move environment,move todo) } {
         scope {
+            let tools = fork { ftll.mcp.serve(socket,endpoint,false) }
             let normal = fork { run_server(shared,native,runtime,ready,jobs) }
             let limited = fork { run_server(shared,restricted,runtime,ready,jobs) }
             let shell = fork { ftll.opencode.shell_output(shared,false) }
@@ -57,6 +72,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
                 std.tasks.Task.cancel(move shell)
                 std.tasks.Task.cancel(move limited)
                 std.tasks.Task.cancel(move normal)
+                std.tasks.Task.cancel(move tools)
             }
             for _ in 0..2 {
                 let .Ok(started) = ready.recv_timeout(60000000000) else { fail ftll.opencode.Error.Startup }
