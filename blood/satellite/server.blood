@@ -93,7 +93,8 @@ priv fn drive(server: Server) needs { std.sys.Poll, std.sys.Clock, std.os.Libc, 
                 }
                 .Stop(slot) => host.disconnect(slot)
                 .Failed => return
-                .Blob(slot,_,_) | .Command(slot,_,_) => host.disconnect(slot)
+                .Search(search) => host.disconnect(search.slot)
+                .CancelSearch(slot,_,_) | .Blob(slot,_,_) | .Command(slot,_,_) => host.disconnect(slot)
             }
         }
     }

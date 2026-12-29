@@ -3,6 +3,7 @@ namespace ftll.satellite
 pub struct Connection {
     pub peer: Peer
     pub limit: u32
+    priv searches: Map<ftll.protocol.RequestId,u64> = Map.new()
     priv feeds: Map<ftll.protocol.RequestId,Subscription> = Map.new()
 }
 
@@ -35,7 +36,7 @@ pub fn Connection.subscribe(mut conn: Connection, db: ftll.store.Db, rpc: u64, i
         if conn.feeds.remove(subscription).is_none() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such subscription" } }
         return [answer(rpc,.Core(.Accepted))]
     }
-    if conn.feeds.contains(id) { fail ftll.protocol.RpcError { code: .Conflict, message: "Subscription ID is in use" } }
+    if conn.searches.contains(id) || conn.feeds.contains(id) { fail ftll.protocol.RpcError { code: .Conflict, message: "Subscription ID is in use" } }
     let cursor: Option<ftll.protocol.Seq> = .None
     let time: Option<i64> = .None
     let topic: Topic = match request {

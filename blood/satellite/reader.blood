@@ -3,6 +3,8 @@ namespace ftll.satellite
 // Each worker owns its SQLite handle. The host only moves frames and wakes
 // when a reader publishes a result. A peer stays on one worker for ordering.
 priv enum ReadJob {
+    SearchFrame(GrepJob,ftll.link.Frame)
+    SearchDone(u64,u64)
     Changed
     Upgrade(str)
     Read(ReadResult)
@@ -17,6 +19,8 @@ priv enum ReadJob {
 }
 
 pub enum ReadResult {
+    Search(GrepJob)
+    CancelSearch(u64,u64,u64)
     Blob(u64,u64,ftll.protocol.PlainRequest)
     Frames(u64, Vec<ftll.link.Frame>, bool)
     Command(u64, u64, MachineCall)
@@ -49,6 +53,17 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
             if conn.peer == .Commander && (request is .BlobGet { .. } || request is .BlobPut { .. } || request is .DeviceWatch { .. }) {
                 return .Blob(slot,id,request.clone())
             }
+            if request is .SubscribeGrep { scope, query } {
+                if conn.feeds.contains(envelope.id) || conn.searches.contains(envelope.id) {
+                    fail ftll.protocol.RpcError { code: .Conflict, message: "Subscription ID is in use" }
+                }
+                let root = file_root(db,scope)?
+                conn.searches.insert(envelope.id.clone(),id)
+                return .Search(GrepJob { slot, rpc: id, id: envelope.id.clone(), limit: conn.limit, root: move root, query: query.clone() })
+            }
+            if request is .Unsubscribe { subscription } && conn.searches.remove(subscription) is .Some(rpc) {
+                return .CancelSearch(slot,id,rpc)
+            }
             let frames = conn.subscribe(db,id,envelope.id,request)?
             .Frames(slot,move frames,true)
         }
@@ -65,6 +80,15 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
 priv fn read_job(db: ftll.store.Db, mut clients: Map<u64,Connection>, job: ReadJob)
     -> Option<ReadResult> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     match job {
+        .SearchDone(_,_) => fail .Invalid
+        .SearchFrame(search,frame) => {
+            let .Some(conn) = clients.remove(search.slot) else { return .None }
+            let current = conn.searches.lookup(search.id) == .Some(search.rpc)
+            if current && frame is .Error(_,_) { let _ = conn.searches.remove(search.id) }
+            clients.insert(search.slot,move conn)
+            if !current { return .None }
+            .Some(.Frames(search.slot,[frame.clone()],false))
+        }
         .Heartbeat(slot) => .Some(.Frames(slot,heartbeat(machine_load(db)?,.None),false))
         .Changed | .Upgrade(_) | .Read(_) | .CaughtUp(_) | .Done(_) | .Events(_) => fail .Invalid
         .Open(slot,peer,limit) => { clients.insert(slot,Connection { peer, limit }); .None }

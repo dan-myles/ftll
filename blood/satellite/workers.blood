@@ -10,6 +10,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    Search(GrepJob)
     GitCapture(GitCapture,GitQuery)
     Reload
     Stage(UpdateRequest)
@@ -45,7 +46,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             let tree: Option<str> = try capture_workspace(data,job,query)
             .Some(.Captured(job.clone(),move tree))
         }
-        .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .Search(_) | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
@@ -106,6 +107,15 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Search(search) {
+            if grep_open(worker,search) {
+                grep_search(worker,search) catch {
+                    e => { let _ = worker.sender.send(.SearchFrame(search.clone(),failure(search.rpc,e))) }
+                }
+            }
+            if worker.sender.send(.SearchDone(search.slot,search.rpc)).is_err() { return }
+            continue
+        }
         if job is .Reload {
             if worker.sender.send(.Done(.Reloaded(restart_servers(worker)))).is_err() { return }
             continue

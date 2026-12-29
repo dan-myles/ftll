@@ -50,6 +50,26 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         schedule(mut state,db,host,queue,11)?
         assert state.active == 0 && state.pending.is_empty()
         assert db.receipt(request.value)? == .Some(receipt.clone()) && db.last_seq()? == 1
+
+        std.sys.write_text(std.path.join(root.path(),"sample.txt"),"match me")?
+        let project = std.json.decode<ftll.protocol.Project>(db.projects()?[0])?
+        let id = ftll.protocol.RequestId { value: "search" }
+        let query = ftll.protocol.GrepQuery { pattern: "match me" }
+        let wire = ftll.protocol.ClientRequest.new(id.clone(),.Plain(.SubscribeGrep { scope: .Project(project.id.clone()), query }))
+        let clients: Map<u64,Connection> = Map.new()
+        let _ = read_job(db,mut clients,.Open(1,.Client,1048576))?
+        let .Some(.Search(search)) = read_job(db,mut clients,.Request(1,4,std.bytes.of_str(std.json.encode(wire))))? else { fail ftll.store.Error.Invalid }
+        start_search(host,lanes,queue,search)?
+        let .Ok(.SearchFrame(_,frame)) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+        assert frame == answer(4,.Core(.Subscribed))
+        let .Ok(.SearchFrame(_,notice)) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+        let .Notify(payload) = notice else { fail ftll.store.Error.Invalid }
+        let .Stream { subscription, item: .Plain(.Grep { value }) } = std.json.decode_bytes<ftll.protocol.Notification>(payload)? else { fail ftll.store.Error.Invalid }
+        assert subscription == id && value.files[0].path == "sample.txt"
+        let cancel = ftll.protocol.ClientRequest.new(request.clone(),.Plain(.Unsubscribe { subscription: id.clone() }))
+        assert read_job(db,mut clients,.Request(1,5,std.bytes.of_str(std.json.encode(cancel))))? is .Some(.CancelSearch(1,5,4))
+        stop_search(host,1,4)
+        assert read_job(db,mut clients,.SearchFrame(search.clone(),notice.clone()))?.is_none()
     }
 }
 

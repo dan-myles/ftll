@@ -29,6 +29,8 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
     let before = db.last_seq()?
     let now = std.sys.Clock.wall().ns / 1000000
     match job {
+        .SearchDone(slot,rpc) => stop_search(listener,slot,rpc)
+        .SearchFrame(search,_) => if run.clients.contains(search.slot) { route_read(lanes,search.slot,job.clone())? }
         .Done(done) => finished(mut run,db,listener,queue,done,now)?
         .Events(batch) => backend_events(mut run,db,queue,batch,now)?
         .Open(slot,_,_) => {
@@ -36,12 +38,18 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
             route_read(lanes,slot,job.clone())?
         }
         .Left(slot) => {
+            stop_searches(listener,slot)
             let _ = run.clients.remove(slot)
             route_read(lanes,slot,job.clone())?
         }
         .Heartbeat(slot) | .Request(slot,_,_) | .Refresh(slot) => route_read(lanes,slot,job.clone())?
         .Read(output) => {
-            if output is .Blob(slot,rpc,request) {
+            if output is .Search(search) {
+                if run.clients.contains(search.slot) { start_search(listener,lanes,queue,search)? }
+            } else if output is .CancelSearch(slot,id,rpc) {
+                stop_search(listener,slot,rpc)
+                listener.deliver(.Frames(slot,[answer(id,.Core(.Accepted))],false))?
+            } else if output is .Blob(slot,rpc,request) {
                 if run.fleet.commander == .Some(slot) && queue.try_send(.Blob(slot,rpc,request.clone())) is .Err(_) {
                     listener.deliver(.Frames(slot,[failure(rpc,move_conflict("Stream workers are busy"))],false))?
                 }

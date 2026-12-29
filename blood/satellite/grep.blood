@@ -1,0 +1,67 @@
+namespace ftll.satellite
+
+pub struct GrepJob {
+    slot: u64
+    rpc: u64
+    id: ftll.protocol.RequestId
+    limit: u32
+    root: FileRoot
+    query: ftll.protocol.GrepQuery
+}
+
+priv fn GrepJob.key(job: GrepJob) -> str { "${job.slot}/${job.rpc}" }
+
+priv fn grep_open(worker: Worker, job: GrepJob) -> bool {
+    if worker.receiver.is_closed() { return false }
+    let .Some(client) = worker.rpc else { return false }
+    std.sync.Shared.with_mutex(client.calls) { mut state => state.searches.contains(job.key()) }
+}
+
+priv fn grep_search(worker: Worker, job: GrepJob) needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let kind: ftll.files.Pattern = if job.query.regex == .Some(true) { .Regex } else { .Literal }
+    let matcher = ftll.files.compile(job.query.pattern,kind,job.query.case_sensitive == .Some(true)) catch {
+        _ => fail ftll.protocol.RpcError.bad_request("Invalid search pattern")
+    }
+    let path = job.root.canonical()?
+    let root = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot open the search folder") }
+    defer root.close_quiet()
+    let index = ftll.files.index(root) catch { _ => fail ftll.protocol.RpcError.internal("Cannot index the search folder") }
+    if !grep_open(worker,job) { return }
+    if worker.sender.send(.SearchFrame(job.clone(),answer(job.rpc,.Core(.Subscribed)))).is_err() { return }
+    let sub = Subscription { id: job.id.clone(), topic: .Shell, max_frame: job.limit }
+    let cursor = ftll.files.Cursor.new()
+    while grep_open(worker,job) {
+        let .Some(batch) = cursor.poll(root,index,matcher) else { break }
+        let done = batch.done.is_some()
+        if !done && batch.files.is_empty() { continue }
+        let notice = notification(sub,.Plain(.Grep { value: move batch })) catch {
+            ftll.protocol.RpcError { .. } => {
+                let _ = worker.sender.send(.Read(.Stop(job.slot)))
+                return
+            }
+        }
+        if worker.sender.send(.SearchFrame(job.clone(),.Notify(std.bytes.of_str(notice)))).is_err() || done { break }
+    }
+}
+
+priv fn start_search(listener: Listener, lanes: Vec<Lane>, queue: std.sync.Channel<Work>, job: GrepJob) fails { ftll.link.LinkError } {
+    let reserved = std.sync.Shared.with_mutex(listener.calls) { mut state =>
+        state.searches.len() < 4 && state.searches.insert(job.key())
+    }
+    if reserved && queue.try_send(.Search(job.clone())) is .Ok(_) { return }
+    if reserved { stop_search(listener,job.slot,job.rpc) }
+    let err = move_conflict("Search workers are busy")
+    route_read(lanes,job.slot,.SearchFrame(job.clone(),failure(job.rpc,err)))?
+}
+
+priv fn stop_search(listener: Listener, slot: u64, rpc: u64) {
+    std.sync.Shared.with_mutex(listener.calls) { mut state => let _ = state.searches.remove("$slot/$rpc") }
+}
+
+priv fn stop_searches(listener: Listener, slot: u64) {
+    std.sync.Shared.with_mutex(listener.calls) { mut state =>
+        for key in state.searches.items() {
+            if key.starts_with("$slot/") { let _ = state.searches.remove(key) }
+        }
+    }
+}
