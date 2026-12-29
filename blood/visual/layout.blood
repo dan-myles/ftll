@@ -1,0 +1,234 @@
+namespace ftll.visual
+
+priv struct Element {
+    name: str, attrs: Map<str,str> = Map.new(), text: str = "", children: Vec<Element> = [],
+}
+
+priv fn parse(body: str) -> Element fails { Error } {
+    let s = xml.Scanner.new()
+    s.push(body)
+    s.finish()
+    let stack: Vec<Element> = [Element { name: "body" }]
+    loop {
+        let .Ok(step) = try s.next() else { fail .Malformed }
+        let .Token(token) = step else { break }
+        let buf = s.buffer()
+        let i = stack.len()-1
+        match token.kind {
+            .StartTag | .EmptyTag => {
+                let node = Element { name: xml.decode(token.qualified(buf)) }
+                let attrs = token.attrs(buf)
+                while attrs.next(buf) is .Some(a) { node.attrs.insert(xml.decode(a.qualified(buf)),a.value(buf)) }
+                if token.kind == .StartTag { stack.push(node) }
+                else { stack[i].children.push(node) }
+            },
+            .Text => {
+                let text = xml.decode(token.content(buf))
+                if !text.trim().is_empty() { stack[i].children.push(Element { name: "", text }) }
+            },
+            .EndTag => {
+                if i == 0 { fail .Malformed }
+                let .Some(el) = (try stack.pop()).ok() else { fail .Malformed }
+                stack[i-1].children.push(el)
+            },
+            _ => fail .Malformed,
+        }
+    }
+    stack.pop() catch { NotFound {} => fail .Malformed }
+}
+
+priv fn Element.has(e: Element, class: str) -> bool {
+    (e.attrs.get("class") ?? "").split_whitespace().contains(class)
+}
+
+priv fn Element.words(e: Element) -> str {
+    let text = e.text.clone()
+    for child in e.children { text.push(child.words()) }
+    text
+}
+
+priv fn Element.num(e: Element, name: str, fallback: f64) -> f64 {
+    let v = std.num.parse_f64(e.attrs.get(name) ?? "") ?? fallback
+    if v.is_finite() { v.clamp(-16384.0,16384.0) } else { fallback }
+}
+
+priv struct Page {
+    vars: Map<str,str>, shapes: str = "", labels: Vec<Label> = [], limit: f64,
+}
+
+priv fn Page.token(p: Page, key: str) -> str { p.vars.get(key) ?? "" }
+priv fn Page.size(p: Page, key: str) -> f64 {
+    std.num.parse_f64(p.token(key).strip_suffix("px") ?? "") ?? 0.0
+}
+
+priv fn embedded(mut p: Page, e: Element, x: f64, y: f64, scale: f64, fill: str, size: f64, anchor: str) {
+    let ink = e.attrs.get("fill") ?? fill.clone()
+    let font = e.num("font-size",size).clamp(1.0,128.0)
+    let alignment = e.attrs.get("text-anchor") ?? anchor.clone()
+    if e.name == "text" {
+        p.labels.push(Label { text: e.words(), size: (font*scale).min(256.0), colour: ink,
+            x: x+e.num("x",0.0)*scale, y: y+e.num("y",0.0)*scale, anchor: alignment })
+        return
+    }
+    if e.name.is_empty() { return }
+    if e.name != "svg" {
+        p.shapes.push("<${e.name}")
+        for k in e.attrs.keys_view() {
+            let v = ftll.chart.escape(e.attrs.get(k) ?? "")
+            p.shapes.push(" $k='$v'")
+        }
+        p.shapes.push(">")
+    }
+    for child in e.children { embedded(mut p,child,x,y,scale,ink,font,alignment) }
+    if e.name != "svg" { p.shapes.push("</${e.name}>") }
+    if e.name == "line" && e.attrs.contains("marker-end") {
+        let end = e.num("x2",0.0)
+        let bottom = e.num("y2",0.0)
+        let dx = end-e.num("x1",0.0)
+        let dy = bottom-e.num("y1",0.0)
+        let angle = dy.atan2(dx)*180.0/std.f64.PI
+        let colour = ftll.chart.escape(e.attrs.get("stroke") ?? ink.clone())
+        p.shapes.push("<path transform='translate($end $bottom) rotate($angle)' d='M0 0L-10 -5L-10 5Z' fill='$colour'/>")
+    }
+}
+
+priv fn ink_role(e: Element) -> str {
+    if e.has("up") { return "ok" }
+    if e.has("down") { return "fail" }
+    if e.has("label") || e.has("caption") || e.has("arrow") || e.name == "th" { return "ink3" }
+    if e.has("delta") || e.has("muted") { return "ink2" }
+    "ink"
+}
+
+priv fn role(e: Element) -> str {
+    if e.has("value") { return "display" }
+    if e.has("delta") { return "figure" }
+    if e.has("caption") || e.has("node") || e.has("label") { return "ui" }
+    match e.name {
+        "h1" => "title", "h3" | "th" | "td" | "small" => "ui",
+        "pre" | "code" => "code", _ => "read",
+    }
+}
+
+priv fn paragraph(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
+    let style = role(e)
+    let size = p.size("size-$style")
+    let line = p.size("line-$style")
+    let text = e.words()
+    let wrap = (w / (size * 0.54)).max(1.0).to_u64()
+    let rows: Vec<str> = []
+    let row = if e.name == "li" { "• " } else { "" }
+    let count: u64 = 0
+    for word in text.split_whitespace() {
+        let n = word.char_count()
+        if count > 0 && count+n+1 > wrap && !e.has("value") {
+            rows.push(std.mem.take(mut row))
+            count = 0
+        }
+        if count != 0 { row.push(" ") }
+        row.push(word)
+        count = row.char_count()
+    }
+    if !row.is_empty() { rows.push(row) }
+    let bottom = y
+    let right = e.has("num")
+    for t in rows {
+        p.labels.push(Label { text: t.clone(), size, colour: p.token(ink_role(e)), mono: style == "code",
+            x: if right { x+w } else { x }, y: bottom+line*0.5+size*0.35,
+            anchor: if right { "end" } else { "start" } })
+        bottom += line
+    }
+    bottom
+}
+
+priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
+    if y >= p.limit { return y+1.0 }
+    let gap = p.size("space-3")
+    let pad = p.size("space-4")
+    if e.name == "svg" {
+        let scale = (w / e.num("width",w).max(1.0)).clamp(0.01,4.0)
+        let h = e.num("height",w).max(1.0)*scale
+        p.shapes.push("<g transform='translate($x $y) scale($scale)'>")
+        let ink = p.token("ink")
+        let size = p.size("size-figure")
+        embedded(mut p,e,x,y,scale,ink,size,"start")
+        p.shapes.push("</g>")
+        return y+h
+    }
+    let n = e.children.len()
+    let row = e.name == "tr"
+    let flow = e.has("flow") || e.has("row")
+    if flow && n > 0 {
+        let left = x
+        let top = y
+        let bottom = y
+        let spacing = p.size("space-2")
+        for child in e.children {
+            let size = p.size("size-ui")
+            let extra = if child.has("node") { 2.0*gap } else { 0.0 }
+            let width = (child.words().char_count().to_f64()*size*0.56+extra).min(w)
+            if left > x && left+width > x+w {
+                top = bottom+spacing
+                left = x
+            }
+            let at = if child.has("arrow") { top+spacing } else { top }
+            bottom = bottom.max(layout(mut p,child,left,at,width))
+            left += width+spacing
+        }
+        return bottom+gap
+    }
+    if (e.has("grid") || e.has("cols") || row) && n > 0 {
+        let spacing = if e.has("cols") { p.size("space-6") } else { gap }
+        let cols = if e.has("grid") { std.num.min(n,((w+gap)/(140.0+gap)).floor().max(1.0).to_u64()) }
+            else if e.has("cols") { 2 } else { n }
+        let width = ((w+spacing)/cols.to_f64()-spacing).max(1.0)
+        let top = y
+        let bottom = y
+        for i in 0..n {
+            if i > 0 && i%cols == 0 { top = bottom+spacing }
+            let left = x+(i%cols).to_f64()*(width+spacing)
+            bottom = bottom.max(layout(mut p,e.children[i],left,top,width))
+        }
+        if row {
+            let colour = p.token("line")
+            p.shapes.push("<line x1='$x' y1='$bottom' x2='${x+w}' y2='$bottom' stroke='$colour'/>")
+        }
+        return bottom+gap
+    }
+    let box = e.has("stat") || e.has("node") || e.has("callout") || e.has("card") || e.name == "pre"
+    let inset = if e.has("node") { gap } else if box { pad } else { 0.0 }
+    let space = if e.has("node") { p.size("space-2") } else if box { gap } else if e.name == "td" || e.name == "th" { p.size("space-1") } else { 0.0 }
+    let bottom = y+space
+    let container = match e.name {
+        "body" | "table" | "thead" | "tbody" | "tfoot" | "ul" | "ol" | "section" | "figure" => true,
+        "div" => !e.has("callout") && !e.has("node") && !e.has("value") && !e.has("label") && !e.has("delta"),
+        _ => false,
+    }
+    if container {
+        for child in e.children {
+            bottom = layout(mut p,child,x+inset,bottom,(w-2.0*inset).max(1.0))
+        }
+    } else {
+        bottom = paragraph(mut p,e,x+inset,bottom,(w-2.0*inset).max(1.0))
+    }
+    bottom += space
+    if box {
+        let fill = if e.has("node") || e.has("card") { "none" }
+            else if e.has("ok") { p.token("ok-wash") } else if e.has("fail") { p.token("fail-wash") } else { p.token("well") }
+        let stroke = if e.has("live") { p.token("live") } else if e.has("node") { p.token("line-strong") } else { "none" }
+        let r = p.size("radius-control")
+        p.shapes.push("<rect x='$x' y='$y' width='$w' height='${bottom-y}' rx='$r' fill='$fill' stroke='$stroke'/>")
+    }
+    if e.name == "p" || e.name == "h1" || e.name == "h2" || e.has("callout") { bottom += gap }
+    bottom
+}
+
+priv fn arrange(body: str, theme: Theme, width: f64, cap: f64) -> (str,Vec<Label>,f64) fails { Error } {
+    let root = parse(resolve_vars(body,theme))?
+    let p = Page { vars: theme.vars(), limit: cap }
+    let pad = p.size("space-5")
+    let h = layout(mut p,root,pad,pad,width-2.0*pad)+pad
+    let ground = p.token("ground")
+    let doc = "<svg width='$width' height='${h.min(cap).ceil()}'><rect width='100%' height='100%' fill='$ground'/>${p.shapes}</svg>"
+    (doc,p.labels,h)
+}

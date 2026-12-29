@@ -1,0 +1,22 @@
+namespace ftll.visual.fixtures
+
+pub fn main() fails { NotFound, std.sys.IoError, std.Malformed, ftll.visual.Error, ftll.chart.Invalid } {
+    provide { std.sys.Host, ftll.visual.Typography } {
+        let args = std.os.args()
+        let sans = std.sys.Fs.read("blood/design/assets/fonts/SpaceGrotesk-Variable.ttf")?
+        let mono = std.sys.Fs.read("blood/design/assets/fonts/JetBrainsMono-Variable.ttf")?
+        for path in args {
+            let input = std.sys.Fs.read_text(path)?
+            for theme in [ftll.visual.Theme.Dark, ftll.visual.Theme.Light] {
+                let clean = if path.ends_with(".json") { ftll.visual.chart_html(ftll.chart.checked(input)?,680,theme)? }
+                    else { ftll.visual.sanitize(input)? }
+                let png = ftll.visual.render_blocking(clean,theme,680,sans,mono)?
+                let mode = if theme == .Dark { "dark" } else { "light" }
+                let name = path.rsplit_once("/")?.after
+                std.sys.write_text(".snaps/$name-$mode.html",ftll.visual.browser_page(name,clean,theme))?
+                std.sys.Fs.write(".snaps/$name-$mode.png",png.bytes)?
+                std.sys.Stdio.write_out("$name $mode ${png.width}x${png.height} cut=${png.cut}\n")?
+            }
+        }
+    }
+}

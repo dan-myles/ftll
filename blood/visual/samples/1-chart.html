@@ -1,0 +1,35 @@
+<h1>Build time by crate</h1>
+<p class="caption">Clean dev build, seconds, on this Mac</p>
+<figure class="chart">
+<svg width="640" height="220" viewBox="0 0 640 220">
+  <g stroke="var(--line)" stroke-width="1">
+    <line x1="80" y1="20" x2="630" y2="20"/><line x1="80" y1="80" x2="630" y2="80"/><line x1="80" y1="140" x2="630" y2="140"/>
+  </g>
+  <line x1="80" y1="200" x2="630" y2="200" stroke="var(--line-strong)"/>
+  <g font-size="12" fill="var(--ink3)" text-anchor="end">
+    <text x="72" y="24">60 s</text><text x="72" y="84">40 s</text><text x="72" y="144">20 s</text><text x="72" y="204">0</text>
+  </g>
+  <g fill="var(--series-1)">
+    <rect x="100" y="38" width="56" height="162" rx="4"/>
+    <rect x="190" y="92" width="56" height="108" rx="4"/>
+    <rect x="280" y="120" width="56" height="80" rx="4"/>
+    <rect x="370" y="158" width="56" height="42" rx="4"/>
+    <rect x="460" y="176" width="56" height="24" rx="4"/>
+    <rect x="550" y="186" width="56" height="14" rx="4"/>
+  </g>
+  <g font-size="12" fill="var(--ink2)" text-anchor="middle">
+    <text x="128" y="32">54</text><text x="218" y="86">36</text><text x="308" y="114">27</text><text x="398" y="152">14</text><text x="488" y="170">8</text><text x="578" y="180">5</text>
+  </g>
+</svg>
+<div class="flow caption" style="justify-content: space-between; padding: 0 10px 0 96px;">
+  <span>stylo</span><span>ftll-ui</span><span>rune</span><span>iroh</span><span>sqlite</span><span>serde</span>
+</div>
+</figure>
+<h2>Line</h2>
+<svg width="640" height="160" viewBox="0 0 640 160">
+  <line x1="0" y1="150" x2="640" y2="150" stroke="var(--line-strong)"/>
+  <polyline fill="none" stroke="var(--series-1)" stroke-width="2" stroke-linejoin="round" points="0,120 80,110 160,90 240,96 320,70 400,60 480,40 560,44 640,20"/>
+  <polyline fill="none" stroke="var(--series-2)" stroke-width="2" stroke-linejoin="round" points="0,140 80,132 160,128 240,120 320,118 400,104 480,100 560,92 640,80"/>
+  <text x="600" y="14" font-size="12" fill="var(--ink2)">p99</text>
+  <text x="600" y="74" font-size="12" fill="var(--ink2)">p50</text>
+</svg>

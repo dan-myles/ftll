@@ -1,0 +1,73 @@
+namespace ftll.visual
+
+pub extern service Typography {
+    fn data(allocator: u64, @ptr bytes: [u8], length: u64) -> u64 = "CFDataCreate"
+    fn provider(data: u64) -> u64 = "CGDataProviderCreateWithCFData"
+    fn font(provider: u64) -> u64 = "CGFontCreateWithDataProvider"
+    fn scaled(font: u64, size: f64, matrix: u64, descriptor: u64) -> u64 = "CTFontCreateWithGraphicsFont"
+    fn glyphs(font: u64, @ptr chars: [u16], @ptr mut ids: [u16], n: u64) -> bool = "CTFontGetGlyphsForCharacters"
+    fn advances(font: u64, orientation: u32, @ptr ids: [u16], @ptr mut steps: [f64], n: u64) -> f64 = "CTFontGetAdvancesForGlyphs"
+    fn draw(font: u64, @ptr ids: [u16], @ptr positions: [f64], n: u64, ctx: u64) = "CTFontDrawGlyphs"
+    fn rgb() -> u64 = "CGColorSpaceCreateDeviceRGB"
+    fn bitmap(@ptr mut pixels: [u8], w: u64, h: u64, bits: u64, stride: u64, space: u64, info: u32) -> u64 = "CGBitmapContextCreate"
+    fn fill(ctx: u64, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn release(ref: u64) = "CFRelease"
+    fn release_provider(ref: u64) = "CGDataProviderRelease"
+    fn release_font(ref: u64) = "CGFontRelease"
+    fn release_rgb(ref: u64) = "CGColorSpaceRelease"
+    fn release_bitmap(ref: u64) = "CGContextRelease"
+}
+
+priv struct Label {
+    text: str, size: f64, colour: str, x: f64, y: f64, anchor: str = "start", mono: bool = false,
+}
+
+priv fn face(bytes: [u8]) -> u64 needs { Typography } fails { Error } {
+    if bytes.is_empty() { fail .Render }
+    let data = Typography.data(0,bytes,bytes.len())
+    if data == 0 { fail .Render }
+    defer Typography.release(data)
+    let provider = Typography.provider(data)
+    if provider == 0 { fail .Render }
+    defer Typography.release_provider(provider)
+    let font = Typography.font(provider)
+    if font == 0 { fail .Render }
+    font
+}
+
+priv fn paint_labels(mut pixels: Vec<u8>, w: u64, h: u64, labels: Vec<Label>, sans: [u8], mono: [u8]) needs { Typography } fails { Error } {
+    let normal = face(sans)?
+    defer Typography.release_font(normal)
+    let code = face(mono)?
+    defer Typography.release_font(code)
+    let space = Typography.rgb()
+    if space == 0 { fail .Render }
+    defer Typography.release_rgb(space)
+    if pixels.len() != w*h*4 { fail .Render }
+    let ctx = Typography.bitmap(mut pixels,w,h,8,w*4,space,1)
+    if ctx == 0 { fail .Render }
+    defer Typography.release_bitmap(ctx)
+    for label in labels {
+        let chars = std.utf16.utf8_to_utf16(label.text)
+        let n = chars.len()
+        if n == 0 { continue }
+        let font = Typography.scaled(if label.mono { code } else { normal },label.size*2.0,0,0)
+        if font == 0 { fail .Render }
+        defer Typography.release(font)
+        let ids = Vec.filled<u16>(n,0)
+        let pos = Vec.filled<f64>(2*n,0.0)
+        let _ = Typography.glyphs(font,chars,mut ids,n)
+        let width = Typography.advances(font,1,ids,mut pos,n)
+        let x = label.x*2.0 - (match label.anchor { "end" => width, "middle" => width/2.0, _ => 0.0 })
+        for i in 0..n {
+            let advance = pos[i*2]
+            pos[i*2] = x
+            pos[i*2+1] = h.to_f64()-label.y*2.0
+            x += advance
+        }
+        let hex = label.colour.strip_prefix("#") ?? ""
+        let rgb = std.num.parse_u64_radix(hex,16) ?? 0
+        Typography.fill(ctx,((rgb>>16)&255).to_f64()/255.0,((rgb>>8)&255).to_f64()/255.0,(rgb&255).to_f64()/255.0,1.0)
+        Typography.draw(font,ids,pos,n,ctx)
+    }
+}

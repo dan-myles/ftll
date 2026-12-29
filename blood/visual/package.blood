@@ -1,6 +1,10 @@
 Package {
     name: "ftll.visual"
-    caps: []
+    caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["CGColorSpaceCreateDeviceRGB","CGBitmapContextCreate","CGContextSetRGBFillColor","CGContextRelease","CGColorSpaceRelease","CGDataProviderCreateWithCFData","CGDataProviderRelease","CGFontCreateWithDataProvider","CGFontRelease","CTFontCreateWithGraphicsFont","CTFontGetGlyphsForCharacters","CTFontGetAdvancesForGlyphs","CTFontDrawGlyphs","CFDataCreate","CFRelease"]
+        macos: Link { frameworks: ["CoreText","CoreGraphics","CoreFoundation"] }
+    }
     deps: [
         Dep { name: "ftll.chart" }
         Dep { name: "xml", source: .Blood }
