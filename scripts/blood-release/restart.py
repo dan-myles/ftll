@@ -6,7 +6,6 @@ import argparse
 import itertools
 import json
 import os
-import resource
 import secrets
 import shutil
 import signal
@@ -18,7 +17,7 @@ import tempfile
 import threading
 
 from automatic import Model
-from rehearse import connect, login_opencode, request, wait_for, wire
+from rehearse import connect, limit_processes, login_opencode, request, wait_for, wire
 
 
 class Endpoint(Model):
@@ -71,23 +70,6 @@ os.execv({program!r}, [{program!r}, *sys.argv[1:]])
 """)
     link.chmod(0o700)
     return listener
-
-
-def limit_processes(requested):
-    # Blood budgets one quarter of RLIMIT_NPROC, less two carriers. The
-    # limit applies to the entire real user ID. Linux counts threads too.
-    command = ["ps", "-U", str(os.getuid()), "-o", "pid="]
-    if sys.platform == "linux":
-        command.append("-L")
-    used = len(subprocess.check_output(command, text=True).splitlines())
-    target = max(1024, used + 512) if requested is None else requested
-    soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
-    limit = target if soft == resource.RLIM_INFINITY else min(soft, target)
-    if limit < used + 128:
-        raise RuntimeError(f"Too little process headroom for ftll up. User has {used} tasks, limit is {limit}.")
-    print(f"User has {used} tasks. Limiting this rehearsal to RLIMIT_NPROC={limit}.", flush=True)
-    if soft != limit:
-        resource.setrlimit(resource.RLIMIT_NPROC, (limit, hard))
 
 
 def check_threads(child, phase, maximum):

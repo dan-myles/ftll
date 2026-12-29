@@ -9,6 +9,7 @@ import os
 import platform
 from pathlib import Path
 import re
+import resource
 import runpy
 import secrets
 import shutil
@@ -126,6 +127,23 @@ def offer(server, api, home, dist, tag):
                           published_at=(datetime.now(timezone.utc) - timedelta(days=7)).strftime("%Y-%m-%dT%H:%M:%SZ"),
                           assets=[dict(name=n, size=p.stat().st_size, browser_download_url=api + "/" + n)
                                   for n, p in files.items()])
+
+
+def limit_processes(requested=None):
+    # Blood budgets one quarter of RLIMIT_NPROC, less two carriers. The
+    # limit applies to the entire real user ID. Linux counts threads too.
+    command = ["ps", "-U", str(os.getuid()), "-o", "pid="]
+    if LINUX:
+        command.append("-L")
+    used = len(subprocess.check_output(command, text=True).splitlines())
+    target = max(1024, used + 512) if requested is None else requested
+    soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+    limit = target if soft == resource.RLIM_INFINITY else min(soft, target)
+    if limit < used + 128:
+        raise RuntimeError(f"Too little process headroom for ftll up. User has {used} tasks, limit is {limit}.")
+    print(f"User has {used} tasks. Limiting this rehearsal to RLIMIT_NPROC={limit}.", flush=True)
+    if soft != limit:
+        resource.setrlimit(resource.RLIMIT_NPROC, (limit, hard))
 
 
 def wait_for(label, check):

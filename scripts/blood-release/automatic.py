@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import threading
 
-from rehearse import (Handler, LINUX, connect, login_opencode, offer, request, signing_key,
+from rehearse import (Handler, LINUX, connect, limit_processes, login_opencode, offer, request, signing_key,
                       stop_restarted, test_build, wait_for, wire)
 
 
@@ -110,17 +110,9 @@ def exercise(stack, home, builds, case):
             "--transport", "tcp", "--relay", "off"]
     ready = data / "update-ready"
     if foreground:
-        # Blood reserves at most a quarter of RLIMIT_NPROC for OS threads.
-        # Reproduce the 254-carrier ceiling of a 4-core runner on larger Macs.
-        limit = """
-            current=$(ulimit -Su)
-            if [[ $current == unlimited || $current -gt 1024 ]]; then ulimit -Su 1024 || exit 1; fi
-            echo "Foreground RLIMIT_NPROC $(ulimit -Su)"
-            exec "$@" >/dev/null
-        """
         stack.callback(stop_restarted, home)
-        child = subprocess.Popen(["/bin/bash", "-c", limit, "foreground", exe, "up", *args],
-                                 cwd=home, env=env, start_new_session=True, stderr=subprocess.DEVNULL)
+        child = subprocess.Popen([exe, "up", *args], cwd=home, env=env, start_new_session=True,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         stack.callback(wire["stop"], child)
         wait_for("Foreground readiness", lambda: ready.exists() and ready.read_text().strip() == str(child.pid))
     else:
@@ -257,6 +249,9 @@ if __name__ == "__main__":
         build(builds, max(last[case] for case in cases))
         signal.signal(signal.SIGALRM, wire["timeout"])
         for case in cases:
+            # Run last so the limit applies only to this test and its children.
+            if case == "foreground":
+                limit_processes()
             with ExitStack() as stack:
                 home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
                 signal.alarm(480)
