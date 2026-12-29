@@ -1,0 +1,45 @@
+namespace ftll.ui
+
+pub struct SentFile {
+    name: str
+    image: bool
+    missing: bool = false
+    preview: Option<ui.ImageId> = .None
+}
+
+priv fn user_message(text: str, attachments: Vec<ftll.protocol.AttachmentMeta>) -> Message {
+    let message = Message {}
+    if !attachments.is_empty() {
+        let files = Line { text: "", kind: .Files }
+        for meta in attachments {
+            if !files.text.is_empty() { files.text.push("  ") }
+            files.text.push(meta.name)
+            files.files.push(SentFile { name: meta.name.clone(), image: meta.kind is .Image })
+        }
+        message.push(move files)
+    }
+    if !text.is_empty() || attachments.is_empty() { message.push(Line { text: text.clone(), kind: .User }) }
+    move message
+}
+
+priv fn sent_files(mut v: ui.View<Msg>, theme: ftll.design.Theme, files: Vec<SentFile>) {
+    v.row("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+        for i in 0..files.len() {
+            let file = files[i]
+            if file.preview is .Some(image) {
+                v.image("preview-$i", ui.Size.new(ftll.design.SIZE_HOME_SYMBOL, ftll.design.SIZE_HOME_SYMBOL), image)
+                v.describe_image(file.name)
+            } else {
+                let label = if !file.image { file.name.clone() }
+                    else if file.missing { "Image unavailable" } else { "Loading image…" }
+                v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(ftll.design.SIZE_CONTROL), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0),
+                    gap: ftll.design.SPACE_X1, align: .Center,
+                    style: v.style(ui.Style { bg: .Some(theme.raised), radius: ftll.design.RADIUS_CHIP }) }) { mut v =>
+                    ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, theme.ink3)
+                    ftll.design.label(mut v, theme, "name", label, ftll.design.TEXT_UI, theme.ink)
+                }
+                v.describe_label(file.name)
+            }
+        }
+    }
+}

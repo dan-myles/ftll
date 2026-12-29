@@ -131,11 +131,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
 
 priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
     let message = match item.body {
-        .UserMessage { text, attachments } => {
-            let value = text.clone()
-            for file in attachments { value.push("  ${file.name}") }
-            single(Line { text: move value, kind: .User })
-        }
+        .UserMessage { text, attachments } => user_message(text, attachments)
         .AssistantMessage { text, streaming } => markdown(text, streaming)
         .Reasoning { text, .. } => single(Line { text: "Thought", detail: text.clone(), kind: .Thought })
         .CommandExecution { command, output, exit_code } => single(Line {

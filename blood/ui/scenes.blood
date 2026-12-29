@@ -58,7 +58,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
         return .Some(move app)
     }
-    if name == "composer-idle" || name == "composer-queue" {
+    if name == "composer-idle" || name == "composer-queue" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)
     }
@@ -105,6 +105,13 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
 
 
 pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if app.sample_header {
+        let pixels = header_pixels()
+        let id = window.upload_image(pixels, 128, 128)
+        if id.is_none() { return false }
+        app.transcript.messages[0].blocks[0].files[1].preview = .Some(id)
+        return true
+    }
     if !app.demo || app.transcript.messages.len() <= 4 { return false }
     let pixels: Vec<u8> = []
     for y in 0..8 {
@@ -135,6 +142,8 @@ priv fn composer_scene(mut app: App, name: str) {
         ftll.protocol.AttachmentMeta { name: "apps/daemon/src/store/mod.rs", kind: .File, size: .Some(4210) },
         ftll.protocol.AttachmentMeta { name: "schema.png", kind: .Image, size: .Some(48120) }
     ] })
+    app.sample_header = !name.starts_with("sent-image-")
+    app.transcript.messages[0].blocks[0].files[1].missing = name == "sent-image-missing"
     item(mut app, .AssistantMessage { text: "`Store::append` writes each batch in one SQLite transaction.", streaming: running }, running)
     if running {
         let first = ftll.protocol.QueuedMessage { id: ftll.protocol.QueuedId { value: "q1" }, text: "Then add a test for a failed batch." }
@@ -146,4 +155,34 @@ priv fn composer_scene(mut app: App, name: str) {
         apply(mut app, .Core(.QueueAdded { thread: ftll.protocol.ThreadId { value: "t-sqlite" }, message: move second }))
         app.draft = "Also check the receipts table"
     }
+}
+
+// Pixel fixture from the reference thread's wide header scene.
+priv fn header_patch(mut pixels: Vec<u8>, x: u64, y: u64, w: u64, h: u64, color: ui.Color) {
+    let ink = rgb(color)
+    for row in y..(y + h) {
+        for col in x..(x + w) {
+            let at = (row * 128 + col) * 4
+            pixels[at] = ink.r
+            pixels[at + 1] = ink.g
+            pixels[at + 2] = ink.b
+            pixels[at + 3] = 255
+        }
+    }
+}
+
+priv fn header_pixels() -> Vec<u8> {
+    let t = ftll.design.theme(false)
+    let pixels = Vec.filled(128 * 128 * 4, 0u8)
+    header_patch(mut pixels, 0, 0, 128, 128, t.bubble)
+    header_patch(mut pixels, 5, 12, 118, 104, t.ink3)
+    header_patch(mut pixels, 6, 13, 116, 102, t.base)
+    header_patch(mut pixels, 6, 13, 116, 26, t.raised)
+    header_patch(mut pixels, 6, 39, 116, 1, t.ink3)
+    header_patch(mut pixels, 13, 23, 54, 6, t.ink)
+    header_patch(mut pixels, 79, 21, 10, 10, t.ink3)
+    header_patch(mut pixels, 94, 21, 21, 10, t.action)
+    let widths = [100u64, 86u64, 95u64, 58u64]
+    for i in 0..4 { header_patch(mut pixels, 14, 51 + i * 10, widths[i], 3, t.ink3) }
+    move pixels
 }

@@ -28,6 +28,7 @@ pub struct App {
     model: str = ""
     age: str = ""
     recent: Vec<str> = []
+    sample_header: bool = false
     demo: bool = false
     transcript: Transcript = Transcript {}
     composer: ftll.protocol.ComposerState = ftll.protocol.ComposerState {}

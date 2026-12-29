@@ -15,6 +15,10 @@ pub struct Wrap {
 priv fn estimate(line: Line) -> f32 {
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
+        .Files => {
+            for file in line.files { if file.image { return ftll.design.SIZE_HOME_SYMBOL + ftll.design.SPACE_X6 } }
+            ftll.design.SIZE_CONTROL + ftll.design.SPACE_X6
+        }
         .Image => ftll.design.SIZE_EMPTY_SYMBOL
         .CodeHeader => ftll.design.SIZE_ROW
         .Command => ftll.design.SIZE_BAR

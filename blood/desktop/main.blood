@@ -122,7 +122,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             let id = desk.pages[i].id
             let .Some(info) = r.window(id) else { continue }
             if info.focused { focused = id }
-            if desk.pages[i].state.demo && !desk.pages[i].mounted {
+            if (desk.pages[i].state.demo || desk.pages[i].state.sample_header) && !desk.pages[i].mounted {
                 let uploaded = false
                 let _ = r.with_window(id) { mut w => uploaded = ftll.ui.mount_sample_image(mut desk.pages[i].state, mut w) }
                 if !uploaded { std.sys.Stdio.eprintln("Image upload failed"); return 2 }

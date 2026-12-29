@@ -4,13 +4,14 @@ namespace ftll.ui
 pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Kind { Body, User, Thought, Command, Heading, Writing, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
+pub enum Kind { Body, Files, User, Thought, Command, Heading, Writing, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
 
 @derive(Eq)
 pub struct Link { start: u64, end: u64, url: str }
 
 pub struct Line {
     text: str
+    files: Vec<SentFile> = []
     image: Option<ui.ImageId> = .None
     detail: str = ""
     kind: Kind = .Body

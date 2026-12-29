@@ -93,12 +93,19 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
     let style = if active { ui.Style { bg: .Some(theme.text_select) } }
         else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
-        else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
     let count = (app.transcript.height / w.font.line_height).to_u64() + 2
     let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if line.kind == .Files { sent_files(mut v, theme, line.files); return }
+        if line.kind == .User {
+            let x = std.num.max(0.0, w.left - ftll.design.SPACE_X4)
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x, y: ftll.design.SPACE_X2, w: w.width - x, h: w.height - ftll.design.SPACE_X4 },
+                radius: ftll.design.RADIUS_BUBBLE, fill: theme.bubble
+            })
+        }
         if line.kind == .CodeHeader {
             v.row("head", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
                 ftll.design.label(mut v, theme, "language", line.text, ftll.design.TEXT_CAPTION, theme.ink2)
