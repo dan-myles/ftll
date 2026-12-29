@@ -2,6 +2,8 @@ namespace ftll.ui
 
 pub struct Preferences {
     remote: RemoteSettings = RemoteSettings {}
+    configure_slack: bool = false
+    paused: Option<i64> = .None
     system: Option<SystemAppearance> = .None
     accounts_loaded: bool = false
     first_model: str = ""
@@ -42,6 +44,7 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    Pause(Option<i64>)
     Provision(ftll.protocol.provision.Command)
     Provider(ftll.protocol.provider.Command)
     Hub(ftll.protocol.hub.Command)
@@ -68,6 +71,7 @@ pub enum PreferenceRequest {
 }
 
 pub enum PreferenceReply {
+    Paused(Option<i64>)
     Rent(ftll.protocol.provision.Rent)
     Provider(ftll.protocol.provider.Reply)
     Network(ftll.protocol.machine.Network)
@@ -97,6 +101,8 @@ pub enum PreferenceReply {
 }
 
 pub enum PreferenceAction {
+    ConfigureSlack
+    Pause(i64)
     Boat(BoatAction)
     Browse(ftll.protocol.settings.SlackList, str)
     CloseDirectory
@@ -130,6 +136,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
     p.disconnecting = false
     p.slack = .None
     let _ = p.remote.latest.remove("slack")
+    let _ = p.remote.latest.remove("boat")
     let _ = p.remote.latest.remove("policy")
     let _ = p.remote.latest.remove("local")
     p.catalog = CatalogEdit {}
@@ -142,6 +149,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
 }
 
 priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
+    p.configure_slack = false
     p.services.form = ToolForm {}
     p.page = page
     p.directory = false
@@ -205,6 +213,8 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         login_update(mut p, .Cancel)
     }
     match move action {
+        .ConfigureSlack => { p.configure_slack = !p.configure_slack; p.refresh_rows() }
+        .Pause(minutes) => pause_notifications(mut p, app.now_ms, minutes)
         .Boat(event) => boat_update(mut p, move event)
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
         .CloseDirectory => { p.slack = .None; let _ = p.remote.latest.remove("slack") }
@@ -246,6 +256,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else if p.rent.is_some() { boat_update(mut p, .Close) }
             else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
+            else if p.configure_slack && !p.searching { p.configure_slack = false; p.refresh_rows() }
             else if p.directory || p.searching { let page = p.page; p.select(page) }
             else { p.open = false }
         }
@@ -269,5 +280,6 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         apply_appearance(mut app.theme, mut p, system)
     }
     app.preferences = move p
+    settings_feeds(mut app)
     send_settings(mut app)
 }

@@ -1,0 +1,95 @@
+namespace ftll.ui
+
+priv fn minutes_text(n: i64) -> str {
+    if n == 60 { return "1 hour" }
+    if n > 0 && n % 60 == 0 { return "${n / 60} hours" }
+    "$n minutes"
+}
+
+priv fn quiet_times(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let zone = p.synced.resolve("attention.timezone", .None, .None).value.as_str() ?? ""
+    let detail = if zone.is_empty() { "Local time on your Construct." } else { "Local time in $zone." }
+    v.row("quiet", ui.Box { align: .Center, min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.row(mut v, t, "when", "From and until", ftll.design.Row { detail })
+        for key in ["attention.quiet_from", "attention.quiet_to"] {
+            let current = p.synced.resolve(key, .None, .None).value.as_str() ?? ""
+            let label = if key == "attention.quiet_from" { "From" } else { "Until" }
+            ftll.design.button(mut v, t, key, current, .Preferences(.Menu(key.clone())))
+            v.describe_click_label("$label $current")
+        }
+    }
+}
+
+priv fn policy_editor(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let key = d.key
+    let value = p.synced.get(key, .Global) ?? d.default_value.clone()
+    if d.control is .Number { min, max, .. } {
+        let presets: Vec<i64> = [0, 5, 15, 30, 60, 120, 240]
+        v.row("presets-$key", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            for n in presets {
+                if n < min || n > max { continue }
+                ftll.design.button(mut v, t, "preset-$n", minutes_text(n), .Preferences(.Set(key.clone(), .Some(std.json.Value.from_i64(n)))), ftll.design.Button { tone: .Quiet })
+            }
+        }
+    }
+    v.row("edit-$key", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+        let text = if p.editing == key { p.draft.clone() } else { value.as_str() ?? value.encode() }
+        ftll.design.field(mut v, t, "text", d.title, text, |move s| .Preferences(.Edit(key.clone(), move s)))
+        v.describe_label(d.title)
+        v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(key.clone())))
+        if p.editing == key { ftll.design.button(mut v, t, "save", "Save", .Preferences(.Save(key.clone()))) }
+        if p.synced.get(key, .Global).is_some() { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(key.clone(), .None))) }
+    }
+}
+
+priv fn notification_settings(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if p.configure_slack {
+        ftll.design.button(mut v, t, "done", "Done", .Preferences(.ConfigureSlack))
+        for d in p.rows {
+            if !d.key.starts_with("slack.") { continue }
+            ftll.design.rule(mut v, t, "rule-${d.key}")
+            setting_row(p, d, t, mut v)
+        }
+        return
+    }
+    ftll.design.rule(mut v, t, "pause-rule")
+    notification_pause(p, now, t, mut v)
+    for d in p.rows {
+        let key = d.key
+        if !key.starts_with("attention.") { continue }
+        let value = p.synced.get(key, .Global) ?? d.default_value.clone()
+        if key != "attention.quiet_to" { ftll.design.rule(mut v, t, "rule-$key") }
+        if key == "attention.quiet_from" { quiet_times(p, t, mut v) }
+        else if key == "attention.quiet_to" { }
+        else if key == "attention.mode" || key == "attention.quiet_hours" {
+            let row = d.clone()
+            row.about = if key == "attention.quiet_hours" { "Hold non-urgent updates." } else {
+                match value.as_str() ?? "" {
+                    "quiet" => "Quiet only lets urgent updates through."
+                    "active" => "Active includes every swarm update."
+                    _ => "Balanced includes anything that needs you."
+                }
+            }
+            setting_row(p, row, t, mut v)
+            continue
+        } else {
+            let label = if value is .Str { value: zone } { if zone.is_empty() { "Construct" } else { zone.clone() } }
+                else { minutes_text(value.as_i64() ?? 0) }
+            v.row(key, ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "title", if key == "attention.timezone" { "Time zone" } else { d.title.clone() })
+                if p.synced.get(key, .Global).is_some() && p.menu != key {
+                    ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(key.clone(), .None)), ftll.design.Button { tone: .Quiet })
+                    v.describe_click_label("Reset ${d.title}")
+                }
+                ftll.design.button(mut v, t, "edit", label, .Preferences(.Menu(key.clone())))
+                v.describe_click_label("${d.title}, $label")
+            }
+        }
+        if p.menu == key { policy_editor(p, d, t, mut v) }
+    }
+    ftll.design.rule(mut v, t, "integration")
+    v.row("slack", ui.Box { align: .Center }) { mut v =>
+        ftll.design.row(mut v, t, "label", "Slack", ftll.design.Row { detail: "Deliver updates to one workspace." })
+        ftll.design.button(mut v, t, "configure", "Configure", .Preferences(.ConfigureSlack))
+    }
+}

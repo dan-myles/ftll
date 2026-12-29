@@ -1,6 +1,10 @@
 namespace ftll.ui
 
 pub struct FleetPreferences {
+    admin: bool = false
+    loaded: bool = false
+    machines: Vec<ftll.protocol.machine.Machine> = []
+    boat: Option<ftll.protocol.provision.Rent> = .None
     network: Option<ftll.protocol.machine.Network> = .None
     hosts: Map<str, ftll.protocol.fleet.Host> = Map.new()
     diagnoses: Map<str, ftll.protocol.machine.Diagnosis> = Map.new()
@@ -23,6 +27,7 @@ priv fn diagnose(mut p: Preferences, move id: ftll.protocol.MachineId) needs { C
 }
 
 priv fn change_swarm(mut p: Preferences, move command: ftll.protocol.hub.Command) needs { Client } {
+    if p.remote.live { p.remote.queue(.Hub(move command), .Swarm); return }
     let reply = Client.preferences(.Hub(move command), p) catch { Unavailable { reason } => { p.error = move reason; return } }
     p.error = ""
     match reply {
@@ -35,12 +40,17 @@ priv fn change_swarm(mut p: Preferences, move command: ftll.protocol.hub.Command
     }
 }
 
-priv fn swarms_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     for level in p.targets {
         let .Project { project } = level else { continue }
         let name = project.value
         let enabled = p.fleet.running.lookup(name) ?? false
         let allow = p.fleet.messages.lookup(name) ?? true
+        if p.remote.live {
+            for hub in hubs.hubs {
+                if hub.project == project { enabled = hub.enabled; allow = hub.settings.accepts_messages(); break }
+            }
+        }
         let command: ftll.protocol.hub.Command = if enabled { .Disable { project: project.clone() } } else { .Enable { project: project.clone() } }
         ftll.design.rule(mut v, t, "rule-$name")
         v.row(name, ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -98,9 +108,11 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
     match p.page {
         .Machines => {
+            machine_rows(p, t, mut v)
+            if !p.fleet.admin { return true }
             ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
             if p.fleet.network is .Some(network) {
                 ftll.design.label(mut v, t, "reach", "Who can connect", ftll.design.FONT_BODY_STRONG, t.ink)
@@ -115,7 +127,7 @@ priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) ->
                 if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.failure) }
             }
         }
-        .Swarms => swarms_view(p, t, mut v)
+        .Swarms => swarms_view(p, hubs, t, mut v)
         .WorkerTools => tool_matrix(p, t, mut v)
         .Diagnostics => {
             diagnosis_summary(p, t, mut v)

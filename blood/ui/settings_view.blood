@@ -65,7 +65,7 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
                                 ftll.design.rule(mut v, t, "after-${command.id}")
                             }
                         }
-                        else { settings_page(p, t, app.construct_mark, mut v) }
+                        else { settings_page(p, t, app, mut v) }
                     }
                 }
                 if sheet { settings_sheet(p, t, mut v) }
@@ -97,17 +97,23 @@ priv fn target_name(level: ftll.protocol.settings.Level) -> str {
     }
 }
 
-priv fn settings_page(p: Preferences, t: ftll.design.Theme, mark: Option<ftll.design.Art>, mut v: ui.View<Msg>) {
+priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.View<Msg>) {
     if p.rent is .Some(rent) { boat_view(p, rent, t, mut v); return }
     let results = p.searching && !p.query.trim().is_empty()
     let title = if results { "Search results" } else { p.page.title() }
     ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_PAGE_TITLE, t.ink)
     v.describe_heading()
     if !results {
-        ftll.design.paragraph(mut v, t, "about", p.page.about(), t.ink2)
+        let about = match p.page {
+            .General => "This app and the Construct it connects to."
+            .Notifications => "The Inbox keeps every decision."
+            .Machines => if p.fleet.admin { "Choose a machine to manage its roles and limits." } else { "Machines connected to your Construct." }
+            _ => p.page.about()
+        }
+        ftll.design.paragraph(mut v, t, "about", about, t.ink2)
         if p.page == .General && !p.construct.is_empty() {
             v.row("connection", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-                if mark is .Some(art) { ftll.design.artwork(mut v, "mark", art, ftll.design.SIZE_THREAD_TWO) }
+                if app.construct_mark is .Some(art) { ftll.design.artwork(mut v, "mark", art, ftll.design.SIZE_THREAD_TWO) }
                 else { ftll.design.icon(mut v, "mark", ftll.design.GLYPH_BOT, t.live, ftll.design.SIZE_THREAD_TWO) }
                 v.col("machine", ui.Box {}) { mut v =>
                     ftll.design.label(mut v, t, "name", p.construct, ftll.design.TEXT_CONTACT, t.ink)
@@ -139,8 +145,9 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mark: Option<ftll.de
             ftll.design.button(mut v, t, "refresh", "Refresh", .Preferences(.Service(.Usage(p.services.days))))
         }
     }
-    let special = !results && (fleet_view(p, t, mut v) || service_view(p, t, mut v))
-    if special && p.rows.is_empty() { return }
+    if !results && p.page == .Notifications { notification_settings(p, app.now_ms, t, mut v); return }
+    let special = !results && (fleet_view(p, app.hub.snapshot, t, mut v) || service_view(p, t, mut v))
+    if special && (p.rows.is_empty() || p.page == .Machines) { return }
     if p.rows.is_empty() {
         ftll.design.paragraph(mut v, t, "empty", if results { "No matching settings" } else { "This page is unavailable." }, t.ink2)
         return

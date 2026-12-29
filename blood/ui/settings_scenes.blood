@@ -2,6 +2,7 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Pause(until) => .Paused(until)
         .Provision(.Status) => .Rent(state.rent.clone() ?? sample_rent(false))
         .Provision(.Connect { provider, key }) if provider == "boat" && !key.is_empty() => .Rent(sample_rent(true))
         .Provision(.Disconnect { provider }) if provider == "boat" && state.disconnecting => .Rent(sample_rent(false))
@@ -91,10 +92,20 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
     if name == "settings-machines-fixed" || name == "settings-machines" {
         p.page = .Machines
+        p.fleet.admin = true
+        p.fleet.loaded = true
+        for name in ["Iris", "studio", "pi"] {
+            p.fleet.machines.push(ftll.protocol.machine.Machine {
+                id: ftll.protocol.MachineId { value: name.clone() }, name: name.clone(),
+                os: if name == "Iris" { "macOS" } else { "Linux" }, arch: "arm64", software: "FTLL",
+                log: ftll.protocol.LogId { value: name.clone() }, status: if name == "pi" { .Offline } else { .Online }, last_seen: 0
+            })
+        }
         p.fleet.network = .Some(ftll.protocol.machine.Network { transport: "tcp", reach: .Some(.ThisMachine),
             reach_fixed: if name == "settings-machines-fixed" { .Some("The command line chose where this construct listens (--listen loopback). Start it without --listen to choose here.") } else { .None } })
     } else if name == "settings-slack" || name == "settings-slack-picker" {
         p.page = .Notifications
+        p.configure_slack = true
         if name == "settings-slack-picker" { p.synced.put("slack.team", .Global, .Some(.Str { value: "T04ATELIER" })) }
     } else if name == "settings-diffs-split" {
         p.page = .Diffs
@@ -126,7 +137,12 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         provide { Scripted } { catalog_update(mut p, .Open("usage.prices")) }
         p.catalog.rows[0][0] = "anthropic/claude-sonnet-4-5"
     }
-    if name == "settings-notifications-hours" { p.editing = "attention.quiet_from"; p.draft = "22:00" }
+    if name == "settings-notifications-hours" || name == "settings-notifications" {
+        p.synced.put("attention.quiet_hours", .Global, .Some(.Bool { value: true }))
+        p.synced.put("attention.timezone", .Global, .Some(.Str { value: "Europe/Berlin" }))
+        p.paused = .Some(app.now_ms + 45 * 60000)
+    }
+    if name == "settings-notifications-hours" { p.menu = "attention.quiet_from"; p.editing = "attention.quiet_from"; p.draft = "22:00" }
     if name == "settings-providers-text" { p.editing = "models.text"; p.draft = "openai/gpt-5" }
     app.preferences = move p
     .Some(move app)

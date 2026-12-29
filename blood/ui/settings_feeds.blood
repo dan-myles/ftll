@@ -1,0 +1,103 @@
+namespace ftll.ui
+
+// Follow only while the window needs the additional fleet and queue details.
+// The shared Hub area already owns a subscription to project state.
+priv fn settings_feeds(mut app: App) {
+    if !app.preferences.remote.live { return }
+    let visible = app.preferences.open && !app.preferences.setup.open
+    let fleet = app.preferences.remote.fleet
+    let queue = app.preferences.remote.queue_id
+    if visible && fleet == 0 {
+        let id = area_follow(mut app, .Settings, .SubscribeFleet)
+        app.preferences.remote.fleet = id
+    } else if !visible && fleet != 0 {
+        area_unfollow(mut app, fleet)
+        app.preferences.remote.fleet = 0
+        app.preferences.fleet.loaded = false
+        app.preferences.fleet.admin = false
+    }
+    let notifications = visible && app.preferences.page == .Notifications
+    if notifications && queue == 0 {
+        let id = area_follow(mut app, .Settings, .SubscribeQueue)
+        app.preferences.remote.queue_id = id
+    } else if !notifications && queue != 0 {
+        area_unfollow(mut app, queue)
+        app.preferences.remote.queue_id = 0
+    }
+}
+
+priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
+    p.construct = fleet.commander.clone()
+    p.fleet.admin = fleet.admin
+    p.fleet.loaded = true
+    p.fleet.machines.clear()
+    p.fleet.hosts.clear()
+    p.fleet.boat = fleet.rent.clone()
+    if p.rent.is_some() { p.rent = fleet.rent.clone() }
+    p.targets.retain { level => !(level is .Machine) }
+    for row in fleet.machines {
+        let machine = row.machine
+        p.targets.push(.Machine { machine: machine.id.clone() })
+        p.fleet.machines.push(machine.clone())
+        if row.host is .Some(host) { p.fleet.hosts.insert(machine.id.value.clone(), host.clone()) }
+    }
+    if !p.targets.contains(p.level) { p.level = .Global; p.refresh_rows() }
+}
+
+priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if !p.fleet.loaded { ftll.design.paragraph(mut v, t, "waiting", "Waiting for the Construct", t.ink2); return }
+    if p.fleet.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No machines yet", t.ink2) }
+    for machine in p.fleet.machines {
+        let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
+        let selected = p.level == level
+        let online = machine.status == .Online
+        let name = machine.display_name()
+        let detail = "${machine.os} · ${machine.arch} · ${machine.software}"
+        let status = if online { "Online" } else { "Offline" }
+        if online && machine.load is .Some(load) { status = "${load.running_threads} threads" }
+        ftll.design.rule(mut v, t, "line-${machine.id.value}")
+        v.row("machine-${machine.id.value}", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: status, status: .Some(if online { .Online } else { .Idle }) })
+            if p.fleet.admin {
+                let target: ftll.protocol.settings.Level = if selected { .Global } else { level.clone() }
+                ftll.design.button(mut v, t, "manage", if selected { "Done" } else { "Manage" }, .Preferences(.Target(move target)))
+                v.describe_click_label(if selected { "Done managing $name" } else { "Manage $name" })
+            }
+        }
+        if selected && p.fleet.admin {
+            v.col("roles-${machine.id.value}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                for d in p.rows {
+                    if d.scope != .Commander || !d.levels.allows(level) { continue }
+                    ftll.design.rule(mut v, t, "line-${d.key}")
+                    setting_row(p, d, t, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn pause_notifications(mut p: Preferences, now: i64, minutes: i64) needs { Client } {
+    let until: Option<i64> = if minutes == 0 { .None } else { .Some(now + minutes * 60000) }
+    if p.remote.live {
+        if now <= 0 { p.error = "Time is unavailable."; return }
+        p.remote.queue(.Queue(.Pause { until }), .Pause)
+        return
+    }
+    let reply = Client.preferences(.Pause(until), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    if reply is .Paused(value) && value == until { p.paused = value; p.error = "" }
+    else { p.error = "The pause was not confirmed." }
+}
+
+priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let until = p.paused ?? 0
+    let active = until > now
+    let detail = if active { "Paused, ${(until - now + 59999) / 60000} minutes left. The Inbox still keeps everything." }
+        else { "Hold every notification for a while. The Inbox still keeps everything." }
+    v.row("pause", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.row(mut v, t, "title", "Pause notifications", ftll.design.Row { detail })
+        ftll.design.button(mut v, t, "hour", "1 hour", .Preferences(.Pause(60)))
+        ftll.design.button(mut v, t, "four", "4 hours", .Preferences(.Pause(240)))
+        ftll.design.button(mut v, t, "day", "1 day", .Preferences(.Pause(1440)))
+        if active { ftll.design.button(mut v, t, "resume", "Resume", .Preferences(.Pause(0)), ftll.design.Button { tone: .Primary }) }
+    }
+}
