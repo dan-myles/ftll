@@ -103,6 +103,7 @@ pub struct PatchReader {
     scroll: f32 = 0.0
     listing: bool = false
     folded: Set<u64> = Set.new()
+    layouts: Map<u64, bool> = Map.new()
     anchor: Option<u64> = .None
     cursor: u64 = 0
     left: bool = false
@@ -120,7 +121,9 @@ pub struct PatchReader {
 fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     if i >= r.files.len() { return }
     r.tops.clear()
+    r.layouts.insert(r.file, r.split)
     r.file = i
+    if r.layouts.lookup(i) is .Some(previous) { r.split = previous }
     if i < r.first_file || i >= r.first_file + 4 { r.first_file = i }
     r.index = if r.files[i].patch is .Some(s) { patch_index(s) } else { PatchIndex {} }
     r.anchor = .None

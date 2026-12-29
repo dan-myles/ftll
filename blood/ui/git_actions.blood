@@ -22,6 +22,9 @@ pub struct GitProposal {
 
 pub struct GitWorkspace {
     status: Option<ftll.protocol.GitStatus> = .None
+    forge: ftll.protocol.Forge = .Unknown
+    forge_request: Option<u64> = .None
+    forge_error: str = ""
     refs: Vec<ftll.protocol.GitRef> = []
     truncated: bool = false
     searched: str = ""
@@ -48,6 +51,7 @@ pub enum GitEdit {
     Toggle(str)
     Review(Option<ftll.protocol.HookChoice>)
     Hook(u32)
+    CheckForge
     FindRefs
     Switch(str)
     Create
@@ -172,6 +176,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.form.script = ""
             git_send(mut app, .Repo(.GitHookPreview { hooks, index }))
         }
+        .CheckForge => git_check_forge(mut app)
         .FindRefs => {
             let name = app.git.workspace.branch.trim().clone()
             let query: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
@@ -299,4 +304,14 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         }
         _ => app.git.error = "The machine returned an unexpected reply"
     }
+}
+
+// Forge status is advisory. It must not block reading a diff or committing.
+fn git_check_forge(mut app: App) {
+    if app.git.workspace.forge_request.is_some() || app.thread.value.is_empty() { return }
+    if app.git.workspace.checkout is .Some(w) && !w.repositories.is_empty() { return }
+    let thread = app.thread.clone()
+    let serial = area_request(mut app, .Git, .Core(.GitForge { thread }))
+    app.git.workspace.forge_request = .Some(serial)
+    app.git.workspace.forge_error = ""
 }

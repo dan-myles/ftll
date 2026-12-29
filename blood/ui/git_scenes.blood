@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 fn git_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["git-plan", "git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
+    let names: Vec<str> = ["git-forge", "git-plan", "git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
     app.nav.panel = .Some(Route { area: .Git, place: .Panel })
@@ -54,6 +54,7 @@ priv fn git_action_scene(mut app: App, name: str) {
             ]
         }
         "git-actions-menu" => app.git.screen = .Menu
+        "git-forge" => { app.git.screen = .Menu; app.git.workspace.forge = .SignedOut }
         "git-branch-picker" | "git-branch-create" | "git-branch-conflict" => {
             app.git.screen = .Branches
             if name == "git-branch-create" { app.git.workspace.branch = "feat/delivery" }

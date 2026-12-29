@@ -67,6 +67,18 @@ priv fn git_menu(app: App, mut v: ui.View<Msg>) {
     for kind in kinds { git_option(mut v, t, kind.label(), kind.label(), "", .Edit(.Begin(kind))) }
     if w.kept.is_some() { git_button(mut v, t, "undo", "Undo restore…", .Edit(.Undo)) }
     ftll.design.rule(mut v, t, "link-rule")
+    if !(w.checkout is .Some(checkout) && !checkout.repositories.is_empty()) {
+        if w.forge_request.is_some() { git_copy(mut v, t, "checking", "Checking pull request access…") }
+        else {
+            if !w.forge_error.is_empty() { git_copy(mut v, t, "forge-error", w.forge_error) }
+            if w.forge is .Ready { login } { git_copy(mut v, t, "login", login.clone() ?? "Pull requests available") }
+            if w.forge.why() is .Some(why) {
+                git_copy(mut v, t, "forge", why)
+                if w.forge is .CommanderSignedOut { ftll.design.button(mut v, t, "credentials", "Open settings", .Preferences(.Open)) }
+            }
+            git_button(mut v, t, "check", "Check pull request access", .Edit(.CheckForge))
+        }
+    }
     if w.linked is .Some(pr) {
         ftll.design.button(mut v, t, "pr", "#${pr.number} · ${pr.title}", .Navigate(Route { area: .Git, path: "pulls/${pr.number}" }))
         git_button(mut v, t, "watch", if pr.watch { "Stop watching" } else { "Watch" }, .Edit(.Watch(!pr.watch)))

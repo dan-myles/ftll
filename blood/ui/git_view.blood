@@ -74,7 +74,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .File(i) => { if i == r.file { r.listing = false } else { r.select_file(i) } }
         .NextFile(back) => {
             let n = r.files.len()
-            if n != 0 { r.select_file((r.file + (if back { n - 1 } else { 1 })) % n) }
+            if n > 1 { r.select_file((r.file + (if back { n - 1 } else { 1 })) % n) }
         }
         .Step(back) => r.step(back, .Change, pitch)
         .Search(back) => r.step(back, .Search, pitch)
