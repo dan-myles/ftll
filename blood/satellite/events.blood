@@ -1,0 +1,87 @@
+namespace ftll.satellite
+
+priv fn finish_run(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId, outcome: ftll.protocol.RunOutcome, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND thread=?2 AND status='running')",[.Text(run.value.clone()),.Text(thread.value.clone())])? == 0 { return }
+    for raw in db.running_items(run.value)? {
+        let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+        if item.parent.is_some() || item.body is .Subagent { .. } || item.body.request().is_some() { continue }
+        close_item(mut item,outcome,now)
+        let _ = append_event(db,.ItemUpserted(move item),now)?
+    }
+    let _ = append_event(db,.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: outcome.clone() },now)?
+    let _ = db.execute("DELETE FROM outbox WHERE sent=1 AND item IN (SELECT id FROM items WHERE run=?1)",[.Text(run.value.clone())])?
+    refresh_status(db,thread,now,true)?
+}
+
+priv fn upsert_item(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: Option<ftll.protocol.RunId>, key: str,
+    status: ftll.protocol.ItemStatus, body: ftll.protocol.TurnItemBody, parent: Option<str>, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    let previous = slot(db,thread,key)?
+    let owner: Option<ftll.protocol.TurnItemId> = .None
+    if parent is .Some(k) {
+        if slot(db,thread,k)? is .Some(found) { owner = .Some(found.id.clone()) }
+    }
+    let item = if previous is .Some(old) {
+        let .Some(raw) = db.item(old.id.value)? else { fail .Invalid }
+        let saved = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+        if old.status != .Running && status == .Running {
+            if !(saved.body is .Subagent { .. }) { return }
+            saved.body = merge_body(body,saved.body)
+        } else {
+            saved.body = merge_body(saved.body,body)
+            saved.status = status
+        }
+        if owner.is_some() { saved.parent = owner.clone() }
+        move saved
+    } else {
+        let ordinal = db.next_ordinal(thread.value)?
+        if ordinal < 0 { fail .Invalid }
+        ftll.protocol.TurnItem { id: new_item_id() catch { _ => fail .Invalid }, thread: thread.clone(), run: run.clone(),
+            ordinal: ordinal.to_u64(), status, body: body.clone(), parent: move owner, started_at: .Some(now) }
+    }
+    if item.status != .Running && item.ended_at.is_none() { item.ended_at = .Some(now) }
+    let request = item.body.request().is_some()
+    let id = item.id.value.clone()
+    let _ = append_event(db,.ItemUpserted(move item),now)?
+    if previous.is_none() {
+        let _ = db.execute("INSERT INTO item_keys(thread,key,item) VALUES(?1,?2,?3)",[.Text(thread.value.clone()),.Text(key.clone()),.Text(move id)])?
+    }
+    if request { refresh_status(db,thread,now,false)? }
+}
+
+priv fn apply_backend(db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: ftll.backend.BackendEvent, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?
+    if session != .Some(event.session.value.clone()) {
+        db.rollback()
+        return
+    }
+    match event.kind {
+        .Checkpoint { mark } => checkpoint(db,event.session.value,mark)?
+        .TextDelta { key, text } => {
+            if slot(db,thread,key)? is .Some(found) && found.status == .Running {
+                let _ = append_event(db,.ItemTextAppended { thread: thread.clone(), item: found.id.clone(), text: text.clone() },now)?
+            }
+        }
+        .RunFinished { outcome } => {
+            let .Some(run) = event.run else { fail ftll.store.Error.Invalid }
+            finish_run(db,thread,run,outcome,now)?
+        }
+        .Item { key, status, body, parent } => upsert_item(db,thread,event.run,key,status,body,parent,now)?
+        .RunStarted | .RunRecovered => {
+            let .Some(run) = event.run else { fail ftll.store.Error.Invalid }
+            if db.integer("SELECT count(*) FROM runs WHERE id=?1",[.Text(run.value.clone())])? == 0 {
+                let record = ftll.protocol.Run { id: run.clone(), thread: thread.clone(), started_at: now, status: .Running }
+                let _ = append_event(db,.RunStarted(move record),now)?
+            }
+        }
+        .Renamed { title } => {
+            let _ = append_event(db,.ThreadTitled { thread: thread.clone(), title: title.clone() },now)?
+        }
+        _ => fail ftll.protocol.RpcError { code: .Unsupported, message: "Backend event is not supported yet" }
+    }
+    db.commit()?
+}

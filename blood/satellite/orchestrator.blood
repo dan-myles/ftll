@@ -1,0 +1,116 @@
+namespace ftll.satellite
+
+pub struct Orchestrator {
+    pub limit: Option<u64> = .None
+    pub max_mode: Option<ftll.protocol.RuntimeMode> = .None
+    priv inflight: Map<ftll.protocol.ThreadId,ftll.protocol.RequestId> = Map.new()
+    priv requests: Set<ftll.protocol.RequestId> = Set.new()
+    priv answered: Set<ftll.protocol.ApprovalId> = Set.new()
+}
+
+@derive(Copy, Eq)
+pub enum Admission { Start, Wait, Join }
+
+pub fn Orchestrator.reserve(mut state: Orchestrator, thread: ftll.protocol.ThreadId, request: ftll.protocol.RequestId) -> Admission {
+    if state.requests.contains(request) { return .Join }
+    if state.inflight.contains(thread) { return .Wait }
+    state.inflight.insert(thread.clone(),request.clone())
+    let _ = state.requests.insert(request.clone())
+    .Start
+}
+
+pub fn Orchestrator.release(mut state: Orchestrator, thread: ftll.protocol.ThreadId, request: ftll.protocol.RequestId) {
+    if state.inflight.lookup(thread) != .Some(request.clone()) { return }
+    let _ = state.inflight.remove(thread)
+    let _ = state.requests.remove(request)
+}
+
+pub struct PreparedThread {
+    pub thread: ftll.protocol.Thread
+    pub session: ftll.backend.SessionId
+    priv events: Vec<ftll.protocol.CoreEvent>
+    priv project: ftll.protocol.Project
+}
+
+pub fn prepare_thread(project: ftll.protocol.Project, title: Option<str>, model: Option<str>, history: Vec<ftll.protocol.TranscriptMessage>,
+    mode: ftll.protocol.RuntimeMode, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
+    -> PreparedThread needs { std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.backend.Backend }
+    fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError, ftll.backend.BackendError } {
+    check_mode(limit,mode)?
+    if model is .Some(name) && name.trim().starts_with("ftll-pin-") {
+        fail ftll.protocol.RpcError.bad_request("Choose a public model and select its login separately.")
+    }
+    let name: Option<str> = if history.is_empty() { title.clone() } else { .Some(import_title(history)?) }
+    let thread = new_thread(project.id,ftll.backend.Backend.id(),model,name,now)?
+    thread.project_config = session_config(project)?
+    thread.runtime_mode = mode
+    let caps = ftll.backend.Backend.capabilities()
+    thread.sidebar.can = ftll.protocol.Abilities { generate_title: caps.generate_title, fork: caps.fork }
+    let events = creation(thread,history)?
+    let session = ftll.backend.Backend.start_session(ftll.backend.StartSession {
+        directory: project.path.clone(), config: ftll.backend.SessionConfig { model: model.clone(), variant: .None }, project_config: thread.project_config,
+    })?
+    events.push(.ThreadSessionBound { thread: thread.id.clone(), backend: thread.backend.clone(), session: session.value.clone(), fresh: true })
+    PreparedThread { thread: move thread, events: move events, session: move session, project: project.clone() }
+}
+
+priv fn conflict(message: str) -> ApplyError {
+    .Refused(ftll.protocol.RpcError { code: .Conflict, message: message.clone() })
+}
+
+pub fn commit_thread(db: ftll.store.Db, request: ftll.protocol.RequestId, prepared: PreparedThread) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let raw = db.project(prepared.project.id.value) catch { e => return .Err(.Store(e)) }
+        let .Some(json) = raw else { return .Err(conflict("The project was removed")) }
+        let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
+        if project.path != prepared.project.path || project.trust != prepared.project.trust {
+            return .Err(conflict("The project changed while opening the session"))
+        }
+        for event in prepared.events {
+            let _ = append_event(db,event.clone(),prepared.thread.created_at) catch { e => return .Err(.Store(e)) }
+        }
+        .Ok(.Core(.Thread(prepared.thread.clone())))
+    })?
+}
+
+pub fn Outbound.prompt(message: Outbound, intent: ftll.backend.Intent, replay: bool) -> ftll.backend.Prompt {
+    let prompt = ftll.backend.prompt(message.text)
+    prompt.intent = intent
+    prompt.replay = replay
+    for attachment in message.attachments {
+        match attachment {
+            .Inline { name, mime, data } => prompt.files.push(.Bytes { name: name.clone(), mime: mime.clone(), data: data.bytes.clone() })
+            .Path { path } => prompt.files.push(.Path { path: path.clone() })
+            .Skill { id, .. } => prompt.skills.push(id.clone())
+        }
+    }
+    move prompt
+}
+
+pub struct PreparedMessage {
+    priv thread: ftll.protocol.Thread
+    priv project: ftll.protocol.Project
+    priv resolved: ftll.files.Resolved
+    priv raw: Vec<ftll.protocol.Attachment>
+    priv item: ftll.protocol.TurnItemId
+    priv run: ftll.protocol.Run
+    priv queued: ftll.protocol.QueuedId
+    priv session: str
+    priv message: str
+    priv text: str
+    priv steer: bool
+}
+
+pub fn prepare_message(project: ftll.protocol.Project, thread: ftll.protocol.Thread, session: str, text: str,
+    move files: Vec<ftll.protocol.Attachment>, limit: Option<ftll.protocol.RuntimeMode>, now: i64)
+    -> PreparedMessage needs { std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.backend.Backend }
+    fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError, ftll.files.Error } {
+    check_prompt(project,thread,limit)?
+    let path = if thread.workspace is .Some(workspace) { workspace.path.clone() } else { project.path.clone() }
+    let root = std.os.DirFd.open_dir_nofollow(path)?
+    defer root.close_quiet()
+    let resolved = ftll.files.attachments(root,text,files)?
+    PreparedMessage { project: project.clone(), thread: thread.clone(), session: session.clone(), resolved: move resolved,
+        raw: move files, item: new_item_id()?, run: new_run(thread.id,now)?, queued: new_queue_id()?,
+        message: ftll.backend.Backend.new_message_ref().value, text: text.clone(), steer: ftll.backend.Backend.capabilities().steer }
+}

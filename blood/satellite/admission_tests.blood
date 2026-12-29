@@ -1,0 +1,77 @@
+namespace ftll.satellite
+
+priv fn prepared(db: ftll.store.Db) -> PreparedMessage needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, std.json.Bad, std.os.Errno } {
+    let thread = std.json.decode<ftll.protocol.Thread>(db.thread("t1")? ?? "")?
+    let project = std.json.decode<ftll.protocol.Project>(db.project("p1")? ?? "")?
+    PreparedMessage { thread: thread.clone(), project: move project, raw: [], resolved: ftll.files.Resolved {},
+        message: "msg1", session: "s1", item: new_item_id()?, run: new_run(thread.id,2)?, queued: new_queue_id()?, text: "Hello", steer: false }
+}
+
+test "one request admits one run and a busy thread queues later messages" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let request = ftll.protocol.RequestId { value: "a" }
+        let first = commit_message(db,request,send,.Queue,2,.Some(1))?
+        assert first.contains(send.item.value) && first.contains(send.run.id.value)
+        let retry = prepared(db)?
+        assert first == commit_message(db,request,retry,.Queue,3,.Some(1))?
+        assert db.running_runs()?.len() == 1
+        assert outbox(db,thread,false)?.len() == 1
+        let second = commit_message(db,ftll.protocol.RequestId { value: "b" },retry,.Queue,3,.Some(1))?
+        assert second.contains(retry.queued.value)
+        assert db.integer("SELECT count(*) FROM queue",[])? == 1
+        assert db.integer("SELECT count(*) FROM thread_slots",[])? == 0
+        let expired = commit_message(db,ftll.protocol.RequestId { value: "c" },retry,.FirstBefore { deadline: 3 },3,.None)?
+        assert expired.contains("expired")
+        assert db.running_runs()?.len() == 1
+    }
+}
+
+priv fn report(session: str, run: ftll.protocol.RunId, move kind: ftll.backend.BackendEventKind) -> ftll.backend.BackendEvent {
+    ftll.backend.BackendEvent { session: ftll.backend.SessionId { value: session.clone() }, run: .Some(run.clone()), kind: move kind }
+}
+
+test "automatic reads stay hidden, stale approvals release updates and restart restores the original send" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },send,.Queue,2,.None)?
+        let run = send.run.id
+        let state = Orchestrator {}
+        let read = report("s1",run,.Item { key: "read", status: .Running, body: .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "read" }, action: "ftll_thread", resources: ["list"] }, parent: .None })
+        assert state.receive(db,thread,read,3)?.is_some()
+        assert state.receive(db,thread,read,3)?.is_none()
+        assert db.pending_requests("t1")?.is_empty()
+        assert holding_update(db,3600004)? == 1
+        let ask = report("s1",run,.Item { key: "write", status: .Running, body: .ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "write" }, action: "edit", resources: ["file"] }, parent: .None })
+        assert state.receive(db,thread,ask,4)?.is_none()
+        assert db.pending_requests("t1")?.len() == 1
+        assert holding_update(db,3600003)? == 1
+        assert holding_update(db,3600004)? == 0
+        let restored = outstanding(db,bindings(db)?[0])?
+        assert restored.len() == 1 && restored[0].run == run
+        assert restored[0].message.value == send.message && restored[0].prompt.replay
+        let event = report("s1",run,.Item { key: "response", status: .Running, body: .AssistantMessage { text: "", streaming: true }, parent: .None })
+        let _ = state.receive(db,thread,event,5)?
+        for delta in ["first"," second"] {
+            let _ = state.receive(db,thread,report("s1",run,.TextDelta { key: "response", text: delta.clone() }),6)?
+        }
+        let _ = state.receive(db,thread,report("s1",run,.RunFinished { outcome: .Completed }),7)?
+        let .Some(saved) = slot(db,thread,"response")? else { fail ftll.store.Error.Invalid }
+        let .Some(raw) = db.item(saved.id.value)? else { fail ftll.store.Error.Invalid }
+        let item = std.json.decode<ftll.protocol.TurnItem>(raw)?
+        assert item.body is .AssistantMessage { text: "first second", streaming: false }
+        assert db.pending_requests("t1")?.len() == 1
+    }
+}

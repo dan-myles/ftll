@@ -1,0 +1,94 @@
+namespace ftll.satellite
+
+pub const REPLY_WORKERS: u64 = 16
+pub const ANSWERED_KEPT: u64 = 4096
+
+pub fn verdict(thread: ftll.protocol.Thread, body: ftll.protocol.TurnItemBody, automated: bool, limit: Option<ftll.protocol.RuntimeMode>) -> Verdict {
+    let .ApprovalRequest { action, resources, .. } = body else { return .Ask }
+    if (try check_mode(limit,thread.runtime_mode)).is_err() { return .Ask }
+    if !automated { return decide(thread.runtime_mode,thread.grants,action,resources) }
+    if action != "read" && action != "glob" && action != "grep" && action != "edit" { return .Ask }
+    let mode: ftll.protocol.RuntimeMode = if thread.runtime_mode == .FullAccess { .AutoAcceptEdits } else { thread.runtime_mode }
+    decide(mode,[],action,resources)
+}
+
+pub fn normalize_answers(answers: Map<str,Vec<str>>) -> Map<str,Vec<str>> fails { ftll.protocol.RpcError } {
+    let too_big = ftll.protocol.RpcError.bad_request("An answer holds at most 64 questions, 64 values each, 16384 bytes per value")
+    if answers.len() > 64 { fail too_big }
+    let result: Map<str,Vec<str>> = Map.new()
+    for key in answers.keys_view() {
+        let .Some(values) = answers.get_view(key) else { continue }
+        if values.len() > 64 { fail too_big }
+        let clean: Vec<str> = []
+        for value in values {
+            if value.len() > 16384 { fail too_big }
+            let trimmed = value.trim()
+            if !trimmed.is_empty() { clean.push(move trimmed) }
+        }
+        if !clean.is_empty() { result.insert(key.clone(),move clean) }
+    }
+    move result
+}
+
+pub fn refresh_status(db: ftll.store.Db, thread: ftll.protocol.ThreadId, now: i64, preserve_finished: bool) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let pending = db.pending_requests(thread.value)?
+    let running = db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')",[.Text(thread.value.clone())])? != 0
+    if preserve_finished && pending.is_empty() && !running { return }
+    let status: ftll.protocol.ThreadStatus = if running { .Running } else { .Idle }
+    for raw in pending {
+        let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+        if item.body is .ApprovalRequest { .. } { status = .NeedsApproval; break }
+        status = .NeedsInput
+    }
+    let .Some(raw) = db.thread(thread.value)? else { fail .Invalid }
+    let current = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail .Invalid }
+    if current.status != status {
+        let _ = append_event(db,.ThreadStatusChanged { thread: thread.clone(), status },now)?
+    }
+}
+
+pub fn holding_update(db: ftll.store.Db, now: i64) -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let before = std.num.max(now,std.i64.MIN+3600000)-3600000
+    db.integer("WITH waiting AS (SELECT thread,max(coalesce(json->>'$.started_at',9223372036854775807)) AS newest FROM items WHERE status='running' AND json->>'$.body.type' IN ('approval_request','user_input_request') GROUP BY thread) SELECT count(DISTINCT r.thread) FROM runs r LEFT JOIN waiting w ON w.thread=r.thread WHERE r.status='running' AND (w.newest IS NULL OR w.newest>?1)",[.Integer(before)])?.to_u64()
+}
+
+pub struct AutomaticReply {
+    priv thread: ftll.protocol.ThreadId
+    priv event: ftll.backend.BackendEvent
+    priv id: ftll.protocol.ApprovalId
+}
+
+pub fn AutomaticReply.send(reply: AutomaticReply) needs { ftll.backend.Backend } fails { ftll.backend.BackendError } {
+    ftll.backend.Backend.answer_approval(reply.event.session,reply.id,.Once)?
+}
+
+pub fn Orchestrator.failed_reply(mut state: Orchestrator, db: ftll.store.Db, job: AutomaticReply, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if !state.answered.remove(job.id) { return }
+    apply_backend(db,job.thread,job.event,now)?
+}
+
+pub fn Orchestrator.receive(mut state: Orchestrator, db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: ftll.backend.BackendEvent, now: i64)
+    -> Option<AutomaticReply> needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if event.kind is .Item { key, status, body, .. } && body.request() is .Some(id) {
+        if db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? != .Some(event.session.value.clone()) { return .None }
+        let previous = slot(db,thread,key)?
+        if state.answered.contains(id) {
+            if status == .Running { return .None }
+            let _ = state.answered.remove(id)
+            if previous.is_none() { return .None }
+        }
+        if previous is .Some(old) && old.status != .Running { return .None }
+        if previous.is_none() && status == .Running && state.answered.len() < ANSWERED_KEPT {
+            let .Some(raw) = db.thread(thread.value)? else { fail ftll.store.Error.Invalid }
+            let owner = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid }
+            let guarded = !pr_marks(db,thread,"candidate/")?.is_empty()
+            if verdict(owner,body,guarded,state.max_mode) == .Allow {
+                let _ = state.answered.insert(id.clone())
+                return .Some(AutomaticReply { thread: thread.clone(), event: event.clone(), id: id.clone() })
+            }
+        }
+    }
+    apply_backend(db,thread,event,now)?
+    .None
+}

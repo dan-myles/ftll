@@ -1,0 +1,34 @@
+namespace ftll.satellite
+
+pub struct RestoredSend {
+    pub run: ftll.protocol.RunId
+    pub message: ftll.backend.MessageRef
+    pub prompt: ftll.backend.Prompt
+}
+
+pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let running = db.strings("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid",[.Text(binding.thread.value.clone())])?
+    if running.is_empty() { return [] }
+    let restored: Vec<RestoredSend> = []
+    for send in outbox(db,binding.thread,false)? {
+        if send.session != binding.session { fail .Invalid }
+        let .Some(owner) = db.optional("SELECT run FROM items WHERE id=?1 AND thread=?2 AND run IS NOT NULL",[.Text(send.item.value.clone()),.Text(binding.thread.value.clone())])? else { fail .Invalid }
+        if !running.contains(owner) { continue }
+        let run = ftll.protocol.RunId { value: move owner }
+        let message = ftll.backend.MessageRef { value: send.message.clone() }
+        let intent: ftll.backend.Intent = if restored.is_empty() { .Start } else { .Steer }
+        restored.push(RestoredSend { run: move run, message: move message, prompt: send.prompt(intent,true) })
+    }
+    move restored
+}
+
+pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.backend.BackendError } {
+    for binding in bindings(db)? {
+        let session = ftll.backend.SessionId { value: binding.session.clone() }
+        state.know(session,binding.mark)
+        for send in outstanding(db,binding)? {
+            state.restore_send(session,send.run,send.message,send.prompt)?
+        }
+    }
+}

@@ -1,0 +1,87 @@
+namespace ftll.satellite
+
+pub fn next_ticket(db: ftll.store.Db) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT s.id FROM thread_slots s JOIN queue q ON q.id=s.id WHERE NOT EXISTS(SELECT 1 FROM runs r WHERE r.thread=q.thread AND r.status='running') ORDER BY s.ticket LIMIT 1",[])?
+}
+
+priv fn needs_slot(db: ftll.store.Db, limit: Option<u64>) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if limit is .Some(maximum) && db.integer("SELECT count(DISTINCT thread) FROM runs WHERE status='running'",[])?.to_u64() >= maximum { return true }
+    next_ticket(db)?.is_some()
+}
+
+priv fn enqueue(db: ftll.store.Db, prepared: PreparedMessage, slot_wait: bool, now: i64) -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let thread = prepared.thread.id
+    let metas: Vec<ftll.protocol.AttachmentMeta> = []
+    for attachment in prepared.raw { metas.push(attachment.meta()) }
+    let message = ftll.protocol.QueuedMessage { id: prepared.queued.clone(), text: prepared.text.clone(), attachments: move metas, login: prepared.run.login.clone() }
+    let _ = append_event(db,.QueueAdded { thread: thread.clone(), message: move message },now)?
+    if slot_wait {
+        let _ = append_event(db,.QueueWaiting { thread: thread.clone(), id: prepared.queued.clone() },now)?
+        let _ = append_event(db,.ThreadSlotWait { thread: thread.clone(), waiting: true },now)?
+    }
+    save_queued(db,prepared.queued,prepared.raw)?
+    .Core(.MessageQueued { id: prepared.queued.clone() })
+}
+
+priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.protocol.Delivery, now: i64, limit: Option<u64>)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let id = prepared.thread.id
+    let .Some(raw) = db.thread(id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread" } }
+    let thread = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid }
+    if thread.sidebar.shelf == .Archived { fail ftll.protocol.RpcError { code: .Conflict, message: "Unarchive this thread to continue" } }
+    let .Some(project) = db.project(thread.project.value)? else { fail ftll.store.Error.Invalid }
+    let current = std.json.decode<ftll.protocol.Project>(project) catch { _ => fail ftll.store.Error.Invalid }
+    let session = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(id.value.clone())])?
+    if session != .Some(prepared.session.clone()) || current.id != prepared.project.id || current.trust != prepared.project.trust ||
+        current.path != prepared.project.path || thread.runtime_mode != prepared.thread.runtime_mode || thread.project_config != prepared.thread.project_config ||
+        std.json.encode(thread.workspace) != std.json.encode(prepared.thread.workspace) || std.json.encode(thread.login) != std.json.encode(prepared.thread.login) {
+        fail ftll.protocol.RpcError { code: .Conflict, message: "The thread changed while preparing the message" }
+    }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM transfer_out WHERE thread=?1)",[.Text(id.value.clone())])? != 0 {
+        fail ftll.protocol.RpcError { code: .Conflict, message: "This thread is moving" }
+    }
+    let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid LIMIT 1",[.Text(id.value.clone())])?
+    let waiting = db.integer("SELECT EXISTS(SELECT 1 FROM queue WHERE thread=?1 AND json->>'$.waiting_for_slot')",[.Text(id.value.clone())])? != 0
+    let draining = db.integer("SELECT coalesce((SELECT json->>'$.error' IS NULL FROM queue WHERE thread=?1 ORDER BY position LIMIT 1) AND (SELECT status='completed' FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1),0)",[.Text(id.value.clone())])? != 0
+    if delivery is .FirstBefore { deadline } {
+        if now >= deadline { fail ftll.protocol.RpcError { code: .Expired, message: "The brief arrived after its deadline." } }
+        if db.integer("SELECT EXISTS(SELECT 1 FROM queue WHERE thread=?1 UNION ALL SELECT 1 FROM runs WHERE thread=?1)",[.Text(id.value.clone())])? != 0 {
+            fail ftll.protocol.RpcError { code: .Conflict, message: "This thread has already started." }
+        }
+    }
+    let waits = delivery == .Queue && (active.is_some() || waiting || draining)
+    let blocked = !waits && active.is_none() && needs_slot(db,limit)?
+    if blocked && delivery is .FirstBefore { .. } {
+        fail ftll.protocol.RpcError { code: .NoThreadSlot, message: "Waiting for a free thread slot." }
+    }
+    if blocked || waits { return enqueue(db,prepared,blocked,now)? }
+    let run = if active is .Some(running) {
+        if !prepared.steer { fail ftll.protocol.RpcError { code: .Unsupported, message: "This backend cannot steer a running thread" } }
+        ftll.protocol.RunId { value: running.clone() }
+    } else {
+        let _ = append_event(db,.RunStarted(prepared.run.clone()),now)?
+        prepared.run.id.clone()
+    }
+    let ordinal = db.next_ordinal(id.value)?
+    if ordinal < 0 { fail ftll.store.Error.Invalid }
+    let item = ftll.protocol.TurnItem {
+        id: prepared.item.clone(), thread: id.clone(), run: .Some(run.clone()), ordinal: ordinal.to_u64(), status: .Completed,
+        body: .UserMessage { text: prepared.text.clone(), attachments: prepared.resolved.metas() }, started_at: .Some(now), ended_at: .Some(now),
+    }
+    let _ = append_event(db,.ItemUpserted(move item),now)?
+    let outbound = Outbound { item: prepared.item.clone(), thread: id.clone(), session: prepared.session.clone(), message: prepared.message.clone(),
+        login: prepared.run.login.clone(), text: prepared.resolved.prompt_text(prepared.text), attachments: prepared.resolved.files.clone() }
+    save_outbound(db,outbound)?
+    if active.is_some() { return .Core(.Accepted) }
+    .Core(.MessageSent { run: move run, item: prepared.item.clone() })
+}
+
+pub fn commit_message(db: ftll.store.Db, request: ftll.protocol.RequestId, prepared: PreparedMessage, delivery: ftll.protocol.Delivery, now: i64, limit: Option<u64>) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let reply = admit(db,prepared,delivery,now,limit) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(move reply)
+    })?
+}
