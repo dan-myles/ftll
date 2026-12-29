@@ -23,7 +23,6 @@ pub struct App {
     clipboard: Option<str> = .None
     status: str = ""
     quit_until: u64 = 0
-    second: bool = false
     theme: ftll.design.Theme
     url: Option<str> = .None
 }
@@ -42,7 +41,6 @@ pub enum Msg {
     Context
     Edit(str)
     Drop(str)
-    Window
     Submit
     Stop
     Terminal
@@ -160,7 +158,6 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if app.terminal.is_some() { app.terminal = .None }
             else { app.terminal = .Some(new_pane(app.theme.dark)) }
         }
-        .Window => app.second = !app.second
     }
 }
 
@@ -171,7 +168,6 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .Reset)
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
-    v.key(.Hotkey { id: 1 }, ui.Mods {}, .Window)
     v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
     v.key(.Char { ch: 'b' }, ui.Mods { cmd: true }, .Sidebar)
     v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, .Terminal)

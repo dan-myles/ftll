@@ -70,7 +70,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/images.rs | scenes.blood, viewport.blood | Partial |
 | thread/items.rs | client.blood, viewport.blood | Partial |
 | thread/links.rs | markdown.blood | Partial |
-| thread/markdown.rs | markdown.blood | Partial |
+| thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood | Partial |
 | thread/output.rs |  | Missing |
 | thread/quote.rs |  | Missing |
@@ -85,4 +85,4 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | widgets/menu.rs |  | Missing |
 | widgets/mod.rs |  | Missing |
 | widgets/toast.rs |  | Missing |
-| windows.rs | ../desktop/main.blood | Partial |
+| windows.rs | ../desktop/windows.blood | Partial |

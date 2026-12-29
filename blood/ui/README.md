@@ -1,9 +1,9 @@
 # Desktop screens
 
-The host owns one ui.app.Runner. Each window has a stable numeric ID. Keep
-screen state in ftll.ui.App and index window-local state by that ID. Add
-a typed variant to ftll.ui.Msg for each screen's actions. Carry the window
-ID in actions that affect only one window.
+The host owns one ui.app.Runner. Each window has a stable numeric ID. Each
+window owns an ftll.ui.App. Add a typed variant to ftll.ui.Msg for each
+screen action. The host wraps messages and timer effects with the window
+ID and ignores deliveries to closed windows.
 
 - Draw from borrowed state in draw(id, app, mut view). Use a stable key
   for the screen root and stable child keys for retained controls.
@@ -21,8 +21,9 @@ ID in actions that affect only one window.
 The desktop host provides `ftll.ui.Scripted` for the `ftll.ui.Client` service.
 `apply(mut app, event)` consumes a borrowed `ftll.protocol.Event`.
 `update(mut app, move msg, mut cmds)` needs Client and ui.WindowHost. Use a closure when passing
-it to Runner. Only the host uses AppKit. The current two windows share App
-state, including selection and draft.
+it to Runner. Only the host uses AppKit. Window state in desktop/windows.blood keeps
+the draft, transcript measurements, selection and terminal local to each
+window. Use the page scope when targeting focus by a stable key.
 
 Call `prepare(mut app, host, width, height)` after the window opens, and when
 the view or transcript changes. Invalidate the window if it returns true.
