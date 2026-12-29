@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct SideArea {
+    rewind: Option<PendingRewind> = .None
+    rewound: Map<ftll.protocol.ThreadId, str> = Map.new()
     palette_requests: Set<u64> = Set.new()
     // Explicit placement lasts for this session. Automatic clears the pin.
     places: Map<str, ftll.protocol.MachineId> = Map.new()
@@ -162,6 +164,7 @@ pub enum SideMsg {
     Fork(bool)
     Resume(ftll.protocol.ThreadId, u64)
     ForkReply(ftll.protocol.TurnItemId)
+    RecoverEdit(ftll.protocol.ThreadId)
     EditReply(ftll.protocol.TurnItemId, bool)
     Move(u64)
 }
@@ -266,6 +269,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
+            if finish_rewind(mut app, serial, reply is .Core(.Accepted), "") { return }
             if app.side.regenerating.remove(serial) {
                 if app.side.title_request is .Some((request, _)) && serial == request { app.side.title_request = .None }
                 return
@@ -343,6 +347,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             side_setup_reply(mut app, serial, reply)
         }
         .Failed(serial, reason) => {
+            if finish_rewind(mut app, serial, false, reason) { return }
             if app.side.regenerating.remove(serial) {
                 let .Some((request, target)) = app.side.title_request else { return }
                 if serial != request { return }

@@ -218,7 +218,7 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
             app.files.scripts.kept = restored.kept.clone()
             app.files.scripts.note = "Restored ${restored.files} files"
             if std.mem.replace(mut app.files.scripts.rewind, .None) is .Some(target) {
-                if edit_ready(app, target) { rewind_reply(mut app, target) }
+                if edit_ready(app, target) { rewind_reply(mut app, target, true) }
                 else { app.files.scripts.note.push(". Thread or draft changed. Conversation kept.") }
             }
         }

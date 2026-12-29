@@ -188,6 +188,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             cmds.send(.Side(.Cancel))
         }
         .ForkReply(item) => fork_reply(mut app, item)
+        .RecoverEdit(thread) => recover_edit(mut app, thread)
         .EditReply(item, files) => edit_reply(mut app, item, files, mut cmds)
         .NewWindow => {
             if app.side.list.selected.len() != 1 { return }

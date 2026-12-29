@@ -63,6 +63,7 @@ priv fn has_conversation(app: App) -> bool {
 }
 
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Option<AfterSend> = .None) needs { Client, ui.WindowHost } {
+    if rewinding(app) { return }
     if app.delivery.checking || app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
@@ -165,6 +166,7 @@ priv fn context_height(app: App) -> f32 {
     if app.delivery.checking || app.delivery.lost > 0 { n += 1 }
     if has_excerpts(app) { n += std.num.min(2, app.excerpts.len()) }
     if git_review_count(app) > 0 { n += 1 }
+    if rewinding(app) || app.side.rewound.contains(app.thread) { n += 1 }
     if app.recovered > 0 { n += 1 }
     if has_conversation(app) { n += 1 }
     if !app.quote.is_empty() { n += 1 }
@@ -183,6 +185,11 @@ priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: s
 priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     delivery_row(app, mut v)
+    if rewinding(app) {
+        ftll.design.label(mut v, t, "rewind", "Rewinding conversation…", ftll.design.TEXT_UI, t.ink2)
+    } else if app.side.rewound.contains(app.thread) {
+        ftll.design.button(mut v, t, "recover-edit", "Restore rewound text", .Side(.RecoverEdit(app.thread.clone())))
+    }
     if app.recovered > 0 {
         v.row("recovery", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
             let title = if app.recovered == 1 { "Another saved draft" } else { "${app.recovered} other saved drafts" }
