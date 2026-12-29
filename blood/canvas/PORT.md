@@ -11,7 +11,7 @@
 | src/lang/parse.rs | lex.blood, parse.blood |
 | src/lang/write.rs | write.blood |
 | src/lang/today.canvas | examples/today.canvas |
-| src/view/mod.rs | view.blood, paint.blood |
+| src/view/mod.rs | view.blood, paint.blood, motion.blood |
 | src/view/layout.rs | layout.blood |
 | src/view/chat.rs | chat.blood |
 | src/view/confirms.rs | act.blood, view.blood |
@@ -34,7 +34,9 @@ Use resume().push for streamed fences, compiler().line for statements and
 apply_ops for atomic local edits. Keep a compiler per stream. write serializes
 language, describe exposes the catalog. Set State.doc, live, images and queue
 from the host. Call observe on each document or queue update with monotonic
-milliseconds. Draw view, feed events to State.handle and dispatch only the
+milliseconds. Pass true as the third argument for a patch, leaving it false
+for snapshots. Call State.tick with elapsed seconds before drawing, requesting
+another frame only when it returns true. Draw view, feed events to State.handle and dispatch only the
 returned Effect. Revalidate Say with said before sending. The drawing does
 no I/O. The host draws chat at chat_place and sets beside_chat when mounted.
 
@@ -63,8 +65,10 @@ picture for each gallery file.
 
 - Today, fleet, calm and grains have different background grain spacing, curves
   and density. The host supplies elapsed time. The working layer and reduced
-  motion use State.working and State.reduced_motion. Spring transitions and
-  frame scheduling remain incomplete.
+  motion use State.working and State.reduced_motion. Strands use cubic controls,
+  bounded flow and draw-in timing. Host spring transitions remain incomplete.
+  Particle work stops at 400,000 instructions per frame. Expensive fields
+  can leave fewer grains for later layers.
 - Compare, decision and composed use different card widths, spacing, label
   alignment and stop controls. Confirm buttons sit with their blocks. The host
   still needs to place its separate confirmation row and conversation controls.

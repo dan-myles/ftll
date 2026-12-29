@@ -75,9 +75,10 @@ priv fn trace(n: ftll.protocol.canvas.Node,r: Box) -> Trace fails { Refused } {
     out
 }
 
-priv fn draw_path(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,t: ftll.design.Theme,live: Live,weight: f32) {
+priv fn draw_path(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,t: ftll.design.Theme,live: Live,weight: f32,phase: Motion) {
     let .Ok(path) = try trace(n,r) else { return }
-    let left = num(n,"trim",live,1.0).clamp(0.0,1.0)*path.length
+    let trim = field(n,"trim",live)
+    let left = sample(trim,Vars { t: phase.time,w: r.w,h: r.h },1.0).clamp(0.0,1.0)*phase.reveal*path.length
     let fill = token(n,"fill")
     let ink = colour(t,token(n,"line"))
     for segment in path.parts {

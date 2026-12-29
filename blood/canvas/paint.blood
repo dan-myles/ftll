@@ -27,20 +27,31 @@ priv fn field(n: ftll.protocol.canvas.Node, key: str, live: Live) -> Field {
     Field { constant: .Some(scalar(v,1.0,live,0.0)) }
 }
 
-priv fn Field.sample(f: Field, vars: Vars, fallback: f32) -> f32 {
+priv fn sample(f: Field, vars: Vars, fallback: f32) -> f32 {
     if f.program is .Some(p) { return p.eval(vars,f.values) }
     f.constant ?? fallback
 }
 
-priv fn particles(mut c: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, ink: ui.Color, live: Live, time: f32, count: u64) {
+priv fn particles(mut c: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, ink: ui.Color, live: Live, phase: Motion, mut budget: u64, mut instructions: u64) {
+    let time = phase.time
     let x = field(n,"x",live)
     let y = field(n,"y",live)
     let size = field(n,"size",live)
     let fade = field(n,"fade",live)
     let wobble = field(n,"wobble",live)
+    let cost: u64 = 8
+    if x.program is .Some(program) { cost += program.cost() }
+    if y.program is .Some(program) { cost += program.cost() }
+    if size.program is .Some(program) { cost += program.cost() }
+    if fade.program is .Some(program) { cost += program.cost() }
+    if wobble.program is .Some(program) { cost += program.cost() }
+    let requested = num(n,"n",live,if n.kind == "grains" { 1200.0 } else { 600.0 }).clamp(0.0,4000.0).to_u64()
+    let count = std.num.min(std.num.min(budget,requested),instructions/cost)
+    instructions -= count*cost
+    budget -= count
     let lanes = num(n,"lanes",live,4.0).clamp(1.0,16.0).to_u64()
-    let spread = num(n,"spread",live,10.0)
-    let flow = num(n,"flow",live,0.02)
+    let spread = num(n,"spread",live,10.0).clamp(0.0,80.0)
+    let flow = flow_rate(n,live)
     let per = (count+lanes-1)/lanes
     let r = g.rect
     for i in 0..count {
@@ -59,18 +70,19 @@ priv fn particles(mut c: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g
                 fraction *= 0.5
                 k = k>>1
             }
+            if base > phase.reveal { continue }
             v.u = (base+flow*time).rem_euclid(1.0)
             at = g.along(v.u)
             let b = g.along(v.u+0.001)
             let length = at.dist(b).max(0.0001)
-            let d = spread*(lane-(lanes.to_f32()-1.0)*0.5+(hash(j,lane,1.0)-0.5)*0.22)+wobble.sample(v,0.0)
+            let d = spread*(lane-(lanes.to_f32()-1.0)*0.5+(hash(j,lane,1.0)-0.5)*0.22)+sample(wobble,v,0.0)
             at = at.translate((at.y-b.y)*d/length,(b.x-at.x)*d/length)
             side = 1.0+hash(j,2.0,lane)*0.9
             alpha = 0.35+hash(j,3.0,0.0)*0.6
         } else {
-            at = point(r.x+r.w*x.sample(v,hash(j,0.0,0.0)),r.y+r.h*y.sample(v,hash(j,1.0,0.0)))
-            side = size.sample(v,1.4).clamp(0.2,12.0)
-            alpha = fade.sample(v,0.8).clamp(0.0,1.0)
+            at = point(r.x+r.w*sample(x,v,hash(j,0.0,0.0)),r.y+r.h*sample(y,v,hash(j,1.0,0.0)))
+            side = sample(size,v,1.4).clamp(0.2,12.0)
+            alpha = sample(fade,v,0.8).clamp(0.0,1.0)
         }
         if at.x.is_finite() && at.y.is_finite() {
             quad(mut c,Box { x: at.x-side/2.0,y: at.y-side/2.0,w: side,h: side },ink.scale_alpha(alpha))
@@ -82,7 +94,7 @@ priv fn stroke(ink: ui.Color, weight: f32) -> ui.canvas.StrokeStyle {
     ui.canvas.StrokeStyle { ink,width: weight.clamp(0.2,64.0) }
 }
 
-priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, t: ftll.design.Theme, live: Live, time: f32, mut budget: u64) {
+priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.protocol.canvas.Node, g: Geometry, t: ftll.design.Theme, live: Live, phase: Motion, mut budget: u64, mut instructions: u64) {
     let r = g.rect
     let ink = colour(t,token(n,"tone")).scale_alpha(num(n,"alpha",live,1.0).clamp(0.0,1.0))
     let weight = num(n,"weight",live,2.0)
@@ -90,10 +102,8 @@ priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.p
     let radius = r.w.min(r.h)*0.5
     match n.kind {
         "strand" | "grains" | "field" => {
-            let count = std.num.min(budget,num(n,"n",live,if n.kind == "strand" { 1200.0 } else { 600.0 }).clamp(0.0,4000.0).to_u64())
-            budget -= count
-            let duration = num(n,"for",live,8000.0).clamp(1000.0,30000.0)/1000.0
-            particles(mut batch,n,g,ink,live,time.min(duration),count)
+            let tone = if token(n,"tone").is_empty() { t.palette.silver.scale_alpha(num(n,"alpha",live,1.0).clamp(0.0,1.0)) } else { ink }
+            particles(mut batch,n,g,tone,live,phase,mut budget,mut instructions)
         },
         "line" => {
             let st = stroke(ink,weight)
@@ -124,7 +134,7 @@ priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.p
         },
         "slabs" => slabs(mut batch,n,r,live,t,mut budget),
         "chart" => draw_chart(mut c,mut batch,n,r,t,live),
-        "path" => draw_path(mut c,mut batch,n,r,t,live,weight),
+        "path" => draw_path(mut c,mut batch,n,r,t,live,weight,phase),
         "graph" => {
             let d = graph(n,r)
             for (a,b) in d.edges { c.line(d.points[a],d.points[b],stroke(t.line_strong,weight)) }

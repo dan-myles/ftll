@@ -34,6 +34,7 @@ priv fn snapshot(doc: ftll.protocol.canvas.Document, output: str, dark: bool) ->
     let app = Gallery { state: ftll.canvas.state(doc),theme: ftll.design.theme(dark) }
     if output.contains("scene-") { reference(mut app.state,output) }
     app.state.observe(std.perf.now_ns()/1000000)
+    let _ = app.state.tick(0.0)
     if runner.next(mut app,shell,draw,update) {
         let saved = false
         let _ = runner.with_window(1) { mut window => saved = window.screenshot(output) }

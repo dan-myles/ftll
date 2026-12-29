@@ -1,0 +1,47 @@
+namespace ftll.canvas
+
+priv const FRAME_BUDGET: u64 = 400000
+priv const DRAW_SECONDS: f32 = 1.2
+
+@derive(Copy)
+priv struct Motion { time: f32 = 0.0, reveal: f32 = 1.0, moving: bool = false }
+
+priv fn flow_rate(n: ftll.protocol.canvas.Node, live: Live) -> f32 {
+    if !n.props.contains("flow") { return 0.035 }
+    num(n,"flow",live,0.0).clamp(-6.0,6.0)*0.035
+}
+
+priv fn animated(n: ftll.protocol.canvas.Node,key: str) -> bool {
+    let .Some(.Expr(src)) = n.props.lookup(key) else { return false }
+    let .Ok(p) = try compile_expr(src) else { return false }
+    p.moves
+}
+
+priv fn motion(s: State,n: ftll.protocol.canvas.Node) -> Motion {
+    if s.reduced_motion { return Motion {} }
+    let key = n.id.as_str()
+    let age = (s.seconds-(s.started.get(key) ?? 0.0)).max(0.0)
+    let limit = num(n,"for",s.live,8000.0).clamp(1000.0,30000.0)/1000.0
+    let enter = token(n,"enter")
+    let draw = s.fresh.contains(key) && age < DRAW_SECONDS && (enter.is_empty() || enter == "draw")
+    let active = match n.kind {
+        "strand" => draw || flow_rate(n,s.live) != 0.0,
+        "path" => draw || animated(n,"trim"),
+        "grains" => animated(n,"x") || animated(n,"y") || animated(n,"size") || animated(n,"fade"),
+        _ => false,
+    }
+    let moving = active && (if n.props.contains("while") { num(n,"while",s.live,0.0) != 0.0 } else { age < limit })
+    Motion { moving,time: if moving { age } else { age.min(limit) },
+        reveal: if moving && draw { ease(1,age/DRAW_SECONDS) } else { 1.0 } }
+}
+
+// Return true only while the host needs another animation frame.
+pub fn State.tick(mut s: State, seconds: f32) -> bool {
+    if seconds.is_finite() { s.seconds = seconds.max(0.0) }
+    if s.reduced_motion { return false }
+    if s.working.is_some() { return true }
+    for n in s.doc.nodes {
+        if motion(s,n).moving { return true }
+    }
+    false
+}

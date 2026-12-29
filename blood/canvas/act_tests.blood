@@ -121,3 +121,24 @@ test "changed queue labels must settle again before an answer" {
     assert s.handle(event,1000).is_none()
     assert s.handle(event,1210).is_some()
 }
+
+test "replacing a preview invalidates its old stop and confirmation" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    assert draw(mut doc,[r#"pick = whatif "Allocate" entry=choice:1 stops="1:One","2:Two" value=0"#])?.is_empty()
+    let s = state(doc)
+    s.queue.push(ftll.protocol.QueueEntry { key: "choice:1",kind: .Question,at: 0,title: "How many?",options: ["One","Two"] })
+    s.observe(10)
+    let id = doc.nodes[0].id.clone()
+    let drag = Event.Preview { node: id.clone(),revision: doc.nodes[0].rev,step: 1 }
+    assert s.handle(drag,500).is_none()
+    assert s.steps.lookup("pick") == .Some(1)
+    let before = Event.Press { node: id.clone(),revision: doc.nodes[0].rev,words: "Two",step: .Some(1) }
+    assert draw(mut doc,["pick -> value=0"])?.is_empty()
+    s.doc = doc.clone()
+    s.observe(600,true)
+    assert s.handle(drag,700).is_none()
+    assert !s.steps.contains("pick")
+    assert s.handle(before,1100).is_none()
+    let after = Event.Press { node: id,revision: doc.nodes[0].rev,words: "One",step: .Some(0) }
+    assert s.handle(after,1100).is_some()
+}

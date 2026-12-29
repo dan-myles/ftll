@@ -55,6 +55,7 @@ pub struct Geometry {
     pub end: ui.canvas.Pt,
     pub bend: ui.canvas.Pt,
     pub curved: bool = false,
+    pub horizontal_ends: bool = false,
     pub rim: bool = false,
     pub from_deg: f32 = -225.0,
     pub to_deg: f32 = 45.0,
@@ -68,6 +69,11 @@ pub fn Geometry.along(g: Geometry, t: f32) -> ui.canvas.Pt {
     }
     if !g.curved { return point(mix(g.start.x,g.end.x,t),mix(g.start.y,g.end.y,t)) }
     let u = 1.0-t
+    if g.horizontal_ends {
+        let k = (g.end.x-g.start.x)*0.45
+        let x = u*u*u*g.start.x+3.0*u*u*t*(g.start.x+k)+3.0*u*t*t*(g.end.x-k)+t*t*t*g.end.x
+        return point(x,mix(g.start.y,g.end.y,t*t*(3.0-2.0*t)))
+    }
     point(u*u*g.start.x+2.0*u*t*g.bend.x+t*t*g.end.x,u*u*g.start.y+2.0*u*t*g.bend.y+t*t*g.end.y)
 }
 
@@ -120,7 +126,7 @@ priv fn placed(doc: ftll.protocol.canvas.Document,n: ftll.protocol.canvas.Node, 
     let b = resolve(doc,n,"to",parent,known,live,point(rect.x+rect.w,rect.y+rect.h*(if strand { 0.3 } else { 0.5 })))
     let mid = a.mid(b)
     let bend = resolve(doc,n,"bend",parent,known,live,mid)
-    Geometry { rect, start: a, end: b, bend: point(2.0*bend.x-mid.x,2.0*bend.y-mid.y), curved: strand,
+    Geometry { rect, start: a, end: b, bend: point(2.0*bend.x-mid.x,2.0*bend.y-mid.y), curved: strand,horizontal_ends: strand && !n.props.contains("bend"),
         rim: n.kind == "dial" || (n.kind == "timeline" && n.props.contains("from")),
         from_deg: num(n,"from",live,-225.0), to_deg: num(n,"to",live,45.0) }
 }
