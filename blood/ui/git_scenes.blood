@@ -213,6 +213,7 @@ priv fn sample_review_comments(dark: bool) -> Option<App> {
         }
         if n == 46 {
             app.git.reader.jump(i, pitch)
+            app.git.reader.scroll = 0.0
             app.git.reader.note = "Name the field"
             break
         }

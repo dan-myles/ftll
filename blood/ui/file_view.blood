@@ -57,6 +57,26 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
             ftll.design.rule(mut v, t, "top")
             inset += ftll.design.SIZE_ROW + 1.0 + 2.0 * ftll.design.SPACE_X2
         }
+        if b.mode == .Folder && b.rows.is_empty() && b.request.is_none() && b.status is .Detail(_, reason) && !reason.is_empty() && b.doc.is_none() && b.scope == .Some(browser_scope(app)) {
+            let missing = missing_root(b)
+            v.col("unavailable", ui.Box { h: .Fill, justify: if missing { .Start } else { .Center }, align: if missing { .Start } else { .Center }, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(if missing { ftll.design.SPACE_X5 } else { ftll.design.SPACE_X1 }) }) { mut v =>
+                if missing {
+                    v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.icon(mut v, "error", ftll.design.GLYPH_X, t.failure)
+                        ftll.design.paragraph(mut v, t, "missing", t.word("This folder is no longer available."), t.ink, ftll.design.TEXT_READ_STRONG)
+                    }
+                    if app.side.list.project_index.lookup(app.project_id) is .Some(i) && !app.side.list.projects[i].sidebar.archived {
+                        ftll.design.paragraph(mut v, t, "hint", t.word("Archive the project to hide it from the sidebar. Its threads are kept."), t.ink2, ftll.design.TEXT_UI)
+                        ftll.design.button(mut v, t, "archive", t.word("Archive project"), file_msg(.ArchiveMissing(app.project_id.clone(), b.revision)))
+                    }
+                } else {
+                    ftll.design.paragraph(mut v, t, "title", t.word("Can’t read this folder"), t.ink, ftll.design.FONT_DISPLAY)
+                    ftll.design.paragraph(mut v, t, "reason", b.status.text(t), t.ink2)
+                }
+                ftll.design.button(mut v, t, "retry", t.word("Retry"), file_msg(.Folder(b.dir.clone())), ftll.design.Button { tone: .Primary })
+            }
+            return
+        }
         if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status.text(t), t.ink2, ftll.design.TEXT_UI) }
         if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc, inset); return }
         if b.mode == .Folder {
@@ -127,9 +147,15 @@ priv fn editor_choices(app: App, mut v: ui.View<Msg>, doc: Document) {
     } else { "" }
     let favorite = favorite_editor(doc.editors, device_selection(app.preferences, "editor.default"), app.files.last_editor)
     for editor in doc.editors {
-        let name = if target.is_empty() || target == "This machine" { editor.name.clone() } else { if t.language == .Spanish { "${editor.name} en $target" } else { "${editor.name} on $target" } }
+        let name = if editor.id == "files" && editor.name == "Finder" { t.word("Show in Finder") } else { editor.name.clone() }
+        if !target.is_empty() && target != "This machine" {
+            name.push(if t.language == .Spanish { " en $target" } else { " on $target" })
+        }
         let hint = if favorite == .Some(editor.id.clone()) { "⌘O" } else { "" }
-        ftll.design.button(mut v, t, editor.id, name, file_msg(.External(doc.serial, editor.id.clone())), ftll.design.Button { hint })
+        if editor.id == "files" { ftll.design.rule(mut v, t, "finder-divider") }
+        ftll.design.row(mut v, t, editor.id, name, ftll.design.Row { meta: hint })
+        v.on_click(file_msg(.External(doc.serial, editor.id.clone())))
+        v.describe_click_label(name)
     }
 }
 
@@ -137,15 +163,39 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
     let b = app.files.browser
     let t = app.theme
     let id = doc.serial
-    if doc.file.body is .Image {
-        v.row("image-actions", ui.Box { pad: ui.Insets { bottom: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+    if doc.draft.is_none() {
+        v.row("toolbar", ui.Box { pad: ui.Insets { bottom: ftll.design.SPACE_X2 }, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Back to files"), file_msg(.Folder(b.dir.clone())))
             let name = if (try std.text.rsplit_once(doc.file.path, "/")) is .Ok(pair) { pair.after.clone() } else { doc.file.path.clone() }
             v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_CODE.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink) }))
-            ftll.design.button(mut v, t, "open", t.word("Open in…"), file_msg(.Editors(id)))
+            if doc.file.body is .Text { text } {
+                if markdown_file(doc.file.path) {
+                    ftll.design.button(mut v, t, "preview", if doc.preview.is_some() { t.word("Source") } else { t.word("Preview") }, file_msg(.Preview(id)), ftll.design.Button { tone: .Quiet })
+                }
+                icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, t.word("Copy"), file_msg(.Copy(id)))
+                if text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() {
+                    icon_button(mut v, t, "edit", ftll.design.GLYPH_PENCIL, t.word("Edit"), file_msg(.Edit(id)))
+                }
+            }
+            ftll.design.button(mut v, t, "open", t.word("Open in"), file_msg(.Editors(id)), ftll.design.Button { arrow: true })
         }
-        editor_choices(app, mut v, doc)
-    } else { ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE) }
+        v.stack("document", ui.Box { h: .Fill }) { mut v =>
+            v.col("body", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v => document_body(app, mut v, doc, inset) }
+            if !doc.editors.is_empty() {
+                v.rect("dismiss", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) })
+                v.on_click(file_msg(.Editors(id)))
+                v.key(.Escape, ui.Mods {}, file_msg(.Editors(id)))
+                v.col("anchor", ui.Box { align: .End }) { mut v =>
+                    v.scroll("menu", ui.Box { w: .Fixed(224.0), max_h: 320.0, pad: ui.Insets.all(ftll.design.SPACE_X1),
+                        style: v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
+                        editor_choices(app, mut v, doc)
+                    }
+                }
+            }
+        }
+        return
+    }
+    ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE)
     if doc.draft is .Some(d) {
         if d.conflict is .Some(other) {
             ftll.design.heading(mut v, t, "their", t.word("On disk"))
@@ -170,6 +220,12 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
         }
         return
     }
+}
+
+priv fn document_body(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) {
+    let b = app.files.browser
+    let t = app.theme
+    let id = doc.serial
     match doc.file.body {
         .Text { text } => {
             if doc.preview is .Some(message) {
@@ -180,14 +236,26 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                         if doc.page+2 < doc.pages.len() { ftll.design.button(mut v,t,"next",t.word("Next"),file_msg(.MarkdownPage(id,doc.page+1))) }
                     }
                 }
-                v.scroll("markdown-${doc.page}", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.scroll("markdown-${doc.page}", ui.Box { h: .Fill, gap: ftll.design.SPACE_X4 }) { mut v =>
                     for n in 0..message.blocks.len() {
                         let line = message.blocks[n]
                         if line.kind == .Rule { ftll.design.rule(mut v, t, "rule-$n") }
-                        else {
+                        else if line.kind == .CodeHeader {
+                            v.col("fence-$n", ui.Box { gap: ftll.design.SPACE_X1, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CARD }) }) { mut v =>
+                                v.row("language", ui.Box { align: .Center }) { mut v =>
+                                    ftll.design.label(mut v, t, "name", line.text, ftll.design.TEXT_UI, t.ink2)
+                                    v.spacer("fill", .Fill, .Hug)
+                                    icon_button(mut v, t, "copy", ftll.design.GLYPH_COPY, t.word("Copy"), file_msg(.CopyFence(id, n)))
+                                }
+                                ftll.design.rule(mut v, t, "rule")
+                                for i in n+1..message.blocks.len() {
+                                    if message.blocks[i].kind != .Code { break }
+                                    ftll.design.paragraph(mut v, t, "line-$i", message.blocks[i].text, t.ink, ftll.design.TEXT_CODE)
+                                }
+                            }
+                        } else if line.kind != .Code {
                             let font = match line.kind {
-                                .Code => ftll.design.TEXT_CODE
-                                .Heading => ftll.design.TEXT_READ_STRONG
+                                .Heading => if line.level == 1 { ftll.design.FONT_DISPLAY } else if line.level == 2 { ftll.design.BRAND_TITLE } else { ftll.design.TEXT_READ_STRONG }
                                 _ => ftll.design.TEXT_READ
                             }
                             ftll.design.paragraph(mut v, t, "block-$n", line.text, if line.kind == .Quote { t.ink2 } else { t.ink }, font)
@@ -203,7 +271,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
                 let width = panel_width(app, v.width()) ?? std.num.min(v.width(), ftll.design.SIZE_PANEL)
                 let available = (width - 2.0 * ftll.design.SPACE_X3).max(1.0)
                 // Reserve the tabs, divider, action and zoom rows before fitting the photo.
-                let controls = (2.0 + doc.editors.len().to_f32()) * (ftll.design.SIZE_CONTROL + ftll.design.SPACE_X2)
+                let controls = 2.0 * (ftll.design.SIZE_CONTROL + ftll.design.SPACE_X2)
                 let status = if b.status.is_empty() { 0.0 } else { ftll.design.TEXT_UI.line_height + ftll.design.SPACE_X2 }
                 let height = v.height() - inset - controls - status - 2.0 * (ftll.design.SPACE_X3 + ftll.design.SPACE_X2)
                 let fit = std.num.min((available - 2.0 * ftll.design.SPACE_X4).max(1.0), (height - 2.0 * ftll.design.SPACE_X4).max(1.0) / art.aspect)
@@ -242,17 +310,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document, inset: f32) 
             return
         }
     }
-    editor_choices(app, mut v, doc)
-    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
-        ftll.design.button(mut v, t, "open", t.word("Open in…"), file_msg(.Editors(id)))
-        if doc.file.body is .Text { text } {
-            if markdown_file(doc.file.path) {
-                ftll.design.button(mut v, t, "preview", if doc.preview.is_some() { t.word("Source") } else { t.word("Preview") }, file_msg(.Preview(id)))
-            }
-            ftll.design.button(mut v, t, "copy", t.word("Copy"), file_msg(.Copy(id)))
-            if text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() { ftll.design.button(mut v, t, "edit", t.word("Edit"), file_msg(.Edit(id))) }
-        }
-    }
+
 }
 
 priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
@@ -284,7 +342,7 @@ priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
 priv fn code_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, path: str, text: str,
     offsets: Vec<u64>, top: u64, left: f32, target: u32, disk: bool) {
     let font = ftll.design.code_font(t, .Plain)
-    let height = font.line_height + 2.0
+    let height = font.line_height + 6.0
     let cell = v.measure_text("0", font).max(1.0)
     let first = first_row(top, offsets.len())
     let viewport = if disk { std.num.min(ftll.design.SIZE_MACHINE, height * std.num.max(2, offsets.len()).to_f32()) } else { v.height() }
@@ -293,7 +351,7 @@ priv fn code_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, path
     let lexer = syntax.start(language)
     let spans: Vec<syntax.Span> = []
     let widest: u64 = 0
-    let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
+    let clip = v.style(ui.Style { clip_children: true })
     v.col(if disk { "disk" } else { "source" }, ui.Box { h: if disk { .Fixed(viewport) } else { .Fill }, style: clip }) { mut v =>
         for n in first..last {
             let start = offsets[n]
@@ -305,7 +363,7 @@ priv fn code_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, path
             let line = text[at..stop]
             spans.clear()
             syntax.lex_line(mut lexer, line, mut spans)
-            v.row_ix(n, ui.Box { h: .Fixed(height), gap: ftll.design.SPACE_X2, style: clip }) { mut v =>
+            v.row_ix(n, ui.Box { h: .Fixed(height), pad: ui.Insets { left: ftll.design.SPACE_X4 }, gap: ftll.design.SPACE_X2, style: clip }) { mut v =>
                 let ink = if n + 1 == target.to_u64() { t.action } else { t.ink3 }
                 v.text_box("number", "${n + 1}", .Fixed(ftll.design.SIZE_ROW), .Fixed(height), v.style(ui.Style { color: .Some(ink), font }))
                 v.col("tokens", ui.Box { h: .Fixed(height), style: clip }) { mut v =>

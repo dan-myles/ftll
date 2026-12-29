@@ -107,17 +107,20 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
     v.row(if left { "before" } else { "after" }, ui.Box { h: .Fill, style: clip }) { mut v =>
         for row in first..end {
             let y = r.top(row).to_f32() * pitch - r.scroll
-            let bottom = r.top(row + 1)
+            let bottom = if r.draft_after() == .Some(row + 1) { r.base_top(row + 1) } else { r.top(row + 1) }
             if r.annotations.get_view(row) is .Some(notes) {
-                bottom -= notes.len()
+                bottom -= notes.len() * COMMENT_ROWS
                 for j in 0..notes.len() {
                     if notes[j] >= comments.len() { continue }
                     let note = comments[notes[j]]
-                    let at = (bottom + j).to_f32() * pitch - r.scroll
-                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch }, fill: t.signal_wash })
+                    let at = (bottom + j * COMMENT_ROWS).to_f32() * pitch - r.scroll
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch * COMMENT_ROWS.to_f32() }, fill: t.base })
                     if !r.split || left == note.left {
-                        let author = if note.remote.is_some() { note.location.clone() } else if t.language == .Spanish { "Tú" } else { "You" }
-                        patch_text(mut v, "$author · ${note.body}", ftll.design.SPACE_X3, at, font, t.ink)
+                        let body = if note.remote.is_some() { "${note.location} · ${note.body}" } else { note.body.clone() }
+                        let label = t.font(ftll.design.TEXT_UI)
+                        let y = at + (pitch * COMMENT_ROWS.to_f32() - label.line_height) / 2.0
+                        patch_text(mut v, "↳", ftll.design.SPACE_X3, y, label, t.ink2)
+                        patch_text(mut v, body, ftll.design.SPACE_X8, y, label, t.ink)
                     }
                 }
             }

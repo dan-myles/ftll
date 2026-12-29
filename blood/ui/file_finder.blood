@@ -69,7 +69,7 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let id = b.revision
     let count = b.rows.len()
-    v.row("input", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+    v.row("input", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v, "search", ftll.design.GLYPH_SEARCH, t.ink2)
         v.field("query", t.word("Search files and folders"), b.query,
             ui.FieldSpec { style: v.style(ui.Style { bg: .Some(t.raised), font: t.font(ftll.design.TEXT_READ_STRONG), color: .Some(t.ink) }) },
@@ -89,7 +89,9 @@ priv fn finder_view(app: App, mut v: ui.View<Msg>) {
     v.col("results", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         for n in first..std.num.min(count, first + 6) {
             let row = b.rows[n]
-            ftll.design.row(mut v, t, "hit-$id-$n", row.label, ftll.design.Row {
+            let theme = t.clone()
+            theme.select = t.text_select
+            ftll.design.row(mut v, theme, "hit-$id-$n", row.label, ftll.design.Row {
                 glyph: if row.directory { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT },
                 selected: b.selection == n, detail: row.detail.clone(), height
             })

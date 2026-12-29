@@ -60,10 +60,12 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "clone-github" {
         let app = operations_scene("clone-dialog", dark)
         app.files.scripts.choosing = true
-        app.files.scripts.repos = [
-            ftll.protocol.HostRepo { name: "workspace/ftll", description: "Native agent client", url: "https://example.org/workspace/ftll.git", private: true },
-            ftll.protocol.HostRepo { name: "workspace/design", description: "Shared design library", url: "https://example.org/workspace/design.git", private: false }
-        ]
+        app.files.scripts.url = "https://github.com/octocat/Hello-World"
+        app.now_ms = 1767225600000
+        for repo in ["Hello-World", "Spoon-Knife", "linguist", "hello-wasm"] {
+            let age: i64 = match repo { "Hello-World" => 480000, "Spoon-Knife" => 7200000, "linguist" => 86400000, _ => 3110400000 }
+            app.files.scripts.repos.push(ftll.protocol.HostRepo { name: repo.clone(), url: "https://github.com/octocat/$repo", private: repo == "linguist", updated_at: .Some(app.now_ms - age) })
+        }
         return .Some(move app)
     }
     if name == "scripts-menu" || name == "script-running" || name == "clone-dialog" || name == "restore-confirm" || name == "feedback" || name == "feedback-issue" {
@@ -235,13 +237,27 @@ pub fn files_scene_image(mut app: App, bytes: [u8]) {
 }
 
 priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
-    let app = scripted_scene("demo", dark)?
+    let app = if name == "state-files-error" || name == "state-files-unavailable" { scene("new-thread", dark)? } else { scripted_scene("demo", dark)? }
     app.connection = "Connected"
     app.nav.panel = .Some(Route { area: .Files, place: .Panel, path: "files" })
     app.files.browser.scope = .Some(browser_scope(app))
     if name == "files-image" || name.starts_with("state-files-") { return .Some(move app) }
     if name == "files-markdown" {
-        let text = "# Event log\n\nStream replies into the transcript.\n\n## Storage\n\nUse a write-ahead log to keep readers moving while a turn is saved.\n\n> Back up the database before migrating."
+        let text = r#"# FTLL
+
+A native client for coding agents. Run agents from any provider, using any of your subscriptions, on any of your machines, from one fast, polished app.
+
+## Develop
+
+The toolchain is pinned in `rust-toolchain.toml`; rustup installs it on first use.
+
+```sh
+cargo build --workspace
+cargo desktop
+```
+
+- `ftll up` runs this machine’s Construct and satellite.
+- `ftll doctor` checks OpenCode, the port and the data folder."#
         app.files.browser.pending_path = "README.md"
         browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "README.md", hash: "opened", size: text.len(), body: .Text { text } } }))
     } else if name == "files-tree" || name == "files-goto" {
@@ -264,11 +280,12 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "goto" })
         app.files.finder = Browser { scope: .Some(browser_scope(app)), query: "files" }
         browser_reply(mut app.files.finder, 1, .Workspace(.Found { matches: [
-            ftll.protocol.FileMatch { path: "blood/ui/files.blood" }, ftll.protocol.FileMatch { path: "blood/protocol/files.blood" },
-            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/mod.rs" },
-            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/view.rs" },
-            ftll.protocol.FileMatch { path: "native/crates/ftll-satellite/src/files/index.rs" },
-            ftll.protocol.FileMatch { path: "native/crates/ftll-satellite/src/files/grep.rs" }], indexed: 4000, complete: true }))
+            ftll.protocol.FileMatch { path: "crates/ftll-protocol/src/files.rs" },
+            ftll.protocol.FileMatch { path: "crates/ftll-ui/src/files/mod.rs" },
+            ftll.protocol.FileMatch { path: "crates/ftll-ui/src/files/view.rs" },
+            ftll.protocol.FileMatch { path: "crates/ftll-satellite/src/files/index.rs" },
+            ftll.protocol.FileMatch { path: "crates/ftll-satellite/src/files/grep.rs" },
+            ftll.protocol.FileMatch { path: "crates/ftll-satellite/tests/it/files.rs" }], indexed: 4000, complete: true }))
     } else if name == "files-search" {
         app.files.browser.mode = .Grep
         app.files.browser.query = "FilesScope"
@@ -279,11 +296,37 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
             ] }], done: .Some(ftll.protocol.GrepDone { searched: 480, skipped: 0 }) })
     } else if name == "files-edit" || name == "files-open-in" || name == "files-code" || name == "files-conflict" {
         let text = "namespace ftll.protocol\n\npub const MAX_FILE_ENTRIES: u64 = 5_000\npub const MAX_TEXT: u64 = 4 * 1024 * 1024\n\n@derive(Eq, Hash)\npub enum FilesScope {\n    Thread(ThreadId),\n    Project(ProjectId),\n}\n"
-        app.files.browser.pending_path = "files.blood"
-        browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "files.blood", hash: "opened", size: text.len(), body: .Text { text } } }))
+        let path = "files.blood"
+        if name == "files-code" || name == "files-open-in" {
+            path = "files.rs"
+            text = r#"//! Workspace files on the machine that holds the checkout.
+
+use serde::{Deserialize, Serialize};
+
+/// The most entries one `files.list` returns.
+pub const MAX_ENTRIES: usize = 5_000;
+
+/// Where a request works: a thread’s checkout or a project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scope {
+    Thread(ThreadId),
+    Project(ProjectId),
+}
+
+impl Command {
+    /// Whether it changes anything.
+    pub fn changes(&self) -> bool {
+        matches!(self, Command::Write { .. })
+    }
+}"#
+        }
+        app.files.browser.pending_path = path.clone()
+        browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path, hash: "opened", size: text.len(), body: .Text { text } } }))
         if name == "files-open-in" {
             browser_reply(mut app.files.browser, 2, .Workspace(.Editors { editors: [
-                ftll.protocol.Editor { id: "vscode", name: "Visual Studio Code" }, ftll.protocol.Editor { id: "zed", name: "Zed" }
+                ftll.protocol.Editor { id: "zed", name: "Zed" }, ftll.protocol.Editor { id: "cursor", name: "Cursor" },
+                ftll.protocol.Editor { id: "vscode", name: "VS Code" }, ftll.protocol.Editor { id: "idea", name: "IntelliJ IDEA" },
+                ftll.protocol.Editor { id: "files", name: "Finder" }
             ] }))
         } else if name != "files-code" { edit_document(mut app, .Edit(1)) }
         if name == "files-conflict" {
@@ -337,6 +380,14 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         app.now_ms = 64800000
     }
     let clone = name == "clone-dialog"
+    if clone && scene("streaming", dark) is .Some(background) { app = move background }
+    if name == "restore-confirm" && git_scene("git-review-comments", dark) is .Some(background) {
+        app = move background
+        app.nav.sheet = .None
+        app.git.comments.clear()
+        app.git.summary = ""
+        app.draft = ""
+    }
     app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: if clone { "clone" } else { "scripts" } })
     if name == "scripts-menu" {
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "script-menu" })
@@ -357,12 +408,22 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         feed(mut pane, "Compiling ftll-ui v0.1.0\r\nFinished dev profile in 15.8s\r\nRunning target/debug/ftll-desktop")
         app.files.output.screen = .Some(move pane)
     }
+    if clone {
+        app.files.scripts.url = "https://github.com/octocat/linguist"
+        app.files.scripts.machine = .Some(ftll.protocol.MachineId { value: "Iris" })
+        for value in ["Iris", "devbox"] {
+            app.side.list.projects[0].checkouts.push(ftll.protocol.placement.Checkout { machine: ftll.protocol.MachineId { value: value.clone() }, path: "~/Developer/ftll" })
+        }
+    }
     if name == "restore-confirm" {
+        app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "restore/run" })
+        app.files.scripts.review = .Some(ftll.protocol.RunId { value: "run" })
         app.files.scripts.pending = .Some(2)
         script_reply(mut app, 2, .Repo(.RestorePlan { plan: ftll.protocol.RestorePlan {
             run: ftll.protocol.RunId { value: "run" }, now: "expected", more: 0, yours: 1, later_turns: 0,
-            files: [ftll.protocol.RestoreFile { path: "src/store.rs", change: .Modified, yours: true },
-                ftll.protocol.RestoreFile { path: "src/queue.rs", change: .Modified, yours: false }]
+            files: [ftll.protocol.RestoreFile { path: "notes/plan.md", change: .Modified, yours: true },
+                ftll.protocol.RestoreFile { path: "git/panel.rs", change: .Modified, yours: false },
+                ftll.protocol.RestoreFile { path: "git/panel_tests.rs", change: .Modified, yours: false }]
         } }))
     }
     move app

@@ -106,6 +106,7 @@ priv struct Browser {
 pub enum FileAction {
     Linked(str, u32)
     Config(ftll.protocol.ThreadId, str)
+    ArchiveMissing(ftll.protocol.ProjectId, u64)
     Folder(str)
     Grep
     Query(str)
@@ -126,9 +127,15 @@ pub enum FileAction {
     Discard(u64)
     Cancel(u64)
     Favorite(u64)
+    CopyFence(u64, u64)
     Editors(u64)
     External(u64, str)
     Copy(u64)
+}
+
+priv fn missing_root(b: Browser) -> bool {
+    b.mode == .Folder && b.dir.is_empty() && b.request.is_none() && b.rows.is_empty() && b.doc.is_none()
+        && b.status is .Detail(_, reason) && (reason == "Workspace folder not found." || reason == "The project folder is unavailable")
 }
 
 priv fn browser_scope(app: App) -> ftll.protocol.FilesScope {
@@ -181,13 +188,21 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
         if !(action is .Folder || action is .Grep || action is .Config || action is .Linked) { return }
     }
-    if action is .Zoom || action is .Disk || action is .Preview || action is .MarkdownPage || action is .Edit || action is .Line || action is .Copy
+    if action is .CopyFence || action is .Zoom || action is .Disk || action is .Preview || action is .MarkdownPage || action is .Edit || action is .Line || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Favorite || action is .Editors || action is .External {
         edit_document(mut app, move action)
         return
     }
     if app.files.browser.doc is .Some(d) && d.draft.is_some() {
         app.files.browser.status = .Local("Save or discard your draft first.")
+        return
+    }
+    if action is .ArchiveMissing(project, revision) {
+        let b = app.files.browser
+        if app.project_id == project && b.revision == revision && missing_root(b)
+            && app.side.list.project_index.lookup(project) is .Some(i) && !app.side.list.projects[i].sidebar.archived {
+            side_organize(mut app, .ProjectArchive(i))
+        }
         return
     }
     if action is .Search(rev) && rev != app.files.browser.revision { return }
@@ -338,7 +353,20 @@ priv fn edit_document(mut app: App, move action: FileAction) {
             file_query(mut app, .Editors { scope })
             app.files.browser.favorite = .Some((app.serial, id))
         }
-        .Editors(serial) if serial == id => file_query(mut app, .Editors { scope })
+        .CopyFence(serial, header) if serial == id => {
+            if doc.preview is .Some(message) && header < message.blocks.len() && message.blocks[header].kind == .CodeHeader {
+                let lines: Vec<str> = []
+                for i in header+1..message.blocks.len() {
+                    if message.blocks[i].kind != .Code { break }
+                    lines.push(message.blocks[i].text.clone())
+                }
+                app.clipboard = .Some(std.text.join(lines, "\n"))
+            }
+        }
+        .Editors(serial) if serial == id => {
+            if doc.editors.is_empty() { file_query(mut app, .Editors { scope }) }
+            else { doc.editors.clear() }
+        }
         .External(serial, editor) if serial == id && doc.draft.is_none() => {
             app.files.last_editor = editor.clone()
             doc.editors.clear()

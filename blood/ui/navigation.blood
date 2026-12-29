@@ -98,9 +98,11 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
             } } else if popover { ui.Insets { top: ftll.design.SIZE_THREAD_TWO, right: 148.0 } } else { ui.Insets {} } }) { mut v =>
             let setup = route.area == .Machines && !app.machines.setup_id.is_empty()
             let form = route.area == .Machines && !panel && !popover
-            let radius = if form { ftll.design.BRAND_RADIUS_SHEET } else { ftll.design.RADIUS_FLOAT }
+            let clone = route.area == .Files && route.path == "clone"
+            let restore = route.area == .Files && !panel && app.files.scripts.plan.is_some() && (route.path.starts_with("restore") || route.path == "scripts")
+            let radius = if form || clone { ftll.design.BRAND_RADIUS_SHEET } else { ftll.design.RADIUS_FLOAT }
             let surface = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float, radius) })
-            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if permissions { 440.0 } else if route.area == .Files && route.path == "init" { 524.0 } else if setup { 576.0 } else if popover { 404.0 } else if form && app.machines.change is .Some(c) && c.command is .Machine(.DeviceApprove) { 528.0 } else if form { 576.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
+            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if clone { 576.0 } else if restore { 566.0 } else if permissions { 440.0 } else if route.area == .Files && route.path == "init" { 524.0 } else if setup { 576.0 } else if popover { 404.0 } else if form && app.machines.change is .Some(c) && c.command is .Machine(.DeviceApprove) { 528.0 } else if form { 576.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
                 area_draw(app, mut v, route)
             }
         }

@@ -19,6 +19,7 @@ pub enum PatchMsg {
     Extend(u64)
     Release
     Note(str)
+    CancelNote
     Copy
     Draft
 }
@@ -128,6 +129,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Find => r.finding = !r.finding
         .Query(text) => r.query = move text
         .Note(text) => r.note = move text
+        .CancelNote => { r.note = ""; r.anchor = .None; r.dragging = false }
         .Layout(value) => if value != r.split { patch_switch_layout(mut r, pitch) }
         .Split => patch_switch_layout(mut r, pitch)
         .List => r.listing = !r.listing
@@ -158,11 +160,11 @@ priv fn patch_input(r: PatchReader, comments: Vec<GitComment>, pitch: f32, cell:
             .Send(.Git(.Read(.Scroll(dy, e.rect.h, x))))
         }
         .Down { button: .Left, .. } => {
-            if r.annotations.get_view(row) is .Some(notes) &&
-                r.scroll + e.y >= (r.top(row + 1) - notes.len()).to_f32() * pitch {
-                let line = ((r.scroll + e.y) / pitch).to_u64()
-                if line >= r.top(row + 1) { return .Pass }
-                let offset = line + notes.len() - r.top(row + 1)
+            let bottom = if r.draft_after() == .Some(row + 1) { r.base_top(row + 1) } else { r.top(row + 1) }
+            let line = ((r.scroll + e.y) / pitch).to_u64()
+            if line >= bottom { return .Pass }
+            if r.annotations.get_view(row) is .Some(notes) && line + notes.len() * COMMENT_ROWS >= bottom {
+                let offset = (line + notes.len() * COMMENT_ROWS - bottom) / COMMENT_ROWS
                 if offset >= notes.len() || notes[offset] >= comments.len() { return .Pass }
                 let note = comments[notes[offset]]
                 if r.split && (e.x < e.rect.w / 2.0) != note.left { return .Pass }
@@ -422,19 +424,30 @@ priv fn patch_body(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>, lan
         return
     }
     if file.patch is .Some(s) {
-        v.row("patch", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if r.split { patch_column(mut v, t, r, s, true, language, comments) }
-            patch_column(mut v, t, r, s, false, language, comments)
-        }
-        let cell = v.measure_text("0", ftll.design.code_font(t, .Plain))
-        v.on_input { move e => patch_input(r, comments, pitch, cell, e) }
-    }
-    if r.anchor.is_some() {
-        v.row("selection", git_bar()) { mut v =>
-            git_button(mut v, t, "copy", t.word("Copy"), .Read(.Copy))
-            ftll.design.field(mut v, t, "note", t.word("Comment on selection"), r.note, |move q| .Git(.Read(.Note(move q))))
-            if app.git.screen == .Pulls { git_button(mut v, t, "post", t.word("Review…"), .Review(.Line)) }
-            else { git_button(mut v, t, "draft", t.word("Add comment"), .Read(.Draft)) }
+        v.stack("patch", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.row("columns", ui.Box { h: .Fill }) { mut v =>
+                if r.split { patch_column(mut v, t, r, s, true, language, comments) }
+                patch_column(mut v, t, r, s, false, language, comments)
+            }
+            let cell = v.measure_text("0", ftll.design.code_font(t, .Plain))
+            v.on_input { move e => patch_input(r, comments, pitch, cell, e) }
+            if r.anchor.is_some() && !r.dragging {
+                let top = if r.draft_after() is .Some(after) { (r.base_top(after).to_f32() * pitch - r.scroll).max(0.0) } else { 0.0 }
+                let height = DRAFT_ROWS.to_f32() * pitch
+                v.col("editor", ui.Box { h: .Fill }) { mut v =>
+                    if top > 0.0 { v.rect("offset", ui.Box { h: .Fill, max_h: top }) }
+                    v.col("selection", ui.Box { h: .Fixed(height), gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X3, ftll.design.SPACE_X2), style: v.style(ui.Style { blocks_input: true, bg: .Some(t.base) }) }) { mut v =>
+                        ftll.design.field(mut v, t, "note", t.word("Comment on selection"), r.note, |move q| .Git(.Read(.Note(move q))))
+                        v.row("buttons", git_bar()) { mut v =>
+                            git_button(mut v, t, "copy", t.word("Copy"), .Read(.Copy))
+                            v.spacer("gap", .Fill, .Hug)
+                            git_button(mut v, t, "cancel", t.word("Cancel"), .Read(.CancelNote))
+                            if app.git.screen == .Pulls { git_button(mut v, t, "post", t.word("Review…"), .Review(.Line)) }
+                            else { ftll.design.button(mut v, t, "draft", t.word("Add comment"), .Git(.Read(.Draft))) }
+                        }
+                    }
+                }
+            }
         }
     }
 }

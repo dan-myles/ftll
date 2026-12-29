@@ -108,6 +108,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
                 let offered = for repo in app.files.scripts.repos { if repo.url == url { break true } } else { false }
                 if !offered { return }
                 app.files.scripts.url = url.clone()
+                return
             }
             app.files.scripts.choosing = false
             .CloneList { machine }
@@ -176,6 +177,8 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             .GitRestoreUndo { thread, kept: app.files.scripts.kept.clone() }
         }
         .Clone => {
+            if app.files.scripts.choosing && !clone_offered(app.files.scripts) { return }
+            if app.files.scripts.choosing { app.files.scripts.choosing = false }
             if !ftll.protocol.clone_url_ok(app.files.scripts.url.trim()) { app.files.scripts.note = "Enter a valid repository URL."; return }
             let parent: Option<str> = if app.files.scripts.parent.trim().is_empty() { .None } else { .Some(app.files.scripts.parent.trim().clone()) }
             .CloneStart { url: app.files.scripts.url.trim().clone(), parent, machine }
@@ -261,9 +264,13 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
+    if state.thread == app.thread.value {
+        if state.cloning { clone_sheet(app, mut v); return }
+        if state.plan is .Some(plan) { restore_sheet(app, mut v, plan); return }
+    }
     v.col("scripts", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.heading(mut v, t, "title", if state.cloning { t.word("Clone repository") } else if state.review.is_some() { t.word("Restore files") } else { "Scripts" })
+            ftll.design.heading(mut v, t, "title", if state.review.is_some() { t.word("Restore files") } else { "Scripts" })
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(.Sheet))
         }
@@ -271,44 +278,10 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
         if state.pending.is_some() { ftll.design.label(mut v, t, "loading", t.word("Working…"), ftll.design.TEXT_UI, t.ink2) }
         if state.thread != app.thread.value { ftll.design.heading(mut v, t, "changed", t.word("Thread changed. Reopen this menu.")); return }
         v.scroll("content", ui.Box { max_h: v.height() * 0.6 }) { mut v =>
-            if state.choosing {
-                ftll.design.field(mut v, t, "filter", t.word("Search hosted repositories"), state.filter, |move s| .Files(.Script(rev, .Filter(move s))))
-                v.on_key(.Enter, ui.Mods {}, .Files(.Script(rev, .Repos)))
-                ftll.design.button(mut v, t, "back", t.word("Back to clone"), .Files(.Script(rev, .Pick(""))))
-                if state.repos.is_empty() && state.pending.is_none() { ftll.design.heading(mut v, t, "empty", t.word("No repositories found")) }
-                for i in 0..state.repos.len() {
-                    let repo = state.repos[i]
-                    ftll.design.row(mut v, t, "repo-$i", repo.name, ftll.design.Row { detail: repo.description.clone(), height: ftll.design.SIZE_THREAD_TWO,
-                        meta: if repo.private { t.word("Private") } else { t.word("Public") } })
-                    v.on_click(.Files(.Script(rev, .Pick(repo.url.clone()))))
-                }
-            } else if state.cloning {
-                clone_targets(app, mut v)
-                ftll.design.button(mut v, t, "hosted", t.word("Browse hosted repositories"), .Files(.Script(rev, .Repos)))
-                ftll.design.field(mut v, t, "url", t.word("Repository URL"), state.url, |move s| .Files(.Script(rev, .URL(move s))))
-                ftll.design.field(mut v, t, "parent", t.word("Parent folder (optional)"), state.parent, |move s| .Files(.Script(rev, .Parent(move s))))
-                ftll.design.button(mut v, t, "start", t.word("Clone"), .Files(.Script(rev, .Clone)), ftll.design.Button { tone: .Primary })
-                for job in state.clones {
-                    ftll.design.paragraph(mut v, t, job.id, job.path, t.ink)
-                    if job.state == .Running {
-                        ftll.design.button(mut v, t, "cancel-${job.id}", if t.language == .Spanish { "Cancelar ${job.stage.label()} ${job.percent ?? 0} %" } else { "Cancel ${job.stage.label()} ${job.percent ?? 0}%" }, .Files(.Script(rev, .Cancel(job.id.clone()))))
-                    } else { ftll.design.paragraph(mut v, t, "result-${job.id}", job.error.clone() ?? (if job.state == .Done { t.word("Cloned") } else { t.word("Stopped") }), t.ink2) }
-                }
-            } else if state.init {
+            if state.init {
                 ftll.design.heading(mut v, t, "init", if t.language == .Spanish { "¿Inicializar Git en ${app.project}?" } else { "Initialize Git in ${app.project}?" })
                 ftll.design.paragraph(mut v, t, "detail", t.word("Create an empty Git repository in this project folder."), t.ink2)
                 ftll.design.button(mut v, t, "confirm", t.word("Initialize Git"), .Files(.Script(rev, .Initialize(app.project_id.clone()))))
-            } else if state.plan is .Some(plan) {
-                ftll.design.heading(mut v, t, "restore", t.word("Restore files before this turn"))
-                let turns = if plan.later_turns == 1 { t.word("1 later turn") } else { if t.language == .Spanish { "${plan.later_turns} turnos posteriores" } else { "${plan.later_turns} later turns" } }
-                let files = if plan.yours == 1 { t.word("1 file you edited") } else { if t.language == .Spanish { "${plan.yours} archivos que editaste" } else { "${plan.yours} files you edited" } }
-                ftll.design.paragraph(mut v, t, "warning", if t.language == .Spanish { "Estos cambios incluyen $turns y $files. Solo se restaurarán los archivos elegidos." } else { "These changes include $turns and $files. Only selected files will be restored." }, t.ink2)
-                for file in plan.files {
-                    ftll.design.row(mut v, t, file.path, file.path, ftll.design.Row { glyph: if state.excluded.contains(file.path) { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_CHECK }, meta: if file.yours { t.word("Your edits") } else { "" } })
-                    v.on_click(.Files(.Script(rev, .Toggle(file.path.clone()))))
-                }
-                if plan.more > 0 { ftll.design.label(mut v, t, "more", if t.language == .Spanish { "Otros archivos excluidos: ${plan.more}" } else { "${plan.more} more files excluded" }, ftll.design.TEXT_UI, t.ink2) }
-                ftll.design.button(mut v, t, "apply", if state.rewind.is_some() { t.word("Restore selected files and rewind") } else { t.word("Restore selected files") }, .Files(.Script(rev, .Restore)), ftll.design.Button { tone: .Destructive })
             } else if state.scripts is .Some(data) {
                 if data.error is .Some(error) { ftll.design.paragraph(mut v, t, "error", error, t.failure) }
                 if !data.trusted {
@@ -343,7 +316,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
             if state.restored && !state.kept.is_empty() { ftll.design.button(mut v, t, "undo-review", t.word("Undo restore"), .Files(.Script(rev, .Undo))) }
             ftll.design.button(mut v, t, "retry-review", t.word("Review again"), .Files(.Script(rev, .Review)))
         } else if !state.init && state.plan.is_none() && state.review.is_none() {
-            ftll.design.button(mut v, t, "reload", t.word("Refresh"), .Files(.Script(rev, if state.choosing { .Repos } else { .Refresh })))
+            ftll.design.button(mut v, t, "reload", t.word("Refresh"), .Files(.Script(rev, .Refresh)))
         }
     }
 }
@@ -363,11 +336,142 @@ priv fn clone_targets(app: App, mut v: ui.View<Msg>) {
     }
     if machines.is_empty() { return }
     let state = app.files.scripts
-    ftll.design.heading(mut v, app.theme, "destination", app.theme.word("Clone on"))
-    ftll.design.row(mut v, app.theme, "auto", app.theme.word("Automatic"), ftll.design.Row { selected: state.machine.is_none() })
-    v.on_click(.Files(.Script(state.revision, .Machine(.None))))
-    for machine in machines {
-        ftll.design.row(mut v, app.theme, machine.value, machine.value, ftll.design.Row { selected: state.machine == .Some(machine.clone()) })
-        v.on_click(.Files(.Script(state.revision, .Machine(.Some(machine.clone())))))
+    let t = app.theme
+    v.row("destination", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "label", t.word("On"), ftll.design.TEXT_UI, t.ink2)
+        ftll.design.button(mut v, t, "auto", t.word("Automatic"), .Files(.Script(state.revision, .Machine(.None))),
+            ftll.design.Button { tone: if state.machine.is_none() { .Secondary } else { .Quiet } })
+        for i in 0..std.num.min(3, machines.len()) {
+            let machine = machines[i]
+            ftll.design.button(mut v, t, "machine-$i", side_machine_name(app, .Some(machine.clone())), .Files(.Script(state.revision, .Machine(.Some(machine.clone())))),
+                ftll.design.Button { tone: if state.machine == .Some(machine.clone()) { .Secondary } else { .Quiet } })
+        }
+    }
+    if machines.len() > 3 {
+        v.scroll("others", ui.Box { max_h: 128.0 }) { mut v =>
+            for i in 3..machines.len() {
+                let machine = machines[i]
+                ftll.design.row(mut v, t, machine.value, side_machine_name(app, .Some(machine.clone())), ftll.design.Row { selected: state.machine == .Some(machine.clone()) })
+                v.on_click(.Files(.Script(state.revision, .Machine(.Some(machine.clone())))))
+            }
+        }
+    }
+}
+
+priv fn restore_sheet(app: App, mut v: ui.View<Msg>, plan: ftll.protocol.RestorePlan) {
+    let t = app.theme
+    let state = app.files.scripts
+    let rev = state.revision
+    let selected: u64 = 0
+    let mine: Vec<str> = []
+    for file in plan.files {
+        if !state.excluded.contains(file.path) { selected += 1 }
+        if file.yours { mine.push(file.path.clone()) }
+    }
+    v.col("restore", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+        ftll.design.paragraph(mut v, t, "title", t.word("Restore before this turn?"), t.ink, ftll.design.BRAND_TITLE)
+        ftll.design.rule(mut v, t, "title-rule")
+        if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
+        if plan.yours > 0 {
+            v.row("warning", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                ftll.design.mark(mut v, t, "mark", .Waiting)
+                v.col("explain", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.paragraph(mut v, t, "overlap", t.word("Your edits overlap this turn"), t.ink, ftll.design.TEXT_READ_STRONG)
+                    let warning = if mine.len() == 1 {
+                        if t.language == .Spanish { "Restaurar ${mine[0]} reemplazará tus cambios." } else { "Restoring ${mine[0]} will replace your changes." }
+                    } else if t.language == .Spanish { "Restaurar los archivos marcados reemplazará tus cambios." } else { "Restoring files marked Your edits will replace your changes." }
+                    ftll.design.paragraph(mut v, t, "warning", warning, t.ink2)
+                }
+            }
+        }
+        if plan.later_turns > 0 {
+            ftll.design.paragraph(mut v, t, "later", if t.language == .Spanish { "También se desharán cambios de turnos posteriores: ${plan.later_turns}." } else { "This also undoes changes from later turns (${plan.later_turns})." }, t.ink2)
+        }
+        ftll.design.rule(mut v, t, "files-rule")
+        v.scroll("files", ui.Box { max_h: v.height() * 0.36 }) { mut v =>
+            for file in plan.files {
+                let label = if file.yours { "${file.path} · ${t.word("Your edits")}" } else { file.path.clone() }
+                ftll.design.row(mut v, t, file.path, label, ftll.design.Row { height: ftll.design.SIZE_ROW + 6.0,
+                    glyph: if state.excluded.contains(file.path) { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_CHECK } })
+                v.on_click(.Files(.Script(rev, .Toggle(file.path.clone()))))
+                v.describe_switch(!state.excluded.contains(file.path))
+            }
+            if plan.more > 0 { ftll.design.label(mut v, t, "more", if t.language == .Spanish { "Otros archivos excluidos: ${plan.more}" } else { "${plan.more} more files excluded" }, ftll.design.TEXT_UI, t.ink2) }
+        }
+        ftll.design.rule(mut v, t, "actions-rule")
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            let label = if state.rewind.is_some() { t.word("Restore selected files and rewind") }
+                else if selected == 1 { t.word("Restore 1 file") }
+                else if t.language == .Spanish { "Restaurar $selected archivos" } else { "Restore $selected files" }
+            ftll.design.button(mut v, t, "apply", if state.pending.is_some() { t.word("Working…") } else { label }, .Files(.Script(rev, .Restore)),
+                ftll.design.Button { tone: .Primary, look: if selected == 0 || state.pending.is_some() || plan.now.is_empty() { .Disabled } else { .Rest } })
+        }
+    }
+}
+
+priv fn clone_offered(state: ScriptPanel) -> bool {
+    for repo in state.repos { if repo.url == state.url { return true } }
+    false
+}
+
+priv fn clone_sheet(app: App, mut v: ui.View<Msg>) {
+    let state = app.files.scripts
+    let t = app.theme
+    let rev = state.revision
+    v.col("clone", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X5 }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", t.word("Add a repo"), t.ink, ftll.design.BRAND_TITLE)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(.Sheet))
+        }
+        ftll.design.tabs(mut v, t, "source", [t.word("Paste a URL"), "GitHub"], if state.choosing { 1 } else { 0 }, |n| .Files(.Script(rev, if n == 0 { .Pick("") } else { .Repos })))
+        ftll.design.rule(mut v, t, "tabs-rule")
+        if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
+        if state.pending.is_some() { ftll.design.label(mut v, t, "pending", t.word("Working…"), ftll.design.TEXT_UI, t.ink2) }
+        if state.choosing {
+            ftll.design.field(mut v, t, "filter", t.word("Search GitHub repositories"), state.filter, |move s| .Files(.Script(rev, .Filter(move s))))
+            v.on_key(.Enter, ui.Mods {}, .Files(.Script(rev, .Repos)))
+            if state.repos.is_empty() && state.pending.is_none() { ftll.design.heading(mut v, t, "empty", t.word("No repositories found")) }
+            v.scroll("results", ui.Box { max_h: v.height() * 0.30 }) { mut v =>
+                for i in 0..state.repos.len() {
+                    let repo = state.repos[i]
+                    let meta = if repo.private { t.word("Private") } else { t.word("Public") }
+                    if repo.updated_at is .Some(at) && app.now_ms >= at { meta.push(" · ${side_age(app.now_ms, at)}") }
+                    ftll.design.rule(mut v, t, "line-$i")
+                    ftll.design.row(mut v, t, "repo-$i", repo.name, ftll.design.Row { detail: repo.description.clone(), height: ftll.design.SIZE_THREAD_TWO,
+                        glyph: if state.url == repo.url { ftll.design.GLYPH_CHECK } else { ftll.design.GLYPH_SQUARE }, meta })
+                    v.on_click(.Files(.Script(rev, .Pick(repo.url.clone()))))
+                }
+            }
+        } else {
+            ftll.design.label(mut v, t, "label", t.word("Repository URL"), ftll.design.TEXT_READ_STRONG, t.ink)
+            ftll.design.field(mut v, t, "url", t.word("Repository URL"), state.url, |move s| .Files(.Script(rev, .URL(move s))))
+            if ftll.protocol.RepoKey.remote(state.url) is .Some(key) {
+                ftll.design.paragraph(mut v, t, "repo", key.short(), t.ink, ftll.design.TEXT_READ_STRONG)
+            }
+            ftll.design.field(mut v, t, "parent", t.word("Parent folder (optional)"), state.parent, |move s| .Files(.Script(rev, .Parent(move s))))
+            if !state.clones.is_empty() {
+                v.scroll("jobs", ui.Box { max_h: v.height() * 0.22 }) { mut v =>
+                    for job in state.clones {
+                        ftll.design.paragraph(mut v, t, job.id, job.path, t.ink)
+                        if job.state == .Running {
+                            ftll.design.button(mut v, t, "cancel-${job.id}", if t.language == .Spanish { "Cancelar ${job.stage.label()} ${job.percent ?? 0} %" } else { "Cancel ${job.stage.label()} ${job.percent ?? 0}%" }, .Files(.Script(rev, .Cancel(job.id.clone()))))
+                        } else { ftll.design.paragraph(mut v, t, "result-${job.id}", job.error.clone() ?? (if job.state == .Done { t.word("Cloned") } else { t.word("Stopped") }), t.ink2) }
+                    }
+                }
+            }
+        }
+        if state.choosing && !state.parent.is_empty() {
+            ftll.design.paragraph(mut v, t, "destination", state.parent, t.ink2)
+        }
+        clone_targets(app, mut v)
+        ftll.design.rule(mut v, t, "footer-rule")
+        v.row("footer", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.button(mut v, t, "refresh", t.word("Refresh"), .Files(.Script(rev, if state.choosing { .Repos } else { .Refresh })), ftll.design.Button { tone: .Quiet })
+            v.spacer("space", .Fill, .Hug)
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            let ready = state.pending.is_none() && !state.url.trim().is_empty() && (!state.choosing || clone_offered(state))
+            ftll.design.button(mut v, t, "start", t.word("Add repo"), .Files(.Script(rev, .Clone)), ftll.design.Button { tone: .Primary, look: if ready { .Rest } else { .Disabled } })
+        }
     }
 }

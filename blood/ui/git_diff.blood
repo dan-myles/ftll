@@ -216,11 +216,32 @@ fn patch_blob(mut r: PatchReader, source: str) -> bool {
     true
 }
 
-fn PatchReader.top(r: PatchReader, row: u64) -> u64 {
+// The draft moves with the selection. Account for it at lookup time so
+// typing in a large patch never rebuilds the index.
+priv const COMMENT_ROWS: u64 = 2
+priv const DRAFT_ROWS: u64 = 5
+
+fn PatchReader.draft_after(r: PatchReader) -> Option<u64> {
+    if r.anchor.is_none() || r.dragging || r.cursor >= r.index.lines.len() { return .None }
+    .Some(r.row(r.cursor) + 1)
+}
+
+fn PatchReader.base_top(r: PatchReader, row: u64) -> u64 {
     if row < r.tops.len() { r.tops[row] } else { row }
 }
 
-fn PatchReader.locate(r: PatchReader, y: u64) -> u64 {
+fn PatchReader.top(r: PatchReader, row: u64) -> u64 {
+    let y = r.base_top(row)
+    if r.draft_after() is .Some(after) && row >= after { return y + DRAFT_ROWS }
+    y
+}
+
+fn PatchReader.locate(r: PatchReader, offset: u64) -> u64 {
+    let y = offset
+    if r.draft_after() is .Some(after) && y >= r.base_top(after) {
+        if y < r.base_top(after) + DRAFT_ROWS { return after - 1 }
+        y -= DRAFT_ROWS
+    }
     if r.tops.is_empty() { return y }
     let lo: u64 = 0
     let hi = r.tops.len()
@@ -316,7 +337,7 @@ fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font, comments: Vec<Git
             if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
             if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
         }
-        if r.annotations.get_view(i) is .Some(notes) { height += notes.len() }
+        if r.annotations.get_view(i) is .Some(notes) { height += notes.len() * COMMENT_ROWS }
         y += height
     }
     r.tops.push(y)
