@@ -71,6 +71,10 @@ pub fn take_preferences(mut app: App) -> Vec<PreferenceEffect> {
         app.preferences.connection.since = turn_time(app.now_ms, app.zone_seconds)
         app.preferences.connection.clock_pending = false
     }
+    // The retry timer uses monotonic time. Record wall time once for the loss report.
+    if recovering(app.preferences.connection) && app.preferences.connection.lost_at.is_none() && app.now_ms > 0 {
+        app.preferences.connection.lost_at = .Some(app.now_ms)
+    }
     service_turn(mut app)
     let effects: Vec<PreferenceEffect> = []
     let calls = std.mem.replace(mut app.preferences.host.calls, [])

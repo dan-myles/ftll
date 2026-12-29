@@ -43,7 +43,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. The first desktop turn after connection records local time. The local card requests the public endpoint prefix for this connection only. The desktop supplies the remote prefix from its local pin. This Mac expands connection duration, route, build and latency. Pairing opens the role picker. |
-| connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
+| connection/recovery.rs | connection | Draft-aware recovery, loss time, last route, reason, retry count, pause confirmation and generation-checked recovery timers. The host does not supply a retry countdown. Desktop pause and reviewed disconnect are wired. Live disconnect was not exercised. Route repair incomplete. |
 | offline.rs | connection, connection_offline | offer_offline takes the original request, prepared MessageSend and Submission. The offer is bound to the unchanged draft. Retry keeps the ID and a 24-hour queue lifetime. Immediate and queued replies retire the offer. The client supplies typed Unreachable. The desktop routes matching failures and retries. Live delivery unverified. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
 
@@ -62,6 +62,8 @@ An isolated update exercise intercepted all commands. It checked rejection of a 
 A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
 
 A temporary in-memory sign-in exercise checked link copy on local and remote connections, browser handoff for a confirmed local match, rejection of unknown or mismatched machines and rejection of insecure or malformed links. No browser or system clipboard was used.
+
+A scripted loss exercise checked that a repeated disconnect preserves the first timestamp and draft, details expand, offline expiry fires and a stale timer after recovery cannot change the new connection. The twelve connection motion beats rendered and the last matched the settled frame.
 
 A temporary connection exercise checked time zone offset, a stable start time across turns, reset on reconnect, local endpoint prefix, a late local endpoint after switching to a remote Construct and version differences. Remote pin display is unverified.
 
@@ -127,14 +129,14 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | client-upgrade-join | 6.02 | 5.84 | Banner and pairing layout, status copy |
 | client-upgrade-staged | 10.3 | 10.52 | Banner and pairing layout, status copy |
 | client-upgrade-thread | 9.03 | 10.25 | Banner and pairing layout, status copy |
-| conn-back | 8.49 | 9.65 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-back | 8.15 | 9.34 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-card | 7.59 | 8.81 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-client | 6.89 | 8.14 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-connecting | 8.25 | 8.64 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-here | 6.88 | 8.13 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-here-card | 8.18 | 9.54 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-offline | 8.7 | 10.19 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-reconnecting | 8.78 | 10.24 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-offline | 8.31 | 9.51 | Shell, thread fixtures, composer hint and banner spacing |
+| conn-reconnecting | 8.4 | 9.6 | Shell, thread fixtures, composer hint and banner spacing |
 | conn-relay | 6.9 | 8.15 | Sidebar, route card, thread fixtures and recovery banner |
 | conn-relay-card | 8.55 | 9.96 | Sidebar, route card, thread fixtures and recovery banner |
 | ob-account-usage | 5.11 | 4.66 | Row spacing, subscription sheets and meter detail |
@@ -226,10 +228,10 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-secrets-helper | 7.55 | 8.68 | Store overview, policy rows, audit details |
 | settings-secrets-locked | 8.27 | 9.02 | Store overview, policy rows, audit details |
 | settings-secrets-moved | 4.91 | 5.99 | Store overview, policy rows, audit details |
-| settings-sign-in-code | 11.32 | 13.99 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-code | 11.28 | 13.98 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-done | 9.48 | 11.68 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-failed | 9.06 | 10.76 | Sheet, provider metadata and challenge instructions |
-| settings-sign-in-paste | 9.9 | 11.88 | Sheet, provider metadata and challenge instructions |
+| settings-sign-in-paste | 9.87 | 11.87 | Sheet, provider metadata and challenge instructions |
 | settings-slack | 8.99 | 10.77 | Settings depth, picker and fields |
 | settings-slack-picker | 9.22 | 10.71 | Settings depth, picker and fields |
 | settings-source-control | 6.63 | 7.78 | Sidebar, tabs, type, controls and section spacing |
@@ -263,7 +265,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | state-connecting | 3.67 | 4.33 | Shell fixture, status text and recovery actions |
 | motion-accounts | 8.77 | 8.26 | Subscription fixtures, glyphs and timing |
 | motion-backup | 7.32 | 8.29 | Backup history details and sidebar |
-| motion-connection | 6.89 | 8.14 | Connection card, transient banner, sidebar and draft |
+| motion-connection | 7.86 | 9.05 | Connection card, transient banner, sidebar and draft |
 | motion-diagnostics | 7.8 | 9.76 | Uses Iris for the local report, fewer findings |
 | motion-first-run | 9.29 | 8.61 | No discovery latency update or real pairing |
 | motion-local-setup | 7.45 | 6.76 | No invitation QR, simulated installation and service replies |

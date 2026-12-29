@@ -106,12 +106,14 @@ priv fn connection_sample(mut app: App, ms: i64) {
         1800 => { app.preferences.connection.route = .Direct; app.preferences.connection.round_trip = .Some(9) }
         3200 => { app.draft = "Keep the draft here."; sync_draft(mut app) }
         3900 => {
+            app.connection = "Reconnecting"
+            app.preferences.connection.lost_at = .Some(65760000 - app.zone_seconds * 1000)
             app.preferences.connection.reason = "Connection refused"
             app.preferences.connection.phase = .Reconnecting { lost: 1000000, attempts: 1 }
         }
         4600 | 6000 => app.preferences.connection.details = ms == 4600
-        5300 => app.preferences.connection.phase = .Offline
-        6700 => { app.preferences.connection.phase = .Back; app.preferences.connection.reason = "" }
+        5300 => { app.connection = "Offline"; app.preferences.connection.phase = .Offline }
+        6700 => { app.connection = "Connected"; app.preferences.connection.lost_at = .None; app.preferences.connection.phase = .Back; app.preferences.connection.reason = "" }
         6800 => { app.preferences.connection.route = .Lan; app.preferences.connection.round_trip = .Some(4) }
         8750 => app.preferences.connection.phase = .Connected
         _ => ()

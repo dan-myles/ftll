@@ -42,6 +42,7 @@ pub struct Connection {
     since: str = ""
     clock_pending: bool = false
     connected_at: Option<i64> = .None
+    lost_at: Option<i64> = .None
     fingerprint: str = ""
     busy: bool = false
     forgetting: bool = false
@@ -107,6 +108,7 @@ pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol
     p.connection.since = ""
     p.connection.clock_pending = true
     p.connection.connected_at = .None
+    p.connection.lost_at = .None
     p.connection.fingerprint = ""
     p.connection.software = .None
     p.connection.phase = if back { .Back } else { .Connected }
@@ -225,10 +227,85 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
 priv fn link_msg(move action: ConnectionAction) -> Msg { .Preferences(.Connection(move action)) }
 
 // Keep the same page, input scopes and overlays across connection changes.
+priv fn connection_route(t: ftll.design.Theme, route: ftll.protocol.machine.Route) -> str {
+    match route {
+        .Local => t.word("This Mac")
+        .Lan => "LAN"
+        .Direct => t.word("Direct")
+        .Ssh => "SSH"
+        .Relayed | .RelayedCommander | .RelayedN0 => t.word("Relay")
+    }
+}
+
+priv fn recovering(c: Connection) -> bool {
+    c.phase is .Offline || c.phase is .Reconnecting
+}
+
+priv fn has_unsent_draft(app: App) -> bool {
+    !app.draft.is_empty() || !app.quote.is_empty() || app.editing.is_some() || attachment_count(app) != 0
+}
+
+priv fn recovery_height(c: Connection) -> f32 {
+    ftll.design.SIZE_INBOX_ROW + ftll.design.SPACE_X2 + (if c.details { ftll.design.SIZE_ROW * 5.0 } else { 0.0 })
+}
+
+priv fn recovery_banner(app: App, mut v: ui.View<Msg>) {
+    let p = app.preferences
+    let c = p.connection
+    let t = app.theme
+    let es = t.language == .Spanish
+    let draft = has_unsent_draft(app)
+    let offline = c.phase is .Offline
+    let title = if draft { if es { "Sin conexión con ${p.construct}" } else { "Disconnected from ${p.construct}" } }
+        else if offline { t.word("Offline") }
+        else if es { "Reconectando con ${p.construct}…" } else { "Reconnecting to ${p.construct}…" }
+    let when = if c.lost_at is .Some(at) { turn_time(at, app.zone_seconds) } else { "" }
+    let caption = if draft { if es { "Tu borrador se queda en este Mac." } else { "Your draft stays on this Mac." } }
+        else if !offline { if es { "Tus hilos pueden seguir ejecutándose en sus equipos." } else { "Your threads can keep running on their machines." } }
+        else if es {
+            let time = if when.is_empty() { "" } else { " a las $when" }
+            "Se perdió la conexión con ${p.construct}$time. Puedes seguir leyendo los hilos abiertos."
+        } else {
+            let time = if when.is_empty() { "" } else { " at $when" }
+            "Lost contact with ${p.construct}$time. You can still read open threads."
+        }
+    let style = v.style(ui.Style { bg: .Some(t.palette.sidebar) })
+    v.col("recovery", ui.Box { h: .Fixed(recovery_height(c)), style, pad: ui.Insets { left: ftll.design.SPACE_X5, right: ftll.design.SPACE_X5 } }) { mut v =>
+        v.row("banner", ui.Box { h: .Fixed(ftll.design.SIZE_INBOX_ROW + ftll.design.SPACE_X2), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            if offline { ftll.design.lamp(mut v, t, "mark", .Offline, 7.0) }
+            else { ftll.design.thinking(mut v, t, "mark", std.num.max(app.now_ms, 0).to_u64() / 125) }
+            v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_UI_STRONG, t.ink)
+                v.describe_live_polite()
+                ftll.design.paragraph(mut v, t, "caption", caption, t.ink2, ftll.design.TEXT_UI)
+            }
+            ftll.design.button(mut v, t, "details", if c.details { t.word("Hide details") } else { t.word("Show details") }, link_msg(.Details), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "retry", if draft { if es { "Reconectar" } else { "Reconnect" } } else { t.word("Try again") }, link_msg(.Retry))
+        }
+        if c.details {
+            v.scroll("report", ui.Box { h: .Fill }) { mut v =>
+                v.col("lines", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    if !when.is_empty() {
+                        ftll.design.label(mut v, t, "lost", if es { "Se perdió la conexión a las $when" } else { "Lost connection at $when" }, ftll.design.TEXT_CODE, t.ink2)
+                    }
+                    ftll.design.label(mut v, t, "route", connection_route(t, c.route), ftll.design.TEXT_CODE, t.ink2)
+                    if !c.reason.is_empty() { ftll.design.paragraph(mut v, t, "reason", t.word(c.reason), t.ink2, ftll.design.TEXT_CODE) }
+                    if c.phase is .Reconnecting { attempts, .. } {
+                        ftll.design.label(mut v, t, "attempt", if es { "Intento $attempts" } else { "Attempt $attempts" }, ftll.design.TEXT_CODE, t.ink2)
+                    }
+                    let info = if es { "Mantén FTLL abierto para enviar los mensajes en cola. Podrás responder a las solicitudes de aprobación cuando vuelvas a conectarte." }
+                        else { "Keep FTLL open to send queued messages. You can answer approvals when you reconnect." }
+                    ftll.design.paragraph(mut v, t, "info", info, t.ink2, ftll.design.TEXT_UI)
+                }
+            }
+        }
+    }
+}
+
 priv fn banner_height(app: App) -> f32 {
     let c = app.preferences.connection
     if !c.visible || c.phase is .Connected { return 0.0 }
-    ftll.design.SIZE_INBOX_ROW
+    if recovering(c) { recovery_height(c) } else { ftll.design.SIZE_INBOX_ROW }
 }
 
 priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
@@ -241,18 +318,21 @@ priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
         .Connected => t.word("Connected")
         .Paused => t.word("Connection paused")
         .Back => t.word("Back online")
-        .Reconnecting { attempts, .. } => if t.language == .Spanish { "Reconectando · intento $attempts" } else { "Reconnecting · attempt $attempts" }
-        .Offline => t.word("Offline")
+        .Reconnecting | .Offline => {
+            recovery_banner(app, mut v)
+            if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "connection-error", p.error.text(t), t.failure) }
+            return
+        }
         .Upgrade { version, host, installing } => if host { if t.language == .Spanish { "Actualiza el constructo en ${p.construct}" } else { "Update the construct on ${p.construct}" } } else if installing { if t.language == .Spanish { "Instalando FTLL $version" } else { "Installing FTLL $version" } } else { if t.language == .Spanish { "Actualizar FTLL a $version" } else { "Update FTLL to $version" } }
     }
     v.row("banner", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-        let detail = if c.details { c.reason.clone() } else if c.phase is .Offline { if t.language == .Spanish { "Se perdió la conexión con ${p.construct}. Puedes seguir leyendo los hilos abiertos." } else { "Lost contact with ${p.construct}. You can still read open threads." } } else { "" }
+        let detail = if c.details { c.reason.clone() } else { "" }
         ftll.design.row(mut v, t, "state", title, ftll.design.Row { detail })
         if !c.reason.is_empty() { ftll.design.button(mut v, t, "details", if c.details { t.word("Hide details") } else { t.word("Show details") }, link_msg(.Details)) }
         match c.phase {
             .Connecting => ftll.design.button(mut v, t, "pause", t.word("Cancel"), link_msg(.Pause))
             .Upgrade { host: false, installing: false, .. } => ftll.design.button(mut v, t, "upgrade", t.word("Update FTLL"), link_msg(.Upgrade))
-            .Paused | .Offline | .Reconnecting => ftll.design.button(mut v, t, "retry", t.word("Try again"), link_msg(.Retry))
+            .Paused => ftll.design.button(mut v, t, "retry", t.word("Try again"), link_msg(.Retry))
             _ => ()
         }
     }
@@ -287,13 +367,7 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
     let p = app.preferences
     let c = p.connection
     if !c.card { return }
-    let route = match c.route {
-        .Local => t.word("This Mac")
-        .Lan => "LAN"
-        .Direct => t.word("Direct")
-        .Ssh => "SSH"
-        .Relayed | .RelayedCommander | .RelayedN0 => t.word("Relay")
-    }
+    let route = connection_route(t, c.route)
     let online = c.phase is .Connected || c.phase is .Back
     let width = std.num.min(ftll.design.SIZE_MACHINE + ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X1, v.width() - ftll.design.SPACE_X6)
     let left = std.num.max(0.0, std.num.min(ftll.design.SIZE_RAIL + ftll.design.SIZE_SWARM_AGENT + ftll.design.SPACE_X2, v.width() - width - ftll.design.SPACE_X3))
