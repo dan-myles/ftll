@@ -4,21 +4,34 @@ on: workflow_dispatch
 permissions: {}
 
 jobs:
-  headless:
-    name: Linux ${{ matrix.arch }}
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - id: version
+        run: echo "tag=v99.0.0-nightly.$(date -u +%Y%m%d%H%M).g${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    name: Build ${{ matrix.platform }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
         include:
-          - arch: x86_64
+          - platform: macos-arm64
+            runner: macos-15
+            sha256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+          - platform: linux-x86_64
             runner: ubuntu-24.04
             sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
-          - arch: arm64
+          - platform: linux-arm64
             runner: ubuntu-24.04-arm
             sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
     runs-on: ${{ matrix.runner }}
     env:
+      TAG: ${{ needs.version.outputs.tag }}
       BLOOD_JOBS: 3
       FTLL_KEYCHAIN: file
     steps:
@@ -30,10 +43,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Install Blood 0.0.26
         run: |
-          archive=blood-0.0.26-linux-${{ matrix.arch }}.tar.gz
+          archive=blood-0.0.26-${{ matrix.platform }}.tar.gz
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive"
-          echo "${{ matrix.sha256 }}  $archive" | sha256sum --check
+          echo "${{ matrix.sha256 }}  $archive" | shasum -a 256 -c -
           mkdir -p toolchain home
           tar -xzf "$archive" -C toolchain
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
@@ -42,6 +55,39 @@ jobs:
           toolchain/blood --version
       - name: Package and clean install in a disposable home
         run: |
-          tag="v99.0.0-nightly.$(date -u +%Y%m%d%H%M).g${GITHUB_SHA:0:7}"
-          scripts/blood-release/build.sh "$tag" dist
-          scripts/blood-release/install-test.sh dist "$tag"
+          scripts/blood-release/build.sh "$TAG" dist
+          scripts/blood-release/install-test.sh dist "$TAG"
+          if [[ "$RUNNER_OS" == Linux ]]; then rm dist/install.sh; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist/*
+          retention-days: 1
+          if-no-files-found: error
+
+  verify:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+      - name: Sign all four archives and the installer with a disposable key
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends minisign
+          cd dist
+          test "$(ls -1 | wc -l)" -eq 5
+          sha256sum FTLL-macos-arm64.zip ftll-aarch64-apple-darwin.tar.gz \
+            ftll-{x86_64,aarch64}-unknown-linux-gnu.tar.gz install.sh > SHA256SUMS
+          key=$(mktemp -d)
+          trap 'rm -rf "$key"' EXIT
+          minisign -G -W -p "$key/test.pub" -s "$key/test.sec" >/dev/null
+          minisign -S -s "$key/test.sec" -m SHA256SUMS -t "ftll $TAG"
+          minisign -V -p "$key/test.pub" -m SHA256SUMS
+          grep -Fx "trusted comment: ftll $TAG" SHA256SUMS.minisig
+          sha256sum -c SHA256SUMS
