@@ -89,6 +89,14 @@ priv fn advance(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.sto
     let job = Job { id: id.clone(), machine: row[0].text()?, thread: ftll.captain.optional(row[1]), brief: row[2].text()?, output: ftll.captain.optional(row[3]), deadline: row[4].integer()?, turns: row[5].integer()?, state: row[6].text()? }
     let key = "chief/errand/$id"
     if job.state == "deleted" { finish(db, job, "failed", "Errand thread deleted", now)?; return }
+    // The mirror may have reached a terminal run before the reply arrived.
+    // Never launch a replacement or strand this slot during a pause.
+    if job.state == "sending" && job.thread is .Some(worker) {
+        if ftll.captain.locate(db, dir, worker)? is .Some(found) && found.turns > 0 {
+            let _ = db.execute("UPDATE chief_errands SET state='running' WHERE id=?1", args)?
+            job.state = "running"
+        }
+    }
     if now >= job.deadline && (job.state == "starting" || job.state == "sending") {
         let request = if job.state == "starting" { "$key/create" } else { "$key/brief" }
         let pending = db.integer("SELECT count(*) FROM outbox WHERE request=?1 AND sent>0", [.Text(request.clone())])?
@@ -132,14 +140,14 @@ priv fn advance(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.sto
     if status == "running" {
         if now >= job.deadline || found.turns.to_i64() > job.turns || job.state == "stopping" {
             let _ = db.execute("UPDATE chief_errands SET state='stopping' WHERE id=?1", args)?
-            let _ = ftll.captain.dispatch(db, "$key/stop", job.machine, .RunInterrupt { thread, run: ftll.protocol.RunId { value: run.clone() } }, now)?
+            let _ = ftll.captain.dispatch(db, "$key/stop/$run", found.machine, .RunInterrupt { thread, run: ftll.protocol.RunId { value: run.clone() } }, now)?
         }
         return
     }
     let state = if job.state == "stopping" || found.turns.to_i64() > job.turns { "partial" } else if status == "completed" { "finished" } else { "failed" }
     if state == "finished" && job.output is .Some(path) {
         let cmd = ftll.protocol.FilesCommand.Read { scope: .Thread(thread), path: path.clone() }
-        match ftll.captain.queue(db, "$key/output", job.machine, std.json.encode(cmd), now)? {
+        match ftll.captain.queue(db, "$key/output", found.machine, std.json.encode(cmd), now)? {
             .Queued { .. } => return
             .Delivered(.Ok { reply }) => {
                 let file_reply = std.json.decode<ftll.protocol.FilesReply>(reply.encode()) catch { _ => fail .Invalid }

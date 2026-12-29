@@ -135,3 +135,35 @@ test "only the holding satellite gets fresh captain instructions" {
         assert !run(db, dir, other, 5)?.contains("private note")
     }
 }
+
+test "a lost errand receipt settles once from the mirror while paused" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.create_dir_mode("$dir/mirrors", 448)?
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, "log_a")?, "log_a", true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
+            INSERT INTO threads VALUES('task','p',0,'{"id":"task","project":"p","title":"errand","backend":"opencode","status":"idle","created_at":1,"updated_at":1}');
+            INSERT INTO runs VALUES('r','task','completed','{}');
+            INSERT INTO items VALUES('a','task','r',1,'completed','{"body":{"type":"assistant_message","text":"saved result"}}')"#)?
+        db.batch(r#"INSERT INTO machines VALUES('m','{"log":"log_a"}');
+            INSERT INTO mirrors(log,machine) VALUES('log_a','m');
+            INSERT INTO chief(id,project,created,updated,paused) VALUES(1,'p',1,1,1);
+            INSERT INTO captains(id,project,name,runs_on,spec,created,updated) VALUES('chief','p','Construct','{}','{}',1,1);
+            INSERT INTO chief_errands(id,machine,thread,brief,deadline,turns,state,at) VALUES('e','m','task','collect',100,2,'sending',1);
+            INSERT INTO chief_reservations(request,tokens,at) VALUES('chief/errand/e/reserve',100000,1)"#)?
+        tick(db, dir, 10)?
+        tick(db, dir, 11)?
+        assert ftll.captain.read(db, "chief", "errands/e.md", .None)?.text.contains("saved result")
+        assert db.integer("SELECT count(*) FROM captain_inbox WHERE origin='errand:e'", [])? == 1
+        assert tokens(db, 11)?.held == 0
+        assert ftll.construct.outbox_waiting(db, "m")? == 0
+    }
+}
