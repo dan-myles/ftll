@@ -113,6 +113,11 @@ def exercise(stack, home, builds):
             call("project.trust.set", project=project, trust="trusted")
             call("account.add_endpoint", endpoint=dict(id="local", name="Disposable", base_url=api + "/v1",
                  models=[dict(id="local")]), key=secrets.token_hex(32))
+            def applied():
+                accounts = call("account.list")["accounts"]
+                return any(row["machine"] == machine and row["state"] == "applied"
+                           for account in accounts for row in account.get("machines", []))
+            wait_for("Satellite received local endpoint", applied)
             thread = call("thread.create", project=project, title="Wait for agent", model="local/local",
                           workspace={"mode": "local"})["thread"]["id"]
             wire["wait_for_mirror"](client, stream, 10, "thread", thread)

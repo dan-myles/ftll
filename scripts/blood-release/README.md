@@ -94,7 +94,7 @@ they can contain plaintext gateway tokens.
 
 ## Automatic service updates
 
-The --service rehearsal invokes ftll update explicitly. In contrast,
+The --service rehearsal invokes ftll update explicitly.
 automatic.py only requests release checks. The service decides when to
 install. It should move from 98 to 99 to 100, then return to 100 when 101
 fails after database recovery. On macOS, OpenCode sends a turn to a local
