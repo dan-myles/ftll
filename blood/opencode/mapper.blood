@@ -272,11 +272,12 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
     match kind {
         "session.inbox.enqueued" => background_result(mut t, field(data, "item")),
         "session.step.failed" if string(field(data, "error"), "type") != "aborted" =>
-            item(mut t, id, "error:${string(event, "id")}", .Failed, .Error { message: "The step failed." }),
+            item(mut t, id, "error:${string(event, "id")}", .Failed, .Error { message: field(field(data, "error"), "message").as_str() ?? "The step failed." }),
         "session.retry.scheduled" => {
             let attempt = field(data, "attempt").as_u64() ?? 1
+            let why = field(field(data, "error"), "message").as_str() ?? "the provider failed"
             item(mut t, id, "retry:${string(data, "assistantMessageID")}", .Completed,
-                .SystemNotice { message: "Retrying (attempt $attempt)" })
+                .SystemNotice { message: "Retrying (attempt $attempt): $why" })
         },
         "session.inbox.delivered" | "session.inbox.cancelled" if id == t.root =>
             inbox_event(mut t, string(data, "inboxID"), kind == "session.inbox.cancelled"),
