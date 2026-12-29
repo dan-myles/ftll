@@ -225,7 +225,7 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
                 ftll.chart.Series { name: "Failed", values: [.Some(n.to_f64()) for n in [0u64,1,0,0,1,0,0,1,0,0,0,0,0,0,1]] }
             ] }
         item(mut app, .UserMessage { text: "Show me the run totals.", attachments: [] })
-        let chart = ftll.protocol.VisualSource.Chart { title: "Completed runs", spec: std.json.encode(spec) }
+        let chart = ftll.protocol.VisualSource.Chart { title: "Run totals", spec: std.json.encode(spec) }
         item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(chart) })
         return .Some(move app)
     }

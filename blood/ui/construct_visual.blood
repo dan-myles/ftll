@@ -175,6 +175,7 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
             else if entry.plot is .Some(plot) { plot.height.to_f32() + 52.0 }
             else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(720.0) + 52.0 }
             else { 160.0 }
+        height += app.transcript.messages[row].blocks[0].layout.paragraph_gap
         if app.transcript.messages[row].blocks[0].layout.height != height {
             app.transcript.messages[row].blocks[0].layout.height = height
             app.transcript.messages[row].heights.set(0, ui.engine.height_units(height))
