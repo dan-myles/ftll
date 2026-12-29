@@ -1,0 +1,88 @@
+namespace ftll.protocol.placement
+
+@derive(std.Json, Copy)
+@std.Json(tag: "delivery", rename_all: "snake_case")
+pub enum Delivery {
+    Now,
+    WhenOnline {
+        ttl: u64,
+    },
+}
+
+@derive(std.Json)
+pub struct Checkout {
+    pub machine: ftll.protocol.MachineId,
+    pub path: str,
+}
+
+@derive(std.Json)
+@std.Json(tag: "on", rename_all: "snake_case")
+pub enum Place {
+    Auto,
+    Machine {
+        machine: ftll.protocol.MachineId,
+    },
+}
+
+@derive(std.Json)
+pub struct CloneDestination {
+    @std.Json(omit_empty) pub parent: Option<str> = .None,
+    @std.Json(omit_empty) pub folder: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "placement.project_add")
+    ProjectAdd {
+        path: str,
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+        @std.Json(omit_empty) project: Option<ftll.protocol.ProjectId> = .None,
+    },
+    @std.Json(rename: "placement.repo_add")
+    RepoAdd {
+        url: str,
+        @std.Json(omit_empty) destination: Option<CloneDestination> = .None,
+        @std.Json(omit_empty) machine: Option<ftll.protocol.MachineId> = .None,
+    },
+    @std.Json(rename: "placement.github_repos")
+    GitHubRepos,
+    @std.Json(rename: "placement.github_budget")
+    GitHubBudget,
+    @std.Json(rename: "placement.thread_create")
+    ThreadCreate {
+        project: ftll.protocol.ProjectId,
+        title: Option<str> = .None,
+        model: Option<str> = .None,
+        workspace: ftll.protocol.WorkspaceChoice = .Local,
+        @std.Json(rename: "on") on_: Place = .Auto,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "event")
+pub enum Event {
+    @std.Json(rename: "placement.queued")
+    Queued {
+        request: ftll.protocol.RequestId,
+        machine: ftll.protocol.MachineId,
+        @std.Json(omit_empty) thread: Option<ftll.protocol.ThreadId> = .None,
+        expires_at: i64,
+    },
+    @std.Json(rename: "placement.delivered")
+    Delivered {
+        request: ftll.protocol.RequestId,
+        machine: ftll.protocol.MachineId,
+        @std.Json(omit_empty) error: Option<ftll.protocol.RpcError> = .None,
+    },
+    @std.Json(rename: "placement.expired")
+    Expired {
+        request: ftll.protocol.RequestId,
+        machine: ftll.protocol.MachineId,
+    },
+}
+
+pub const MAX_TTL: u64 = 604800000
+pub const MAX_QUEUED: u64 = 1000
+
+pub fn Delivery.is_now(delivery: Delivery) -> bool { delivery is .Now }

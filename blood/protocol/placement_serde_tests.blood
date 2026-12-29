@@ -1,0 +1,27 @@
+namespace ftll.protocol.placement
+
+test "serde placement Command" {
+    for line in [
+        r#"{"command":"placement.project_add","path":"example"}"#,
+        r#"{"command":"placement.repo_add","url":"example"}"#,
+        r#"{"command":"placement.github_repos"}"#,
+        r#"{"command":"placement.github_budget"}"#,
+        r#"{"command":"placement.thread_create","project":"sample","title":null,"model":null,"workspace":{"mode":"local"},"on":{"on":"auto"}}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde placement Event" {
+    for line in [
+        r#"{"event":"placement.queued","request":"sample","machine":"sample","expires_at":1}"#,
+        r#"{"event":"placement.delivered","request":"sample","machine":"sample"}"#,
+        r#"{"event":"placement.expired","request":"sample","machine":"sample"}"#,
+    ] {
+        let message = std.json.decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
