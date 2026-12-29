@@ -12,9 +12,13 @@ priv fn unavailable() -> ftll.construct.Rejected {
 
 priv fn ask(live: ftll.construct.Live, machine: str, push: ftll.protocol.credential.Push, timeout: u32) -> Vec<u8>
     needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
-    let id = std.sys.Random.bytes(16) catch { _ => fail refused() }
-    let json = std.json.encode(push)
+    send(live,machine,std.json.encode(push),timeout)?
+}
+
+priv fn send(live: ftll.construct.Live, machine: str, move json: str, timeout: u32) -> Vec<u8>
+    needs { std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
     defer json.zeroize()
+    let id = std.sys.Random.bytes(16) catch { _ => fail refused() }
     let payload = std.bytes.of_str("{\"id\":\"credentials:${std.enc.hex_str(id)}\",\"request\":{\"kind\":\"command\",")
     payload.push_bytes(json[1..json.len()])
     payload.push(125)
@@ -184,7 +188,9 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, mov
         }
         .Command { request,json, .. } => {
             defer json.zeroize()
-            let cmd = std.json.decode<ftll.protocol.credential.Command>(json) catch { _ => fail refused() }
+            let cmd = std.json.decode<ftll.protocol.credential.Command>(json) catch {
+                _ => return provider(db,live,json)?
+            }
             let changed = cmd.changes() && !(cmd is .SignIn { .. })
             let result = client(state,db,dir,live,request,move cmd)?
             if !changed { return move result }

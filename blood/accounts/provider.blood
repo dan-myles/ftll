@@ -1,0 +1,39 @@
+namespace ftll.accounts
+
+priv fn clear_provider(move command: ftll.protocol.provider.Command) {
+    if move command is .SignInCode { code, .. } { code.zeroize() }
+}
+
+// Continuations have to reach the same machine as the initial login. Only
+// the sign-in challenge goes back to the client, never the captured value.
+priv fn provider(db: ftll.store.Db, live: ftll.construct.Live, json: str)
+    -> str needs { ftll.store.Sqlite,std.sys.Clock,std.sys.Random } fails { ftll.construct.Rejected } {
+    let cmd = std.json.decode<ftll.protocol.provider.Command>(json) catch { _ => fail refused() }
+    defer clear_provider(move cmd)
+    cmd.validate() catch { _ => fail ftll.construct.Rejected { code: "bad_request",message: "Invalid provider request" } }
+    let target = if cmd.machine() is .Some(machine) { machine.clone() } else {
+        let all = ftll.construct.machines(db) catch { _ => fail refused() }
+        ftll.protocol.MachineId { value: ftll.construct.home_machine(all,.None)? }
+    }
+    let routed = cmd.on(target)
+    defer clear_provider(move routed)
+    let bytes = send(live,target.value,std.json.encode(routed),60000)?
+    defer bytes.zeroize()
+    if cmd is .SignInCancel || cmd is .Account {
+        let .Accepted = std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail refused() } else { fail refused() }
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
+    let reply = std.json.decode_bytes<ftll.protocol.provider.Reply>(bytes) catch { _ => fail refused() }
+    match reply {
+        .Catalog { catalog } => if !(cmd is .List) || catalog.machine != target { fail refused() }
+        .SignIn { sign_in } => {
+            let .SignIn { provider, .. } = cmd else { fail refused() }
+            if sign_in.provider != provider || sign_in.machine != target { fail refused() }
+        }
+        .SignInState { state } => {
+            if !(cmd is .SignInWait || cmd is .SignInCode) { fail refused() }
+            if state is .Failed { return std.json.encode(ftll.protocol.provider.Reply.SignInState { state: .Failed { message: "Sign-in failed on this machine" } }) }
+        }
+    }
+    std.json.encode(reply)
+}
