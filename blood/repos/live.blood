@@ -69,7 +69,15 @@ pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ft
     }
     fn forward(request: str, cmd: ftll.protocol.Command) -> str fails { ftll.construct.Rejected } {
         let routed = cmd.clone()
-        let target = ftll.construct.destination(db,config.data_dir,mut routed) catch { _ => fail reject("Cannot route repository command.") }
+        let target = try {
+            match routed.target() {
+                .Project(project) => Option.Some(ftll.construct.project_machine(db,config.data_dir,project)?)
+                _ => ftll.construct.destination(db,config.data_dir,mut routed)?
+            }
+        } catch {
+            ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+            _ => fail reject("Cannot route repository command.")
+        }
         let .Some(machine) = target else { fail reject("Missing repository host.") }
         std.json.encode(ask_link(live,machine,request,routed)?)
     }

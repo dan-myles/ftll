@@ -102,6 +102,13 @@ priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comman
     move id
 }
 
+// Project forge commands first go to the repository subject. Only its
+// satellite fallback should select a checkout, including for agent calls.
+pub fn project_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId) -> str
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    checkout_machine(db, dir, project, .None, false, [])?
+}
+
 pub fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     destination_with_home(db,dir,mut command,.None)?
 }
@@ -147,14 +154,16 @@ priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.pro
         // repository service. An unqualified clone list spans the fleet.
         if repo is .GitPublishOwners { .. } | .CloneRepos { .. } | .CloneStart { .. } | .CloneList { machine: .None } { return .None }
         if repo.machine() is .Some(machine) { return .Some(machine.value.clone()) }
-    } else if !(command is .Core(_) || command is .Files(_)) { return .None }
+    } else if !(command is .Core(_) | .Files(_) | .Issues(.Plain(.Link { .. })) | .Pulls(.Plain(.Guide { .. }))) {
+        return .None
+    }
     match command.target() {
         .Home => .Some(home_machine(machines(db)?, home)?)
         .Thread(thread) => {
             let .Some(owner) = holder(db, dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
             .Some(owner.machine.clone())
         }
-        .Project(project) => .Some(checkout_machine(db, dir, project, .None, false, [])?)
+        .Project(project) => .Some(project_machine(db, dir, project)?)
         _ => .None
     }
 }

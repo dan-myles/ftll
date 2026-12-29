@@ -216,5 +216,19 @@ test "project moves honor swarm ownership and reorder joins online and queued ma
         broker.calls[1].result = .Some(error_frame(7,"conflict","busy"))
         collect(mut broker.calls,3,mut frames)
         assert frames.len() == 1 && frames[0] is .Error(7,_) && broker.calls.is_empty()
+
+        // Both machines have p. Thread operations must go to b even when
+        // unlinking an issue omits its number.
+        for text in [
+            r#"{"id":"unlink","request":{"kind":"command","command":"issue.link","thread":"b1"}}"#,
+            r#"{"id":"guide","request":{"kind":"command","command":"pr.guide","project":"p","thread":"b2","number":7,"head":"abc"}}"#
+        ] {
+            let target = std.json.decode<ftll.protocol.ClientRequest>(text)?
+            assert forward(mut broker,db,dir,3,8,60000,.Owner,std.bytes.of_str(text),mut frames)?
+            assert broker.calls.len() == 1 && broker.calls[0].generation == 4
+            let sent = std.json.decode_bytes<ftll.protocol.ClientRequest>(broker.calls[0].payload)?
+            assert std.json.encode(sent) == std.json.encode(target)
+            broker.calls.clear()
+        }
     }
 }
