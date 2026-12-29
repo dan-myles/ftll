@@ -44,6 +44,7 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.machines
     if app.nav.sheet is .Some(route) && route.path == "move" { machine_move_menu(app,mut v); return }
+    if !s.setup_id.is_empty() && s.change.is_none() { rental_progress(app,mut v); return }
     if !s.threads_on.is_empty() { machine_threads(app,mut v); return }
     if app.nav.sheet is .Some(route) && route.path == "connect" { machine_connect(app,mut v); return }
     let title = if s.change is .Some(c) { c.title.clone() } else {
@@ -72,7 +73,7 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
             }
             ftll.design.rule(mut v,t,"line")
             v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
-                ftll.design.button(mut v,t,"cancel","Cancel",.Machines(.Cancel),ftll.design.Button { tone: .Quiet, large: true })
+                ftll.design.button(mut v,t,"cancel",if c.command is .Provision(.Cancel) { "Keep setting up" } else { "Cancel" },.Machines(.Cancel),ftll.design.Button { tone: .Quiet, large: true })
                 ftll.design.button(mut v,t,"confirm",c.action,.Machines(.Confirm),ftll.design.Button { tone: .Primary, large: true })
             }
         } else if s.page == .AddRent && s.fleet is .Some(f) {

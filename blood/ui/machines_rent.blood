@@ -106,7 +106,7 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
             if f.admin {
                 v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                     if rental_setup(vm) {
-                        ask_machine(mut v, t, "cancel", "Cancel setup", "Cancel setup for $name?", "This deletes the new machine. Charges already incurred may still apply.", .Provision(.Cancel { id: vm.id.clone() }))
+                        machine_button(mut v,t,"progress","View setup",.SetupProgress(vm.id.clone()))
                     } else if vm.op.is_none() {
                         if state == "running" {
                             ask_machine(mut v, t, "drain", "Drain and stop", "Drain $name?", "New work stops now. Charges continue until existing work finishes and the machine stops.", .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
@@ -167,5 +167,48 @@ priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     v.row("submit",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.button(mut v,t,"cancel","Cancel",.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet, large: true })
         ftll.design.button(mut v,t,"review","Review charges",.Machines(.Submit),ftll.design.Button { tone: .Primary, large: true })
+    }
+}
+
+// Resolve the machine again on every fleet report. In particular, a finished
+// bootstrap must not retain a button that could delete the new machine.
+priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
+    let s = app.machines
+    let t = app.theme
+    v.col("setup",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+        if s.fleet is .Some(f) && f.rent is .Some(r) {
+            for vm in r.machines {
+                if vm.id != s.setup_id { continue }
+                let running = vm.provider_state == "running"
+                let installed = running && (vm.health == "pairing" || vm.health == "registered" || vm.health == "healthy" || vm.health == "degraded")
+                let active = rental_setup(vm)
+                let title = if vm.ready { "${vm.name} is ready" } else if vm.op == .Some("cancel") { "Cancelling setup for ${vm.name}" }
+                    else if active { "Setting up ${vm.name}" } else { "Setup ended for ${vm.name}" }
+                machine_heading(t,title,mut v)
+                let install = if installed { "Done" } else if !active { "Incomplete" } else if running { "Installing" } else { "Waiting" }
+                let join = if !installed { "Waiting" } else if vm.health == "pairing" { "Pairing" } else { vm.health.clone() }
+                let done = if vm.ready { 3u64 } else if installed { 2u64 } else if running { 1u64 } else { 0u64 }
+                let labels = ["Create VM","Install FTLL","Join ${f.commander}"]
+                let states = [if running { "Running" } else { vm.provider_state.clone() },install,join]
+                for i in 0..3 {
+                    ftll.design.rule(mut v,t,"line-$i")
+                    let status: ftll.design.Status = if i < done { .Online } else if i == done && active { .Running } else { .Offline }
+                    ftll.design.row(mut v,t,"step-$i",labels[i],ftll.design.Row { status: .Some(status), meta: states[i].clone(), indent: 0.0 })
+                }
+                ftll.design.segmented_progress(mut v,t,"progress",(done*100/3).to_u8())
+                if vm.error is .Some(error) { ftll.design.paragraph(mut v,t,"error",error,t.failure) }
+                if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"request",s.error,t.failure) }
+                ftll.design.rule(mut v,t,"line")
+                v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
+                    if active && f.admin && r.provider.connected && s.pending == 0 {
+                        ask_machine(mut v,t,"cancel","Cancel setup","Cancel setup for ${vm.name}?","This permanently deletes the new machine and its disk. Charges already incurred may still apply.",.Provision(.Cancel { id: vm.id.clone() }))
+                    }
+                    ftll.design.button(mut v,t,"hide","Hide",.CloseArea(.Sheet),ftll.design.Button { tone: .Primary, large: true })
+                }
+                return
+            }
+        }
+        machine_heading(t,"Machine setup",mut v)
+        ftll.design.paragraph(mut v,t,"waiting","Setup status is unavailable. Check the rented machines list for the latest report.",t.ink2)
     }
 }

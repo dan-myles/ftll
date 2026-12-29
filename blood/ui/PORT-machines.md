@@ -17,7 +17,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_inspector, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. Like the reference, artifact rows show paths and sizes. Builds and leased devices open beside the current transcript |
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. ID-based slots survive roster changes. Traffic pulses follow active directions. AppKit magnification targets the originating window |
 | fleet/mirror.rs, watch.rs, keyboard.rs | machines_activity, area_machines, desktop/machines_video, ftll.video | Two independent H.264 previews, one focused lease with touch and key input. No MJPEG or clipboard paste. US keyboard only |
-| boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Separate rental, charge and deletion sheets. Checks running limits, monthly spending and setup state. Shows session cost when reported. Confirmation uses the same microdollar rates as the ledger and shows remaining monthly budget before pending reservations. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
+| boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Separate rental, charge, setup progress and deletion sheets. Setup reports VM state, FTLL installation and joining the Construct. Finishing setup invalidates a pending cancellation. Checks running limits, monthly spending and setup state. Shows session cost when reported. Confirmation uses the same microdollar rates as the ledger and shows remaining monthly budget before pending reservations. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
 | machines/scenes.rs, machines/transfer/scenes.rs, fleet/scenes.rs, fleet/map/scenes.rs, boat/scenes.rs | machines_scenes | Boat settings use the existing provider settings page. Live preview scene reads the bundled test stream from the checkout. Focus and still previews use the original design images |
 
 ## Local verification
@@ -26,7 +26,7 @@ Run the desktop with --scene and --snap under a temporary HOME and
 FTLL_DATA_DIR with FTLL_KEYCHAIN=file. Use machines, machines-map,
 machines-map-quiet, machines-disconnect, machines-satellite, machines-ssh-failed, machines-pair,
 machines-versions, fleet-builds, fleet-devices, fleet-devices-live, fleet-devices-preview, fleet-device-focus, boat,
-boat-add, boat-review or boat-confirm. Boat review shows rental terms.
+boat-add, boat-review, boat-setup or boat-confirm. Boat review shows rental terms.
 Boat confirm deletes a stopped mock machine. The rental scenes use a mock provider. Scripted
 commands have no network access. No paid provider was used.
 
@@ -73,6 +73,9 @@ the following write for the two short stages. Killing and restarting the
 Construct during export also completed the move. After each recovery one
 satellite held the editable thread, the other had removed it, and a rename
 through the Construct reached the holder. The data checks passed each time.
+A send during the freeze was refused. After rollback with the destination
+still offline, a fresh client sent a follow-up from the original holder.
+The local model received the earlier prompts and its reply reached the thread.
 These were idle transfers. They do not prove mutual exclusion for every
 possible race with a running agent.
 

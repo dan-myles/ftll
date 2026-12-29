@@ -47,6 +47,7 @@ pub struct MachinesArea {
     pending: u64 = 0
     renaming: bool = false
     selected: str = ""
+    setup_id: str = ""
     rental: RentForm = RentForm {}
     edit: str = ""
     error: str = ""
@@ -87,6 +88,7 @@ pub enum MachinesMsg {
     MoveTo(str)
     MoveNow(ftll.protocol.ThreadId,ftll.protocol.MachineId,bool)
     ChangeConstruct
+    SetupProgress(str)
     Size(str)
     Duty(str)
     Duration(u64)
@@ -190,7 +192,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
 // The sheet shares the Machines page subscription. Dismissing it must leave
 // the page and the current machine intact.
 priv fn machine_sheet(mut app: App) {
-    let open = !app.machines.threads_on.is_empty() || app.machines.change.is_some() || ((app.machines.page == .AddRent || machine_form(app.machines.page)) && app.machines.fleet.is_some())
+    let open = !app.machines.setup_id.is_empty() || !app.machines.threads_on.is_empty() || app.machines.change.is_some() || ((app.machines.page == .AddRent || machine_form(app.machines.page)) && app.machines.fleet.is_some())
     if app.nav.sheet is .Some(sheet) {
         if !open && sheet.area == .Machines && sheet.path == "review" { app.nav.sheet = .None }
     } else if open && (app.machines.thread_panel || (app.nav.page is .Some(page) && page.area == .Machines)) {
@@ -229,6 +231,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if !still_available(app,command) { app.machines.error = "The thread or fleet changed. Review the destination again."; return }
             machine_request(mut app,move command)
         }
+        .SetupProgress(id) => app.machines.setup_id = move id
         .Threads(id) => app.machines.threads_on = move id
         .ChangeConstruct => {
             app.preferences.connection.card = true
@@ -236,6 +239,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         }
         .Close(.Sheet) => {
             app.machines.threads_on = ""
+            app.machines.setup_id = ""
             if app.machines.fixture && app.preferences.setup.pairing {
                 clear_vault(mut app.preferences.vault)
                 app.preferences.setup.phrase.zeroize()
@@ -415,10 +419,12 @@ priv fn review_changed(command: ftll.protocol.Command, old: ftll.protocol.machin
         .Provision(action) => {
             let .Some(before) = old.rent else { return true }
             let .Some(after) = fresh.rent else { return true }
-            if action is .Delete { id } {
+            if action is .Delete { id } | .Cancel { id } {
                 let stable = false
                 for vm in after.machines {
-                    if vm.id != id || vm.op.is_some() || vm.provider_state != "stopped" { continue }
+                    if vm.id != id { continue }
+                    if action is .Cancel && !rental_setup(vm) { continue }
+                    if action is .Delete && (vm.op.is_some() || vm.provider_state != "stopped") { continue }
                     for old_vm in before.machines {
                         if old_vm.id == id && old_vm.provider_id == vm.provider_id && old_vm.name == vm.name && old_vm.provider == vm.provider { stable = true }
                     }
@@ -482,6 +488,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                 if traffic != 0 { area_unfollow(mut app,traffic) }
                 app.machines.traffic = 0
                 app.machines.flows = .None
+                app.machines.setup_id = ""
                 app.machines.subscription = 0
                 app.machines.fleet = .None
                 app.machines.change = .None
@@ -537,7 +544,12 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                         app.machines.pairing = .Some(pairing.clone())
                     }
                 }
-                .Provision(.Machine { .. }) => { if app.machines.page == .AddRent { app.machines.page = .Rent } }
+                .Provision(.Machine { machine }) => {
+                    if app.machines.page == .AddRent { app.machines.page = .Rent }
+                    if app.machines.page == .Rent && rental_setup(machine) && app.nav.sheet.is_none() {
+                        app.machines.setup_id = machine.id.clone()
+                    }
+                }
                 .Release(.Status { status }) => {
                     app.machines.versions = .Some(status.clone())
                     app.machines.update_target = .None

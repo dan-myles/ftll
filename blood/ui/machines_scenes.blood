@@ -28,7 +28,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     ]
     if !names.contains(name) { return .None }
     let panel = name == "fleet-thread-device" || name == "fleet-thread-builds"
-    let overview = name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
+    let overview = name == "boat-setup" || name == "machines" || name == "machines-approve" || name.starts_with("machines-connect") || name == "machines-threads" || name == "machines-update"
     let .Some(app) = (if panel || overview || name == "machines-picker" { scene("streaming",dark) } else { side_area_scene("sidebar", dark) }) else { return .None }
     app.machines = MachinesArea { page: machine_path(name), active: true }
     app.nav.page = .Some(Route { area: .Machines, path: name.clone() })
@@ -256,12 +256,19 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         let guard = ftll.protocol.provision.Guard { ttl_default_secs: 3600, ttl_max_secs: 28800, auto_extend: false, sizes: ["small", "default"], max_running: 2, monthly_cap_micro_dollars: 20000000 }
         let provider = ftll.protocol.provision.Provider { name: "mock", connected: true, guard, spent_micro_dollars: 1240000, warn: false }
         let machine = ftll.protocol.provision.Rented { id: "mock-1", name: "boat-71be04", provider: "mock", size: "small", duties: ["builds"], provider_state: "running", health: "offline", cost_micro_dollars: 54000, created_at: 0, ready: false }
-        if name == "boat-setup" { provider.connected = false }
+        if name == "boat-setup" {
+            app.machines.page = .Hosts
+            machine.name = "boat-3"
+            machine.op = .Some("bootstrap")
+            machine.provider_state = "running"
+            machine.health = "pairing"
+            app.machines.setup_id = machine.id.clone()
+        }
         if name == "boat-setting-up" || name == "boat-cancel-setup" || name == "motion-boat" {
             machine.op = .Some(if name == "motion-boat" { "create" } else { "bootstrap" })
             machine.provider_state = "starting"
             if name == "boat-cancel-setup" {
-                app.machines.change = .Some(MachineChange { action: "Cancel setup", title: "Cancel setup for boat-71be04?", detail: "This deletes the new machine. Charges already incurred may still apply.", command: .Provision(.Cancel { id: machine.id.clone() }) })
+                app.machines.change = .Some(MachineChange { action: "Cancel setup", title: "Cancel setup for boat-71be04?", detail: "This permanently deletes the new machine and its disk. Charges already incurred may still apply.", command: .Provision(.Cancel { id: machine.id.clone() }) })
             }
         }
         if name == "boat-machines" {
