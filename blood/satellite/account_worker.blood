@@ -26,7 +26,7 @@ priv fn send_captured(worker: Worker, attempt: str) -> bool needs { ftll.backend
     true
 }
 
-priv fn public_catalog(machine: ftll.protocol.MachineId, dir: str) -> ftll.protocol.provider.Catalog
+priv fn public_catalog(machine: ftll.protocol.MachineId, dir: str, external: Option<str>) -> ftll.protocol.provider.Catalog
     needs { std.sys.Fs, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
     let listed = ftll.backend.Backend.providers() catch { _ => fail account_error() }
     let stored = load_loadout(dir) catch { _ => fail account_error() }
@@ -48,7 +48,7 @@ priv fn public_catalog(machine: ftll.protocol.MachineId, dir: str) -> ftll.proto
     }
     let model = listed.default_model.clone()
     if model is .Some(id) && id.trim().starts_with("ftll-pin-") { model = .None }
-    ftll.protocol.provider.Catalog { machine: machine.clone(), harness: listed.harness.clone(), server: .Managed,
+    ftll.protocol.provider.Catalog { machine: machine.clone(), harness: listed.harness.clone(), server: if external is .Some(url) { .External { url: url.clone() } } else { .Managed },
         default_model: move model, providers: move providers }
 }
 
@@ -58,12 +58,12 @@ priv fn provider_request(worker: Worker, call: MachineCall) -> Prepared
     let .Provider(command) = call.command else { fail account_error() }
     command.validate() catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid sign-in request") }
     if !ftll.backend.Backend.capabilities().providers { fail unsupported_feature("This backend does not support provider accounts") }
-    let (host,dir) = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
-        (state.credentials.machine.clone(),state.loadout.dir.clone())
+    let (host,dir,external) = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
+        (state.credentials.machine.clone(),state.loadout.dir.clone(),state.external.clone())
     }
     let machine = command.machine() ?? host
     let (attempt,step) = match command {
-        .List { .. } => return .Machine(MachineResult { reply: .Provider(.Catalog { catalog: public_catalog(machine,dir)? }) })
+        .List { .. } => return .Machine(MachineResult { reply: .Provider(.Catalog { catalog: public_catalog(machine,dir,external)? }) })
         .Account { provider,account,action, .. } => {
             ftll.backend.Backend.account(provider,account,action) catch { _ => fail account_error() }
             return .Machine(MachineResult { reply: .Core(.Accepted) })

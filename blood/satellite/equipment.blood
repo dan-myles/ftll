@@ -4,6 +4,7 @@ pub struct Equipment {
     pub credentials: Credentials
     pub loadout: Loadout
     pub keys: ftll.keychain.Keychain
+    priv external: Option<str> = .None
     pub managed: bool
     pub worktrees: str
     priv data: str

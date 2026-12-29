@@ -1,0 +1,28 @@
+namespace ftll.satellite
+
+// The OpenCode client currently speaks authenticated HTTP on IPv4 loopback.
+// Reject other origins before constructing a request with the saved password.
+priv fn external_port(url: str) -> u16 fails { ftll.opencode.Error } {
+    for host in ["http://127.0.0.1:","http://localhost:"] {
+        let .Ok(raw) = try std.text.strip_prefix(url,host) else { continue }
+        let number = std.text.strip_suffix(raw,"/") ?? raw
+        let port = port_number(number) catch { _ => fail ftll.opencode.Error.Invalid }
+        if port == 0 || "$port" != number { fail ftll.opencode.Error.Invalid }
+        return port
+    }
+    fail ftll.opencode.Error.Invalid
+}
+
+priv fn external_events(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, external: Option<ftll.opencode.Client>,
+    jobs: view std.sync.Sink<ReadJob>) needs { ftll.opencode.Network, std.tasks.Tasks, ftll.backend.EventSink } {
+    let .Some(client) = external else { return }
+    if (try ftll.opencode.pump(shared,client,false)).is_err() { jobs.close() }
+}
+
+test "external OpenCode credentials are confined to a loopback origin" {
+    assert external_port("http://127.0.0.1:4096")? == 4096
+    assert external_port("http://localhost:4096/")? == 4096
+    for url in ["http://localhost:80@elsewhere","http://127.0.0.1:4096/path","http://127.0.0.1:65536","http://example.org:4096"] {
+        assert (try external_port(url)).is_err()
+    }
+}

@@ -131,6 +131,18 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     } else {
         equipment.loadout.restarted() catch { _ => fail ftll.opencode.Error.Invalid }
     }
+    let external: Option<ftll.opencode.Client> = if external_server(equipment.loadout.dir,equipment.keys) is .Some((url,password)) {
+        let secret = password.clone()
+        defer secret.zeroize()
+        let client = ftll.opencode.client(external_port(url)?,secret.expose())
+        provide { http.DnsLookup } { let _ = ftll.opencode.version(client)? }
+        equipment.managed = false
+        equipment.credentials.ingress = 0
+        equipment.loadout.relay_port = 0
+        equipment.external = .Some(url.clone())
+        initial.normal = client.clone()
+        .Some(move client)
+    } else { .None }
     let previous = take_endpoints(config.data_dir)
     let tools_before: Option<ftll.mcp.Endpoint> = .None
     let executor_before: Option<ftll.mcp.Endpoint> = .None
@@ -161,7 +173,9 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     defer std.sync.Shared.release_mutex(move shared)
     let machines = std.sync.Shared.new_mutex(move equipment)
     defer std.sync.Shared.release_mutex(move machines)
-    save_endpoints(config.data_dir,Endpoints { tools: endpoint.clone(), executor: executor.clone() }) catch { _ => fail ftll.opencode.Error.Startup }
+    if external.is_none() {
+        save_endpoints(config.data_dir,Endpoints { tools: endpoint.clone(), executor: executor.clone() }) catch { _ => fail ftll.opencode.Error.Startup }
+    }
     let runtime = ftll.opencode.inherited()
     let context = std.sys.Env.snapshot()
     let ready = std.sync.Channel.new<Result<(),ftll.opencode.Error>>(2)
@@ -185,6 +199,30 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
             let login_task = fork { serve_logins(pins,machines) }
             let executor_task = fork { serve_executor(executor_socket,executor,tunnel,config.data_dir) }
             let tools = fork { serve_tools(socket,endpoint,config.data_dir,context) }
+            defer {
+                std.tasks.Task.cancel(move tools)
+                std.tasks.Task.cancel(move executor_task)
+                std.tasks.Task.cancel(move login_task)
+            }
+            if external.is_some() {
+                let stream = fork { external_events(shared,external,jobs) }
+                let output = fork { ftll.opencode.shell_output(shared,false) }
+                defer {
+                    listener.jobs.close()
+                    std.tasks.Task.cancel(move output)
+                    std.tasks.Task.cancel(move stream)
+                }
+                let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .Some(shared.share())
+                defer release_backend(move backend)
+                let handle = shared.share()
+                let owner = machines.share()
+                let home = native.home.clone()
+                provide { ftll.opencode.OpenCode(move home,move handle) } {
+                    provide { SatelliteServices(move owner) } {
+                        return serve(backend,machines,config.data_dir,listener,db,move state)?
+                    }
+                }
+            }
             let normal = fork { run_server(shared,native,runtime,ready,jobs,config.data_dir,context) }
             let limited = fork { run_server(shared,restricted,runtime,ready,jobs,config.data_dir,context) }
             let shell = fork { ftll.opencode.shell_output(shared,false) }
@@ -195,9 +233,6 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
                 std.tasks.Task.cancel(move shell)
                 std.tasks.Task.cancel(move limited)
                 std.tasks.Task.cancel(move normal)
-                std.tasks.Task.cancel(move tools)
-                std.tasks.Task.cancel(move executor_task)
-                std.tasks.Task.cancel(move login_task)
             }
             let started = true
             for _ in 0..2 {
