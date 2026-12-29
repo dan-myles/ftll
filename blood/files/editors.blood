@@ -49,7 +49,7 @@ priv fn installed() -> Vec<Installed> needs { std.sys.Env, std.sys.Fs } {
             }
         } else {
             for dir in paths {
-                if !dir.is_empty() && present("$dir/$command", false) { location = "$dir/$command"; break }
+                if dir.starts_with("/") && present("$dir/$command", false) { location = "$dir/$command"; break }
             }
         }
         if !location.is_empty() {
@@ -72,6 +72,27 @@ priv fn launcher(editor: str, file: str, line: Option<u32>, choices: Vec<Install
     needs { std.sys.Fs } fails { std.sys.IoError } {
     let cmd = std.sys.command("/usr/bin/open")
     cmd.timeout_ns = 10000000000
+    if std.os.target() == .Linux {
+        if editor == "files" {
+            cmd.program = "xdg-open"
+            cmd.args = [file.clone()]
+            return cmd
+        }
+        for item in choices {
+            if item.info.id != editor { continue }
+            cmd.program = item.path.clone()
+            cmd.args = [file.clone()]
+            if line is .Some(n) {
+                cmd.args = match editor {
+                    "cursor" | "vscode" | "vscode-insiders" | "vscodium" | "windsurf" => ["-g", "$file:$n"],
+                    "zed" => ["$file:$n"],
+                    _ => ["--line", "$n", file.clone()],
+                }
+            }
+            return cmd
+        }
+        fail std.sys.io(.Invalid, "editor not installed")
+    }
     if editor == "files" { cmd.args = ["-R", file.clone()]; return cmd }
     for item in choices {
         if item.info.id != editor { continue }
@@ -95,22 +116,54 @@ priv fn launcher(editor: str, file: str, line: Option<u32>, choices: Vec<Install
     fail std.sys.io(.Invalid, "editor not installed")
 }
 
-// A GUI can consume the name after its launcher exits. A descriptor number
-// can already have been reused by then, so never pass /proc/.../fd to a GUI.
+// Keep the target alive after the launcher hands it off to a GUI. Remove
+// the private Linux alias before the descriptor number can be reused.
+pub linear struct EditorLease {
+    priv file: std.os.Fd,
+    priv target: Target,
+    priv alias: Option<std.r#test.TempDir>,
+}
+
+pub fn EditorLease.close(move lease: EditorLease) needs { std.os.Libc, std.sys.Fs } {
+    let EditorLease { file, target, alias } = move lease
+    match move alias { .Some(tmp) => tmp.close_quiet(), .None => {} }
+    std.os.close_quiet(move file)
+    close_target(move target)
+}
+
 priv fn editor_path(fd: std.os.Fd) -> str needs { std.os.Libc } fails { std.os.Errno } {
     if std.os.target() != .MacOs { fail std.os.Errno { code: std.os.ENOSYS } }
     let st = fd.fstat()?
     "/.vol/${std.sys.stat_dev(st)}/${std.sys.stat_ino(st)}"
 }
 
-pub fn open_editor(root: std.os.DirFd, path: str, editor: str, line: Option<u32>)
-    needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
-    let t = resolve(root, path)?
-    defer close_target(move t)
-    let fd = open_target(t)?
-    defer std.os.close_quiet(move fd)
-    let cmd = launcher(editor, editor_path(fd)?, line, installed())?
+priv fn launch(cmd: std.sys.Command) needs { std.sys.Process } fails { std.sys.IoError } {
     let output = std.sys.run_bytes(cmd, 65536)?
     if output.timed_out { fail std.sys.io(.TimedOut, "editor launch") }
     if output.truncated || output.status != (.Code { code: 0 }) { fail std.sys.io(.Invalid, "editor launch") }
+}
+
+priv fn handoff(root: std.os.DirFd, path: str, editor: str, line: Option<u32>, choices: Vec<Installed>) -> EditorLease
+    needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
+    let t = resolve(root, path)?
+    errdefer close_target(move t)
+    let fd = open_target(t)?
+    errdefer std.os.close_quiet(move fd)
+    if std.os.target() == .Linux {
+        let tmp = std.r#test.TempDir.with_prefix("ftll-editor")?
+        errdefer tmp.close_quiet()
+        let folder = editor == "files"
+        let raw = if folder { t.dir.raw_fd() } else { fd.borrow().raw_fd() }
+        let link = tmp.join(if folder { "folder" } else { t.leaf.clone() })?
+        std.os.symlink("/proc/${std.sys.Process.pid()}/fd/$raw", link)?
+        launch(launcher(editor, link, line, choices)?)?
+        return EditorLease { file: move fd, target: move t, alias: .Some(move tmp) }
+    }
+    launch(launcher(editor, editor_path(fd)?, line, choices)?)?
+    EditorLease { file: move fd, target: move t, alias: .None }
+}
+
+pub fn open_editor(root: std.os.DirFd, path: str, editor: str, line: Option<u32>) -> EditorLease
+    needs { std.os.Libc, std.sys.Process, std.sys.Env, std.sys.Fs } fails { std.os.Errno, std.sys.IoError } {
+    handoff(root, path, editor, line, installed())?
 }

@@ -14,9 +14,13 @@ jobs:
         include:
           - arch: x86_64
             runner: ubuntu-24.04
+            opencode: x64
+            opencode_sha256: fea03236fe825c9fcdebe879dc227d88031580656769fb38742ccdd7cce90fa9
             sha256: 48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
           - arch: arm64
             runner: ubuntu-24.04-arm
+            opencode: arm64
+            opencode_sha256: 80cc40d5e38bdd55b70582cb640b94a2f66d336868d3683d1265304119df65b1
             sha256: 5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
     runs-on: ${{ matrix.runner }}
     env:
@@ -46,3 +50,19 @@ jobs:
       - name: Build the OpenCode session driver
         if: ${{ !cancelled() }}
         run: blood build ftll.opencode_smoke.main -o "$RUNNER_TEMP/opencode-smoke"
+      - name: Exercise opencode/big-pickle in an empty home
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=opencode-linux-${{ matrix.opencode }}.tar.gz
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/anomalyco/opencode/releases/download/v2.4.6/$archive"
+          echo "${{ matrix.opencode_sha256 }}  $archive" | sha256sum --check
+          mkdir bin
+          tar -xzf "$archive" -C bin
+          home=$(mktemp -d "$RUNNER_TEMP/ftll-o1-XXXXXXXX")
+          cd "$home"
+          port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+          env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" FTLL_DATA_DIR="$home/data" \
+            FTLL_KEYCHAIN=file FTLL_SMOKE_HOME="$home" FTLL_SMOKE_PORT="$port" \
+            "$RUNNER_TEMP/opencode-smoke"

@@ -19,7 +19,13 @@ done
 if (($#)); then
   blood "$@"
 else
-  packages=(blood/{protocol,retry,backend,blobs,keychain,store,secrets,release,link,otlp,client,testkit,opencode,worktree,files,scripts,terminals,devices,satellite,construct})
+  packages=()
+  for manifest in blood/*/package.blood; do
+    case "$manifest" in
+      blood/canvas/*|blood/chart/*|blood/design/*|blood/desktop/*|blood/ui/*|blood/video/*|blood/visual/*|blood/webview/*) continue ;;
+    esac
+    packages+=("${manifest%/package.blood}")
+  done
   blood check "${packages[@]}"
   blood test "${packages[@]}"
 fi
