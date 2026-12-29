@@ -10,6 +10,7 @@ priv linear struct Server {
 }
 
 pub linear struct Listener {
+    priv calls: std.sync.Shared<std.sync.Mutex<Calls>>
     priv worker: std.sys.Thread<bool>
     priv jobs: std.sync.Channel<ReadJob>
     priv results: std.sync.Sink<ReadResult>
@@ -106,11 +107,12 @@ pub fn listen(move socket: std.os.Fd, move identity: ftll.link.ServerIdentity, m
         .Err(error) => { close_server(move error.arg); fail error.error }
     }
     let wake = ready.recv() catch { _ => { let _ = std.sys.Thread.join(move worker); fail std.sys.io(.Invalid,"Satellite listener") } }
-    Listener { worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
+    Listener { calls: new_calls(), worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
 }
 
 pub fn Listener.close(move listener: Listener) -> bool {
-    let Listener { worker, jobs, results, wake } = move listener
+    let Listener { calls, worker, jobs, results, wake } = move listener
+    release_calls(move calls)
     results.close()
     wake.wake()
     let stopped = std.sys.Thread.join(move worker)

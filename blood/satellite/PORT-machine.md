@@ -37,3 +37,10 @@ blobs after Loadout.fetch runs on a link worker. The keychain service is
 not shareable, so external password settings need Loadout.apply on a
 keychain worker. Call configure before restarting the server and restarted
 after it succeeds. No restart scheduler yet.
+
+Listener.rpc() returns a ConstructRpc. Each worker has worker.rpc. Use
+rpc.call(message, timeout_ms) for ftll.protocol.Reply, or rpc.request<T>
+when the construct returns a different JSON type. Clone handles with
+rpc.share() and release each owned handle with ConstructRpc.release(move rpc).
+Call only on a worker. Registration opens the queue. Pending calls fail on
+disconnect and never cross connections. A timeout can mean the action ran.

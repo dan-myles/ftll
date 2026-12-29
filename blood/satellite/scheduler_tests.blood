@@ -26,7 +26,7 @@ test "duplicate RPCs wait for one worker and replay the committed project" {
         defer std.sync.Shared.release_mutex(move equipment)
         let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
         defer release_backend(move backend)
-        let workers = start_workers(backend,equipment,root.path(),2,queue,host.jobs,.None)?
+        let workers = start_workers(backend,equipment,root.path(),2,queue,host,.None)?
         defer {
             queue.close()
             Vec.drain_with(move workers) { move worker => std.sys.Thread.join(move worker) }

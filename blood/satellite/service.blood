@@ -80,7 +80,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
     let queue = std.sync.Channel.new<Work>(256)
     defer std.sync.Channel.release(move queue)
-    let workers = start_workers(backend,equipment,data,16,queue,listener.jobs,state.max_mode)?
+    let workers = start_workers(backend,equipment,data,16,queue,listener,state.max_mode)?
     defer {
         listener.jobs.close()
         queue.close()

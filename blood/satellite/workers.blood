@@ -63,6 +63,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
 }
 
 priv linear struct Worker {
+    rpc: Option<ConstructRpc> = .None
     backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
     equipment: std.sync.Shared<std.sync.Mutex<Equipment>>
     data: str
@@ -73,7 +74,8 @@ priv linear struct Worker {
 }
 
 priv fn dispose_worker(move worker: Worker) {
-    let Worker { receiver, sender, equipment, backend, .. } = move worker
+    let Worker { receiver, sender, equipment, backend, rpc, .. } = move worker
+    match move rpc { .Some(client) => ConstructRpc.release(move client), .None => {} }
     release_backend(move backend)
     std.sync.Shared.release_mutex(move equipment)
     std.sync.Receiver.release(move receiver)
@@ -123,7 +125,7 @@ priv fn start_session_worker(move worker: Worker)
     }
 }
 
-priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, count: u64, queue: std.sync.Channel<Work>, jobs: std.sync.Channel<ReadJob>, limit: Option<ftll.protocol.RuntimeMode>)
+priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, count: u64, queue: std.sync.Channel<Work>, listener: Listener, limit: Option<ftll.protocol.RuntimeMode>)
     -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl }
     fails { std.sys.IoError } {
     let workers = Vec.new_linear<std.sys.Thread<()>>()
@@ -135,7 +137,7 @@ priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.o
     defer std.sync.Receiver.release(move source)
     for _ in 0..count {
         let handle: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = match backend { .Some(state) => .Some(state.share()), .None => .None }
-        let worker = Worker { backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: jobs.sink(), limit }
+        let worker = Worker { rpc: .Some(listener.rpc()), backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: listener.jobs.sink(), limit }
         match std.sys.Thread.spawn(move worker,{ move input => start_session_worker(move input) }) {
             .Ok(thread) => workers.push_linear(move thread)
             .Err(e) => { dispose_worker(move e.arg); fail e.error }

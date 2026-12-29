@@ -1,0 +1,47 @@
+namespace ftll.satellite
+
+priv fn send_probe(move rpc: ConstructRpc) -> bool needs { std.sys.Clock } {
+    defer ConstructRpc.release(move rpc)
+    let answer = try rpc.call(.Request(.RepoForge),60000)
+    answer is .Ok(.Core(.Accepted))
+}
+
+test "outbound requests return to their caller and disconnect never replays them" {
+    provide { std.sys.Host, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let info = registration(db,ftll.protocol.MachineId { value: "test" },"test")?
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move socket)
+        let target = ConstructTarget { route: .Local(std.sys.SocketAddr.localhost(std.sys.Net.local_port(socket)?)), credential: .Local("fixture") }
+        let host = uplink(dir.path(),.Some(move target),move info)?
+        defer { let _ = Listener.close(move host) }
+        for index in 0..2 {
+            let fd = std.sys.Net.accept(socket)?
+            defer std.sys.Net.close_quiet(move fd)
+            let stream = ftll.link.Stream.socket(fd)?
+            defer stream.close()
+            let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: "test" }
+            let _ = stream.accept(welcome,{ _ => .None })?
+            let until = std.sys.Clock.now()+60000000000
+            let .Request(id,_,_) = stream.read_frame(ftll.protocol.MAX_FRAME,until)? else { fail ftll.link.LinkError.InvalidHandshake }
+            stream.send(answer(id,.Core(.Accepted)),ftll.protocol.MAX_FRAME,until)?
+            loop {
+                let .Ok(job) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+                if job is .Open(_,_,_) { break }
+            }
+            let sender = match std.sys.Thread.spawn(host.rpc(),{ move rpc => send_probe(move rpc) }) {
+                .Ok(thread) => move thread
+                .Err(e) => { ConstructRpc.release(move e.arg); fail e.error }
+            }
+            let frame = stream.read_frame(ftll.protocol.MAX_FRAME,until) catch { e => { let _ = std.sys.Thread.join(move sender); fail e } }
+            if index == 0 && frame is .Request(request,_,_) {
+                stream.send(answer(request,.Core(.Accepted)),ftll.protocol.MAX_FRAME,until) ?? ()
+            } else { stream.send(.Goodbye("closing"),ftll.protocol.MAX_FRAME,until) ?? () }
+            let received = std.sys.Thread.join(move sender)
+            assert received == (index == 0)
+        }
+    }
+}

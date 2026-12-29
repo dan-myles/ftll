@@ -1,0 +1,139 @@
+namespace ftll.satellite
+
+priv linear struct Outgoing {
+    body: Vec<u8>
+    deadline: u64
+    answer: std.sync.Sink<ftll.link.Frame>
+}
+
+priv linear struct Calls {
+    online: bool = false
+    waiting: Vec<Outgoing>
+}
+
+priv linear struct InFlight {
+    id: u64
+    deadline: u64
+    answer: std.sync.Sink<ftll.link.Frame>
+}
+
+pub linear struct ConstructRpc {
+    priv calls: std.sync.Shared<std.sync.Mutex<Calls>>
+    priv wake: std.sys.Waker
+}
+
+priv fn new_calls() -> std.sync.Shared<std.sync.Mutex<Calls>> {
+    std.sync.Shared.new_mutex(Calls { waiting: Vec.new_linear<Outgoing>() })
+}
+
+priv fn disconnect_answer(move answer: std.sync.Sink<ftll.link.Frame>) {
+    answer.close()
+    std.sync.Sink.release(move answer)
+}
+
+priv fn discard_calls(move calls: Vec<Outgoing>) {
+    Vec.drain_with(move calls) { move call =>
+        let Outgoing { answer, .. } = move call
+        disconnect_answer(move answer)
+    }
+}
+
+priv fn release_calls(move calls: std.sync.Shared<std.sync.Mutex<Calls>>) {
+    std.sync.Shared.release_mutex_with(move calls) { move state =>
+        let Calls { waiting, .. } = move state
+        discard_calls(move waiting)
+    }
+}
+
+pub fn Listener.rpc(listener: Listener) -> ConstructRpc {
+    ConstructRpc { calls: listener.calls.share(), wake: listener.wake.share() }
+}
+
+pub fn ConstructRpc.share(rpc: ConstructRpc) -> ConstructRpc {
+    ConstructRpc { calls: rpc.calls.share(), wake: rpc.wake.share() }
+}
+
+pub fn ConstructRpc.release(move rpc: ConstructRpc) {
+    let ConstructRpc { calls, wake } = move rpc
+    std.sys.Waker.release(move wake)
+    release_calls(move calls)
+}
+
+// Only an authenticated connection accepts a call. Its queue and every
+// outstanding response sink are closed on disconnect, before reconnecting.
+pub fn ConstructRpc.call(rpc: ConstructRpc, message: ftll.protocol.machine.Uplink, timeout_ms: u32) -> ftll.protocol.Reply
+    needs { std.sys.Clock } fails { ftll.protocol.RpcError } {
+    rpc.request<ftll.protocol.Reply>(message,timeout_ms)?
+}
+
+pub fn ConstructRpc.request<T: std.Json>(rpc: ConstructRpc, message: ftll.protocol.machine.Uplink, timeout_ms: u32) -> T
+    needs { std.sys.Clock } fails { ftll.protocol.RpcError } {
+    let body = std.bytes.of_str(std.json.encode(message))
+    if body.len()+13 > ftll.protocol.MAX_FRAME_BYTES || timeout_ms == 0 { fail ftll.protocol.RpcError.bad_request("Invalid construct request") }
+    let reply = std.sync.Channel.new<ftll.link.Frame>(1)
+    defer std.sync.Channel.release(move reply)
+    let deadline = std.sys.Clock.now()+timeout_ms.to_u64()*1000000
+    let queued = std.sync.Shared.with_mutex(rpc.calls) { mut state =>
+        if !state.online || state.waiting.len_linear() >= 128 { return false }
+        state.waiting.push_linear(Outgoing { body: body.clone(), deadline, answer: reply.sink() })
+        true
+    }
+    if !queued { fail ftll.protocol.RpcError { code: .Unreachable, message: "The construct is unavailable" } }
+    rpc.wake.wake()
+    let unknown = ftll.protocol.RpcError { code: .Unreachable, message: "The construct did not confirm the result. The action may have run." }
+    let .Ok(frame) = reply.recv_timeout(timeout_ms.to_u64()*1000000) else { fail unknown.clone() }
+    match frame {
+        .Reply(_,bytes) => std.json.decode_bytes<T>(bytes) catch { _ => fail unknown.clone() }
+        .Error(_,bytes) => {
+            let reason = std.json.decode_bytes<ftll.protocol.RpcError>(bytes) catch { _ => fail unknown.clone() }
+            fail reason
+        }
+        _ => fail unknown.clone()
+    }
+}
+
+priv fn disconnect_calls(calls: view std.sync.Shared<std.sync.Mutex<Calls>>) {
+    let pending = std.sync.Shared.with_mutex(calls) { mut state =>
+        state.online = false
+        std.mem.replace(mut state.waiting,Vec.new_linear<Outgoing>())
+    }
+    discard_calls(move pending)
+}
+
+priv fn issue_calls(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut live: Vec<InFlight>, mut link: ftll.link.Link, stream: ftll.link.Stream)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let now_ns = std.sys.Clock.now()
+    let index: u64 = 0
+    while index < live.len_linear() {
+        if live.view_linear()[index].deadline > now_ns { index += 1; continue }
+        let expired = live.swap_remove(index) catch { _ => fail ftll.link.LinkError.Closed }
+        let InFlight { answer, .. } = move expired
+        disconnect_answer(move answer)
+    }
+    let pending = std.sync.Shared.with_mutex(calls) { mut state =>
+        std.mem.replace(mut state.waiting,Vec.new_linear<Outgoing>())
+    }
+    defer discard_calls(move pending)
+    pending.reverse()
+    while !pending.is_empty_linear() {
+        let item = pending.pop_linear() catch { _ => fail ftll.link.LinkError.Closed }
+        let Outgoing { body, deadline, answer } = move item
+        let now = std.sys.Clock.now()
+        if now >= deadline || live.len_linear() >= 128 { disconnect_answer(move answer); continue }
+        let id = link.request(stream,move body,((deadline-now+999999)/1000000).to_u32()) catch {
+            e => { disconnect_answer(move answer); fail e }
+        }
+        live.push_linear(InFlight { id, deadline, answer: move answer })
+    }
+}
+
+priv fn resolve_call(mut live: Vec<InFlight>, id: u64, frame: ftll.link.Frame) fails { ftll.link.LinkError } {
+    for index in 0..live.len_linear() {
+        if live.view_linear()[index].id != id { continue }
+        let entry = live.swap_remove(index) catch { _ => fail ftll.link.LinkError.Closed }
+        let InFlight { answer, .. } = move entry
+        let _ = answer.try_send(frame.clone())
+        disconnect_answer(move answer)
+        return
+    }
+}

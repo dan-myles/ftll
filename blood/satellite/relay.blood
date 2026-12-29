@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv linear struct Relay {
+    calls: std.sync.Shared<std.sync.Mutex<Calls>>
     data: str
     info: ftll.protocol.machine.Registration
     target: Option<ConstructTarget>
@@ -10,7 +11,8 @@ priv linear struct Relay {
 }
 
 priv fn close_relay(move relay: Relay) {
-    let Relay { jobs, results, ready, .. } = move relay
+    let Relay { jobs, results, ready, calls, .. } = move relay
+    release_calls(move calls)
     jobs.close()
     ready.close()
     std.sync.Sink.release(move jobs)
@@ -77,6 +79,13 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
     let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame)?
     register(mut link,stream,peer,relay.info)?
     update_registered(relay.data,ftll.link.VERSION)?
+    let live = Vec.new_linear<InFlight>()
+    defer Vec.drain_with(move live) { move flight =>
+        let InFlight { answer, .. } = move flight
+        disconnect_answer(move answer)
+    }
+    std.sync.Shared.with_mutex(relay.calls) { mut state => state.online = true }
+    defer disconnect_calls(relay.calls)
     if relay.jobs.try_send(.Open(slot,.Commander,peer.max_frame)) is .Err(_) { fail ftll.link.LinkError.Closed }
     let next = std.sys.Clock.now()+HEARTBEAT_NS
     loop {
@@ -98,6 +107,7 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
             if relay.jobs.try_send(.Heartbeat(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
             next = std.sys.Clock.now()+HEARTBEAT_NS
         }
+        issue_calls(relay.calls,mut live,mut link,stream)?
         let frame = link.poll_frame(stream)?
         let write = link.flush_ready(stream)?
         match frame {
@@ -105,6 +115,8 @@ priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
             .Ready(.Request(id,_,data)) => {
                 if relay.jobs.try_send(.Request(slot,id,data.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
             }
+            .Ready(.Reply(id,bytes)) => resolve_call(mut live,id,.Reply(id,bytes.clone()))?
+            .Ready(.Error(id,bytes)) => resolve_call(mut live,id,.Error(id,bytes.clone()))?
             .Ready(.Cancel(_)) => ()
             .Ready(_) => fail ftll.link.LinkError.Protocol("Unexpected frame on construct link")
         }
@@ -157,11 +169,13 @@ pub fn uplink(data: str, move target: Option<ConstructTarget>, move info: ftll.p
     let results = std.sync.Channel.new<ReadResult>(256)
     let sender = results.sink()
     errdefer std.sync.Sink.release(move sender)
-    let relay = Relay { data: data.clone(), info: move info, target: move target, jobs: jobs.sink(), results: move results, ready: ready.sink() }
+    let calls = new_calls()
+    errdefer release_calls(move calls)
+    let relay = Relay { calls: calls.share(), data: data.clone(), info: move info, target: move target, jobs: jobs.sink(), results: move results, ready: ready.sink() }
     let worker = match std.sys.Thread.spawn(move relay,{ move input => run_relay(move input) }) {
         .Ok(handle) => move handle
         .Err(error) => { close_relay(move error.arg); fail error.error }
     }
     let wake = ready.recv() catch { _ => { let _ = std.sys.Thread.join(move worker); fail std.sys.io(.Invalid,"Satellite uplink") } }
-    Listener { worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
+    Listener { calls: move calls, worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
 }
