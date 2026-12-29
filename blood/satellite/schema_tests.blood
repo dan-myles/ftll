@@ -1,0 +1,19 @@
+namespace ftll.satellite
+
+test "satellite migrates queued messages and sessions without losing their delivery state" {
+    provide { ftll.store.Sqlite } {
+        let db = ftll.store.connect(":memory:",true)?
+        defer ftll.store.close(move db)
+        let subject = satellite_subject()
+        let before = ftll.store.Subject { name: "satellite", legacy: subject.legacy.clone(), steps: subject.steps.slice(0,7) }
+        db.migrate([move before])?
+        db.batch("PRAGMA foreign_keys=ON; INSERT INTO projects VALUES ('p','/tmp/p','{}'); INSERT INTO threads VALUES ('t','p',1,'{}'); INSERT INTO sessions VALUES ('t','opencode','s'); INSERT INTO queue VALUES ('q','t',1,'{}')")?
+        db.migrate([satellite_subject()])?
+        db.migrate([satellite_subject()])?
+        assert db.integer("SELECT version FROM schema_versions WHERE subject='satellite'",[])? == 11
+        assert db.integer("SELECT count(*) FROM sessions WHERE session='s' AND mark IS NULL",[])? == 1
+        db.batch("INSERT INTO thread_slots(id) VALUES ('q'); DELETE FROM queue WHERE id='q'")?
+        assert db.integer("SELECT count(*) FROM thread_slots",[])? == 0
+        assert db.integer("SELECT count(login) FROM outbox",[])? == 0
+    }
+}
