@@ -97,6 +97,19 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.selected.clear()
             app.side.list.release_order()
         }
+        .NewWindow => {
+            if app.side.list.selected.len() != 1 { return }
+            app.open_window = .Some(app.side.list.selected.keys_view()[0].clone())
+            app.side.menu = .None
+            app.side.list.selected.clear()
+            app.side.list.release_order()
+        }
+        .RenameCurrent => {
+            let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
+            side_pick(mut app.side.list, i, .None, false, false)
+            app.side.edit = app.side.list.rows[i].data.title.clone()
+            app.side.menu = .Rename
+        }
         .Command(code) => {
             app.sidebar = true
             if code == 1 { cmds.send(.Navigate(Route { area: .Files, path: "inbox" })); return }
@@ -252,7 +265,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Workspace(p, worktree) => side_workspace(mut app, p, worktree)
         .Submit => {
-            if app.side.menu == .Import { side_import_submit(mut app) }
+            if app.side.menu == .Snooze {
+                let .Some(at) = side_when(app.side.edit, app.now_ms, app.tomorrow_nine_ms) else {
+                    app.problem = "Enter a duration of up to a year, such as 2h or 90 minutes"
+                    return
+                }
+                side_organize(mut app, .Shelve(.Snoozed { until: .Some(at) }))
+            } else if app.side.menu == .Import { side_import_submit(mut app) }
             else if app.side.menu == .Clone || app.side.menu == .Create || app.side.menu == .Add { side_create(mut app) }
             else { side_organize(mut app, .Submit) }
         }

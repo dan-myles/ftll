@@ -52,7 +52,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
-    None, Thread, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Publish(u64), Import, Move
+    None, Thread, Copy, Project(u64), EditProject(u64), Rename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, Jobs, Workspace(u64), Publish(u64), Import, Move
 }
 
 pub enum SideMsg {
@@ -73,6 +73,8 @@ pub enum SideMsg {
     Drop(f32)
     Cancel
     Menu(u64, f32, f32)
+    NewWindow
+    RenameCurrent
     Regenerate
     Copy(bool)
     Code
@@ -208,6 +210,7 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, "Toggle sidebar", .Sidebar)
             icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous thread", .Side(.History(false)))
             icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, "Next thread", .Side(.History(true)))
+            if app.side.menu == .None { v.key(.F { n: 2 }, ui.Mods {}, .Side(.RenameCurrent)) }
             for n in 1..=9 { v.key(.Char { ch: '0' + n.to_u32() }, ui.Mods { cmd: true }, .Side(.Jump(n))) }
             v.spacer("flex", .Fill, .Hug)
             icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, "New thread", .Side(.Show(.New)))

@@ -12,6 +12,7 @@ pub struct SideImport {
     agent: str = ""
     messages: Vec<ftll.protocol.TranscriptMessage> = []
     shortened: bool = false
+    body: str = ""
     pages: Vec<str> = []
     page: u64 = 0
     include: bool = false
@@ -72,6 +73,14 @@ priv fn side_import_submit(mut app: App) {
         app.side.session = SideImport {}
         return
     }
+    if app.side.session.include {
+        let lines: Vec<str> = []
+        for msg in app.side.session.messages {
+            let speaker = if msg.role == .User { "User" } else { "Assistant" }
+            lines.push("$speaker\n${msg.text}")
+        }
+        app.side.session.body = std.text.join(lines, "\n\n")
+    }
     let messages = std.mem.replace(mut app.side.session.messages, [])
     ftll.protocol.validate_transcript(messages) catch { e => { app.problem = e.message.clone(); return } }
     let cmd: ftll.protocol.CoreCommand = .ThreadImport { project: app.side.session.project.clone(), messages: move messages }
@@ -84,12 +93,12 @@ priv fn side_import_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply)
     let current = side_import_current(app)
     let d = std.mem.replace(mut app.side.session, SideImport {})
     let .Core(.Thread { thread }) = reply else { app.problem = "Expected an imported thread"; return }
-    if thread.project != d.project || !current || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() || app.drafts.contains(thread.id) {
+    if thread.project != d.project || !current || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() || app.drafts.contains(thread.id) || app.conversations.contains(app.thread) || app.conversations.contains(thread.id) {
         app.notice = .Some("Conversation imported. Open it from the sidebar when you’re ready.")
         return
     }
-    if d.include {
-        app.drafts.insert(thread.id.clone(), ThreadDraft { draft: "", quote: std.text.join(d.pages, "\n\n"), files: [] })
+    if d.include && !attach_conversation(mut app, thread.id, move d.body) {
+        app.problem = "Imported the conversation but couldn’t attach it to the draft"
     }
     app.nav.page = .None
     app.watch = .Some(thread.id.clone())
@@ -109,8 +118,9 @@ priv fn side_import_view(app: App, mut v: ui.View<Msg>) {
     }
     if d.page > 0 { side_option(mut v, t, "Previous page", .Preview(d.page - 1)) }
     if d.page + 1 < d.pages.len() { side_option(mut v, t, "Next page (${d.page + 2} of ${d.pages.len()})", .Preview(d.page + 1)) }
-    if d.draft.is_empty() && d.quote.is_empty() && d.files.is_empty() {
-        ftll.design.switch(mut v, t, "include", "Quote in first draft", d.include, .Side(.Include))
+    if d.draft.is_empty() && d.quote.is_empty() && d.files.is_empty() && !app.conversations.contains(app.thread) {
+        ftll.design.switch(mut v, t, "include", "Attach to first draft", d.include, .Side(.Include))
+        ftll.design.paragraph(mut v, t, "explain", "The agent starts fresh. It sees the imported text only if you send the attachment.", t.ink2, ftll.design.TEXT_UI)
     } else { ftll.design.paragraph(mut v, t, "draft", "Your current draft will stay open.", t.ink2) }
     ftll.design.rule(mut v, t, "divider")
     v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>

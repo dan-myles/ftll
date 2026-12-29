@@ -1,0 +1,37 @@
+namespace ftll.ui
+
+// Relative durations don't need a timezone. Civil dates use the host's clock.
+priv fn side_when(input: str, now: i64, tomorrow: Option<i64>) -> Option<i64> {
+    if now <= 0 { return .None }
+    let text = std.text.lower(input.trim()).replace("í", "i")
+    if text == "tomorrow" || text == "tomorrow 9am" || text == "mañana" { return tomorrow }
+    let words = std.text.split_whitespace(text.replace(",", " "))
+    let parts: Vec<str> = []
+    for word in words {
+        if parts.is_empty() && (word == "in" || word == "en") { continue }
+        if word != "and" && word != "y" { parts.push(word.clone()) }
+    }
+    let value = std.text.join(parts, "")
+    let at: u64 = 0
+    let minutes: u64 = 0
+    while at < value.len() {
+        let start = at
+        while at < value.len() && std.text.is_ascii_digit(value.byte(at)) { at += 1 }
+        if at == start { return .None }
+        let amount = std.num.parse_u64(value[start..at]) ?? std.u64.MAX
+        if amount > 527040 { return .None }
+        let unit = at
+        while at < value.len() && value.byte(at) >= 'a' && value.byte(at) <= 'z' { at += 1 }
+        let scale: u64 = match value[unit..at] {
+            "m" | "min" | "mins" | "minute" | "minutes" | "minuto" | "minutos" => 1
+            "h" | "hr" | "hrs" | "hour" | "hours" | "hora" | "horas" => 60
+            "d" | "day" | "days" | "dia" | "dias" => 1440
+            "w" | "wk" | "wks" | "week" | "weeks" | "semana" | "semanas" => 10080
+            _ => return .None
+        }
+        minutes += amount * scale
+        if minutes > 527040 { return .None }
+    }
+    if minutes == 0 { return .None }
+    .Some(now + minutes.to_i64() * 60000)
+}

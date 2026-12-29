@@ -22,6 +22,14 @@ priv fn side_can_move(s: SideList, p: u64) -> bool {
 priv fn side_machines(app: App, mut v: ui.View<Msg>, owner: Option<u64>) {
     let seen: Set<str> = Set.new()
     let selected = app.side.setup.machine
+    if owner.is_none() && app.machines.fleet is .Some(fleet) && !fleet.machines.is_empty() {
+        side_link(mut v, app.theme, "auto", "Automatic", .Machine(.None), ftll.design.GLYPH_FOLDER, if selected.is_none() { "✓" } else { "" })
+        for entry in fleet.machines {
+            let id = entry.machine.id
+            if !seen.insert(id.value.clone()) { continue }
+            side_link(mut v, app.theme, "machine-${id.value}", entry.machine.name, .Machine(.Some(id.clone())), ftll.design.GLYPH_FOLDER, if selected == .Some(id.clone()) { "✓" } else { "" })
+        }
+    }
     for p in 0..app.side.list.projects.len() {
         if owner.is_some() && owner != .Some(p) { continue }
         for checkout in app.side.list.projects[p].checkouts {

@@ -13,31 +13,41 @@ priv fn side_thread_menu(app: App, mut v: ui.View<Msg>) {
     let row = s.rows[i].data
     let only = s.selected.len() == 1
     let shelf = row.sidebar.shelf
-    if only {
-        side_option(mut v, t, "Rename", .Show(.Rename), ftll.design.GLYPH_PENCIL)
-        if row.sidebar.can.generate_title { side_option(mut v, t, "Regenerate title", .Regenerate) }
-        side_option(mut v, t, "Copy title", .Copy(false))
-        side_option(mut v, t, "Copy link", .Copy(true))
-        if row.sidebar.can.fork {
-            side_option(mut v, t, "Fork", .Fork(false), ftll.design.GLYPH_GIT_BRANCH)
-            side_option(mut v, t, "Side chat", .Fork(true))
-        }
-        if row.sidebar.can.predates_forks { ftll.design.label(mut v, t, "why", "Predates saved agent sessions", ftll.design.TEXT_CAPTION, t.ink3) }
-        side_option(mut v, t, "Move to project", .Show(.Move))
-    }
-    side_option(mut v, t, "Group", .Show(.Group))
-    if !only || row.sidebar.unread { side_option(mut v, t, "Mark read", .Read(true)) }
-    if !only || !row.sidebar.unread { side_option(mut v, t, "Mark unread", .Read(false)) }
-    ftll.design.rule(mut v, t, "rule")
+    if !only || !(shelf is .Pinned) { side_choice(mut v, t, "Pin thread", .Shelve(.Pinned), "⇧⌘P") }
     if !only || !(shelf is .Active) {
-        let label = match shelf { .Pinned => "Unpin", .Snoozed => "Wake", .Archived => "Unarchive", _ => "Back to active" }
-        side_option(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
+        let label = match shelf { .Pinned => "Unpin thread", .Snoozed => "Wake", .Archived => "Unarchive", _ => "Back to active" }
+        side_choice(mut v, t, if only { label } else { "Back to active" }, .Shelve(.Active))
     }
-    if !only || !(shelf is .Pinned) { side_option(mut v, t, "Pin", .Shelve(.Pinned), ftll.design.GLYPH_PIN) }
-    if !only || !(shelf is .Settled) { side_option(mut v, t, "Settle", .Shelve(.Settled), ftll.design.GLYPH_CHECK) }
-    side_option(mut v, t, "Snooze", .Show(.Snooze), ftll.design.GLYPH_CLOCK)
-    if !only || !(shelf is .Archived) { side_option(mut v, t, "Archive", .Shelve(.Archived), ftll.design.GLYPH_ARCHIVE) }
-    side_option(mut v, t, "Delete…", .Show(.Confirm), ftll.design.GLYPH_TRASH_2)
+    if only {
+        side_choice(mut v, t, "Rename…", .Show(.Rename), "F2")
+        if row.sidebar.can.predates_forks {
+            side_choice(mut v, t, "Copy link", .Copy(true))
+            ftll.design.rule(mut v, t, "rule")
+            ftll.design.paragraph(mut v, t, "why", "Fork unavailable. This thread predates saved agent sessions.", t.ink3, ftll.design.TEXT_CAPTION)
+        }
+    }
+    side_choice(mut v, t, if row.group.is_some() { "Move to group…" } else { "Add to group…" }, .Show(.Group), "›")
+    if !only || !(shelf is .Snoozed) { side_choice(mut v, t, "Snooze", .Show(.Snooze), "›") }
+    if only {
+        side_choice(mut v, t, "Copy", .Show(.Copy), "›")
+        side_choice(mut v, t, "Open in new window", .NewWindow)
+        if row.sidebar.can.fork {
+            side_choice(mut v, t, "Fork from here", .Fork(false))
+            side_choice(mut v, t, "Side chat", .Fork(true))
+        }
+    }
+    if !only || !(shelf is .Archived) { side_choice(mut v, t, "Archive thread", .Shelve(.Archived), "⌘E") }
+    if only && row.sidebar.can.generate_title { side_choice(mut v, t, "Regenerate title", .Regenerate) }
+    if !only || row.sidebar.unread { side_choice(mut v, t, "Mark as read", .Read(true)) }
+    if !only || !row.sidebar.unread { side_choice(mut v, t, "Mark as unread", .Read(false)) }
+    if !only || !(shelf is .Settled) { side_choice(mut v, t, "Settle", .Shelve(.Settled), "⇧⌘S") }
+    if only { side_choice(mut v, t, "Move to project…", .Show(.Move)) }
+    side_choice(mut v, t, "Delete…", .Show(.Confirm))
+}
+
+priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move msg: SideMsg, hint: str = "") {
+    ftll.design.row(mut v, t, title, title, ftll.design.Row { meta: hint.clone(), danger: title == "Delete…", height: ftll.design.SIZE_THREAD })
+    v.on_click(.Side(move msg))
 }
 
 priv fn side_menu(app: App, mut v: ui.View<Msg>) {
@@ -45,6 +55,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
     let menu = app.side.menu
     let title = match menu {
+        .Copy => "Copy"
         .New => "New thread"
         .Move => "Move to project"
         .Project(p) => s.projects[p].name.clone()
@@ -69,6 +80,10 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
     v.scroll("options", ui.Box { max_h: v.height() - ftll.design.SIZE_THREAD_TWO * 2.0, pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
         match menu {
             .None => ()
+            .Copy => {
+                side_option(mut v, t, "Copy title", .Copy(false))
+                side_option(mut v, t, "Copy link", .Copy(true))
+            }
             .Thread => side_thread_menu(app, mut v)
             .Import => ()
             .Publish(p) => side_publish_view(app, mut v, p)
@@ -97,11 +112,18 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
             .Snooze => {
                 if app.now_ms > 0 {
                     side_option(mut v, t, "In an hour", .Shelve(.Snoozed { until: .Some(app.now_ms + 3600000) }))
+                    side_option(mut v, t, "In 3 hours", .Shelve(.Snoozed { until: .Some(app.now_ms + 10800000) }))
                     if app.tomorrow_nine_ms is .Some(at) && at > app.now_ms { side_option(mut v, t, "Tomorrow at 9 AM", .Shelve(.Snoozed { until: .Some(at) })) }
                     side_option(mut v, t, "In a day", .Shelve(.Snoozed { until: .Some(app.now_ms + 86400000) }))
                     side_option(mut v, t, "In a week", .Shelve(.Snoozed { until: .Some(app.now_ms + 604800000) }))
                 }
                 side_option(mut v, t, "Until I wake it", .Shelve(.Snoozed {}))
+                if app.now_ms > 0 {
+                    ftll.design.rule(mut v, t, "custom")
+                    ftll.design.field(mut v, t, "duration", "2h or 90 minutes", app.side.edit, { move text => .Side(.Edit(move text)) })
+                    v.on_key(.Enter, ui.Mods {}, .Side(.Submit))
+                    side_option(mut v, t, "Snooze for this long", .Submit)
+                }
             }
             .Archive | .Restore | .Confirm => {
                 for id in s.selected.keys_view() {
@@ -161,7 +183,7 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    let width = if menu is .Publish { std.num.min(480.0, v.width()) } else { ftll.design.SIZE_MENU }
+    let width = if menu is .Publish { std.num.min(480.0, v.width()) } else if menu == .Thread { 256.0 } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
         .Thread => 14.0
