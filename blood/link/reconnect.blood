@@ -50,6 +50,12 @@ pub fn Reconnect.run<C: std.Clone>(mut state: Reconnect<C>, hello: ftll.protocol
         let delay = state.backoff.delay_ns(state.attempt, bits.to_f64() / 9007199254740992.0)
         if state.attempt < std.u32.MAX { state.attempt += 1 }
         status(.Retrying(state.attempt, delay))
-        std.tasks.sleep(std.time.nanos(delay))?
+        let end = std.sys.Clock.now() + delay
+        loop {
+            if std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+            let now = std.sys.Clock.now()
+            if now >= end { break }
+            if token.wait_timeout(std.num.min(end-now, 100000000)) { return }
+        }
     }
 }

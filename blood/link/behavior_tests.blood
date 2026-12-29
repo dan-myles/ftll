@@ -123,3 +123,31 @@ test "a readiness host can suspend mid-frame and flush correlated replies and po
         assert(answer == .Reply(id, [2]))
     }
 }
+
+test "readiness handshake checks version and admission before welcoming a peer" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
+        for allowed in [true,false] {
+            let (a,b) = memory_pair()?
+            defer std.sys.Net.close_quiet(move a)
+            defer std.sys.Net.close_quiet(move b)
+            let x = Stream.socket(a)?
+            defer x.close()
+            let y = Stream.socket(b)?
+            defer y.close()
+            let hello = ftll.protocol.Hello { protocol: 156, role: .Client, name: "phone" }
+            let welcome = ftll.protocol.Welcome { protocol: 156, role: .Commander, name: "home" }
+            let client = Handshake.start(hello)?
+            let server = Handshake.listen()
+            assert(server.poll_accept(y,welcome,{ _ => .None })? is .Wait(_))
+            assert(client.poll_dial(x)? is .Wait(_))
+            let result = try server.poll_accept(y,welcome,{ h => trusted_role(h,if allowed { [.Client] } else { [.Satellite] }) })
+            if allowed {
+                assert(result is .Ok(.Ready(_)))
+                assert(client.poll_dial(x)? is .Ready(_))
+            } else {
+                assert(result is .Err(.Refused(_)))
+                assert((try client.poll_dial(x)) is .Err(.Refused(_)))
+            }
+        }
+    }
+}

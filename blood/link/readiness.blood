@@ -105,24 +105,28 @@ priv fn enqueue(mut out: Outbox, frame: Frame, limit: u32) needs { std.sys.Clock
 
 pub fn Link.flush_ready(mut link: Link, s: Stream) -> Step<()> needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
     errdefer { link.closed = true }
-    while link.out.size > 0 {
-        if link.out.at == link.out.current.len() {
-            let .Some(next) = link.out.queue.pop_front() else { fail .Closed }
-            link.out.current = move next
-            link.out.at = 0
+    flush_outbox(mut link.out, s)?
+}
+
+priv fn flush_outbox(mut out: Outbox, s: Stream) -> Step<()> needs { OpenSsl, std.sys.Clock, std.os.Libc } fails { LinkError } {
+    while out.size > 0 {
+        if out.at == out.current.len() {
+            let .Some(next) = out.queue.pop_front() else { fail .Closed }
+            out.current = move next
+            out.at = 0
         }
-        let data = link.out.current.view_range(link.out.at, link.out.current.len())
-        match s.try_write(data, link.out.until)? {
+        let data = out.current.view_range(out.at, out.current.len())
+        match s.try_write(data, out.until)? {
             .Wait(w) => return .Wait(w),
             .Ready(n) => {
-                link.out.at += n
-                link.out.size -= n
-                if link.out.at == link.out.current.len() { link.out.until = std.sys.Clock.now() + WRITE_NS }
+                out.at += n
+                out.size -= n
+                if out.at == out.current.len() { out.until = std.sys.Clock.now() + WRITE_NS }
             },
         }
     }
-    link.out.current.clear()
-    link.out.at = 0
+    out.current.clear()
+    out.at = 0
     .Ready(())
 }
 
@@ -162,4 +166,69 @@ pub fn Link.poll_frame(mut link: Link, s: Stream) -> Step<Frame> needs { OpenSsl
         if dispatch(mut link, s, move frame, link.last_read)? is .Some(event) { return .Ready(move event) }
         if link.out.size > 0 { return .Wait(Interest { fd: s.input, events: std.os.POLLIN, until: std.sys.Clock.now() }) }
     }
+}
+
+priv struct PartialFrame {
+    bytes: Vec<u8> = [0,0,0,0],
+    at: u64 = 0,
+    prefix: bool = true,
+}
+
+priv fn poll_bytes(s: Stream, mut bytes: Vec<u8>, mut at: u64, until: u64) -> Step<()>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let n = bytes.len()
+    while at < n {
+        match s.try_read(mut bytes.items.slice_mut(at,n),until)? {
+            .Wait(w) => return .Wait(w),
+            .Ready(got) => at += got,
+        }
+    }
+    .Ready(())
+}
+
+priv fn poll_packet(mut state: PartialFrame, s: Stream, limit: u32, until: u64) -> Step<Frame>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if state.prefix {
+        if poll_bytes(s,mut state.bytes,mut state.at,until)? is .Wait(w) { return .Wait(w) }
+        let len = frame_length(state.bytes,limit) catch { e => fail .InvalidFrame(e) }
+        state.bytes = Vec.filled<u8>(len.to_u64(),0)
+        state.at = 0
+        state.prefix = false
+    }
+    if poll_bytes(s,mut state.bytes,mut state.at,until)? is .Wait(w) { return .Wait(w) }
+    let frame = decode_frame(state.bytes,limit) catch { e => fail .InvalidFrame(e) }
+    state = PartialFrame {}
+    .Ready(move frame)
+}
+
+pub fn LaneStream.poll_frame(mut lane: LaneStream, mut link: Link) -> Step<Frame>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if link.closed { fail .Closed }
+    if lane.read_end == 0 { lane.read_end = std.sys.Clock.now()+IDLE_NS }
+    let step = poll_packet(mut lane.reader,lane.io,link.local_limit,lane.read_end) catch {
+        LinkError.InvalidFrame(e) => { link.closed = true; fail .InvalidFrame(e) },
+        e => { link.lanes.reset(lane.id); fail e },
+    }
+    let frame = match step { .Wait(w) => return .Wait(w), .Ready(f) => move f }
+    lane.read_end = 0
+    check_lane(frame,lane.id) catch { e => { link.closed = true; fail e } }
+    link.last_read = std.sys.Clock.now()
+    let result = dispatch(mut link,lane.io,move frame,link.last_read) catch { e => { link.closed = true; fail e } }
+    let .Some(event) = result else { fail .LaneReset("lane closed") }
+    .Ready(move event)
+}
+
+pub fn LaneStream.queue(mut lane: LaneStream, mut link: Link, frame: Frame)
+    needs { std.sys.Clock } fails { LinkError } {
+    if link.closed { fail .Closed }
+    check_lane(frame,lane.id)?
+    enqueue(mut lane.out,frame,link.peer_limit)?
+    record(mut link,frame,true,std.sys.Clock.now())
+}
+
+pub fn LaneStream.flush_ready(mut lane: LaneStream, mut link: Link) -> Step<()>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if link.closed { fail .Closed }
+    errdefer link.lanes.reset(lane.id)
+    flush_outbox(mut lane.out,lane.io)?
 }

@@ -50,6 +50,11 @@ processes use `std.sys.ProcSys`.
   deadline in nanoseconds. Retry on readiness or timeout. Raw streams
   expose `try_read` and `try_write` with the same contract. Retain the same
   write buffer until OpenSSL reports progress.
+- Use `Handshake.start` and `poll_dial`, or `Handshake.listen` and
+  `poll_accept`, for incremental FTLL admission. For an established
+  `LaneStream`, use `poll_frame`, `queue` and `flush_ready`. Preserve the
+  state across waits, and close on error. Reconnect backoff listens to
+  its cancellation token. Dial and serve callbacks own their I/O deadlines.
 - Use `memory_pair` for two local endpoints or `memory_listener` and its
   sink for repeated dials. `Stream.stdio` uses this process's standard
   descriptors. `CommandDialer.dial` starts a child. If capturing stderr,

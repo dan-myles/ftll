@@ -65,3 +65,107 @@ pub fn Stream.accept(s: Stream, welcome: ftll.protocol.Welcome, admit: ftll.prot
     s.send_handshake(.Welcome(welcome.clone()), until)?
     move hello
 }
+
+/// A single exchange owns its deadline, including preamble and partial writes.
+pub struct Handshake {
+    priv until: u64,
+    priv preamble: Vec<u8>,
+    priv at: u64 = 0,
+    priv reader: PartialFrame = PartialFrame {},
+    priv output: std.bytes.Bytes = std.bytes.Bytes.new(),
+    priv sent: u64 = 0,
+    priv hello: Option<ftll.protocol.Hello> = .None,
+    priv refusal: Option<ftll.protocol.Refusal> = .None,
+    priv dialer: bool = false,
+    priv done: bool = false,
+}
+
+pub fn Handshake.listen() -> Handshake needs { std.sys.Clock } {
+    Handshake { until: std.sys.Clock.now()+HANDSHAKE_NS, preamble: Vec.filled<u8>(ftll.protocol.PREAMBLE.len(),0) }
+}
+
+priv fn prepare(mut state: Handshake, message: ftll.protocol.Handshake) fails { LinkError } {
+    let frame = Frame.Handshake(std.bytes.of_str(std.json.encode(message)))
+    let bytes = frame.encode(MAX_HANDSHAKE) catch { e => fail .InvalidFrame(e) }
+    state.output.push_str(ftll.protocol.PREAMBLE)
+    state.output.push_bytes(bytes)
+}
+
+pub fn Handshake.start(hello: ftll.protocol.Hello) -> Handshake needs { std.sys.Clock } fails { LinkError } {
+    if hello.protocol != ftll.protocol.PROTOCOL_VERSION || hello.max_frame < MIN_FRAME { fail .InvalidHandshake }
+    let state = Handshake.listen()
+    state.dialer = true
+    prepare(mut state,.Hello(hello.clone()))?
+    move state
+}
+
+priv fn flush_handshake(mut state: Handshake, s: Stream) -> Step<()>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    let n = state.output.len()
+    while state.sent < n {
+        match s.try_write(state.output.view_range(state.sent,n),state.until)? {
+            .Wait(w) => return .Wait(w),
+            .Ready(count) => state.sent += count,
+        }
+    }
+    .Ready(())
+}
+
+priv fn handshake_message(mut state: Handshake, s: Stream) -> Step<ftll.protocol.Handshake>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if poll_bytes(s,mut state.preamble,mut state.at,state.until)? is .Wait(w) { return .Wait(w) }
+    if state.preamble != std.bytes.of_str(ftll.protocol.PREAMBLE) { fail .InvalidHandshake }
+    match poll_packet(mut state.reader,s,MAX_HANDSHAKE,state.until)? {
+        .Wait(w) => return .Wait(w),
+        .Ready(.Handshake(bytes)) => {
+            let text = std.text.from_utf8(bytes) catch { std.Malformed { .. } => fail .InvalidHandshake }
+            let message = std.json.decode<ftll.protocol.Handshake>(text) catch { std.json.Bad { .. } => fail .InvalidHandshake }
+            return .Ready(move message)
+        },
+        _ => fail .InvalidHandshake,
+    }
+}
+
+pub fn Handshake.poll_dial(mut state: Handshake, s: Stream) -> Step<ftll.protocol.Welcome>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if !state.dialer || state.done { fail .InvalidHandshake }
+    errdefer { state.done = true }
+    if flush_handshake(mut state,s)? is .Wait(w) { return .Wait(w) }
+    match handshake_message(mut state,s)? {
+        .Wait(w) => return .Wait(w),
+        .Ready(.Refused(r)) => fail .Refused(move r),
+        .Ready(.Welcome(w)) => {
+            if w.protocol != ftll.protocol.PROTOCOL_VERSION || w.max_frame < MIN_FRAME { fail .InvalidHandshake }
+            state.done = true
+            return .Ready(move w)
+        },
+        _ => fail .InvalidHandshake,
+    }
+}
+
+pub fn Handshake.poll_accept(mut state: Handshake, s: Stream, welcome: ftll.protocol.Welcome,
+    admit: ftll.protocol.Hello -> Option<ftll.protocol.Refusal>) -> Step<ftll.protocol.Hello>
+    needs { OpenSsl, std.os.Libc, std.sys.Clock } fails { LinkError } {
+    if state.dialer || state.done || welcome.protocol != ftll.protocol.PROTOCOL_VERSION || welcome.max_frame < MIN_FRAME { fail .InvalidHandshake }
+    errdefer { state.done = true }
+    if state.hello.is_none() {
+        let hello = match handshake_message(mut state,s)? {
+            .Wait(w) => return .Wait(w),
+            .Ready(.Hello(h)) => move h,
+            _ => fail .InvalidHandshake,
+        }
+        state.refusal = check_version(hello,welcome)
+        if state.refusal.is_none() { state.refusal = admit(hello) }
+        if state.refusal is .Some(r) { prepare(mut state,.Refused(r.clone()))? }
+        else { prepare(mut state,.Welcome(welcome.clone()))? }
+        state.hello = .Some(move hello)
+    }
+    let result = flush_handshake(mut state,s) catch {
+        e => { if state.refusal is .Some(r) { fail .Refused(r.clone()) }; fail e },
+    }
+    if result is .Wait(w) { return .Wait(w) }
+    state.done = true
+    if state.refusal is .Some(r) { fail .Refused(r.clone()) }
+    let .Some(hello) = state.hello else { fail .InvalidHandshake }
+    .Ready(hello.clone())
+}
