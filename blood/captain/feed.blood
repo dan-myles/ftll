@@ -60,7 +60,10 @@ pub fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, now: i64) ne
     if !rows.is_empty() && db.integer("SELECT EXISTS(SELECT 1 FROM captains WHERE archived=0)", [])? != 0 {
         let fed = rows[0][0].integer()?
         through = std.num.min(last, fed + 512)
-        for row in mirror.query("SELECT seq,json FROM events WHERE seq>?1 AND seq<=?2 AND json_extract(json,'$.event') IN ('run.finished','thread.status_changed','thread.deleted') ORDER BY seq", [.Integer(fed), .Integer(through)])? {
+        for row in mirror.query("SELECT seq,json,thread FROM events WHERE seq>?1 AND seq<=?2 AND json_extract(json,'$.event') IN ('run.finished','thread.status_changed','thread.deleted') ORDER BY seq", [.Integer(fed), .Integer(through)])? {
+            if row[2] is .Text(t) {
+                if db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(t.clone())])? is .Some(pin) && pin != log { continue }
+            }
             let seq = row[0].integer()?
             let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
             record(db, mirror, machine, event, "$log:$seq", now)?

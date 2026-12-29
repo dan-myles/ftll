@@ -30,7 +30,8 @@ pub struct Located {
 }
 
 pub fn locate(db: ftll.store.Db, dir: str, id: str) -> Option<Located> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
-    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+    let pin = db.optional("SELECT holder FROM transfer_moves WHERE thread=?1", [.Text(id.clone())])?
+    for row in db.query("SELECT log,machine FROM mirrors WHERE ?1 IS NULL OR log=?1", [nullable(pin)])? {
         let log = row[0].text()?
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)

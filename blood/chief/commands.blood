@@ -25,7 +25,7 @@ priv fn open_chief(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sql
     if ftll.captain.read(db, "chief", ftll.protocol.captain.AGENTS, .None)?.revision == 0 {
         let _ = ftll.captain.revise(db, ftll.captain.Change { id: "chief", path: ftll.protocol.captain.AGENTS, text: CHARTER, actor: .System, expected: .Some(0) }, now)?
     }
-    if ftll.captain.read(db, "chief", "skills/canvas.md", .None)?.text != CANVAS {
+    if db.integer("SELECT count(*) FROM captain_drive WHERE captain='chief' AND path='skills/canvas.md' AND actor='system' AND text=?1", [.Text(CANVAS)])? == 0 {
         let _ = ftll.captain.revise(db, ftll.captain.Change { id: "chief", path: "skills/canvas.md", text: CANVAS, actor: .System }, now)?
     }
 }

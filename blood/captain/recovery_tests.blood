@@ -17,6 +17,14 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
         assert tool(db, "worker", "p", "c", r#"{"action":"read","path":"NOTES.md"}"#, 4)?.error == .Some(true)
         assert read(db, "c", "NOTES.md", .None)?.text == "plan\n"
         assert db.last_seq()? == 1
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let _ = reconcile(db, dir, DriveCursor {})?
+        let path = "$dir/captains/c/NOTES.md"
+        std.sys.Fs.remove(path)?
+        let _ = reconcile(db, dir, DriveCursor {})?
+        assert std.sys.Fs.read(path)? == std.bytes.of_str("plan\n")
     }
 }
 

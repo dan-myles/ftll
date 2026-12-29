@@ -2,7 +2,9 @@ namespace ftll.captain
 
 priv fn create(db: ftll.store.Db, id: str, placing: Placing, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
     let row = db.query("SELECT project,name,sessions FROM captains WHERE id=?1", [.Text(id.clone())])?
-    let command = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[0][0].text()? }, title: .Some(row[0][1].text()?), model: placing.model.clone() }
+    let request_args: Vec<ftll.store.Value> = [.Text(placing.request.clone())]
+    let title = db.optional("SELECT json_extract(command,'$.title') FROM outbox WHERE request=?1", request_args)? ?? row[0][1].text()?
+    let command = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[0][0].text()? }, title: .Some(title), model: placing.model.clone() }
     let machine = placing.machine.value
     match dispatch(db, placing.request, machine, command, now)? {
         .Pending => return
@@ -131,8 +133,10 @@ priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.
         return
     }
     let .Some(found) = locate(db, dir, pm)? else { return }
+    let existing = db.optional("SELECT o.machine FROM captain_wakes w JOIN outbox o ON o.request='captain/'||w.captain||'/wake/'||w.id||'/'||w.attempt WHERE w.captain=?1 AND w.state='sending'", args)?
+    if found.running && existing.is_none() { return }
+    if send(db, id, pm, existing ?? found.machine.clone(), now)? { return }
     if found.running { return }
-    if send(db, id, pm, found.machine, now)? { return }
     for sent in db.query("SELECT run FROM captain_wakes WHERE captain=?1 AND state='sent' LIMIT 1", args)? {
         if sent[0] is .Text(run) {
             let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, false)?
@@ -153,6 +157,17 @@ pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, st
         let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
         defer ftll.store.close(move mirror)
         feed(db, mirror, row[1].text()?, now)?
+    }
+    for row in db.query("SELECT captain,thread FROM captain_deleting ORDER BY at,thread LIMIT 50", [])? {
+        let id = row[0].text()?
+        let thread = row[1].text()?
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        if locate(db, dir, thread)? is .Some(found) {
+            let _ = dispatch(db, "captain/$id/delete/$thread", found.machine, .ThreadDelete { thread: found.thread.id.clone() }, now)?
+        }
+        let _ = db.execute("DELETE FROM captain_deleting WHERE thread=?1", [.Text(thread.clone())])?
+        db.commit()?
     }
     for id in db.strings("SELECT id FROM captains c WHERE archived=0 AND (thread IS NULL OR placing IS NOT NULL OR alert IS NOT NULL OR EXISTS(SELECT 1 FROM captain_inbox WHERE captain=c.id AND wake IS NULL) OR EXISTS(SELECT 1 FROM captain_wakes WHERE captain=c.id AND state IN ('sending','sent')))", [])? {
         db.batch("BEGIN IMMEDIATE")?

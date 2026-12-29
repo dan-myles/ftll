@@ -1,0 +1,83 @@
+namespace ftll.captain
+
+priv fn kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let meta = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    .Some(meta.kind)
+}
+
+priv fn copy_file(dir: str, id: str, file: File, nonce: str) needs { std.sys.Fs } fails { std.sys.IoError, ftll.construct.Rejected } {
+    ftll.protocol.captain.check_id(ftll.protocol.captain.CaptainId { value: id.clone() }) catch { e => fail reject("invalid", e.message) }
+    ftll.protocol.captain.check_path(file.path) catch { e => fail reject("invalid", e.message) }
+    let parts = file.path.split("/")
+    let folders: Vec<str> = ["captains", id.clone()]
+    if parts.len() == 2 { folders.push(parts[0].clone()) }
+    let folder = dir.clone()
+    for part in folders {
+        folder.push("/$part")
+        let k = kind(folder)?
+        if k.is_none() { std.sys.Fs.create_dir_mode(folder, 448)? }
+        else if k != .Some(.Dir) { fail reject("forbidden", "Unsafe Drive folder") }
+    }
+    let target = "$dir/captains/$id/${file.path}"
+    if kind(target)? is .Some(k) {
+        if k != .File { fail reject("forbidden", "Unsafe Drive file") }
+        if (try std.sys.Fs.read(target)) is .Ok(bytes) && bytes == std.bytes.of_str(file.text) { return }
+    }
+    let temp = "$folder/.$nonce.ftll-tmp"
+    let fd = std.sys.Fs.open(temp, .ReadWriteCreateNew)?
+    errdefer { std.sys.Fs.remove(temp) ?? () }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(file.text))?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.rename(temp, target)?
+}
+
+priv fn sweep(dir: str, ids: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = "$dir/captains"
+    if kind(root)? != .Some(.Dir) { return }
+    for entry in std.sys.Fs.list(root)? {
+        if entry.kind != .Dir { continue }
+        let id = entry.name
+        if (try ftll.protocol.captain.check_id(ftll.protocol.captain.CaptainId { value: id.clone() })) is .Err(_) { continue }
+        let folders: Vec<str> = [""]
+        for name in ftll.protocol.captain.FOLDERS { folders.push("/$name") }
+        folders.push("/memory")
+        for suffix in folders {
+            let folder = "$root/$id$suffix"
+            if kind(folder)? != .Some(.Dir) { continue }
+            for item in std.sys.Fs.list(folder)? {
+                if item.kind != .File { continue }
+                let path = if suffix.is_empty() { item.name.clone() } else { "${suffix[1..]}/${item.name}" }
+                if item.name.ends_with(".ftll-tmp") || (!ids.contains(id) && (try ftll.protocol.captain.check_path(path)) is .Ok(_)) {
+                    std.sys.Fs.remove("$folder/${item.name}")?
+                }
+            }
+        }
+    }
+}
+
+// Keep this cursor with the disk worker. A new process always checks every
+// current revision, including files whose rename was interrupted.
+pub struct DriveCursor {
+    pub through: i64 = 0
+    pub captains: str = "-"
+}
+
+pub fn reconcile(db: ftll.store.Db, dir: str, cursor: DriveCursor) -> DriveCursor needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected, std.sys.IoError } {
+    let last = db.integer("SELECT coalesce(max(id),0) FROM captain_drive", [])?
+    let ids_key = db.optional("SELECT group_concat(id) FROM (SELECT id FROM captains ORDER BY id)", [])? ?? ""
+    if ids_key != cursor.captains {
+        let ids: Set<str> = Set.new()
+        for id in db.strings("SELECT id FROM captains", [])? { let _ = ids.insert(id.clone()) }
+        sweep(dir, ids)?
+    }
+    if cursor.through < last {
+        for row in db.query("SELECT captain,path,revision,text,hex(randomblob(16)) FROM captain_drive d WHERE id>?1 AND id<=?2 AND revision=(SELECT max(revision) FROM captain_drive WHERE captain=d.captain AND path=d.path)", [.Integer(cursor.through), .Integer(last)])? {
+            copy_file(dir, row[0].text()?, File { path: row[1].text()?, revision: row[2].integer()?.to_u64(), text: row[3].text()? }, row[4].text()?)?
+        }
+    }
+    DriveCursor { through: last, captains: ids_key }
+}
