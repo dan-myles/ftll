@@ -1,0 +1,17 @@
+namespace ftll.construct
+
+pub service DreamChief default DreamChief.Unavailable {
+    fn nightly(db: ftll.store.Db, project: str, slot: i64, now: i64) -> Option<str> fails { ftll.store.Error }
+    fn reserve(db: ftll.store.Db, dir: str, request: str, now: i64) fails { ftll.store.Error, Rejected }
+    fn brief() -> str fails { Rejected }
+    fn inputs(db: ftll.store.Db, thread: str, now: i64) -> str fails { ftll.store.Error, Rejected }
+    fn proposals(db: ftll.store.Db, thread: str, habits: Vec<str>) fails { ftll.store.Error, Rejected }
+}
+
+pub layer DreamChief.Unavailable: DreamChief {
+    fn nightly(_db: ftll.store.Db, _project: str, _slot: i64, _now: i64) -> Option<str> fails { ftll.store.Error } { .None }
+    fn reserve(_db: ftll.store.Db, _dir: str, _request: str, _now: i64) fails { ftll.store.Error, Rejected } { fail unsupported() }
+    fn brief() -> str fails { Rejected } { fail unsupported() }
+    fn inputs(_db: ftll.store.Db, _thread: str, _now: i64) -> str fails { ftll.store.Error, Rejected } { fail unsupported() }
+    fn proposals(_db: ftll.store.Db, _thread: str, _habits: Vec<str>) fails { ftll.store.Error, Rejected } { fail unsupported() }
+}
