@@ -8,32 +8,8 @@ priv fn clean(value: std.json.Value, secrets: Vec<str>) -> str fails { ftll.cons
     move safe
 }
 
-priv fn relay(mut child: std.sys.IoChild, info: std.json.Value, msg: std.json.Value, mask: Vec<str>, number: u64)
-    -> Option<str> needs { std.sys.Clock } fails { ftll.construct.Rejected } {
-    let method = required(msg,"method")?
-    let .Some(id) = msg.get_view("id") else {
-        if method != "notifications/initialized" {
-            let raw = msg.encode()
-            defer raw.zeroize()
-            send_line(mut child,raw,std.sys.Clock.now()+30000000000)?
-        }
-        return .None
-    }
-    if !id.is_number() && !id.is_str() && !id.is_null() { fail backend() }
-    let result = if method == "initialize" { clean(info,mask)? } else {
-        let params = if msg.get_view("params") is .Some(p) { p.encode() } else { "{}" }
-        defer params.zeroize()
-        let raw = "{\"jsonrpc\":\"2.0\",\"id\":$number,\"method\":${std.json.encode(method)},\"params\":$params}"
-        defer raw.zeroize()
-        let answer = rpc(mut child,raw,number)?
-        defer wipe_json(move answer)
-        clean(answer,mask)?
-    }
-    .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
-}
-
-priv fn bridge_local(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
-    -> http.Response needs { Host } fails { ftll.construct.Rejected } {
+priv fn bridge_local(peer: i32, pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
+    -> http.Response needs { Host,std.os.Libc } fails { ftll.construct.Rejected } {
     if req.method() == .Delete { return http.Response.empty(200) }
     if req.method() != .Post { return http.Response.wrong_method("POST") }
     let msg = std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail backend() }
@@ -41,23 +17,23 @@ priv fn bridge_local(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, db: ft
     let now = std.sys.Clock.now()
     let handle = std.sync.Shared.with_mutex(pool) { mut table => bridge_slot(mut table,server.name,now)? }
     defer release_slot(move handle)
-    std.sync.Shared.with_mutex(handle) { mut slot => exchange(mut slot,db,dir,server,msg)? }
+    relay_messages(peer,handle,db,dir,server,msg)?
 }
 
-priv fn relay_messages(mut child: std.sys.IoChild, info: std.json.Value, msg: std.json.Value, mask: Vec<str>)
-    -> http.Response needs { std.sys.Clock } fails { ftll.construct.Rejected } {
+priv fn relay_messages(peer: i32, handle: view std.sync.Shared<std.sync.Mutex<Slot>>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, msg: std.json.Value)
+    -> http.Response needs { Host,std.os.Libc } fails { ftll.construct.Rejected } {
     let body = ""
     if msg is .List { items } {
         if items.len() > 128 { fail backend() }
         for i in 0..items.len() {
-            if relay(mut child,info,items[i],mask,i+2)? is .Some(answer) {
+            if relay(peer,handle,db,dir,server,items[i])? is .Some(answer) {
                 body.push(if body.is_empty() { "[" } else { "," })
                 body.push(answer)
                 if body.len() > ANSWER_LIMIT { fail backend() }
             }
         }
         if !body.is_empty() { body.push("]") }
-    } else { body = relay(mut child,info,msg,mask,2)? ?? "" }
+    } else { body = relay(peer,handle,db,dir,server,msg)? ?? "" }
     if body.is_empty() { return http.Response.empty(202) }
     http.Response.text(200,move body).with_content_type("application/json")
 }

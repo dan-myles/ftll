@@ -17,11 +17,23 @@ the OpenSSL archive and system trust roots from ftll.link.
 Remote HTTP requires TLS except on loopback. Tests exercise local stdio,
 refusal of an untrusted certificate and a loopback session with SSE.
 
-The listener serializes local requests per entry. It resolves the environment
-again under that lock. Changed definitions and values replace the process,
-and loss of secret scope refuses the call. An idle sweep runs every 30
-seconds and retires entries after 15 minutes. The catalog test checks a
-counter across calls, expiry, secret masking and revocation.
+Each local entry shares one child. The gateway resolves the environment
+again before each call. Changes to the definition or values replace the
+child. Losing secret scope refuses the call. An idle sweep runs every 30
+seconds and retires entries after 15 minutes.
+
+replies.blood assigns each call a number within the current child generation.
+Callers take turns writing queued lines and reading available replies. They
+wait outside the lock with a delay capped at 20 ms. A disconnected client
+loses its pending entry. The child can finish work already sent. Its late
+reply cannot reach a different client. The gateway does not forward a bare
+client cancellation ID because different connections can reuse that ID.
+
+The catalog test checks two out-of-order replies to clients using the same
+ID. A result and an error both echo a test credential. Both arrive masked.
+A TCP probe compared Rust with Blood using one sleeping call, one abandoned
+call and 39 fast calls against one process. All fast calls completed before
+the sleeper and the late reply did not change the next result.
 
 Register ftll.loadouts.executor_subject(). Create runtime() once for the
 listener, call start(state, dir) after migration, route executor work to
@@ -47,4 +59,4 @@ true. The first startup replaces live tokens in one transaction with vault
 references, clears old SQLite cells and checkpoints the WAL. Later starts
 skip converted rows. The command line and environment cannot enable it.
 Existing URLs keep working on Blood. The switch does not rewrite old
-backups. The listener uses 16 workers with a limited environment.
+backups. The listener uses 64 workers with a limited environment.

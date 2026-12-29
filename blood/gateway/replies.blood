@@ -1,0 +1,190 @@
+namespace ftll.gateway
+
+priv enum Ticket {
+    Sent
+    Ready(str)
+    Waiting(u64,u64)
+}
+
+// A pipe can fill halfway through a JSON line. Keep the suffix with
+// its process so that neither a concurrent write nor cancellation can
+// splice another call into it.
+priv struct Outgoing {
+    id: u64
+    text: str
+    offset: u64 = 0
+    notification: bool = false
+}
+
+priv fn enqueue(mut run: Running, id: u64, move text: str, notification: bool) fails { ftll.construct.Rejected } {
+    text.push("\n")
+    if run.queued + text.len() > ANSWER_LIMIT { text.zeroize(); fail backend() }
+    run.queued += text.len()
+    run.writes.push(Outgoing { id,text: move text,notification })
+}
+
+priv fn flush_line(mut run: Running) -> bool fails { ftll.construct.Rejected } {
+    if run.writes.is_empty() { return false }
+    let start = run.writes[0].offset
+    let end = run.writes[0].text.len()
+    let n = run.child.write_some(run.writes[0].text[start..end]) catch { e =>
+        if e.kind == .WouldBlock { return false } else { fail backend() }
+    }
+    if n == 0 { fail backend() }
+    run.writes[0].offset += n
+    run.queued -= n
+    if start+n == end {
+        let sent = run.writes.remove(0) catch { _ => fail backend() }
+        sent.text.zeroize()
+        if sent.notification && run.pending.contains(sent.id) { run.pending.insert(sent.id,"sent") }
+    }
+    true
+}
+
+// IDs from independent HTTP connections can coincide. The child sees
+// only our sequence. A replacement process has a new generation.
+priv fn submit_message(mut run: Running, msg: std.json.Value, mask: Vec<str>, generation: u64)
+    -> Ticket fails { ftll.construct.Rejected } {
+    let method = required(msg,"method")?
+    let .Some(id) = msg.get_view("id") else {
+        // A client cancellation has no unique identity across HTTP
+        // connections. Never let it target another caller's internal ID.
+        if method != "notifications/initialized" && method != "notifications/cancelled" {
+            let number = run.next
+            run.next += 1
+            enqueue(mut run,number,msg.encode(),true)?
+            run.pending.insert(number,"")
+            return .Waiting(generation,number)
+        }
+        return .Sent
+    }
+    if !id.is_number() && !id.is_str() && !id.is_null() { fail backend() }
+    if method == "initialize" {
+        let result = clean(run.info,mask)?
+        return .Ready("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
+    }
+    let number = run.next
+    run.next += 1
+    let params = if msg.get_view("params") is .Some(p) { p.encode() } else { "{}" }
+    defer params.zeroize()
+    let raw = "{\"jsonrpc\":\"2.0\",\"id\":$number,\"method\":${std.json.encode(method)},\"params\":$params}"
+    enqueue(mut run,number,move raw,false)?
+    run.pending.insert(number,"")
+    .Waiting(generation,number)
+}
+
+priv fn dispatch_line(mut run: Running, line: [u8]) fails { ftll.construct.Rejected } {
+    let .Ok(value) = try std.json.Value.parse_bytes(line) else { return }
+    defer wipe_json(move value)
+    let .Some(id) = value.get_view("id") else { return }
+    if value.get_view("method").is_some() {
+        if !id.is_number() && !id.is_str() { return }
+        let error = "{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"
+        enqueue(mut run,0,move error,false)?
+        return
+    }
+    let .Some(number) = id.as_u64() else { return }
+    let .Some(answer) = run.pending.get_view(number) else { return }
+    if answer.is_empty() { run.pending.insert(number,value.encode()) }
+}
+
+// Any waiting request may drain the pipe. Read only what is already
+// available, preserving partial lines and all replies in the same read.
+priv fn pump(mut run: Running) -> bool fails { ftll.construct.Rejected } {
+    let wrote = flush_line(mut run)?
+    let start = run.input.len()
+    let n = run.child.read_stdout_within(mut run.input,0) catch { e =>
+        if e.kind == .TimedOut { return wrote } else { fail backend() }
+    }
+    if n == 0 { fail backend() }
+    let from: u64 = 0
+    for i in start..run.input.len() {
+        if run.input.byte(i) != 10 { continue }
+        if i-from <= ANSWER_LIMIT {
+            let bytes = run.input.view_of()[from..i].to_vec()
+            defer bytes.zeroize()
+            dispatch_line(mut run,bytes)?
+        }
+        from = i+1
+    }
+    if from > 0 {
+        let rest = run.input.view_of()[from..run.input.len()].to_vec()
+        defer rest.zeroize()
+        run.input.truncate_zeroize(0)
+        run.input.push_bytes(rest)
+    }
+    if run.input.len() > ANSWER_LIMIT { fail backend() }
+    true
+}
+
+priv fn restore_run(mut slot: Slot,move run: Running) needs { std.sys.Process } {
+    let previous = std.mem.replace(mut slot.current,.Some(move run))
+    if move previous is .Some(other) { stop_bridge(move other) }
+}
+
+priv fn forget_call(mut slot: Slot, generation: u64, id: u64) needs { std.sys.Process } {
+    if generation != slot.generation { return }
+    if move slot.current.take() is .Some(run) {
+        if run.pending.remove(id) is .Some(raw) { raw.zeroize() }
+        for i in 0..run.writes.len() {
+            if run.writes[i].id == id && run.writes[i].offset == 0 {
+                if run.writes.try_remove(i) is .Some(cancelled) {
+                    run.queued -= cancelled.text.len()
+                    cancelled.text.zeroize()
+                }
+                break
+            }
+        }
+        restore_run(mut slot,move run)
+    }
+}
+
+priv fn poll_call(mut slot: Slot, generation: u64, id: u64) -> (Option<str>,bool)
+    needs { std.sys.Process } fails { ftll.construct.Rejected } {
+    if generation != slot.generation { fail backend() }
+    let .Some(run) = move slot.current.take() else { fail backend() }
+    errdefer stop_bridge(move run)
+    let ready = run.pending.get_view(id) is .Some(reply) && !reply.is_empty()
+    let progressed = if ready { false } else { pump(mut run)? }
+    let result: Option<str> = if ready { run.pending.remove(id) } else { .None }
+    restore_run(mut slot,move run)
+    (move result,progressed)
+}
+
+priv fn relay(peer: i32, handle: view std.sync.Shared<std.sync.Mutex<Slot>>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, msg: std.json.Value)
+    -> Option<str> needs { Host,std.os.Libc } fails { ftll.construct.Rejected } {
+    let mask: Vec<str> = []
+    defer wipe_strings(move mask)
+    let ticket = std.sync.Shared.with_mutex(handle) { mut slot => submit(mut slot,db,dir,server,msg,mut mask)? }
+    await_answer(peer,handle,msg,mask,move ticket)?
+}
+
+priv fn await_answer(peer: i32, handle: view std.sync.Shared<std.sync.Mutex<Slot>>, msg: std.json.Value, mask: Vec<str>,move ticket: Ticket)
+    -> Option<str> needs { std.sys.Clock,std.sys.Process,std.os.Libc } fails { ftll.construct.Rejected } {
+    if ticket is .Ready(value) { return .Some(value.clone()) }
+    let .Waiting(generation,number) = ticket else { return .None }
+    defer { std.sync.Shared.with_mutex(handle) { mut slot => forget_call(mut slot,generation,number) } }
+    let deadline = std.sys.Clock.now()+1200000000000
+    let delay: i64 = 1
+    while !std.tasks.scope_cancelled() && std.sys.Clock.now() < deadline {
+        if peer >= 0 && std.os.term_poll(peer,std.os.POLLIN,0) > 0 { fail backend() }
+        let (result,progressed) = std.sync.Shared.with_mutex(handle) { mut slot => poll_call(mut slot,generation,number)? }
+        if result is .Some(raw) {
+            defer raw.zeroize()
+            let .Some(id) = msg.get_view("id") else { return .None }
+            let reply = std.json.Value.parse(raw) catch { _ => fail backend() }
+            defer wipe_json(move reply)
+            if reply.get_view("error") is .Some(error) {
+                let safe = clean(error,mask)?
+                return .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"error\":$safe}")
+            }
+            let .Some(value) = reply.get_view("result") else { fail backend() }
+            let safe = clean(value,mask)?
+            return .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$safe}")
+        }
+        if progressed { delay = 1; continue }
+        std.sys.Clock.sleep(std.time.millis(delay))
+        delay = std.num.min(20,delay*2)
+    }
+    fail backend()
+}

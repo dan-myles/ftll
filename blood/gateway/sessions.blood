@@ -1,15 +1,21 @@
 namespace ftll.gateway
 
-// Each entry serializes its own stdio exchange. Never hold the table lock
+// Each entry shares one child. Never hold the table lock
 // while resolving credentials, starting a process or waiting for a reply.
 priv linear struct Running {
     child: std.sys.IoChild
     identity: str
     info: std.json.Value
+    next: u64 = 2
+    input: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192)
+    pending: Map<u64,str> = Map.new()
+    writes: Vec<Outgoing> = []
+    queued: u64 = 0
 }
 
 priv linear struct Slot {
     current: Option<Running> = .None
+    generation: u64 = 0
 }
 
 priv linear struct Bridge {
@@ -27,14 +33,19 @@ priv fn bridges() -> std.sync.Shared<std.sync.Mutex<Bridges>> {
 }
 
 priv fn stop_bridge(move running: Running) needs { std.sys.Process } {
-    let Running { child,info,.. } = move running
+    let Running { child,info,input,pending,writes,.. } = move running
+    input.zeroize()
+    for i in 0..writes.len() { writes[i].text.zeroize() }
+    for id in pending.keys() {
+        if pending.remove(id) is .Some(raw) { raw.zeroize() }
+    }
     defer wipe_json(move info)
     std.sys.IoChild.abort(move child)
 }
 
 priv fn release_slot(move handle: std.sync.Shared<std.sync.Mutex<Slot>>) needs { std.sys.Process } {
     std.sync.Shared.release_mutex_with(move handle) { move slot =>
-        let Slot { current } = move slot
+        let Slot { current,.. } = move slot
         if move current is .Some(running) { stop_bridge(move running) }
     }
 }
@@ -87,14 +98,12 @@ priv fn start_bridge(command: Vec<str>, cwd: Option<str>, move env: Vec<str>, id
     Running { child: move child,identity: identity.clone(),info: move info }
 }
 
-priv fn exchange(mut slot: Slot, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, msg: std.json.Value)
-    -> http.Response needs { Host } fails { ftll.construct.Rejected } {
+priv fn submit(mut slot: Slot, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, msg: std.json.Value, mut mask: Vec<str>)
+    -> Ticket needs { Host } fails { ftll.construct.Rejected } {
     // The request could have waited for an earlier call. Resolve the
     // definition again inside the entry lock before using a live child.
     let current = entry(db,server.name)?
     let .Local { command,env,cwd } = current.transport else { fail backend() }
-    let mask: Vec<str> = []
-    defer wipe_strings(move mask)
     let names: Vec<str> = []
     // Resolve each time, including scope checks. A rotated value or an
     // edited definition retires the process before it can receive input.
@@ -112,11 +121,8 @@ priv fn exchange(mut slot: Slot, db: ftll.store.Db, dir: str, server: ftll.proto
     let existing = slot.current.take()
     let running = if move existing is .Some(old) {
         if old.identity == identity && (try old.child.try_wait()) is .Ok(.None) { move old }
-        else { stop_bridge(move old); start_bridge(command,cwd,resolved.clone(),identity)? }
-    } else { start_bridge(command,cwd,resolved.clone(),identity)? }
-    errdefer stop_bridge(move running)
-    let response = relay_messages(mut running.child,running.info,msg,mask)?
-    let previous = std.mem.replace(mut slot.current,.Some(move running))
-    if move previous is .Some(other) { stop_bridge(move other) }
-    move response
+        else { slot.generation += 1; stop_bridge(move old); start_bridge(command,cwd,resolved.clone(),identity)? }
+    } else { slot.generation += 1; start_bridge(command,cwd,resolved.clone(),identity)? }
+    defer restore_run(mut slot,move running)
+    submit_message(mut running,msg,mask,slot.generation)?
 }
