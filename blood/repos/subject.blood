@@ -5,6 +5,7 @@ pub fn subject() -> ftll.construct.Subject {
         name: "repos"
         steps: []
         commands: ["placement.repo_add","placement.github_repos","placement.github_budget","git.publish_owners","issue.list","issue.view","issue.act","pr.list","pr.view","pr.diff","pr.act"]
+        uplinks: ["repos.forge","repos.fetch","repos.review_read","repos.issue_read","repos.pull_read"]
         events: []
         jobs: ["refresh"]
     }

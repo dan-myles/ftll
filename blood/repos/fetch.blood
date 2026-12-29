@@ -11,13 +11,12 @@ priv fn copy_refs(m: Mirror, machine: ftll.protocol.MachineId, extra: Option<Ext
 
 pub fn fetch(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId, reference: ftll.protocol.FetchRef) -> str
     needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
-    let p = for item in Checkouts.projects()? {
-        if item.id == project && !item.sidebar.scratch { break item.clone() }
-    } else { fail reject("Missing project.") }
-    let present = for checkout in p.checkouts { if checkout.machine == machine { break true } } else { false }
-    let .Some(url) = p.remote else { fail reject("No upstream.") }
-    let .Some(key) = p.repo else { fail reject("Missing repository.") }
-    if !present || ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) { fail reject("Checkout or upstream changed.") }
+    fetch_ref(machine,project,reference,true)?
+}
+
+priv fn fetch_ref(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId, reference: ftll.protocol.FetchRef, force: bool) -> str
+    needs { Checkouts, std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random } fails { ftll.construct.Rejected } {
+    let (key,url) = checkout_origin(machine,project)?
     let name = match reference {
         .Default => "HEAD"
         .Branch(branch) if ftll.protocol.branch_ok(branch) => "refs/heads/$branch"
@@ -27,7 +26,7 @@ pub fn fetch(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId,
     Checkouts.lock(key)?
     defer Checkouts.unlock(key)
     let m = open(Checkouts.root(),url)?
-    refresh(m,true)?
+    refresh(m,force || reference is .Pull(_))?
     let tip = git(m.path,["rev-parse","--verify","$name^{commit}"])?
     if !oid(tip) { fail reject("Invalid upstream revision.") }
     let extra: Option<Extra> = .None

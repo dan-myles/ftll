@@ -30,7 +30,6 @@ priv fn edit(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, mac
 pub layer Routed(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.construct.Config,live: view ftll.construct.Live): Links
     needs { std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Env,ftll.link.OpenSsl } {
     fn reserve(target: str, _request: str, add: ftll.protocol.machine.SshAdd) -> bool fails { ftll.construct.Rejected } {
-        if add.install == .Some(true) { fail bad("Service installation is unavailable. Use an SSH link instead.") }
         let started = std.time.wall_ns()/1000000
         let result = std.sync.Shared.with_mutex(state) { mut s => reserve_job(mut s,target,add,started) }
         if result < 0 { fail ftll.construct.Rejected { code: "conflict",message: "An SSH job for this destination has different options." } }

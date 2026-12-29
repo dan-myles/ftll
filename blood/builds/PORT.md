@@ -1,6 +1,6 @@
 # Construct builds
 
-Register `subject()` as `build` on the commander database. Dispatch its commands
+Call `register(mut all)` for the commander database. Dispatch its commands
 and the `place` job through `serve_work(dir,work,live)`. Register `tool` with the agent tool router.
 Use `Routed(db,dir,live)` with the tool router’s authenticated `Agent` layer.
 

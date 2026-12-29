@@ -1,6 +1,6 @@
 # Construct rentals
 
-Register `subject()` in the commander database. Route provision commands and
+Call `register(mut all)` for the commander database. Route provision commands and
 the `reconcile` job to `handle`. This package requires FFI permission for the
 existing vault and SQLite dependencies. Keep Rust until the host supplies
 the services and verifies restart, cancellation and pairing together.
@@ -28,7 +28,7 @@ provider client or live service install in this package.
 An ambiguous create keeps its reservation after cancellation until the machine
 is found. After the provider's 24-hour idempotency window it needs manual
 reconciliation. A persisted pairing interrupted by a crash can require Retry.
-Detailed failure reporting and fleet integration remain. A failed drain may leave a
+Detailed failure reporting and fleet controls remain. A failed drain may leave a
 machine cordoned. Verify old vault references before cutover. Use `contribute`
 for the admin fleet snapshot.
 
@@ -55,3 +55,7 @@ The CLI adapter `serve_work` reads status and writes guards. It refuses
 provider operations and reports outstanding rentals on reconciliation when
 the provider transport is unavailable. Existing rentals still need an active
 provider controller to enforce their deadlines.
+
+With the assembled Blood CLI on loopback, the Rust client read the initial
+guard, set one slot and a seven-dollar cap, and read those values back.
+The isolated ledger had no rental intents.

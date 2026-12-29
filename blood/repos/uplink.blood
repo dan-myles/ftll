@@ -1,0 +1,67 @@
+namespace ftll.repos
+
+// The satellite names a checkout, never the upstream to use with the
+// Construct's credentials. Resolve both from one registry snapshot.
+priv fn origin(p: ftll.protocol.Project, machine: ftll.protocol.MachineId) -> (ftll.protocol.RepoKey,str)
+    fails { ftll.construct.Rejected } {
+    if p.sidebar.scratch || !(p.checkouts.any { c => c.machine == machine }) {
+        fail ftll.construct.Rejected { code: "forbidden",message: "No checkout of this project here." }
+    }
+    let .Some(url) = p.remote else { fail reject("Missing project remote.") }
+    let .Some(key) = p.repo else { fail reject("Missing repository.") }
+    if ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) { fail reject("Project remote changed.") }
+    (key.clone(),url.clone())
+}
+
+priv fn checkout_origin(machine: ftll.protocol.MachineId, project: ftll.protocol.ProjectId) -> (ftll.protocol.RepoKey,str)
+    needs { Checkouts } fails { ftll.construct.Rejected } {
+    for p in Checkouts.projects()? {
+        if p.id == project { return origin(p,machine)? }
+    }
+    fail reject("Missing project.")
+}
+
+priv fn github_origin(pair: (ftll.protocol.RepoKey,str)) -> ftll.protocol.RepoKey fails { ftll.construct.Rejected } {
+    let (key,_) = pair
+    if key.parts()[0] != "github.com" { fail reject("Expected a GitHub repository.") }
+    key.clone()
+}
+
+priv fn read_uplink(machine: ftll.protocol.MachineId, cmd: ftll.protocol.machine.Request, authenticated: bool) -> str
+    needs { Checkouts,GitHub } fails { ftll.construct.Rejected } {
+    match cmd {
+        .RepoForge => {
+            let forge: ftll.protocol.Forge = if authenticated { .Ready { login: .None } } else { .CommanderSignedOut }
+            std.json.encode(ftll.protocol.CoreReply.Forge { forge })
+        }
+        .RepoIssueRead { thread,number } => {
+            let project = Checkouts.checkout(machine,thread)?
+            let key = github_origin(origin(project,machine)?)?
+            std.json.encode(thread_issue(key,number)?)
+        }
+        .RepoReviewRead { project,read } => {
+            let key = github_origin(checkout_origin(machine,project)?)?
+            std.json.encode(review(key,read)?)
+        }
+        .RepoPullRead { project,selector,fresh } => {
+            let key = github_origin(checkout_origin(machine,project)?)?
+            std.json.encode(thread_pull(key,selector,fresh)?)
+        }
+        _ => fail reject("Unexpected repository read.")
+    }
+}
+
+test "a satellite can only read its own checkout at the registered upstream" {
+    let machine = ftll.protocol.MachineId { value: "worker" }
+    let url = "https://github.com/owner/project.git"
+    let p = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "project" },name: "project",path: "/src",created_at: 1,
+        checkouts: [ftll.protocol.placement.Checkout { machine: machine.clone(),path: "/src" }],
+        repo: ftll.protocol.RepoKey.remote(url),remote: .Some(url.clone()) }
+    let _ = origin(p,machine)?
+    assert (try origin(p,ftll.protocol.MachineId { value: "other" })).is_err()
+    p.remote = .Some("https://github.com/owner/other.git")
+    assert (try origin(p,machine)).is_err()
+    p.remote = .Some(url.clone())
+    p.sidebar.scratch = true
+    assert (try origin(p,machine)).is_err()
+}

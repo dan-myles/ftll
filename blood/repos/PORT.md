@@ -55,3 +55,11 @@ permission errors and invalid replies do not use this fallback. The host
 keeps a PullFeed per account and repository, passes notification and issue
 event pages to observe, then publishes changes returned from refresh. Feed
 polling and app delivery still need a host. Autopilot uses fresh reads.
+
+The repos subject handles authenticated fetch, forge, review, issue and pull
+uplinks. Each requires a current link generation. Project reads also check
+the machine’s checkout and the recorded remote. Issue reads resolve the
+thread on that machine. Forwarded create and publish still require a trusted
+action from the broker and are not registered as independent uplinks.
+A disposable satellite registered on loopback, received the signed-out
+forge reply and was refused fetch and pull reads for an unknown project.

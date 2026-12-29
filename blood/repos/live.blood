@@ -165,6 +165,19 @@ pub fn serve(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: ftll.c
             if failed { fail reject("Some repository mirrors could not refresh.") }
             return ""
         }
+        if work is .Uplink { machine,generation,json,.. } {
+            link.check_origin(machine,generation)?
+            let host = ftll.protocol.MachineId { value: machine.clone() }
+            let cmd = std.json.decode<ftll.protocol.machine.Request>(json) catch { _ => fail reject("Invalid repository uplink.") }
+            if cmd is .RepoFetch { project,reference,refresh } {
+                return std.json.encode(fetch_ref(host,project,reference,refresh)?)
+            }
+            let user = session_account(state,dir)?
+            defer release(move user)
+            provide { Http(state,dir,user),CachedGitHub } {
+                return read_uplink(host,cmd,!user.token.is_empty())?
+            }
+        }
         // A clone uses Git's own credentials. Do not unlock the GitHub vault
         // or run gh merely to send a repository to another machine.
         if work is .Command { request,json,.. } && (try std.json.decode<ftll.protocol.placement.Command>(json)) is .Ok(.RepoAdd { url,machine,destination }) {

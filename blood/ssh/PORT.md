@@ -14,16 +14,16 @@ for SSH work, and use `contribute(mut snapshot,jobs(state))` for admin views.
 The connect job runs one queued add or one due reconnect. The broker checks
 the registered machine and owns the child. Only a successful registration
 is saved. Removal writes the updated settings before asking the broker to
-detach. Service installation is refused before copying while the remote CLI
-lacks the install command. Byte-level copy progress and full diagnostic
+detach. Service installs use a five-minute pairing for the chosen machine. Byte-level copy progress and full diagnostic
 parity remain.
 
 The parser test rejects malformed and duplicate fields. A temporary loopback
 OpenSSH server exercised probe, copy of a harmless fixture through a quoted
 path, version and digest readback, remember and forget, and refusal of unknown
-and changed keys. No real satellite service was installed.
+and changed keys. A fixture checked join and service arguments in order.
+No real satellite service was installed.
 
-A disposable CLI harness provided the handlers and Fleet layer. The reference
+With the assembled Blood CLI, the reference
 Rust client followed an add through local OpenSSH, copied a Blood satellite,
 and saw it register. After a Construct restart the saved target logged in
 again. Removing it during reconnect cleared the file and detached the link.
