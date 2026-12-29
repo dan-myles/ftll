@@ -1,0 +1,57 @@
+namespace ftll.canvas
+
+priv fn face(mut batch: Vec<ui.engine.TriInst>,a: ui.canvas.Pt,b: ui.canvas.Pt,c: ui.canvas.Pt,d: ui.canvas.Pt,ink: ui.Color) {
+    batch.push(ui.engine.tri_solid(a.x,a.y,b.x,b.y,c.x,c.y,ink,1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_CA))
+    batch.push(ui.engine.tri_solid(a.x,a.y,c.x,c.y,d.x,d.y,ink,1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_AB))
+}
+
+@derive(Copy)
+priv struct Shelf {
+    a: ui.canvas.Pt,b: ui.canvas.Pt,c: ui.canvas.Pt,d: ui.canvas.Pt,height: f32,lifted: bool,index: u64,
+}
+
+priv fn shelves(n: ftll.protocol.canvas.Node,r: Box,live: Live) -> Vec<Shelf> {
+    let count = num(n,"n",live,6.0).clamp(1.0,24.0).to_u64()
+    let lift = num(n,"lift",live,((count+1)/2).to_f32())
+    let depth = r.h*num(n,"depth",live,0.16).clamp(0.04,0.4)
+    let dy = (r.h-depth)/count.to_f32()
+    let gap = (dy*0.12).min(ftll.design.SPACE_X2)
+    let rise = depth*0.65
+    let out: Vec<Shelf> = []
+    for j in 0..count {
+        let i = count-j
+        let lifted = i.to_f32() == lift
+        let x = r.x+if lifted { 0.0 } else { r.w*0.23 }
+        let y = r.y+(i-1).to_f32()*dy+rise+if lifted { gap } else { 0.0 }
+        out.push(Shelf { a: point(x,y),b: point(x+r.w*0.52,y+depth-rise),
+            c: point(x+r.w*0.77,y+depth-2.0*rise),d: point(x+r.w*0.25,y-rise),height: dy-gap,lifted,index: i-1 })
+    }
+    out
+}
+
+priv fn surface(mut batch: Vec<ui.engine.TriInst>,a: ui.canvas.Pt,b: ui.canvas.Pt,c: ui.canvas.Pt,d: ui.canvas.Pt,
+    t: ftll.design.Theme,ink: ui.Color,count: u64,seed: f32) {
+    face(mut batch,a,b,c,d,t.base)
+    face(mut batch,a,b,c,d,ink.scale_alpha(0.16))
+    for i in 0..count {
+        let u = hash(i.to_f32(),seed,0.0)
+        let v = hash(i.to_f32(),seed,1.0)
+        let x = a.x+u*(b.x-a.x)+v*(d.x-a.x)
+        let y = a.y+u*(b.y-a.y)+v*(d.y-a.y)
+        quad(mut batch,Box { x,y,w: 1.6,h: 1.6 },ink.scale_alpha(0.1+0.72*hash(i.to_f32(),seed,2.0)))
+    }
+}
+
+priv fn slabs(mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,live: Live,t: ftll.design.Theme,mut budget: u64) {
+    let stack = shelves(n,r,live)
+    let grains = std.num.min(4000,budget)/(stack.len()+2)
+    for s in stack {
+        let ink = if s.lifted { t.palette.sage } else { t.palette.silver }
+        let top = if s.index == 0 || s.lifted { grains } else { 0 }
+        let seed = (s.index+1).to_f32()
+        surface(mut batch,s.a,s.b,s.c,s.d,t,ink,top,seed)
+        surface(mut batch,s.a,s.b,s.b.translate(0.0,s.height),s.a.translate(0.0,s.height),t,ink,grains*2/3,seed+32.0)
+        surface(mut batch,s.b,s.c,s.c.translate(0.0,s.height),s.b.translate(0.0,s.height),t,ink,grains/3,seed+64.0)
+        budget -= top+grains
+    }
+}

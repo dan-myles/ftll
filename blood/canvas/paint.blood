@@ -18,9 +18,9 @@ priv fn quad(mut c: Vec<ui.engine.TriInst>, r: Box, ink: ui.Color) {
 priv struct Field { program: Option<Program> = .None, values: Vec<f32> = [], constant: Option<f32> = .None }
 
 priv fn field(n: ftll.protocol.canvas.Node, key: str, live: Live) -> Field {
-    let .Some(v) = n.props.get_view(key) else { return Field {} }
+    let .Some(v) = n.props.lookup(key) else { return Field {} }
     if v is .Expr(src) {
-        let .Ok(p) = try compile_expr(src.clone()) else { return Field {} }
+        let .Ok(p) = try compile_expr(src) else { return Field {} }
         let values = inputs(p,live)
         return Field { program: .Some(p),values }
     }
@@ -122,6 +122,9 @@ priv fn paint(mut c: ui.canvas.Ctx, mut batch: Vec<ui.engine.TriInst>, n: ftll.p
             let p = g.along(progress)
             c.arc(p,ftll.design.SPACE_X1,0.0,std.f32.TAU,stroke(ink,ftll.design.SPACE_X1))
         },
+        "slabs" => slabs(mut batch,n,r,live,t,mut budget),
+        "chart" => draw_chart(mut c,mut batch,n,r,t,live),
+        "path" => draw_path(mut c,mut batch,n,r,t,live,weight),
         "graph" => {
             let d = graph(n,r)
             for (a,b) in d.edges { c.line(d.points[a],d.points[b],stroke(t.line_strong,weight)) }

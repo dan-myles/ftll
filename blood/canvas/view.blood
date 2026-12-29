@@ -7,6 +7,9 @@ pub struct State {
     pub images: Map<str,ui.ImageId> = Map.new(),
     pub steps: Map<str,u64> = Map.new(),
     pub seconds: f32 = 0.0,
+    pub beside_chat: bool = false,
+    pub hold: Option<Hold> = .None,
+    priv labels: Map<str,str> = Map.new(),
     priv since: Map<str,u64> = Map.new(),
     priv revisions: Map<str,u64> = Map.new(),
 }
@@ -14,17 +17,21 @@ pub struct State {
 pub fn state(doc: ftll.protocol.canvas.Document) -> State { State { doc: doc.clone() } }
 
 pub fn State.observe(mut s: State, now_ms: u64) {
+    let labels: Map<str,str> = Map.new()
     let revisions: Map<str,u64> = Map.new()
     let since: Map<str,u64> = Map.new()
     for n in s.doc.nodes {
         if n.act.is_none() { continue }
         let key = n.id.as_str().to_owned()
-        let same = s.revisions.lookup(key) == .Some(n.rev)
+        let now = armed_label(s,n)
+        let same = s.revisions.lookup(key) == .Some(n.rev) && s.labels.lookup(key) == .Some(now.clone())
+        labels.insert(key.clone(),now)
         since.insert(key.clone(),if same { s.since.get(key) ?? now_ms } else { now_ms })
         revisions.insert(key,n.rev)
     }
     s.revisions = revisions
     s.since = since
+    s.labels = labels
 }
 
 pub enum Event {
@@ -36,13 +43,22 @@ priv fn current(s: State, n: ftll.protocol.canvas.Node) -> u64 {
     s.steps.get(n.id.as_str()) ?? num(n,"value",s.live,0.0).clamp(0.0,255.0).to_u64()
 }
 
+priv fn armed_label(s: State,n: ftll.protocol.canvas.Node) -> str {
+    let action = if n.kind == "whatif" { confirm_chip(n,current(s,n),s.queue) } else { chip(n,s.queue) }
+    if action is .Some(ch) { return ch.words.clone() }
+    ""
+}
+
 pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
     match event {
         .Preview { node,step } => {
             let .Some(n) = s.doc.node(node) else { return .None }
             if n.kind == "whatif" {
                 if n.props.lookup("stops") is .Some(.List(items)) {
-                    if step < items.len() { s.steps.insert(node.as_str().to_owned(),step) }
+                    if step < items.len() && current(s,n) != step {
+                        s.steps.insert(node.as_str().to_owned(),step)
+                        s.observe(now_ms)
+                    }
                 }
             }
             .None
@@ -51,6 +67,7 @@ pub fn State.handle(mut s: State, event: Event, now_ms: u64) -> Option<Effect> {
             let .Some(n) = s.doc.node(node) else { return .None }
             let .Some(start) = s.since.lookup(node.as_str()) else { return .None }
             if s.revisions.lookup(node.as_str()) != .Some(n.rev) || revision != n.rev || now_ms < start || now_ms-start < ARM_MS { return .None }
+            if s.labels.lookup(node.as_str()) != .Some(words.clone()) { return .None }
             if step is .Some(i) {
                 if current(s,n) != i { return .None }
                 let .Some(label) = confirm_chip(n,i,s.queue) else { return .None }
@@ -152,14 +169,19 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
                         ftll.design.button(mut v,t,"$i",pair.before,move msg,ftll.design.Button { tone: if i == step { .Primary } else { .Quiet } })
                     }
                 }
+                if !stops.is_empty() {
+                    v.on_drag() { drag =>
+                        let step = (drag.ratio_x()*(stops.len()-1).to_f32()).round().to_u64()
+                        .Some(send(.Preview { node: n.id.clone(),step }))
+                    }
+                }
             }
         },
-        "decided" | "slabs" => {
-            let key = if n.kind == "slabs" { "labels" } else { "items" }
+        "decided" => {
+            let key = "items"
             if n.props.lookup(key) is .Some(.List(items)) {
                 for i in 0..std.num.min(items.len(),24) {
                     let text = show_value(items[i],s.live)
-                    if n.kind == "slabs" { ftll.design.rule(mut v,t,"line$i") }
                     label(mut v,t,"item$i",text,ftll.design.FONT_UI,ink)
                 }
             }
@@ -181,7 +203,15 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
 
 pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size, send: |move Event| -> M) {
     let work = Box { w: size.w,h: size.h }
+    if s.beside_chat {
+        let (chat,docked) = chat_place(s.doc.chat,s.hold,size)
+        if docked {
+            work.x = if chat.x+chat.w*0.5 < size.w*0.5 { chat.x+chat.w } else { 0.0 }
+            work.w = if work.x > 0.0 { size.w-work.x } else { chat.x }
+        }
+    }
     let known = solve(s.doc,work,s.live)
+    let overrides = projections(s)
     let base = v.style(ui.Style { bg: .Some(t.base) })
     v.stack("canvas",ui.Box { style: base, ..ui.Box.fixed(size.w,size.h) }) { mut v =>
         let budget: u64 = 6000
@@ -198,7 +228,9 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
             let .Some(g) = known.lookup(n.id.as_str()) else { continue }
             if !is_mark(n.kind) { continue }
             v.canvas_static("marks-${n.id.as_str()}",size) { mut c =>
-                paint(mut c,mut batch,n,g,t,s.live,s.seconds,mut budget)
+                if overrides.lookup(n.id.as_str()) is .Some(preview) {
+                    paint(mut c,mut batch,preview,g,t,s.live,s.seconds,mut budget)
+                } else { paint(mut c,mut batch,n,g,t,s.live,s.seconds,mut budget) }
             }
         }
         v.tris(batch)
@@ -231,4 +263,26 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
             }
         }
     }
+}
+
+priv fn projections(s: State) -> Map<str,ftll.protocol.canvas.Node> {
+    let out: Map<str,ftll.protocol.canvas.Node> = Map.new()
+    for n in s.doc.nodes {
+        if n.kind != "whatif" { continue }
+        let .Some(.List(stops)) = n.props.lookup("stops") else { continue }
+        let index = current(s,n)
+        if index >= stops.len() { continue }
+        let .Ok(pair) = try show_value(stops[index],s.live).split_once(":") else { continue }
+        let .Ok(value) = try number(pair.before) else { continue }
+        let key = token(n,"prop")
+        let target = token(n,"on")
+        for dest in s.doc.nodes {
+            if dest.id.as_str() != target || !is_mark(dest.kind) || !dest.act.is_none() { continue }
+            let preview = dest.clone()
+            preview.props.insert(key.clone(),.Num(value.to_f32()))
+            out.insert(target.clone(),preview)
+            break
+        }
+    }
+    out
 }

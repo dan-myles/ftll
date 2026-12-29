@@ -1,0 +1,26 @@
+namespace ftll.canvas
+
+@derive(Copy)
+pub struct Hold { pub side: ftll.protocol.canvas.Side,pub width: f32 }
+
+pub fn chat_place(wish: ftll.protocol.canvas.ChatPlace, hold: Option<Hold>, size: ui.Size) -> (Box,bool) {
+    let w = size.w
+    let h = size.h
+    let rail: f32 = 104.0
+    if w < 640.0 { return (Box { x: rail,w: (w-rail).max(0.0),h },true) }
+    let least = (w*0.4).min(520.0).max(400.0)
+    let widest = (w*0.45).min(560.0).max(least)
+    let place = wish
+    if hold is .Some(local) { place = .Dock { side: local.side,width: local.width } }
+    match place {
+        .Dock { side,width } => {
+            let width = width.clamp(least,widest)
+            (Box { x: if side == .Left { rail } else { w-width },w: width,h },true)
+        },
+        .Float { x,y,w: width,h: height } => {
+            let a = width.resolve(w).clamp(least,widest)
+            let b = height.resolve(h).clamp((h*0.6).max(420.0).min(h),h)
+            (Box { x: x.resolve(w).clamp(rail.min(w-a),w-a),y: y.resolve(h).clamp(0.0,h-b),w: a,h: b },false)
+        },
+    }
+}

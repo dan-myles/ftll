@@ -1,0 +1,95 @@
+namespace ftll.canvas
+
+priv fn separators(s: str, mut at: u64) {
+    while at < s.len() {
+        let ch = s.byte(at)
+        if ch != 44 && ch != 32 && ch != 9 && ch != 10 && ch != 13 { break }
+        at += 1
+    }
+}
+
+priv fn coordinate(s: str, mut at: u64) -> f32 fails { Refused } {
+    separators(s,mut at)
+    let start = at
+    if byte(s,at) == 43 || byte(s,at) == 45 { at += 1 }
+    while digit(byte(s,at)) || byte(s,at) == 46 { at += 1 }
+    let n = number(s[start..at])?
+    if n.abs() > 4.0 { fail Refused { why: "Path coordinates range from -4 to 4." } }
+    n.to_f32()
+}
+
+priv fn path_point(s: str,mut at: u64,r: Box) -> ui.canvas.Pt fails { Refused } {
+    let x = coordinate(s,mut at)?
+    let y = coordinate(s,mut at)?
+    point(r.x+x*r.w,r.y+y*r.h)
+}
+
+priv fn lerp(a: ui.canvas.Pt,b: ui.canvas.Pt,t: f32) -> ui.canvas.Pt {
+    point(mix(a.x,b.x,t),mix(a.y,b.y,t))
+}
+
+@derive(Copy)
+priv struct Segment { a: ui.canvas.Pt, b: ui.canvas.Pt, root: ui.canvas.Pt }
+priv struct Trace { parts: Vec<Segment> = [], length: f32 = 0.0 }
+
+priv fn trace(n: ftll.protocol.canvas.Node,r: Box) -> Trace fails { Refused } {
+    let s = token(n,"d")
+    if s.is_empty() { s = "M0 .8 C.32 .8 .68 .2 1 .2" }
+    let count: u64 = 0
+    for i in 0..s.len() { if s.byte(i) == 81 || s.byte(i) == 67 { count += 1 } }
+    let steps = std.num.min(24,1+384/std.num.max(count,1))
+    let out = Trace {}
+    let at: u64 = 0
+    let root = point(0.0,0.0)
+    let last = root
+    for i in 0..128 {
+        separators(s,mut at)
+        if at == s.len() { break }
+        let op = s.byte(at)
+        at += 1
+        if op == 77 {
+            root = path_point(s,mut at,r)?
+            last = root
+            continue
+        }
+        if i == 0 || (op != 76 && op != 90 && op != 81 && op != 67) { fail Refused { why: "Expected M L Q C Z." } }
+        let a = last
+        let b = if op == 90 { root } else { path_point(s,mut at,r)? }
+        let curve = op == 81 || op == 67
+        let c = if curve { path_point(s,mut at,r)? } else { b }
+        let d = if op == 67 { path_point(s,mut at,r)? } else { c }
+        let k = if curve { steps } else { 1 }
+        for j in 1..=k {
+            let t = j.to_f32()/k.to_f32()
+            let ab = lerp(a,b,t)
+            let bc = lerp(b,c,t)
+            let abc = lerp(ab,bc,t)
+            let p = if op == 67 { lerp(abc,lerp(bc,lerp(c,d,t),t),t) } else if curve { abc } else { b }
+            out.parts.push(Segment { a: last,b: p,root })
+            out.length += last.dist(p)
+            last = p
+        }
+    }
+    separators(s,mut at)
+    if at != s.len() { fail Refused { why: "A path takes at most 128 commands." } }
+    out
+}
+
+priv fn draw_path(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,t: ftll.design.Theme,live: Live,weight: f32) {
+    let .Ok(path) = try trace(n,r) else { return }
+    let left = num(n,"trim",live,1.0).clamp(0.0,1.0)*path.length
+    let fill = token(n,"fill")
+    let ink = colour(t,token(n,"line"))
+    for segment in path.parts {
+        if left <= 0.0 { break }
+        let a = segment.a
+        let b = segment.b
+        let len = a.dist(b)
+        if len > left { b = lerp(a,b,left/len) }
+        if !fill.is_empty() && batch.len() < 24576 {
+            batch.push(ui.engine.tri_solid(segment.root.x,segment.root.y,a.x,a.y,b.x,b.y,colour(t,fill),1.0,ui.engine.NO_CLIP,0))
+        }
+        c.line(a,b,stroke(ink,weight))
+        left -= len
+    }
+}

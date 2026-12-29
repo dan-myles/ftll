@@ -105,3 +105,19 @@ test "reject excessive counts, unknown live data, timers and external actions" {
         "d = dial value={@machine:one.password}","e = text delay=2001ms",r#"f = open "Visit" "https://example.org""#])?
     assert errors.len() == 5 && doc.nodes.len() == 1
 }
+
+test "changed queue labels must settle again before an answer" {
+    let doc = ftll.protocol.canvas.Document { revision: 0 }
+    assert draw(mut doc,["go = decide choice:1"])?.is_empty()
+    let s = state(doc)
+    let item = ftll.protocol.QueueEntry { key: "choice:1",kind: .Question,at: 0,title: "Ship?",options: ["Wait"] }
+    s.queue.push(item.clone())
+    s.observe(10)
+    let event = Event.Press { node: doc.nodes[0].id.clone(),revision: doc.nodes[0].rev,words: "Ship",step: .None }
+    item.options = ["Ship"]
+    s.queue = [item]
+    assert s.handle(event,800).is_none()
+    s.observe(810)
+    assert s.handle(event,1000).is_none()
+    assert s.handle(event,1210).is_some()
+}

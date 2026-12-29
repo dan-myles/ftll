@@ -1,0 +1,105 @@
+namespace ftll.canvas
+
+priv fn chart(n: ftll.protocol.canvas.Node,r: Box,live: Live) -> Option<ftll.chart.Plot> {
+    let kind: ftll.chart.Kind = match token(n,"kind") {
+        "scatter" => .Scatter,"bar" => .Bar,"area" => .Area,_ => .Line,
+    }
+    let s = ftll.chart.Spec { kind,series: [] }
+    if n.props.lookup("spec") is .Some(raw) {
+        let json = show_value(raw,live)
+        if json.len() > LINE_BYTES { return .None }
+        let .Ok(spec) = try ftll.chart.checked(json) else { return .None }
+        s = spec.clone()
+    } else {
+        let series = ftll.chart.Series { name: "" }
+        let values: Vec<ftll.protocol.canvas.Value> = []
+        match n.props.lookup("series") {
+            .Some(.List(items)) => values = items.clone(),
+            .Some(.Live(b)) => {
+                let key = live_key(b)
+                if live.series.lookup(key) is .Some(data) {
+                    let start = data.len()-std.num.min(120,data.len())
+                    for i in start..data.len() { values.push(.Num(data[i])) }
+                } else if live.numbers.lookup(key) is .Some(x) { values.push(.Num(x)) }
+            },
+            _ => return .None,
+        }
+        for i in 0..values.len() {
+            let key = "${i+1}"
+            let value = scalar(values[i],1.0,live,std.f32.NAN).to_f64()
+            if values[i] is .Text(text) {
+                let pair = text.rsplit_once(":") ?? std.text.Pair { before: key.clone(),after: text.clone() }
+                key = pair.before
+                value = std.num.parse_f64(pair.after) ?? std.f64.NAN
+            }
+            if kind == .Scatter { series.points.push([std.num.parse_f64(key) ?? std.f64.NAN,value]) }
+            else {
+                series.values.push(.Some(value))
+                s.x.categories.push(key)
+            }
+        }
+        s.series.push(series)
+    }
+    let .Ok(plot) = try ftll.chart.layout(s,r.w.to_f64()) else { return .None }
+    .Some(plot.clone())
+}
+
+priv fn chart_at(r: Box,p: ftll.chart.Plot,a: ftll.chart.Point) -> ui.canvas.Pt {
+    point(r.x+r.w*(a.x/p.width).to_f32(),r.y+r.h*(a.y/p.height).to_f32())
+}
+
+priv fn chart_ink(t: ftll.design.Theme,tone: ftll.chart.Tone) -> ui.Color {
+    match tone {
+        .Series(i) => match i { 0 => t.palette.silver,1 => t.palette.copper,2 => t.palette.sage,_ => t.palette.pink },
+        .Line => t.line,.LineStrong => t.line_strong,.Ink2 => t.ink2,.Ink3 => t.ink3,
+    }
+}
+
+priv fn draw_chart(mut c: ui.canvas.Ctx,mut batch: Vec<ui.engine.TriInst>,n: ftll.protocol.canvas.Node,r: Box,t: ftll.design.Theme,live: Live) {
+    let .Some(p) = chart(n,r,live) else { return }
+    for mark in p.marks {
+        match mark {
+            .Rule { a,b,tone } => c.line(chart_at(r,p,a),chart_at(r,p,b),stroke(chart_ink(t,tone),1.0)),
+            .Dot { at,tone } => c.arc(chart_at(r,p,at),2.0,0.0,std.f32.TAU,stroke(chart_ink(t,tone),3.0)),
+            .Stroke { points,tone } => {
+                for i in 1..points.len() {
+                    c.line(chart_at(r,p,points[i-1]),chart_at(r,p,points[i]),stroke(chart_ink(t,tone),2.0))
+                }
+            },
+            .Fill { path,tone,alpha } => {
+                if alpha < 1.0 {
+                    // Area paths walk the series forward and the baseline backward.
+                    let pts: Vec<ui.canvas.Pt> = []
+                    for seg in path {
+                        match seg {
+                            .Move(a) | .Line(a) => pts.push(chart_at(r,p,a)),
+                            _ => (),
+                        }
+                    }
+                    for i in 1..(pts.len()/2) {
+                        if batch.len() >= 24576 { break }
+                        let k = pts.len()-i
+                        face(mut batch,pts[i-1],pts[i],pts[k-1],pts[k],chart_ink(t,tone).scale_alpha(alpha.to_f32()))
+                    }
+                    continue
+                }
+                let root = point(0.0,0.0)
+                let prev = root
+                for seg in path {
+                    let next = match seg {
+                        .Move(a) => { root = chart_at(r,p,a)
+                            prev = root
+                            continue },
+                        .Line(a) => chart_at(r,p,a),
+                        .Quad { to,.. } => chart_at(r,p,to),
+                        .Close => root,
+                    }
+                    if batch.len() < 24576 {
+                        batch.push(ui.engine.tri_solid(root.x,root.y,prev.x,prev.y,next.x,next.y,chart_ink(t,tone).scale_alpha(alpha.to_f32()),1.0,ui.engine.NO_CLIP,ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA))
+                    }
+                    prev = next
+                }
+            },
+        }
+    }
+}

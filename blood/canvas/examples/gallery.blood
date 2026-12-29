@@ -2,11 +2,15 @@ namespace ftll.canvas.gallery
 
 pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
     provide { std.sys.Host, ui.WindowHost } {
+        let compile: Vec<u64> = []
+        let apply: Vec<u64> = []
+        let streamed: Vec<u64> = []
         let failed = false
         let args = std.os.args()
         for path in args {
-            if path == "--snap" { continue }
+            if path == "--snap" || path == "--budgets" { continue }
             let input = std.sys.Fs.read_text(path)?
+            let patches: Vec<Vec<ftll.protocol.canvas.Op>> = []
             let doc = ftll.protocol.canvas.Document { revision: 0 }
             let c = ftll.canvas.compiler()
             let lines = input.lines()
@@ -19,21 +23,54 @@ pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
             }
             for i in 0..lines.len() {
                 let line = lines[i].clone()
-                let why = match c.line(doc,line) {
+                let start = std.perf.now_ns()
+                let result = c.line(doc,line)
+                let middle = std.perf.now_ns()
+                let why = match result {
                     .Nothing => continue,
                     .Refused(reason) => reason.clone(),
                     .Ops(ops) => match try ftll.canvas.apply_ops(mut doc,ops) {
-                        .Ok(_) => continue, .Err(e) => e.why.clone(),
+                        .Ok(_) => {
+                            compile.push(middle-start)
+                            apply.push(std.perf.now_ns()-middle)
+                            if args.contains("--budgets") { patches.push(ops.clone()) }
+                            continue
+                        }, .Err(e) => e.why.clone(),
                     },
                 }
                 failed = true
                 std.sys.Stdio.write_out("$path:${i+1} $why\n")?
+            }
+            if args.contains("--budgets") {
+                let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
+                std.sys.write_text(".snaps/$name.json",std.json.encode(patches))?
+                let check = ftll.protocol.canvas.Document { revision: 0 }
+                let replay = ftll.canvas.compiler()
+                let stream = ftll.canvas.resume()
+                let _ = stream.push("```canvas\n")
+                for line in lines {
+                    let _ = stream.push(line)
+                    let start = std.perf.now_ns()
+                    for complete in stream.push("\n") {
+                        if replay.line(check,complete.text) is .Ops(ops) {
+                            if (try ftll.canvas.apply_ops(mut check,ops)).is_err() { return 3 }
+                            streamed.push(std.perf.now_ns()-start)
+                        }
+                    }
+                }
+                if check.revision != doc.revision { return 3 }
             }
             if args.contains("--snap") {
                 let name = (path.rsplit_once("/") ?? std.text.Pair { before: "",after: path.clone() }).after
                 if !snapshot(doc,".snaps/$name-dark.png",true) || !snapshot(doc,".snaps/$name-light.png",false) { return 2 }
             }
             std.sys.Stdio.write_out("$path ${doc.revision} patches, ${doc.nodes.len()} nodes\n")?
+        }
+        if !streamed.is_empty() {
+            compile.sort()
+            apply.sort()
+            streamed.sort()
+            std.sys.Stdio.write_out("p95 ns compile=${compile[(compile.len()-1)*95/100]} apply=${apply[(apply.len()-1)*95/100]} streamed=${streamed[(streamed.len()-1)*95/100]}\n")?
         }
         if failed { 1 } else { 0 }
     }

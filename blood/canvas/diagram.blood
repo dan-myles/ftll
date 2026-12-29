@@ -2,12 +2,13 @@ namespace ftll.canvas
 
 priv fn is_mark(kind: str) -> bool {
     match kind {
-        "line" | "circle" | "dial" | "timeline" | "spark" | "strand" | "field" | "grains" | "graph" | "path" | "chart" => true,
+        "slabs" | "line" | "circle" | "dial" | "timeline" | "spark" | "strand" | "field" | "grains" | "graph" | "path" | "chart" => true,
         _ => false,
     }
 }
 
 priv struct Diagram {
+    ids: Vec<str> = [],
     names: Vec<str> = [],
     edges: Vec<(u64,u64)> = [],
     points: Vec<ui.canvas.Pt> = [],
@@ -22,6 +23,7 @@ priv fn graph(n: ftll.protocol.canvas.Node, r: Box) -> Diagram {
         let .Text(s) = item else { continue }
         let pair = s.split_once(":") ?? std.text.Pair { before: s.clone(),after: s.clone() }
         if ids.contains(pair.before) { continue }
+        d.ids.push(pair.before.clone())
         ids.insert(pair.before,d.names.len())
         d.names.push(pair.after)
     }
@@ -88,6 +90,28 @@ priv fn caption<M>(mut v: ui.View<M>,t: ftll.design.Theme,key: str,p: ui.canvas.
 
 priv fn annotations<M>(mut v: ui.View<M>, t: ftll.design.Theme, n: ftll.protocol.canvas.Node, g: Geometry, live: Live) {
     let id = n.id.as_str()
+    if n.kind == "slabs" {
+        let .Some(.List(items)) = n.props.lookup("labels") else { return }
+        for shelf in shelves(n,g.rect,live) {
+            if shelf.index < items.len() && shelf.height >= ftll.design.SPACE_X5 {
+                let p = shelf.a.mid(shelf.b).translate(0.0,shelf.height*0.5-ftll.design.SPACE_X2)
+                caption(mut v,t,"shelf$id-${shelf.index}",p,show_value(items[shelf.index],live))
+            }
+        }
+        return
+    }
+    if n.kind == "chart" {
+        let .Some(p) = chart(n,g.rect,live) else { return }
+        for i in 0..p.labels.len() {
+            let a = p.labels[i]
+            caption(mut v,t,"axis$id-$i",chart_at(g.rect,p,a.at).translate(0.0,-ftll.design.SPACE_X3),a.text)
+        }
+        for i in 0..p.legend.len() {
+            let a = p.legend[i]
+            caption(mut v,t,"legend$id-$i",chart_at(g.rect,p,a.at),a.text)
+        }
+        return
+    }
     if n.kind == "graph" {
         let d = graph(n,g.rect)
         for i in 0..d.points.len() { caption(mut v,t,"graph$id-$i",d.points[i].translate(0.0,ftll.design.SPACE_X3),d.names[i]) }

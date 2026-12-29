@@ -175,6 +175,15 @@ pub fn solve(doc: ftll.protocol.canvas.Document, work: Box, live: Live) -> Map<s
             flow = flow.max(rect.y+rect.h+gap)
         }
         let g = placed(n,rect,parent,known,live)
+        if n.kind == "graph" {
+            let d = graph(n,rect)
+            for i in 0..d.points.len() {
+                let p = d.points[i]
+                known.insert("${n.id.as_str()}.${d.ids[i]}",Geometry {
+                    rect: Box { x: p.x,y: p.y,w: 0.0,h: 0.0 },start: p,end: p,bend: p,
+                })
+            }
+        }
         known.insert(n.id.as_str().to_owned(),g)
     }
     known
