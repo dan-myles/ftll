@@ -1,0 +1,118 @@
+namespace ftll.figure
+
+priv struct Branch { name: str, order: f32, tip: Option<u64> = .None }
+priv struct Commit {
+    branch: u64, parent: Option<u64>, merged: Option<u64> = .None, picked: Option<u64> = .None
+    name: str = "", tag: str = "", kind: str = "NORMAL", x: f32 = 0.0, y: f32 = 0.0
+}
+
+priv fn git_graph(header: str,lines: [str]) -> Picture fails { Unsupported } {
+    let vertical = match header {
+        "gitGraph" | "gitGraph:" | "gitGraph LR:" | "gitGraph LR" => false,
+        "gitGraph TB:" | "gitGraph BT:" | "gitGraph TB" | "gitGraph BT" => true,
+        _ => fail Unsupported {},
+    }
+    let lanes: Vec<Branch> = [Branch { name: "main",order: 0.0 }]
+    let commits: Vec<Commit> = []
+    let active: u64 = 0
+    let margin: f32 = 92.0
+    let stride: f32 = 74.0
+    for line in body(lines)? {
+        let tokens = parts(line.replace("id:\"","id: \"").replace("tag:\"","tag: \""),32)?
+        if tokens.is_empty() { continue }
+        let op = tokens[0]
+        let commit = Commit { branch: active,parent: lanes[active].tip }
+        let i: u64 = 1
+        let order = lanes.len().to_f32()
+        if op == "branch" || op == "checkout" || op == "switch" || op == "merge" {
+            if tokens.len() < 2 || tokens[1].is_empty() { fail Unsupported {} }
+            let index = lanes.len()
+            for k in 0..lanes.len() { if lanes[k].name == tokens[1] { index = k; break } }
+            if op == "branch" {
+                if index != lanes.len() || index >= 12 { fail Unsupported {} }
+                if tokens.len() == 4 && tokens[2] == "order:" { order = number(tokens[3])? }
+                margin = margin.max(width(tokens[1])+24.0)
+                let tip = lanes[active].tip
+                lanes.push(Branch { name: tokens[1].clone(),order,tip })
+                active = index
+                continue
+            }
+            if index == lanes.len() { fail Unsupported {} }
+            if op != "merge" { active = index; continue }
+            if index == active || lanes[index].tip.is_none() { fail Unsupported {} }
+            commit.merged = lanes[index].tip
+            i = 2
+        } else if op != "commit" && op != "cherry-pick" { fail Unsupported {} }
+        while i < tokens.len() {
+            if i+1 >= tokens.len() { fail Unsupported {} }
+            let value = tokens[i+1]
+            match tokens[i] {
+                "id:" => commit.name = clean(value)?,
+                "tag:" => commit.tag = clean(value)?,
+                "type:" => commit.kind = value.clone(),
+                "parent:" => (),
+                _ => fail Unsupported {},
+            }
+            i += 2
+        }
+        if op == "cherry-pick" {
+            if commit.name.is_empty() { fail Unsupported {} }
+            for j in 0..commits.len() {
+                if commits[j].name == commit.name { commit.picked = .Some(j); break }
+            }
+            if commit.picked.is_none() { fail Unsupported {} }
+        }
+        if commits.len() >= 40 { fail Unsupported {} }
+        stride = stride.max(width(commit.name)+18.0).max(width(commit.tag)+24.0)
+        lanes[active].tip = .Some(commits.len())
+        commits.push(move commit)
+    }
+    if commits.is_empty() { fail Unsupported {} }
+    let cross = if vertical { margin.max(stride+20.0) } else { 88.0 }
+    let step = if vertical { 64.0 } else { stride }
+    let pad = if vertical { 44.0 } else { margin }
+    let length = pad+step*commits.len().to_f32()+10.0
+    let breadth = cross*lanes.len().to_f32()
+    let p = if vertical { Picture { w: breadth,h: length } } else { Picture { w: length,h: breadth } }
+    let coords: Vec<f32> = []
+    for i in 0..lanes.len() {
+        let rank: u64 = 0
+        for j in 0..lanes.len() {
+            if lanes[j].order < lanes[i].order || (lanes[j].order == lanes[i].order && j < i) { rank += 1 }
+        }
+        let pos = (rank.to_f32()+0.5)*cross
+        coords.push(pos)
+        let x = if vertical { pos-cross*0.5+5.0 } else { 8.0 }
+        let y = if vertical { 8.0 } else { pos-14.0 }
+        let w = if vertical { cross-10.0 } else { margin-12.0 }
+        tile(mut p,x,y,w,28.0,6.0,i)
+        label(mut p,x,y+5.0,w,13.0,lanes[i].name)
+    }
+    for i in 0..commits.len() {
+        let lane = commits[i].branch
+        let index = if header.contains("BT") { commits.len()-1-i } else { i }
+        let pos = pad+(index.to_f32()+0.5)*step
+        let x = if vertical { coords[lane] } else { pos }
+        let y = if vertical { pos } else { coords[lane] }
+        commits[i].x = x
+        commits[i].y = y
+        let c = commits[i]
+        for link in [c.parent,c.merged,c.picked] {
+            let .Some(j) = link else { continue }
+            let prior = commits[j]
+            let tint = series(if link == c.parent { lane } else { prior.branch })
+            p.paths.push(Path { x: prior.x,y: prior.y,u:x,v:y,curve: true,vertical,tint: .Some(tint),weight: 2.0,dashed: link == c.picked })
+        }
+        let radius = if c.kind == "HIGHLIGHT" { 2.0 } else { 7.0 }
+        tile(mut p,x-7.0,y-7.0,14.0,14.0,radius,lane,true)
+        if c.merged.is_some() || c.picked.is_some() { frame(mut p,x-3.0,y-3.0,6.0,6.0,3.0,true) }
+        if c.kind == "REVERSE" { label(mut p,x-10.0,y-10.0,20.0,14.0,"×") }
+        if !c.name.is_empty() { label(mut p,x-stride*0.5,y+10.0,stride,12.0,c.name) }
+        if !c.tag.is_empty() {
+            let w = width(c.tag)+16.0
+            tile(mut p,x-w*0.5,y-34.0,w,20.0,4.0,lane)
+            label(mut p,x-w*0.5,y-32.0,w,12.0,c.tag)
+        }
+    }
+    move p
+}

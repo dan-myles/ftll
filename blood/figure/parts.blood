@@ -1,0 +1,45 @@
+namespace ftll.figure
+
+// Delimiters in quotes are text. Empty CSV fields are significant.
+priv fn parts(s: str,delimiter: u8) -> Vec<str> fails { Unsupported } {
+    let values: Vec<str> = []
+    let start: u64 = 0
+    let quoted = false
+    for i in 0..(s.len()+1) {
+        let c = byte(s,i)
+        if c == 34 && (i == 0 || byte(s,i-1) != 92) { quoted = !quoted }
+        if i < s.len() && (quoted || c != delimiter) { continue }
+        let item = s[start..i].trim()
+        if item.len() > 256 || values.len() >= 64 || quoted { fail Unsupported {} }
+        if item.is_empty() {
+            if delimiter != 32 { values.push("") }
+        } else if item.starts_with("\"") && item.ends_with("\"") && item.len() >= 2 {
+            values.push(item[1..item.len()-1].clone().replace("\"\"","\""))
+        } else { values.push(item.clone()) }
+        start = i+1
+    }
+    move values
+}
+
+priv fn body(lines: [str]) -> Vec<str> fails { Unsupported } {
+    let out: Vec<str> = []
+    let header = true
+    for raw in lines {
+        let s = raw.trim()
+        if s.is_empty() || s.starts_with("%%") { continue }
+        if s.len() > 512 { fail Unsupported {} }
+        if header { header = false; continue }
+        out.push(s.clone())
+    }
+    move out
+}
+
+priv fn number(s: str) -> f32 fails { Unsupported } {
+    let value = std.num.parse_f32(s.trim()) ?? std.f32.NAN
+    if !value.is_finite() || value.abs() > 1e9 { fail Unsupported {} }
+    value
+}
+
+priv fn heading(mut p: Picture,title: str) {
+    if !title.is_empty() { label(mut p,0.0,10.0,p.w,16.0,title) }
+}

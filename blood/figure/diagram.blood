@@ -141,8 +141,10 @@ priv fn diagram(source: str) -> Picture fails { Unsupported } {
         if s.len() > 512 { fail Unsupported {} }
         if !header {
             header = true
+            if s.starts_with("gitGraph") { return git_graph(s,lines)? }
             if s == "pie" || s.starts_with("pie ") { return pie(source)? }
             match s {
+                "gantt" => return gantt(lines)?,
                 "sequenceDiagram" => g.sequence = true,
                 "stateDiagram" | "stateDiagram-v2" => g.state = true,
                 "classDiagram" => g.classes = true,

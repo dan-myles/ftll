@@ -1,0 +1,207 @@
+namespace ftll.figure
+
+// Local civil minutes, independent of the rendering machine's zone.
+priv struct Calendar {
+    format: str = "YYYY-MM-DD", axis: str = "%Y-%m-%d"
+    inclusive: bool = false, friday: bool = false
+    weekends: bool = false, skip: Vec<i64> = []
+}
+
+priv struct Task {
+    name: str, section: str, id: str, start: str, finish: str
+    milestone: bool = false, vertical: bool = false, color: u64 = 0
+    from: i64 = 0, to: i64 = 0, resolved: bool = false
+}
+
+priv fn instant(cal: Calendar,s: str) -> i64 fails { Unsupported } {
+    let pair = s.split_once(" ") ?? std.text.Pair { before: s.clone(),after: "" }
+    let date = pair.before.clone()
+    if cal.format == "DD/MM/YYYY" || cal.format == "MM/DD/YYYY" {
+        let fields = date.split("/")
+        if fields.len() != 3 { fail Unsupported {} }
+        date = if cal.format == "DD/MM/YYYY" { "${fields[2]}-${fields[1]}-${fields[0]}" } else { "${fields[2]}-${fields[0]}-${fields[1]}" }
+    }
+    let d = std.time.parse_date(date) catch { _ => fail Unsupported {} }
+    if d.year < 1800 || d.year > 2200 { fail Unsupported {} }
+    let base = std.time.days_from_civil(d)*1440
+    if pair.after.is_empty() { return base }
+    let .Ok(clock) = try pair.after.split_once(":") else { fail Unsupported {} }
+    let h = std.num.parse_u64(clock.before) ?? 24
+    let m = std.num.parse_u64(clock.after) ?? 60
+    if h >= 24 || m >= 60 { fail Unsupported {} }
+    base+h.to_i64()*60+m.to_i64()
+}
+
+priv fn duration(s: str) -> Option<i64> {
+    if s.len() < 2 { return .None }
+    let factor: i64 = match s.byte(s.len()-1) {
+        'w' => 10080,'d' => 1440,'h' => 60,'m' => 1,_ => return .None,
+    }
+    let n = std.num.parse_u64(s[0..s.len()-1]) ?? 1000001
+    if n > 1000000 || n.to_i64()*factor > 1440*3660 { return .None }
+    .Some(n.to_i64()*factor)
+}
+
+priv fn task(cal: Calendar,section: str,s: str) -> Task fails { Unsupported } {
+    let .Ok(pair) = try s.split_once(":") else { fail Unsupported {} }
+    let fields = parts(pair.after,44)?
+    let item = Task { name: clean(pair.before)?,section: section.clone(),id: "",start: "",finish: "" }
+    let i: u64 = 0
+    while i < fields.len() {
+        match fields[i] {
+            "done" => item.color = 2, "active" => item.color = 1, "crit" => item.color = 4,
+            "milestone" => item.milestone = true,"vert" => item.vertical = true,
+            _ => break,
+        }
+        i += 1
+    }
+    if i >= fields.len() || fields.len()-i > 3 { fail Unsupported {} }
+    if fields.len()-i == 3 || (fields.len()-i == 2 && !fields[i].starts_with("after ") && (try instant(cal,fields[i])).is_err()) {
+        item.id = fields[i].clone()
+        i += 1
+    }
+    if fields.len()-i == 2 { item.start = fields[i].clone() }
+    item.finish = fields[fields.len()-1].clone()
+    move item
+}
+
+priv fn resolve(cal: Calendar,tasks: [Task],ids: Map<str,u64>,i: u64) -> Option<(i64,i64)> fails { Unsupported } {
+    let item = tasks[i]
+    let start: i64 = 0
+    if item.start.is_empty() {
+        if i == 0 { fail Unsupported {} }
+        if !tasks[i-1].resolved { return .None }
+        start = tasks[i-1].to
+    } else if (try item.start.strip_prefix("after ")) is .Ok(refs) {
+        start = -1000000000
+        for id in parts(refs,32)? {
+            let .Some(j) = ids.lookup(id) else { fail Unsupported {} }
+            if !tasks[j].resolved { return .None }
+            start = std.num.max(start,tasks[j].to)
+        }
+    } else { start = instant(cal,item.start)? }
+    let end = start
+    if (try item.finish.strip_prefix("until ")) is .Ok(id) {
+        let .Some(j) = ids.lookup(id) else { fail Unsupported {} }
+        if !tasks[j].resolved { return .None }
+        end = tasks[j].from
+    } else if duration(item.finish) is .Some(span) {
+        if !cal.weekends && cal.skip.is_empty() { end += span }
+        else {
+            let left = span
+            for _ in 0..4096 {
+                if left == 0 { break }
+                let day = (end-((end%1440+1440)%1440))/1440
+                let weekday = ((day%7)+11)%7
+                let weekend = if cal.friday { weekday == 5 || weekday == 6 } else { weekday == 6 || weekday == 0 }
+                if (cal.weekends && weekend) || cal.skip.contains(day) { end = (day+1)*1440; continue }
+                let step = std.num.min(left,(day+1)*1440-end)
+                left -= step
+                end += step
+            }
+            if left > 0 { fail Unsupported {} }
+        }
+    } else {
+        end = instant(cal,item.finish)?
+        if cal.inclusive { end += 1440 }
+    }
+    if end < start || end > 120000000 { fail Unsupported {} }
+    .Some((start,end))
+}
+
+priv fn gantt(lines: [str]) -> Picture fails { Unsupported } {
+    let cal = Calendar {}
+    let title = ""
+    let section = ""
+    let tasks: Vec<Task> = []
+    let ids: Map<str,u64> = Map.new()
+    let left: f32 = 168.0
+    for s in body(lines)? {
+        if (try s.strip_prefix("title ")) is .Ok(value) { title = clean(value)?; continue }
+        if (try s.strip_prefix("section ")) is .Ok(value) { section = clean(value)?; continue }
+        if (try s.strip_prefix("dateFormat ")) is .Ok(value) { cal.format = value.trim().clone(); continue }
+        if (try s.strip_prefix("axisFormat ")) is .Ok(value) {
+            if value.len() > 24 { fail Unsupported {} }
+            cal.axis = value.trim().clone()
+            continue
+        }
+        if s.starts_with("tickInterval ") || s.starts_with("todayMarker ") { continue }
+        if s == "inclusiveEndDates" { cal.inclusive = true; continue }
+        if s == "weekend friday" { cal.friday = true; continue }
+        if (try s.strip_prefix("excludes ")) is .Ok(value) {
+            for day in parts(value,44)? {
+                if day == "weekends" { cal.weekends = true }
+                else if cal.skip.len() < 32 { cal.skip.push(instant(cal,day)?/1440) }
+                else { fail Unsupported {} }
+            }
+            continue
+        }
+        if tasks.len() >= 40 { fail Unsupported {} }
+        let item = task(cal,section,s)?
+        if !item.id.is_empty() {
+            if ids.contains(item.id) { fail Unsupported {} }
+            ids.insert(item.id.clone(),tasks.len())
+        }
+        left = left.max(width(item.name)+24.0).max(width(section)+24.0)
+        tasks.push(move item)
+    }
+    if tasks.is_empty() { fail Unsupported {} }
+    let low: i64 = 120000000
+    let high: i64 = -120000000
+    let remaining = tasks.len()
+    for _ in 0..tasks.len() {
+        let old = remaining
+        for i in 0..tasks.len() {
+            if tasks[i].resolved { continue }
+            let .Some((a,b)) = resolve(cal,tasks,ids,i)? else { continue }
+            tasks[i].from = a
+            tasks[i].to = b
+            tasks[i].resolved = true
+            low = std.num.min(low,a)
+            high = std.num.max(high,b)
+            remaining -= 1
+        }
+        if remaining == 0 { break }
+        if remaining == old { fail Unsupported {} }
+    }
+    let span = std.num.max(1,high-low)
+    let p = Picture { w: left+592.0,h: if title.is_empty() { 44.0 } else { 76.0 } }
+    heading(mut p,title)
+    let top = p.h
+    let last = ""
+    for item in tasks {
+        if item.section != last {
+            last = item.section.clone()
+            tile(mut p,10.0,p.h,left-18.0,24.0,4.0,0)
+            label(mut p,10.0,p.h+3.0,left-18.0,13.0,last)
+            p.h += 28.0
+        }
+        let x = left+(item.from-low).to_f32()/span.to_f32()*528.0
+        let w = (item.to-item.from).to_f32()/span.to_f32()*528.0
+        label(mut p,0.0,p.h+4.0,left,13.0,item.name)
+        if item.milestone {
+            let center = x+w*0.5
+            for sign in [-1.0f32,1.0] {
+                stroke(mut p,center-8.0,p.h+13.0,center,p.h+13.0+sign*8.0,item.color)
+                stroke(mut p,center,p.h+13.0+sign*8.0,center+8.0,p.h+13.0,item.color)
+            }
+        } else if !item.vertical { tile(mut p,x,p.h+6.0,w.max(2.0),14.0,3.0,item.color,true) }
+        p.h += 28.0
+    }
+    for item in tasks {
+        if !item.vertical { continue }
+        let x = left+(item.from-low).to_f32()/span.to_f32()*528.0
+        stroke(mut p,x,top,x,p.h,4)
+    }
+    let ticks = if span%1440 == 0 { std.num.min(5,span/1440) } else { 4 }
+    for i in 0..(ticks+1).to_u64() {
+        let at = low+span*i.to_i64()/ticks
+        let x = left+i.to_f32()/ticks.to_f32()*528.0
+        let dt = std.time.utc(std.time.Timestamp { ns: at*60000000000 })
+        let text = std.time.format_civil(dt,cal.axis)
+        label(mut p,x-52.0,top-25.0,104.0,12.0,text)
+        p.paths.push(Path { x,y:top,u:x,v:p.h,weight: 0.55 })
+    }
+    p.h += 10.0
+    move p
+}

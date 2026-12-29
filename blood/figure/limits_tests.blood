@@ -37,3 +37,11 @@ linkStyle 0 stroke:#113355"#)?
     assert picture.paths[0].tint.is_some()
     assert (try layout(.Diagram,"graph LR\nA[\"incomplete] --> B")).is_err()
 }
+
+test "cyclic schedules, extreme dates and unknown Git references stay in source" {
+    assert (try layout(.Diagram,"gantt\nA :a, after b, 1d\nB :b, after a, 1d")).is_err()
+    assert (try layout(.Diagram,"gantt\nexcludes weekends\nA :2026-02-01, 999999999999d")).is_err()
+    assert (try layout(.Diagram,"gantt\nA :9999-12-30, 2d")).is_err()
+    assert (try layout(.Diagram,"gitGraph\ncommit\nmerge nowhere")).is_err()
+    assert (try layout(.Diagram,"gitGraph\ncommit\ncherry-pick id: missing")).is_err()
+}

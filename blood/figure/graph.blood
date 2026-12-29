@@ -165,6 +165,7 @@ priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32,sizes: [f32],gap: f32) 
     let a = g.nodes[e.a]
     let b = g.nodes[e.b]
     let w = width(e.text)+8.0
+    let first = p.paths.len()
     let direction: f32 = if g.reverse == (a.rank < b.rank) { -1.0 } else { 1.0 }
     let start = (sizes[a.rank]*0.5+gap*0.32)*direction
     let end = (sizes[b.rank]*0.5+gap*0.32)*direction
@@ -176,6 +177,7 @@ priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32,sizes: [f32],gap: f32) 
         segment(mut p,a.x+start,lane,b.x-end,lane)
         segment(mut p,b.x-end,lane,b.x-end,b.y)
         segment(mut p,b.x-end,b.y,u,b.y)
+        if e.arrow.contains(".") { for i in first..p.paths.len() { p.paths[i].dashed = true } }
         if e.arrow.ends_with(">") { arrow(mut p,u,b.y,direction,0.0) }
         if e.arrow.starts_with("<") { arrow(mut p,x,a.y,-direction,0.0) }
         if !e.text.is_empty() { label(mut p,(a.x+b.x-w)*0.5,lane+1.0,w,12.5,e.text) }
@@ -187,6 +189,7 @@ priv fn bypass(mut p: Picture,g: Graph,e: Edge,lane: f32,sizes: [f32],gap: f32) 
         segment(mut p,lane,a.y+start,lane,b.y-end)
         segment(mut p,lane,b.y-end,b.x,b.y-end)
         segment(mut p,b.x,b.y-end,b.x,v)
+        if e.arrow.contains(".") { for i in first..p.paths.len() { p.paths[i].dashed = true } }
         if e.arrow.ends_with(">") { arrow(mut p,b.x,v,0.0,direction) }
         if e.arrow.starts_with("<") { arrow(mut p,a.x,y,0.0,-direction) }
         if !e.text.is_empty() { label(mut p,lane+4.0,(a.y+b.y)*0.5-9.0,w,12.5,e.text) }
@@ -234,7 +237,7 @@ priv fn connect(mut p: Picture,g: Graph,index: u64) {
         u -= dx*20.0
         v -= dy*20.0
     }
-    p.paths.push(Path { x,y,u,v,curve: x != u && y != v,vertical: !across })
+    p.paths.push(Path { x,y,u,v,dashed: e.arrow.contains("."),curve: x != u && y != v,vertical: !across })
     if e.arrow.ends_with(">") { arrow(mut p,u,v,dx,dy) }
     if e.arrow.starts_with("<") { arrow(mut p,x,y,-dx,-dy) }
     if e.arrow.starts_with("<|") { segment(mut p,x+6.0*dx-3.0*dy,y+6.0*dy+3.0*dx,x+6.0*dx+3.0*dy,y+6.0*dy-3.0*dx) }

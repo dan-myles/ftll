@@ -8,6 +8,8 @@ the Rune Mermaid and math renderers for the transcript.
 | --- | --- |
 | Mermaid flowchart, state, class and entity relationship diagrams | diagram.blood parses declarations. flow.blood reads grouped endpoints and quoted labels. groups.blood places nested clusters. graph.blood ranks nodes, sizes fields and draws paths. |
 | Mermaid sequence diagrams | diagram.blood and graph.blood handle participants, aliases, messages, self calls, numbering, notes over participants and a single level of alternatives, loops or options. |
+| Mermaid Git graph | git.blood lays out branch lanes, commits, merges, checkout, tags and cherry-picks. |
+| Mermaid Gantt | gantt.blood resolves dates, dependencies, durations, milestones, sections and exclusions in local civil minutes. |
 | Mermaid pie | pie.blood lays out up to eight positive slices with a legend. |
 | Inline and display math | source.blood recognizes dollar pairs. math.blood composes fractions, roots, Greek symbols, scripts, limits, paired delimiters, matrices, cases and aligned rows. |
 | Themed drawing | scene.blood paints native text, boxes, curves and meshes. |
@@ -33,10 +35,14 @@ class, inline class suffixes and linkStyle. It ignores other declarations.
 Nested subgraphs share the outer direction. Links to a group use its first
 or last declared member.
 
-This is a subset. Gantt, Git graphs and other Mermaid families,
+This is a subset. Other Mermaid families,
 nested sequence fragments, composite states, full class
 generics, arbitrary LaTeX environments and macro definitions are missing.
-Graph layout uses estimated label widths. Dense crossings, long labels,
+Gantt accepts ISO dates with optional hours and minutes and slash dates
+with an explicit day or month first. Its ticks are automatic. Arbitrary
+date formats, named weekday exclusions and sub-minute units are missing.
+Git graphs have up to 12 branches and 40 commits. Branch order and
+top-down and bottom-up layouts are supported. Graph layout uses estimated label widths. Dense crossings, long labels,
 subgraph boundaries and parallel links can overlap. Line patterns, some
 arrowheads and actor shapes are simplified. Math uses the app font and
 Unicode mathematical letters. Kerning, stretchable glyphs, accents and
