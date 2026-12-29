@@ -45,6 +45,11 @@ scripts/blood-check.sh --full
 
 The script checks packages changed since the merge base with origin/main,
 including untracked files. Workspace or lock changes select all packages.
+After building, the gate starts a private `ftll up` with OpenCode 2.4.6
+on PATH. A local model holds its reply while the gate checks thread counts.
+The check limits Blood to at most 126 carriers and requires replies both
+before and after a restart. Run it separately with
+`python3 -Bu scripts/blood-release/restart.py target/blood-check/ftll.cli.main --case normal --check-threads`.
 See [Measuring FTLL on a Mac](BLOOD-SPEED.md) for release and edit timings.
 
 If `package.lock` conflicts during a rebase onto main, resolve the package

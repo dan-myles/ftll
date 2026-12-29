@@ -71,3 +71,7 @@ for program in ftll.cli.main ftll.desktop.main; do
   [[ "$program" != ftll.desktop.main || "$(uname -s)" == Darwin ]] || continue
   blood build "$program" --dev -o "$programs/$program"
 done
+
+# The release updater needs OpenCode events even on small machines.
+# Exercise both sides of a restart with a held, local model response.
+python3 -Bu scripts/blood-release/restart.py "$programs/ftll.cli.main" --case normal --check-threads

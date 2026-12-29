@@ -6,6 +6,7 @@ import argparse
 import itertools
 import json
 import os
+import resource
 import secrets
 import shutil
 import signal
@@ -72,7 +73,20 @@ os.execv({program!r}, [{program!r}, *sys.argv[1:]])
     return listener
 
 
-def exercise(stack, before, after, case, pinned):
+def check_threads(child, phase, maximum):
+    # Count all OS threads, including native workers outside PoolTasks.
+    # A parked task gives up its runnable token but still holds a carrier.
+    if sys.platform == "darwin":
+        rows = subprocess.check_output(["ps", "-M", "-p", str(child.pid), "-o", "pid="], text=True)
+        count = sum(row.split()[-1:] == [str(child.pid)] for row in rows.splitlines())
+    else:
+        count = len(list(Path(f"/proc/{child.pid}/task").iterdir()))
+    print(f"ftll up {phase} has {count} threads (limit {maximum})", flush=True)
+    if child.poll() is not None or not 0 < count <= maximum:
+        raise RuntimeError(f"Unexpected {phase} thread count")
+
+
+def exercise(stack, before, after, case, pinned, count_threads=False):
     home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
     data = home / "data/commander"
     satellite = data.parent / "satellite"
@@ -157,9 +171,13 @@ def exercise(stack, before, after, case, pinned):
         logins = call("thread.logins", thread=thread)
         pin = logins["choices"][0]["pin"]
         call("thread.login_set", thread=thread, revision=logins["current"]["revision"], selection={"pin": pin})
+    if count_threads:
+        check_threads(child, "idle", 96)
     first = send()
     if not server.started.wait(90):
         raise TimeoutError("No model request")
+    if count_threads:
+        check_threads(child, "busy", 112)
     if not server.interrupted:
         server.finish.set()
         expect(first, "completed")
@@ -190,10 +208,18 @@ if __name__ == "__main__":
     parser.add_argument("after", nargs="?", type=Path)
     parser.add_argument("--pinned", action="store_true")
     parser.add_argument("--case", choices=["normal", "slow", "interrupted"])
+    parser.add_argument("--check-threads", action="store_true",
+                        help="exercise a small Blood carrier budget and check idle and busy thread counts")
     args = parser.parse_args()
+    if args.check_threads:
+        # Blood uses one quarter of the soft process limit, less two
+        # reserved threads. Exercise 126 carriers even on a large host.
+        soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
+        if soft == resource.RLIM_INFINITY or soft > 512:
+            resource.setrlimit(resource.RLIMIT_NPROC, (512, hard))
     signal.signal(signal.SIGALRM, wire["timeout"])
     for case in [args.case] if args.case else ["normal", "slow", "interrupted"]:
         signal.alarm(360)
         with ExitStack() as stack:
-            exercise(stack, args.before.resolve(), (args.after or args.before).resolve(), case, args.pinned)
+            exercise(stack, args.before.resolve(), (args.after or args.before).resolve(), case, args.pinned, args.check_threads)
         signal.alarm(0)
