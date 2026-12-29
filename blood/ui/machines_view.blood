@@ -224,7 +224,9 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     if can_transfer(app, f, app.thread, m.id) && app.side.list.index.lookup(app.thread) is .Some(index) {
         let thread = app.side.list.rows[index].data
-        ask_machine(mut v, t, "move", "Move current thread", "Move “${thread.title}” to $name?", "The thread will pause while FTLL transfers it. If the session cannot travel, the new machine continues from a brief.", .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone() }))
+        let interrupt = thread.status.is_running() || app.run.is_some()
+        let warning = if interrupt { "This interrupts the current run before transferring the thread." } else { "The thread will pause while FTLL transfers it." }
+        ask_machine(mut v, t, "move", "Move current thread", "Move “${thread.title}” to $name?", "$warning If the session cannot travel, the new machine continues from a brief.", .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone(), interrupt }))
     }
     let heading = false
     for row in app.side.list.rows {
@@ -244,12 +246,12 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
 }
 
 priv fn can_transfer(app: App, f: ftll.protocol.machine.Fleet, thread: ftll.protocol.ThreadId, to: ftll.protocol.MachineId) -> bool {
-    if !f.admin || thread != app.thread || app.run.is_some() { return false }
+    if !f.admin || thread != app.thread { return false }
     if f.move_of(thread) is .Some(x) && !x.step.is_over() { return false }
     let list = app.side.list
     let .Some(index) = list.index.lookup(thread) else { return false }
     let row = list.rows[index]
-    if row.deleted || row.data.status == .Running { return false }
+    if row.deleted { return false }
     let .Some(source) = row.data.machine else { return false }
     if source == to { return false }
     let .Some(slot) = list.project_index.lookup(row.data.project) else { return false }
@@ -257,6 +259,16 @@ priv fn can_transfer(app: App, f: ftll.protocol.machine.Fleet, thread: ftll.prot
     let eligible = project.repo.is_some() && project.remote.is_some() && !project.sidebar.scratch
     for checkout in project.checkouts { if checkout.machine == to { eligible = true } }
     if !eligible { return false }
+    let level: ftll.protocol.settings.Level = .Project { project: project.id.clone() }
+    if app.preferences.synced.get(ftll.protocol.settings.REPOSITORIES, level) is .Some(value) {
+        let .Ok(members) = try ftll.protocol.settings.repositories(value) else { return false }
+        for member in members {
+            let .Some(ix) = list.project_index.lookup(member.project) else { return false }
+            let present = false
+            for c in list.projects[ix].checkouts { if c.machine == to { present = true; break } }
+            if !present { return false }
+        }
+    }
     let here = false
     let there = false
     for entry in f.machines {

@@ -4,6 +4,19 @@ priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: 
     machine_button(mut v, t, key, label, .Ask(MachineChange { title: title.clone(), detail: detail.clone(), command: move command }))
 }
 
+priv fn update_progress(progress: ftll.protocol.UpdateProgress) -> str {
+    match progress {
+        .Queued => "Queued"
+        .Offline => "Offline"
+        .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
+        .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
+        .AwaitingConsent => "Waiting for approval"
+        .Restarting => "Restarting"
+        .Current => "Up to date"
+        .Failed { reason } => reason.clone()
+    }
+}
+
 priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let s = app.machines
     let t = app.theme
@@ -11,7 +24,17 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
         .Pair => {
             ftll.design.label(mut v, t, "title", "Pair a machine", ftll.design.BRAND_PAGE_TITLE, t.ink)
             ftll.design.paragraph(mut v, t, "instructions", "Open the link in FTLL on the other machine. Keep it private. Compare the six words on both machines before approving.", t.ink2)
-            ftll.design.tabs(mut v, t, "role", ["Thread satellite", "Build machine", "Client"], s.pair_mode) { index => .Machines(.PairMode(index)) }
+            ftll.design.tabs(mut v, t, "role", ["Thread satellite", "Build machine", "Client", "Custom"], s.pair_mode) { index => .Machines(.PairMode(index)) }
+            if s.pair_mode == 3 {
+                let roles: Vec<ftll.protocol.fleet.Duty> = [.Threads, .Builds, .Devices, .ThreeD]
+                let names = ["Threads", "Builds", "Devices", "3D"]
+                for i in 0..roles.len() {
+                    v.row_ix(i, ui.Box { align: .Center }) { mut v =>
+                        ftll.design.row(mut v, t, "name", names[i])
+                        ftll.design.switch(mut v, t, "toggle", names[i], s.duties.contains(roles[i]), .Machines(.PairDuty(roles[i])))
+                    }
+                }
+            }
             if s.pairing is .Some(p) {
                 if p.warning is .Some(w) { ftll.design.paragraph(mut v, t, "warning", w, t.failure) }
                 if s.code is .Some(code) { ftll.design.qr(mut v, t, "qr", code) }
@@ -48,6 +71,11 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                     if job.failure is .Some(e) {
                         ftll.design.paragraph(mut v, t, "fail", e.message, t.failure)
                         ftll.design.paragraph(mut v, t, "fix", e.fix, t.ink)
+                        if e.said is .Some(detail) { ftll.design.paragraph(mut v, t, "detail", detail, t.ink2) }
+                        for k in 0..e.run.len() {
+                            ftll.design.paragraph(mut v, t, "command-$k", e.run[k], t.ink, ftll.design.TEXT_FIGURE)
+                            machine_button(mut v, t, "copy-$k", "Copy command", .CopyFix(e.run[k].clone()))
+                        }
                     } else if job.machine is .Some(id) { machine_button(mut v, t, "open", "Open machine", .Host(id.value.clone())) }
                 }
             }
@@ -63,17 +91,17 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 if status.fleet is .Some(plan) {
                     for i in 0..plan.participants.len() {
                         let m = plan.participants[i]
-                        let detail = match m.progress {
-                            .Queued => "Queued"
-                            .Offline => "Offline"
-                            .Waiting { threads, builds } => "Waiting for $threads threads and $builds builds"
-                            .Downloading { percent } => if percent is .Some(n) { "Downloading $n%" } else { "Downloading" }
-                            .AwaitingConsent => "Waiting for approval"
-                            .Restarting => "Restarting"
-                            .Current => "Up to date"
-                            .Failed { reason } => reason.clone()
-                        }
+                        let detail = update_progress(m.progress)
                         ftll.design.row(mut v, t, "participant-$i", m.name, ftll.design.Row { detail, meta: plan.version.clone(), danger: m.progress is .Failed })
+                        machine_button(mut v, t, "log-$i", "Update history", .UpdateLog(plan.version.clone(), m.target.clone()))
+                        if s.update_target == .Some(m.target.clone()) && s.transitions is .Some(entries) {
+                            if entries.is_empty() { ftll.design.paragraph(mut v,t,"none-$i","No update events recorded.",t.ink3) }
+                            for j in 0..entries.len() {
+                                let event = entries[j]
+                                let ago = if app.now_ms >= event.at { " · ${(app.now_ms-event.at)/1000} s ago" } else { "" }
+                                ftll.design.row(mut v,t,"event-$i-$j",update_progress(event.progress),ftll.design.Row { meta: "Attempt ${event.attempt}$ago" })
+                            }
+                        }
                         if m.progress is .Failed && f.admin {
                             ask_machine(mut v, t, "retry-$i", "Retry", "Retry on ${m.name}?", "This retries the update to ${plan.version}. The target may restart.", .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }))
                         }
@@ -188,8 +216,10 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
             }
         }
         .Update(.Fleet { version }) => return f.admin && s.versions is .Some(status) && status.available is .Some(update) && update.version == version
-        .Transfer(.Move { thread, to, .. }) => {
-            return can_transfer(app, f, thread, to)
+        .Transfer(.Move { thread, to, interrupt }) => {
+            let .Some(index) = app.side.list.index.lookup(thread) else { return false }
+            let busy = app.side.list.rows[index].data.status.is_running() || app.run.is_some()
+            return interrupt == busy && can_transfer(app, f, thread, to)
         }
         _ => return f.admin
     }

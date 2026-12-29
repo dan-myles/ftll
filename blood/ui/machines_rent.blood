@@ -63,10 +63,13 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
         }
         ftll.design.heading(mut v, t, "stop", "Auto-stop")
         v.row("duration", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            for duration in [g.ttl_default_secs, g.ttl_max_secs] {
+            let times: Vec<u64> = [3600,7200,14400,28800]
+            if !times.contains(g.ttl_default_secs) { times.push(g.ttl_default_secs) }
+            if !times.contains(g.ttl_max_secs) { times.push(g.ttl_max_secs) }
+            times.sort()
+            for duration in times {
                 if duration == 0 || duration > g.ttl_max_secs { continue }
                 ftll.design.button(mut v, t, "time-$duration", rental_time(duration), .Machines(.Duration(duration)), ftll.design.Button { tone: if duration == s.rental.duration { .Primary } else { .Secondary } })
-                if g.ttl_default_secs == g.ttl_max_secs { break }
             }
         }
         for role in ["threads", "builds", "devices"] {

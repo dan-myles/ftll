@@ -20,6 +20,7 @@ pub struct MachinesArea {
     inspect: Option<ftll.protocol.flows.Peer> = .None
     active: bool = false
     pair_mode: u64 = 0
+    duties: Vec<ftll.protocol.fleet.Duty> = [.Threads]
     install: bool = true
     copy_binary: bool = true
     page: MachinePage = .Hosts
@@ -39,6 +40,10 @@ pub struct MachinesArea {
     versions: Option<ftll.protocol.UpdateStatus> = .None
     pairing: Option<ftll.protocol.machine.Pairing> = .None
     code: Option<ftll.design.Qr> = .None
+    update_target: Option<ftll.protocol.UpdateTarget> = .None
+    transitions: Option<Vec<ftll.protocol.UpdateTransition>> = .None
+    build_host: str = ""
+    thread_builds: bool = false
     build: str = ""
     log: str = ""
     offset: u64 = 0
@@ -59,6 +64,8 @@ pub enum MachinesMsg {
     Duty(str)
     Duration(u64)
     PairMode(u64)
+    PairDuty(ftll.protocol.fleet.Duty)
+    CopyFix(str)
     Install
     CopyBinary
     Edit(str)
@@ -70,6 +77,9 @@ pub enum MachinesMsg {
     Accounts(ftll.protocol.MachineId)
     Diagnose(ftll.protocol.MachineId)
     Log(str)
+    UpdateLog(str, ftll.protocol.UpdateTarget)
+    BuildHost(str)
+    ThreadBuilds
     Zoom(f32)
     Pan(f32, f32)
     Inspect(ftll.protocol.flows.Peer)
@@ -157,7 +167,20 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if app.machines.rental.duties.contains(role) { app.machines.rental.duties.retain { item => item != role } }
             else { app.machines.rental.duties.push(move role) }
         }
-        .PairMode(index) => { app.machines.pair_mode = index; app.machines.pairing = .None; app.machines.code = .None }
+        .PairMode(index) => {
+            if app.machines.pending != 0 { return }
+            app.machines.pair_mode = index
+            app.machines.pairing = .None
+            app.machines.code = .None
+        }
+        .PairDuty(role) => {
+            if app.machines.pending != 0 { return }
+            if app.machines.duties.contains(role) { app.machines.duties.retain { item => item != role } }
+            else { app.machines.duties.push(role) }
+            app.machines.pairing = .None
+            app.machines.code = .None
+        }
+        .CopyFix(text) => app.clipboard = .Some(move text)
         .Install => app.machines.install = !app.machines.install
         .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
         .Edit(value) => app.machines.edit = move value
@@ -182,6 +205,9 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                     let presets = ftll.protocol.fleet.presets()
                     let command: ftll.protocol.Command = if index < presets.len() {
                         .Machine(.DevicePair { role: .Satellite, fleet: .Some(presets[index].duties.clone()) })
+                    } else if index == 3 {
+                        if app.machines.duties.is_empty() { app.machines.error = "Select at least one role."; return }
+                        .Machine(.DevicePair { role: .Satellite, fleet: .Some(app.machines.duties.clone()) })
                     } else { .Machine(.DevicePair { role: .Client }) }
                     machine_request(mut app, move command)
                 }
@@ -211,6 +237,14 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Copy => { if app.machines.pairing is .Some(p) && p.expires > app.now_ms { app.clipboard = .Some(p.link.clone()) } }
         .Accounts(id) => machine_request(mut app, .Account(.Local { machine: move id }))
         .Diagnose(id) => machine_request(mut app, .Machine(.Diagnose { machine: .Some(move id) }))
+        .UpdateLog(version, target) => {
+            if app.machines.pending != 0 { return }
+            app.machines.update_target = .Some(target.clone())
+            app.machines.transitions = .None
+            machine_request(mut app, .Update(.Logs { version, target }))
+        }
+        .ThreadBuilds => app.machines.thread_builds = !app.machines.thread_builds
+        .BuildHost(id) => app.machines.build_host = move id
         .Log(id) => {
             if app.machines.pending != 0 { return }
             if app.machines.build != id { app.machines.log = ""; app.machines.offset = 0 }
@@ -325,9 +359,15 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                     }
                 }
                 .Provision(.Machine { .. }) => { if app.machines.page == .AddRent { app.machines.page = .Rent } }
-                .Release(.Status { status }) => app.machines.versions = .Some(status.clone())
+                .Release(.Status { status }) => {
+                    app.machines.versions = .Some(status.clone())
+                    app.machines.update_target = .None
+                    app.machines.transitions = .None
+                }
+                .Release(.Logs { entries }) => app.machines.transitions = .Some(entries.clone())
                 .Build(.Log { build, text, from_, next, .. }) => {
                     if build == app.machines.build && from_ == app.machines.offset {
+                        if app.machines.log.len() + text.len() > 262144 { app.machines.log = "Earlier output omitted.\n" }
                         app.machines.log.push(text)
                         app.machines.offset = next
                     } else { app.machines.error = "Build output changed. Reopen the build." }
@@ -360,7 +400,8 @@ priv fn machines_area_commands(_app: App, mut entries: Vec<CommandEntry>) {
 }
 
 priv fn machines_area_apply(mut app: App, event: ftll.protocol.Event) {
-    if event is .Transfer(.Progress { transfer }) && transfer.thread == app.thread { app.machines.change = .None }
+    if event is .Transfer(.Progress { transfer }) && app.machines.change is .Some(c) &&
+        c.command is .Transfer(.Move { thread, .. }) && thread == transfer.thread { app.machines.change = .None }
 }
 
 priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f32) -> bool {
