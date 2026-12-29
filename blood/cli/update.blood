@@ -205,9 +205,13 @@ priv fn update_local(dest: Installation, source: str) -> u8 needs { UpdateServic
     print_line("${m.label} runs build $short.")
 }
 
-priv fn restart_ready(dest: Installation, m: Manager) -> bool needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+priv fn stop_for_update(m: Manager) -> bool needs { ServiceHost } {
+    let .Ok(job) = try query_job(m) else { return false }
+    (try stop_job(m,job)).is_ok()
+}
+
+priv fn start_ready(dest: Installation, m: Manager) -> bool needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
     let mark = if dest.role == "satellite" { "${dest.root}/update-ready" } else { "${dest.root}/commander/update-ready" }
-    stop_job(m,query_job(m)?)?
     if std.sys.Fs.exists(mark)? { std.sys.Fs.remove(mark)? }
     start_job(m)?
     let end = std.sys.Clock.now()+ftll.protocol.ROLLBACK_SECS*1000000000
@@ -221,9 +225,12 @@ priv fn restart_ready(dest: Installation, m: Manager) -> bool needs { ServiceHos
 
 priv fn restart_or_restore(dest: Installation,m: Manager,target: ftll.release.Target)
     needs { ServiceHost } fails { ServiceError } {
-    if restart_ready(dest,m) ?? false { return }
+    if stop_for_update(m) && (start_ready(dest,m) ?? false) { return }
+    // Quiesce automatic restarts before the old executable reappears. A
+    // manager error must not prevent restoring the last working build.
+    let stopped = stop_for_update(m)
     ftll.release.undo(target.path,target.bundle) catch { _ => fail ServiceError { message: "Could not restore ${target.path} from its .prev backup" } }
-    let back = restart_ready(dest,m) ?? false
+    let back = (stopped || stop_for_update(m)) && (start_ready(dest,m) ?? false)
     let hint = if back { "" } else { ", but it isn't running either; see `ftll service logs`" }
     fail ServiceError { message: "the new build didn't start, so the old one is back$hint" }
 }
