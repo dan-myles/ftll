@@ -78,8 +78,14 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     result
 }
 
-priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Clock, ui.WindowHost, Cocoa, ui.desktop.Host } {
+priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>) -> u8 needs { ftll.ui.Client, std.sys.Env, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
+    app.headless = snap
+    if live { app.nav.page = ftll.ui.hub_start() }
+    let root = std.sys.Env.var("FTLL_DESIGN_ASSETS") ?? "blood/design/assets"
+    let mark = construct_art(root)
+    let calendar_minute: i64 = -1
+    let tomorrow: Option<i64> = .None
     let began = std.sys.Clock.now()
     let ready = !live
     if !app.demo && args.contains("--selection") { return 2 }
@@ -92,7 +98,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
     if live { r.set_idle_wait_ms(25) } else if snap { r.set_idle_wait_ms(0) }
-    r.set_fonts(ftll.design.fonts(std.sys.Env.var("FTLL_DESIGN_ASSETS") ?? "blood/design/assets"))
+    r.set_fonts(ftll.design.fonts(root))
     let registered: u64 = 0
     let windows: u64 = 0
     let probe = args.contains("--desktop-probe")
@@ -103,7 +109,14 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         let changed = false
         if live {
             let now = std.sys.Clock.wall().ns / 1000000
-            for i in 0..desk.pages.len() { desk.pages[i].state.now_ms = now }
+            if calendar_minute != now / 60000 {
+                calendar_minute = now / 60000
+                tomorrow = tomorrow_morning()
+            }
+            for i in 0..desk.pages.len() {
+                desk.pages[i].state.now_ms = now
+                desk.pages[i].state.tomorrow_nine_ms = tomorrow
+            }
             while !desk.abandoned.is_empty() {
                 let key = desk.abandoned[desk.abandoned.len() - 1]
                 if ops.try_send(.Unfollow(key)).is_err() { break }
@@ -166,6 +179,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
             let _ = r.with_window(id) { mut w =>
+                if mark is .Some(pixels) && desk.pages[i].state.construct_mark.is_none() && !desk.pages[i].art_loaded {
+                    desk.pages[i].art_loaded = true
+                    desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels)
+                    redraw = true
+                }
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
             }
             if area_effects(mut desk.pages[i].state, ops, live) || redraw {

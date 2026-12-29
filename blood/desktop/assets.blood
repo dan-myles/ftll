@@ -1,0 +1,22 @@
+namespace ftll.desktop
+
+priv fn construct_art(root: str) -> Option<image.Image> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read("$root/brand/construct-48.png") else { return .None }
+    try image.decode(bytes, image.Caps {})
+}
+
+// Resolve tomorrow in local civil time, including nights that cross a
+// daylight saving boundary. A zone failure leaves scheduling unavailable.
+priv fn tomorrow_morning() -> Option<i64> needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall()
+    let offset = std.sys.Clock.zone_offset(now) catch { std.sys.IoError { .. } => return .None }
+    let tomorrow = (now.ns / 1000000000 + offset) / 86400 + 1
+    let nine = tomorrow * 86400 + 9 * 3600
+    let target = nine - offset
+    for _ in 0..3 {
+        let actual = std.sys.Clock.zone_offset(std.time.Timestamp { ns: target * 1000000000 }) catch { std.sys.IoError { .. } => return .None }
+        if actual + target == nine { return .Some(target * 1000) }
+        target = nine - actual
+    }
+    .None
+}

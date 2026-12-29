@@ -48,7 +48,7 @@ priv fn cancel_edit(mut app: App) {
 }
 
 priv fn submit(mut app: App, delivery: ftll.protocol.Delivery) needs { Client, ui.WindowHost } {
-    if app.pending_submit.is_some() || app.creating.is_some() { return }
+    if app.pending_submit.is_some() || app.creating.is_some() || app.models.accounts.changing.is_some() { return }
     let thread = app.thread.clone()
     let text = ""
     if !app.quote.is_empty() && app.editing.is_none() {

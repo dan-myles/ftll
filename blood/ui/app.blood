@@ -3,6 +3,9 @@ namespace ftll.ui
 pub struct App {
     window_id: u64 = 1
     now_ms: i64 = 0
+    tomorrow_nine_ms: Option<i64> = .None
+    construct_mark: Option<ftll.design.Art> = .None
+    headless: bool = false
     nav: Navigation = Navigation {}
     area_ops: Vec<AreaOp> = []
     area_pending: Map<u64, Area> = Map.new()

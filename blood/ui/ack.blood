@@ -22,6 +22,7 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     app.review = .None
     app.project_id = thread.project.clone()
     app.status = thread.title.clone()
+    app.runtime_mode = thread.runtime_mode
     app.draft = pending.prompt
     true
 }

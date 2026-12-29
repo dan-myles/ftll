@@ -3,6 +3,7 @@ namespace ftll.desktop
 priv struct Page {
     id: u64
     state: ftll.ui.App
+    art_loaded: bool = false
     attached: bool = false
     mounted: bool = false
 }
