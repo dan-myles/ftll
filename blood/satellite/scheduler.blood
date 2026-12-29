@@ -26,6 +26,7 @@ priv struct Scheduler {
     pending: Map<ftll.protocol.RequestId,WaitingCall> = Map.new()
     waiting: std.VecDeque<ftll.protocol.RequestId> = std.VecDeque.new()
     delivering: Set<ftll.protocol.ThreadId> = Set.new()
+    probing: bool = false
     agents: bool = false
     draining: Option<ftll.protocol.ThreadId> = .None
     active: u64 = 0
@@ -203,6 +204,13 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         .ScenesChecked(ok) => {
             run.scene_scan = std.sys.Clock.now()+60000000000
             run.adopted = ok
+        }
+        .Probed(health) => {
+            run.probing = false
+            if run.fleet.commander is .Some(slot) {
+                let notice = ftll.protocol.machine.UplinkNotice.Backend { value: health.clone() }
+                listener.deliver(.Frames(slot,[.Notify(std.bytes.of_str(std.json.encode(notice)))],false))?
+            }
         }
         .AccountsReported => run.account_scan = std.sys.Clock.now()+30000000000
         .Tool(tool) => publish_tool(mut run,listener,queue,tool)?

@@ -82,7 +82,11 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         if run.fleet.tools is .Some(raw) { listener.deliver(.Frames(slot,[.Notify(std.bytes.of_str(raw))],false))? }
     }
     if job is .Left(slot) && run.fleet.commander == .Some(slot) { run.fleet.commander = .None }
-    if job is .Open(_,.Commander,_) || job is .Heartbeat(_) { refresh_fleet(mut run.fleet,queue,std.sys.Clock.now()) }
+    if job is .Open(_,.Commander,_) || job is .Heartbeat(_) {
+        refresh_fleet(mut run.fleet,queue,std.sys.Clock.now())
+        // A slow backend must not delay the load heartbeat or queue more probes.
+        if run.agents && !run.probing { run.probing = queue.try_send(.ProbeBackend).is_ok() }
+    }
     if job is .Done(.Prepared(_,.Ok(.Machine(result)))) && result.reply is .Fleet(.SetUp { .. }) {
         run.fleet.next = 0
         refresh_fleet(mut run.fleet,queue,std.sys.Clock.now())

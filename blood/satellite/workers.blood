@@ -22,6 +22,7 @@ priv enum Work {
     Stage(UpdateRequest)
     Blob(u64,u64,ftll.protocol.PlainRequest)
     ReportAccounts
+    ProbeBackend
     Detect
     Drain(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Preparation)
     Prepare(ftll.protocol.RequestId, Preparation)
@@ -41,6 +42,7 @@ priv enum Completion {
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
     BuildEnded
     AccountsReported
+    Probed(ftll.protocol.machine.BackendHealth)
     Detected(Vec<ftll.protocol.fleet.Label>)
     Drained(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Result<Prepared,ftll.protocol.RpcError>)
     Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
@@ -58,6 +60,13 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Captured(job.clone(),move tree))
         }
         .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .ProbeBackend => {
+            let version: Option<str> = try ftll.backend.Backend.version()
+            let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
+            .Some(.Probed(ftll.protocol.machine.BackendHealth {
+                id: ftll.backend.Backend.id(), healthy: version.is_some(), version: move version, error: move error,
+            }))
+        }
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
