@@ -11,6 +11,7 @@ priv struct Candidate {
     files: Vec<File> = []
     root: str = ""
     secrets: Vec<ftll.protocol.setup.FoundSecret> = []
+    deadbolt: Vec<str> = []
     values: Map<str,str> = Map.new()
 }
 
@@ -73,6 +74,11 @@ priv fn add(mut scan: Scan, source: ftll.protocol.setup.Source, path: str, detai
     }
     scan.shown.found.push(ftll.protocol.setup.Found { source,item: move reference,from_: move from,detail: detail.clone(),secrets: candidate.secrets.clone() })
     scan.candidates.push(move candidate)
+}
+
+pub fn Scan.deadbolt(scan: Scan, index: u64) -> Vec<str> {
+    if index >= scan.candidates.len() { return [] }
+    scan.candidates[index].deadbolt.clone()
 }
 
 pub fn Scan.secret(scan: Scan, index: u64, name: str) -> ftll.protocol.config.SecretValue fails { ftll.construct.Rejected } {

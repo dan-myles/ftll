@@ -78,6 +78,15 @@ pub fn agent_path(mut scan: Scan, source: ftll.protocol.setup.Source, path: str)
     agent(mut scan,source,path,field(front,"name") ?? stem,front,body)
 }
 
+priv fn size(bytes: u64) -> str {
+    if bytes < 1024 { return "$bytes B" }
+    let (unit,suffix) = if bytes >= 1048576 { (1048576u64,"MB") } else { (1024u64,"KB") }
+    let tenths = bytes*10/unit
+    let rem = bytes*10%unit
+    if rem > unit/2 || (rem == unit/2 && tenths%2 == 1) { tenths += 1 }
+    "${tenths/10}.${tenths%10} $suffix"
+}
+
 pub fn skill_dir(mut scan: Scan, source: ftll.protocol.setup.Source, path: str) needs { std.sys.Fs } {
     let .Ok(meta) = try std.sys.Fs.lstat(path) else { return }
     if meta.kind != .Dir { return }
@@ -90,7 +99,8 @@ pub fn skill_dir(mut scan: Scan, source: ftll.protocol.setup.Source, path: str) 
         scan.shown.notes.push("Skipped unreadable or oversized skill:$name")
         return
     }
-    let detail = "${files.len()} files, $total B"
+    let unit = if files.len() == 1 { "file" } else { "files" }
+    let detail = "${files.len()} $unit, ${size(total)}"
     let skill = ftll.protocol.config.Skill { name: move name,description: field(front,"description"),files: [] }
     add(mut scan,source,path,detail,Candidate { item: .Skill(move skill),root: path.clone(),files: move files })
 }

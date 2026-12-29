@@ -24,6 +24,10 @@ priv struct Field { server: str,kind: str,key: str }
 
 priv fn replace_value(mut entry: Candidate, field: Field, value: str)
     -> str needs { std.sys.Env } {
+    if ftll.protocol.config.is_deadbolt_ref(value) {
+        entry.deadbolt.push(value.clone())
+        return value.clone()
+    }
     let key = field.key.clone()
     let what = "${field.kind} $key of mcp:${field.server}"
     if value.starts_with("$") {

@@ -11,7 +11,7 @@ test "setup displays references, stages only selected files and keeps literal cr
         std.sys.write_text("$home/.claude/skills/example/SKILL.md","---\nname: docs\n---\nA skill")?
         std.sys.write_text("$home/.claude/skills/example/.hidden/private","excluded")?
         std.sys.write_text("$home/.claude/agents/plan.md","---\nmode: primary\n---\nA prompt")?
-        std.sys.write_text("$home/.claude.json",r#"{"mcpServers":{"test":{"command":"echo","env":{"API_KEY":"synthetic-test"}}}}"#)?
+        std.sys.write_text("$home/.claude.json",r#"{"mcpServers":{"test":{"command":"echo","env":{"API_KEY":"synthetic-test","TOKEN":"deadbolt://example/entry"}}}}"#)?
         std.sys.write_text("$home/.cursor/mcp.json",r#"{"mcpServers":{"test":{"command":"other"},"private":{"command":"echo","args":["--password","synthetic-test"]}}}"#)?
         std.sys.write_text("$home/.codex/config.toml",r#"[mcp_servers.second]
 url = "https://example.invalid/mcp"
@@ -23,6 +23,9 @@ bearer_token_env_var = "FTLL_FAKE_MISSING_TEST_VAR"
         assert result.shown.found.len() == 5
         assert result.shown.found[0].item == "skill:docs"
         assert result.shown.found[1].item == "agent:plan"
+        assert result.deadbolt(2) == ["deadbolt://example/entry"]
+        assert !std.json.encode(result.shown).contains("deadbolt://")
+        assert result.shown.found[2].secrets.len() == 1
         assert result.shown.found[2].secrets[0].name == "TEST_API_KEY"
         assert !result.shown.found[3].secrets[0].has_value
         assert !std.json.encode(result.shown).contains("synthetic-test")
@@ -44,7 +47,7 @@ bearer_token_env_var = "FTLL_FAKE_MISSING_TEST_VAR"
             let response = ftll.setup.handle_at(home,work,.None)?
             assert response.contains("TEST_API_KEY") && !response.contains("synthetic-test")
             let saved = db.optional("SELECT json FROM config_mcp WHERE name='test'",[])? ?? ""
-            assert saved.contains("secret:TEST_API_KEY") && !saved.contains("synthetic-test")
+            assert saved.contains("deadbolt://example/entry") && saved.contains("secret:TEST_API_KEY") && !saved.contains("synthetic-test")
         }
     }
 }
