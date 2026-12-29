@@ -149,7 +149,7 @@ priv fn swarm_create_sheet(app: App, mut v: ui.View<Msg>) {
                 }
                 if busy { ftll.design.paragraph(mut v, t, "busy", t.word("Creating swarm…"), t.ink2); return }
                 v.scroll("fields", ui.Box { max_h: height, gap: if page.placement { 10.0 } else { 16.0 } }) { mut v => swarm_form(app, mut v) }
-                if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+                if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error.text(t), t.failure) }
                 ftll.design.rule(mut v, t, "edge")
                 v.row("actions", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                     v.spacer("gap", .Fill, .Hug)

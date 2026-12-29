@@ -62,7 +62,7 @@ pub struct MachinesArea {
     setup_id: str = ""
     rental: RentForm = RentForm {}
     edit: str = ""
-    error: str = ""
+    error: AppProblem = .None
     receipt: str = ""
     change: Option<MachineChange> = .None
     config: Option<MachineConfig> = .None
@@ -148,8 +148,8 @@ pub enum MachinesMsg {
 }
 
 priv fn machine_request(mut app: App, move command: ftll.protocol.Command) {
-    if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
-    app.machines.error = ""
+    if app.machines.pending != 0 { app.machines.error = .Local("Wait for the previous request to finish."); return }
+    app.machines.error = .None
     app.machines.receipt = ""
     app.machines.renaming = command is .Machine(.Rename { .. })
     let serial = area_request(mut app, .Machines, move command)
@@ -185,7 +185,7 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     app.machines.active = true
     app.machines.change = .None
     app.machines.edit = ""
-    app.machines.error = ""
+    app.machines.error = .None
     app.machines.receipt = ""
     app.machines.pairing = .None
     app.machines.code = .None
@@ -252,7 +252,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if !move_source_online(app) { return }
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
             app.machines.selected = ""
-            app.machines.error = ""
+            app.machines.error = .None
             app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
         }
         .RetryMove(id) => {
@@ -261,14 +261,14 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if x.id != id || x.step != .Failed || app.connection != "Connected" || !move_source_online(app) { return }
             if app.nav.sheet.is_some() || app.nav.page.is_some() || app.machines.pending != 0 { return }
             app.machines.selected = x.to.value.clone()
-            app.machines.error = ""
+            app.machines.error = .None
             app.nav.sheet = .Some(Route { area: .Machines, place: .Sheet, path: "move" })
         }
         .MoveTo(id) => app.machines.selected = move id
         .MoveNow(thread,to,interrupt) => {
             if !(app.nav.sheet is .Some(r) && r.area == .Machines && r.path == "move") || app.machines.pending != 0 || app.machines.selected != to.value { return }
             let command: ftll.protocol.Command = .Transfer(.Move { thread, to, interrupt })
-            if !still_available(app,command) { app.machines.error = "The thread or fleet changed. Review the destination again."; return }
+            if !still_available(app,command) { app.machines.error = .Local("The thread or fleet changed. Review the destination again."); return }
             machine_request(mut app,move command)
         }
         .SetupProgress(id) => app.machines.setup_id = move id
@@ -292,9 +292,9 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                 app.machines.pairing = .None
                 app.machines.code = .None
                 app.machines.edit = ""
-                app.machines.error = ""
+                app.machines.error = .None
             }
-            if app.machines.page == .AddRent { app.machines.page = .Rent; app.machines.error = "" }
+            if app.machines.page == .AddRent { app.machines.page = .Rent; app.machines.error = .None }
         }
         .Close(_) => stop_machines(mut app)
         .Command(code) => {
@@ -341,7 +341,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .CopyBinary => app.machines.copy_binary = !app.machines.copy_binary
         .Edit(value) => { app.machines.ssh_progress = false; app.machines.show_commands = false; app.machines.edit = move value }
         .Ask(change) => {
-            if app.machines.pending != 0 { app.machines.error = "Wait for the previous request to finish."; return }
+            if app.machines.pending != 0 { app.machines.error = .Local("Wait for the previous request to finish."); return }
             app.machines.change = .Some(move change)
         }
         .Cancel => app.machines.change = .None
@@ -350,7 +350,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                 let command = change.command.clone()
                 app.machines.change = .None
                 if !still_available(app, command) {
-                    app.machines.error = "The fleet changed. Review the action again."
+                    app.machines.error = .Local("The fleet changed. Review the action again.")
                     return
                 }
                 if command is .Machine(.SshAdd { value }) {
@@ -369,14 +369,14 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Submit => {
             if app.machines.pending != 0 { return }
             match app.machines.page {
-                .AddRent => review_rental(mut app.machines)
+                .AddRent => review_rental(mut app.machines, app.theme)
                 .Pair => {
                     let index = app.machines.pair_mode
                     let presets = ftll.protocol.fleet.presets()
                     let command: ftll.protocol.Command = if index < presets.len() {
                         .Machine(.DevicePair { role: .Satellite, fleet: .Some(presets[index].duties.clone()) })
                     } else if index == 3 {
-                        if app.machines.duties.is_empty() { app.machines.error = "Select at least one role."; return }
+                        if app.machines.duties.is_empty() { app.machines.error = .Local("Select at least one role."); return }
                         .Machine(.DevicePair { role: .Satellite, fleet: .Some(app.machines.duties.clone()) })
                     } else { .Machine(.DevicePair { role: .Client }) }
                     machine_request(mut app, move command)
@@ -384,7 +384,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                 .Ssh => {
                     let target = app.machines.edit.trim()
                     let _ = ftll.protocol.machine.ssh_target(target) catch {
-                        ftll.protocol.machine.InvalidTarget { message } => { app.machines.error = move message; return }
+                        ftll.protocol.machine.InvalidTarget { message } => { app.machines.error = .Local(move message); return }
                     }
                     let install = app.machines.install
                     let no_copy = !app.machines.copy_binary
@@ -395,7 +395,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                 .Rename => {
                     let name = app.machines.edit.trim()
                     let _ = ftll.protocol.machine.label_of(name) catch {
-                        ftll.protocol.machine.InvalidName { message } => { app.machines.error = move message; return }
+                        ftll.protocol.machine.InvalidName { message } => { app.machines.error = .Local(move message); return }
                     }
                     let id = ftll.protocol.MachineId { value: app.machines.selected.clone() }
                     machine_request(mut app, .Machine(.Rename { machine: move id, name }))
@@ -452,7 +452,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Watch(id) => {
             app.machines.touching = false
             app.machines.unavailable.retain { item => item != id }
-            app.machines.error = ""
+            app.machines.error = .None
             app.machines.lease = move id
             let _ = sync_phones(mut app)
         }
@@ -566,7 +566,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
             } else { false }
             if cancel {
                 app.machines.change = .None
-                app.machines.error = "The fleet changed. Review the action again."
+                app.machines.error = .Local("The fleet changed. Review the action again.")
             }
             let selected = app.machines.selected.clone()
             if !selected.is_empty() && !(for e in value.machines { if e.machine.id.value == selected && e.machine.status == .Online { break true } } else { false }) {
@@ -600,7 +600,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
             else if id == s.traffic { app.machines.traffic = 0; app.machines.flows = .None }
             else if id == s.pending { app.machines.pending = 0 }
             else { return }
-            app.machines.error = reason.clone()
+            app.machines.error = .Raw(reason.clone())
         }
         .Screen(id, bytes) if !id.is_empty() => {
             for i in 0..s.phones.len() {
@@ -666,7 +666,7 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                         if app.machines.log.len() + text.len() > 262144 { app.machines.log = "Earlier output omitted.\n" }
                         app.machines.log.push(text)
                         app.machines.offset = next
-                    } else { app.machines.error = "Build output changed. Reopen the build." }
+                    } else { app.machines.error = .Local("Build output changed. Reopen the build.") }
                 }
                 _ => { if app.machines.renaming && app.machines.page == .Rename { app.machines.page = .Hosts } }
             }
@@ -712,7 +712,7 @@ priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f3
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
         app.machines.pairing = .None
         app.machines.code = .None
-        app.machines.error = "Pairing link expired. Create a new link."
+        app.machines.error = .Local("Pairing link expired. Create a new link.")
         return true
     }
     false
@@ -799,7 +799,7 @@ pub fn phone_error(mut app: App, index: u64, reason: str) {
     if id == app.machines.lease { app.machines.lease = ""; app.machines.touching = false }
     app.machines.unavailable.push(move id)
     stop_phone(mut app, index)
-    app.machines.error = reason.clone()
+    app.machines.error = .Raw(reason.clone())
 }
 
 // Preserve a running decoder when the device moves between the grid and focus.
@@ -826,7 +826,7 @@ priv fn sync_phones(mut app: App) -> bool {
     if !focused.is_empty() && ids.is_empty() {
         app.machines.lease = ""
         app.machines.touching = false
-        app.machines.error = "The device lease ended. Request a new lease to reconnect."
+        app.machines.error = .Local("The device lease ended. Request a new lease to reconnect.")
         changed = true
     }
     for i in 0..app.machines.phones.len() {

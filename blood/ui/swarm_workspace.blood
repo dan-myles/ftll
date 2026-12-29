@@ -34,7 +34,7 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
         v.spacer("space", .Fill, .Hug)
         ftll.design.button(mut v, t, "start", t.word("Start a batch"), .Construct(.Launch(.Open(project.clone(), owner.clone()))), ftll.design.Button { tone: .Primary })
     }
-    if !page.creating && !app.construct.error.is_empty() && page.tab != 2 { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if !page.creating && !app.construct.error.is_empty() && page.tab != 2 { ftll.design.paragraph(mut v, t, "error", app.construct.error.text(t), t.failure) }
     if page.tab == 1 && panel > 0.0 && !page.batch.is_empty() {
         for batch in app.construct.hubs.batches {
             if batch.id.value == page.batch && batch.of(project, owner) {

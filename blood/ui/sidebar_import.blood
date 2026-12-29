@@ -94,7 +94,7 @@ priv fn side_import_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply)
     let d = std.mem.replace(mut app.side.session, SideImport {})
     let .Core(.Thread { thread }) = reply else { app.problem = .Local("Expected an imported thread"); return }
     if thread.project != d.project || !current || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() || app.drafts.contains(thread.id) || app.conversations.contains(app.thread) || app.conversations.contains(thread.id) {
-        app.notice = .Some("Conversation imported. Open it from the sidebar when you’re ready.")
+        app.notice = .Some(.Local("Conversation imported. Open it from the sidebar when you’re ready."))
         return
     }
     if d.include && !attach_conversation(mut app, thread.id, move d.body) {

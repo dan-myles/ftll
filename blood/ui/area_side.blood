@@ -51,6 +51,7 @@ pub struct SideArea {
     toast: u64 = 0
     toast_message: str = ""
     toast_title: str = ""
+    toast_count: u64 = 0
     undo_requested: Map<u64, ftll.protocol.ThreadId> = Map.new()
     placing: Map<u64, ftll.protocol.ThreadId> = Map.new()
     opening: Option<u64> = .None
@@ -217,7 +218,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .FeedStopped(handle,_) if app.side.host_check is .Some((id,_)) && id == handle => {
             app.side.host_check = .None
-            app.notice = .Some("Kept the original thread because FTLL couldn’t check its contents.")
+            app.notice = .Some(.Local("Kept the original thread because FTLL couldn’t check its contents."))
         }
         .Feed(handle, .Plain(.Thread { value })) if app.side.copying.feed == .Some(handle) => {
             area_unfollow(mut app, handle)
@@ -367,7 +368,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
                 return
             }
             if app.side.palette_requests.remove(serial) {
-                if app.palette.pending == .Some(serial) { app.palette.pending = .None; app.notice = .Some(reason.clone()) }
+                if app.palette.pending == .Some(serial) { app.palette.pending = .None; app.notice = .Some(.Raw(reason.clone())) }
                 return
             }
             if app.side.copying.worktrees == .Some(serial) { app.side.copying.worktrees = .None; return }

@@ -44,7 +44,7 @@ pub struct App {
     pending_link: Option<Destination> = .None
     pairing_url: Option<ftll.protocol.credential.Secret> = .None
     link_error: str = ""
-    notice: Option<str> = .None
+    notice: Option<AppProblem> = .None
     ordinals: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     items: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     terminal_hidden: bool = false

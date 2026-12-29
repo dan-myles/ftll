@@ -63,7 +63,7 @@ pub enum SwarmMsg {
 
 priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>) {
     if app.construct.swarm.creating_id != 0 { return }
-    app.construct.error = ""
+    app.construct.error = .None
     match move action {
         .Named => { app.construct.swarm.named = !app.construct.swarm.named; app.construct.swarm.filter = 0 }
         .Results => app.construct.swarm.all_results = !app.construct.swarm.all_results
@@ -186,14 +186,14 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
         .Save => {
             if !app.construct.swarm.goal.marked.is_empty() { return }
             let .Ok(name) = try ftll.protocol.captain.check_name(app.construct.swarm.name) else {
-                app.construct.error = "Give this swarm a name."
+                app.construct.error = .Local("Give this swarm a name.")
                 return
             }
             let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
-            if project.value.is_empty() { app.construct.error = "Choose a repository."; return }
+            if project.value.is_empty() { app.construct.error = .Local("Choose a repository."); return }
             let available = for p in app.construct.swarm.projects { if p.id == project && (app.construct.swarm.promote.is_some() || swarm_home(p)) { break true } } else { false }
             if !available {
-                app.construct.error = "Choose an available repository."
+                app.construct.error = .Local("Choose an available repository.")
                 return
             }
             let goal = app.construct.swarm.goal.doc.text().trim()
@@ -204,11 +204,11 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
                 settings.machine = app.construct.swarm.lead.clone()
                 if !model.is_empty() { settings.model = .Some(move model) }
             }
-            if (try settings.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
+            if (try settings.check()) is .Err(e) { app.construct.error = .Local(e.message.clone()); return }
             let captain = ftll.protocol.captain.CaptainId { value: "swarm-${std.perf.now_ns()}" }
             app.construct.swarm.destination = captain.value.clone()
             let runs_on = captain_scope(app.construct.swarm.machines)
-            if (try runs_on.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
+            if (try runs_on.check()) is .Err(e) { app.construct.error = .Local(e.message.clone()); return }
             let command: ftll.protocol.captain.Command = if app.construct.swarm.promote is .Some(thread) {
                 .Promote { captain, thread: thread.clone(), name, settings, runs_on }
             } else { .Create { captain, project, name, settings, runs_on, repositories: app.construct.swarm.extra_repos.clone() } }
@@ -524,7 +524,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
         }
         icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close swarms"), .CloseArea(.Page))
     }
-    if !page.creating && !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if !page.creating && !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error.text(t), t.failure) }
     if page.editor is .Some(edit) { captain_editor(app, mut v, edit); return }
     v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), gap: 12.0 }) { mut v =>
         if page.selected.is_empty() {

@@ -3,7 +3,7 @@ namespace ftll.ui
 priv struct ThreadPermissions {
     grants: Vec<ftll.protocol.PermissionGrant> = []
     pending: Option<u64> = .None
-    error: str = ""
+    error: AppProblem = .None
 }
 
 pub enum PermissionAction {
@@ -37,7 +37,7 @@ priv fn set_permission(mut app: App, thread: str, action: PermissionAction) {
     }
     let id = area_request(mut app, .Files, .Core(move command))
     app.files.permissions.pending = .Some(id)
-    app.files.permissions.error = ""
+    app.files.permissions.error = .None
 }
 
 priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
@@ -51,7 +51,7 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(.Sheet))
         }
         if thread.is_empty() || app.files.thread != thread { ftll.design.heading(mut v, t, "empty", t.word("Select a thread first")); return }
-        if !state.error.is_empty() { ftll.design.paragraph(mut v, t, "error", state.error, t.failure) }
+        if !state.error.is_empty() { ftll.design.paragraph(mut v, t, "error", state.error.text(t), t.failure) }
         let modes: Vec<ftll.protocol.RuntimeMode> = [.ApprovalRequired, .AutoAcceptEdits, .Auto, .FullAccess]
         let labels = [t.word("Ask before changes"), t.word("Auto-accept edits"), t.word("Automatic"), t.word("Full access")]
         let details = [t.word("Approve each command and edit"), t.word("Ask before running commands"), t.word("OpenCode asks before each change"), t.word("Only ask before publishing an artifact")]

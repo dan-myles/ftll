@@ -71,7 +71,7 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
     let captain = app.construct.drive.captain.clone()
     let path = app.construct.drive.path.clone()
     if app.construct.drive.request != 0 { return }
-    app.construct.error = ""
+    app.construct.error = .None
     match move action {
         .List => drive_list(mut app, captain)
         .Root(file) => {
@@ -88,9 +88,9 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
         }
         .Path(value) => app.construct.drive.new_path = move value
         .New(file) => {
-            if (try ftll.protocol.captain.check_path(file)) is .Err(e) { app.construct.error = e.message.clone(); return }
+            if (try ftll.protocol.captain.check_path(file)) is .Err(e) { app.construct.error = .Local(e.message.clone()); return }
             for f in app.construct.drive.files {
-                if f.path == file { app.construct.error = "That file already exists."; return }
+                if f.path == file { app.construct.error = .Local("That file already exists."); return }
             }
             app.construct.drive.path = move file
             drive_edit(mut app.construct.drive)
@@ -186,14 +186,14 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
             app.construct.drive.history_open = true
             app.construct.drive.revisions = revisions.clone()
         }
-        _ => app.construct.error = "Drive returned a different file."
+        _ => app.construct.error = .Local("Drive returned a different file.")
     }
 }
 
 priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let d = app.construct.drive
-    if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error.text(t), t.failure) }
     if d.request != 0 { ftll.design.label(mut v, t, "busy", t.word("Updating Drive…"), ftll.design.TEXT_UI, t.ink2); return }
     if !app.construct.active && !d.editing && !d.historical && drive_root(d.path) {
         drive_document(app, mut v)

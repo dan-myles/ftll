@@ -19,7 +19,7 @@ pub struct BatchForm {
     collect: u64 = 1
     serial: u64 = 0
     batch: str = ""
-    problem: str = ""
+    problem: AppProblem = .None
 }
 
 pub enum LaunchMsg {
@@ -99,7 +99,7 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                 form.batch = "batch-${std.perf.now_ns()}"
                 let tasks = batch_tasks(app, form) catch {
                     ftll.protocol.swarm.Invalid { message } => {
-                        form.problem = move message
+                        form.problem = .Local(move message)
                         app.construct.swarm.launch = .Some(move form)
                         return
                     }
@@ -123,7 +123,7 @@ priv fn launch_update(mut app: App, move msg: LaunchMsg) {
                 }
                 match try value.planned() {
                     .Ok(_) => form.serial = area_request(mut app, .Construct, .Swarm(.Launch { value: move value }))
-                    .Err(e) => form.problem = e.message.clone()
+                    .Err(e) => form.problem = .Local(e.message.clone())
                 }
             }
         }
@@ -137,7 +137,7 @@ priv fn launch_done(mut app: App, serial: u64, reason: str) {
     if !reason.is_empty() {
         let retry = form.clone()
         retry.serial = 0
-        retry.problem = reason.clone()
+        retry.problem = .Raw(reason.clone())
         app.construct.swarm.launch = .Some(move retry)
         return
     }
@@ -171,7 +171,7 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
                     if form.serial == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Cancel"), .Construct(.Launch(.Cancel))) }
                 }
                 v.scroll("settings", ui.Box { h: .Fill, gap: 14.0 }) { mut v => launch_fields(app, mut v, form) }
-                if !form.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", form.problem, t.failure) }
+                if !form.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", form.problem.text(t), t.failure) }
                 ftll.design.rule(mut v, t, "edge")
                 if form.serial == 0 {
                     v.row("actions", ui.Box { gap: 12.0 }) { mut v =>

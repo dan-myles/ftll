@@ -31,7 +31,7 @@ priv fn machine_panel(app: App, mut v: ui.View<Msg>) {
             icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close panel"),.CloseArea(.Panel))
         }
         ftll.design.rule(mut v,t,"line")
-        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error,t.failure) }
+        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error.text(t),t.failure) }
         let .Some(f) = s.fleet else { ftll.design.paragraph(mut v,t,"waiting",if app.connection == "Disconnected" { t.word("Disconnected. Waiting for the Construct.") } else { t.word("Waiting for fleet activity.") },t.ink2); return }
         let .Some(a) = f.activity else { ftll.design.paragraph(mut v,t,"empty",t.word("Waiting for fleet activity."),t.ink2); return }
         v.scroll("activity",ui.Box { h: .Fill }) { mut v =>
@@ -139,7 +139,7 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
             else if !s.selected.is_empty() && !thread_host_issue(app,target).is_empty() { if t.language == .Spanish { "$name no está disponible. Reconéctala o elige otra máquina." } else { "$name is unavailable. Reconnect it or choose another machine." } }
             else if ready { if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, $name continuará desde un resumen." } else { "$warning If the session cannot travel, $name will continue from a brief." } } else { t.word("Choose an online machine with access to this project.") }
         ftll.design.paragraph(mut v,t,"help",help,t.ink2)
-        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"issue",s.error,t.failure) }
+        if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"issue",s.error.text(t),t.failure) }
         ftll.design.rule(mut v,t,"line")
         v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })

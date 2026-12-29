@@ -141,7 +141,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             }
         }
         .Export => {
-            if result.problem.is_empty() { app.notice = .Some("Saved PNG") }
+            if result.problem.is_empty() { app.notice = .Some(.Local("Saved PNG")) }
             else { app.problem = .Raw(result.problem.clone()) }
         }
         .Ground if app.construct.ground_serial == result.serial => {

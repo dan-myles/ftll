@@ -50,10 +50,10 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
     if row.sending.is_some() { ftll.design.label(mut v, t, "sending", t.word("Sending…"), ftll.design.TEXT_UI, t.ink2); return }
     if app.connection != "Connected" { ftll.design.paragraph(mut v, t, "offline", t.word("Reconnect to answer this request."), t.ink2); return }
     if row.stale { ftll.design.paragraph(mut v, t, "stale", t.word("Waiting for the agent to confirm this request is still open."), t.ink2); return }
-    if !row.error.is_empty() { ftll.design.paragraph(mut v, t, "error", row.error, t.failure) }
+    if !row.error.is_empty() { ftll.design.paragraph(mut v, t, "error", row.error.text(t), t.failure) }
     if inbox && special_review(app, mut v, row) { return }
     match row.ask {
-        .Restricted(why) => { ftll.design.paragraph(mut v, t, "restricted", why, t.ink2); return }
+        .Restricted(why) => { ftll.design.paragraph(mut v, t, "restricted", t.word(why), t.ink2); return }
         .Notice => { ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), respond(inbox, id, .Deny)); return }
         .Permit { always, once } => {
             let scope = approval_scope(t, row, always)
@@ -226,7 +226,7 @@ priv fn ticket_view(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool) {
 
 priv fn decision_notice(mut v: ui.View<Msg>, t: ftll.design.Theme, r: Requests, inbox: bool) {
     v.row("notice", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.paragraph(mut v, t, "text", r.notice, t.ink2, ftll.design.TEXT_UI)
+        ftll.design.paragraph(mut v, t, "text", r.notice.text(t), t.ink2, ftll.design.TEXT_UI)
         ftll.design.button(mut v, t, "next", if r.rows.is_empty() { t.word("Dismiss") } else { t.word("Review next") }, respond(inbox, 0, .Next))
     }
 }
@@ -288,7 +288,7 @@ priv fn inbox_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.paragraph(mut v, t, "quiet-hours", if t.language == .Spanish { "Horario de silencio · Solo avisos urgentes durante $remaining" } else { "Quiet hours · Only urgent alerts for the next $remaining" }, t.ink2)
         }
     }
-    if !app.files.overview.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.files.overview.error, t.failure) }
+    if !app.files.overview.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.files.overview.error.text(t), t.failure) }
     if app.files.overview.open { overview_view(app, mut v); return }
     if app.nav.sheet.is_none() && !app.palette.open && !r.rows.is_empty() {
         v.key(.Char { ch: ']' }, ui.Mods { cmd: true }, respond(true, 0, .Next))

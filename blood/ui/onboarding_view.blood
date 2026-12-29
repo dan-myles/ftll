@@ -309,7 +309,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
     if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        let es = (ob.step == .Import || ob.step == .Accounts || ob.step == .Tools || ob.login) && t.language == .Spanish
+        let es = t.language == .Spanish
         if ob.scanning { ftll.design.button(mut v, t, "skip", if es { "Omitir" } else { "Skip" }, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
         if ob.copying {
             setup_hide(t, mut v)

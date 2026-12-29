@@ -10,7 +10,7 @@ priv fn queue_ticket(entry: ftll.protocol.QueueEntry, revision: u64, move identi
         title: entry.title.clone(), detail: entry.detail.clone(), card: entry.decision_card.clone(), ask: .Notice
     }
     t.review.candidate = entry.key.starts_with("autopilot:") && entry.options.contains(ftll.protocol.autopilot.ALLOW)
-    if entry.failed is .Some(reason) { t.error = reason.clone() }
+    if entry.failed is .Some(reason) { t.error = .Raw(reason.clone()) }
     if entry.secret_name.is_some() || entry.push_hooks.is_some() {
         t.secret = entry.secret_name.clone()
         t.review.hooks = entry.push_hooks.clone()
@@ -57,14 +57,14 @@ priv fn refresh_inbox(mut r: Requests, mut revision: u64, entries: Vec<ftll.prot
                 rows.push(move ticket)
                 continue
             }
-            if r.selected == .Some(ticket.revision) { r.notice = "Request changed. Select it again to review." }
+            if r.selected == .Some(ticket.revision) { r.notice = .Local("Request changed. Select it again to review.") }
         }
         revision += 1
         rows.push(queue_ticket(entry, revision, move identity))
     }
     r.rows = move rows
     if r.selected.is_some() && decision_current(r).is_none() {
-        if r.notice.is_empty() { r.notice = "Answered elsewhere or expired." }
+        if r.notice.is_empty() { r.notice = .Local("Answered elsewhere or expired.") }
         r.selected = .None
     }
     if r.selected.is_none() && r.notice.is_empty() && !r.rows.is_empty() { r.selected = .Some(r.rows[0].revision) }
@@ -72,13 +72,13 @@ priv fn refresh_inbox(mut r: Requests, mut revision: u64, entries: Vec<ftll.prot
 
 priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> Option<ftll.protocol.Command> {
     if action is .Next {
-        r.notice = ""
+        r.notice = .None
         let next = if decision_current(r) is .Some(i) && i + 1 < r.rows.len() { i + 1 } else { 0 }
         if !r.rows.is_empty() { r.selected = .Some(r.rows[next].revision) }
         return .None
     }
     let .Some(i) = decision_index(r, revision) else { return .None }
-    if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
+    if action is .Select { r.selected = .Some(revision); r.notice = .None; return .None }
     if action is .Patch(start) {
         if r.selected == .Some(revision) && std.mem.replace(mut r.rows[i].patch, .None) is .Some(patch) {
             if start < patch.pages.len() { patch.page = start }
@@ -94,7 +94,7 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
         return .None
     }
     if action is .Attach { return .None }
-    r.rows[i].error = ""
+    r.rows[i].error = .None
     if action is .Highlight(field, n) { r.rows[i].highlight = .Some((field, n)); return .None }
     r.rows[i].highlight = .None
     if action is .Choose(field, n) { decision_choose(mut r.rows[i], field, n); return .None }
@@ -106,7 +106,7 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
         return .None
     }
     let command = decision_response(r.rows[i], action)
-    if command.is_none() { r.rows[i].error = "Choose an answer for each required question." }
+    if command.is_none() { r.rows[i].error = .Local("Choose an answer for each required question.") }
     move command
 }
 
@@ -115,10 +115,10 @@ priv fn decision_result(mut r: Requests, serial: u64, reason: str) -> bool {
         if r.rows[i].sending != .Some(serial) { continue }
         if reason.is_empty() { decision_retire(mut r, i, if r.rows.len() == 1 { "" } else { "Answer sent." }) }
         else if reason.starts_with("No such request") || reason.starts_with("No such question") || reason.contains("expired") || reason.contains("already answered") || reason.contains("no longer") || reason.contains("changed") {
-            decision_retire(mut r, i, reason)
+            decision_retire(mut r, i, reason, false)
         } else {
             r.rows[i].sending = .None
-            r.rows[i].error = reason.clone()
+            r.rows[i].error = .Raw(reason.clone())
         }
         return true
     }

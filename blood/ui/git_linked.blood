@@ -111,7 +111,7 @@ fn linked_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) -> bool {
             git_dismiss(mut app)
             if app.watch.is_none() && app.pending_submit.is_none() && app.creating.is_none() && app.clear_request.is_none() {
                 app.watch = .Some(thread.id.clone())
-            } else { app.notice = .Some("Created a linked thread. Open it from the sidebar when ready.") }
+            } else { app.notice = .Some(.Local("Created a linked thread. Open it from the sidebar when ready.")) }
         }
         app.git.lookup = PrLookup {}
         app.git.result = "Created a linked worktree thread"

@@ -14,7 +14,7 @@ priv fn draft_bootstrap(mut app: App, id: ftll.protocol.ThreadId, mut cmds: ui.C
     if app.thread != id || !can_bootstrap(app) { return }
     if !app.draft.is_empty() || !app.attachments.is_empty() || !app.quote.is_empty() || app.editing.is_some() ||
         app.choose_attachments || app.review.is_some() || app.prompts.pending.is_some() || !app.prompt_editor.marked.is_empty() {
-        app.notice = .Some("Send or put aside your draft before setting up the swarm.")
+        app.notice = .Some(.Local("Send or put aside your draft before setting up the swarm."))
         return
     }
     app.prompts.revision += 1

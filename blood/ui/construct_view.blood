@@ -13,7 +13,7 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
             }
             v.scroll("content", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
                 if c.tab == 0 {
-                    if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
+                    if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error.text(t), t.failure) }
                     if c.chief is .Some(chief) {
                         let today = chief.today
                         ftll.design.label(mut v, t, "title", t.word("Today"), ftll.design.TEXT_TITLE, t.ink)
@@ -131,7 +131,7 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
     let frame = ui.Insets { left: chat.x + 52.0, top: chat.y + 60.0 + top }
     v.col("position", ui.Box { pad: frame, w: .Hug }) { mut v =>
         v.col("conversation", ui.Box { w: .Fixed(chat.w - 52.0), h: .Fixed((chat.h - 84.0).max(100.0)), gap: 12.0, justify: .Center }) { mut v =>
-            if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
+            if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error.text(t), t.failure) }
             if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem.text(t), t.failure) }
             if c.brief is .Some(brief) && c.read_through != .Some(brief.to) {
                 return construct_brief(app, mut v, brief)
@@ -213,7 +213,7 @@ priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             if c.size.w >= 640.0 { conversation_grip(mut v, app.theme, c, chat) }
         } else {
             v.col("opening", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
-                let text = if c.error.is_empty() { t.word("Opening Construct…") } else { c.error.clone() }
+                let text = if c.error.is_empty() { t.word("Opening Construct…") } else { c.error.text(t) }
                 ftll.design.label(mut v, t, "status", text, ftll.design.TEXT_READ, t.ink2)
                 if c.opening == 0 { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Construct(.Retry)) }
             }

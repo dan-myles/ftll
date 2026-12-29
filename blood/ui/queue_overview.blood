@@ -8,7 +8,7 @@ priv struct Overview {
     pause_menu: bool = false
     open: bool = false
     pending: Option<u64> = .None
-    error: str = ""
+    error: AppProblem = .None
 }
 
 @derive(Copy)
@@ -27,7 +27,7 @@ priv fn queue_overview(mut app: App, action: OverviewAction) {
     }
     let serial = area_request(mut app, .Files, .Queue(move command))
     app.files.overview.pending = .Some(serial)
-    app.files.overview.error = ""
+    app.files.overview.error = .None
 }
 
 priv fn brief_rows(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, rows: Vec<ftll.protocol.QueueLine>) {

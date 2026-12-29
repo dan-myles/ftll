@@ -91,7 +91,7 @@ priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
         } else { return }
         let serial = area_request(mut app, .Files, move command)
         app.files.inbox.rows[i].review.pending = .Some(serial)
-        app.files.inbox.rows[i].error = ""
+        app.files.inbox.rows[i].error = .None
         return
     }
     if app.connection != "Connected" { return }
@@ -114,7 +114,7 @@ priv fn request_review(mut app: App, rev: u64, move action: ReviewAction) {
             let start = app.files.private_reply.bytes.len()
             if text.len() > ftll.protocol.config.MAX_SECRET - start || text.contains("\n") || text.contains("\r") {
                 clear_private(mut app.files.private_reply)
-                app.files.inbox.rows[i].error = "Enter a single value within the size limit."
+                app.files.inbox.rows[i].error = .Local("Enter a single value within the size limit.")
                 return
             }
             for n in 0..text.len() { if text.is_char_boundary(n) { app.files.private_reply.ends.push(start + n) } }
@@ -160,7 +160,7 @@ priv fn review_reply(mut r: Requests, serial: u64, reply: Option<view ftll.proto
             r.rows[i].review.preview = "$oid\n$diff"
         } else if reply is .Some(.Repo(.GitHookPreview { text })) && r.rows[i].review.hooks.is_some() {
             r.rows[i].review.preview = text.clone()
-        } else { r.rows[i].error = if reason.is_empty() { "The full change could not be displayed." } else { reason.clone() } }
+        } else { r.rows[i].error = if reason.is_empty() { .Local("The full change could not be displayed.") } else { .Raw(reason.clone()) } }
         return
     }
 }

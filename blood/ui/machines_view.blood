@@ -48,7 +48,7 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         ftll.design.rule(mut v, t, "line")
         v.scroll("page-$current-${s.selected}", ui.Box { h: .Fill }) { mut v =>
             v.col("content", ui.Box { pad: ui.Insets.xy(if v.width() >= 1060.0 && s.page != .Map { 42.0 } else { 24.0 }, 24.0), gap: if current == 1 { 6.0 } else { 12.0 } }) { mut v =>
-                if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
+                if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error.text(t), t.failure) }
                 if !s.receipt.is_empty() { ftll.design.paragraph(mut v,t,"receipt",s.receipt,t.ink2) }
                 if s.pending != 0 { ftll.design.label(mut v, t, "pending", t.word("Waiting for the Construct…"), ftll.design.TEXT_UI, t.ink2) }
                 if app.connection == "Disconnected" {
@@ -96,7 +96,7 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
         }
         if s.change is .Some(c) {
             v.scroll("body",ui.Box { max_h: std.num.max(82.0,v.height()-214.0) }) { mut v =>
-                let detail = c.detail.clone()
+                let detail = t.word(c.detail)
                 if c.command is .Provision(.Add) && s.fleet is .Some(f) && f.rent is .Some(r) {
                     let p = r.provider
                     detail.push(if t.language == .Spanish { " Quedan ${machine_cost(rental_remaining(p))} de ${machine_cost(p.guard.monthly_cap_micro_dollars)} este mes sin contar las reservas pendientes." } else { " ${machine_cost(rental_remaining(p))} left of ${machine_cost(p.guard.monthly_cap_micro_dollars)} this month before pending reservations." })
@@ -131,14 +131,14 @@ priv fn machine_review(app: App, mut v: ui.View<Msg>) {
             ftll.design.rule(mut v,t,"line")
             v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
                 ftll.design.button(mut v,t,"cancel",if c.command is .Provision(.Cancel) { t.word("Keep setting up") } else { t.word("Cancel") },.Machines(.Cancel),ftll.design.Button { tone: .Quiet, large: true })
-                ftll.design.button(mut v,t,"confirm",c.action,.Machines(.Confirm),ftll.design.Button { tone: .Primary, large: true })
+                ftll.design.button(mut v,t,"confirm",t.word(c.action),.Machines(.Confirm),ftll.design.Button { tone: .Primary, large: true })
             }
         } else if s.page == .AddRent && s.fleet is .Some(f) {
             rental_form(app,f,mut v)
         } else if machine_form(s.page) && s.fleet is .Some(f) {
             v.scroll("form",ui.Box { max_h: std.num.max(96.0,v.height()-176.0) }) { mut v =>
                 v.col("content",ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
-                    if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error,t.failure) }
+                    if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"error",s.error.text(t),t.failure) }
                     if s.pending != 0 { ftll.design.label(mut v,t,"pending",t.word("Waiting for the Construct…"),ftll.design.TEXT_UI,t.ink2) }
                     machine_actions(app,f,mut v)
                 }

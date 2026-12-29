@@ -111,7 +111,7 @@ priv fn finish_host_change(mut app: App, snapshot: ftll.protocol.ThreadSnapshot)
         !(app.side.list.index.lookup(plan.old) is .Some(i) && app.side.list.rows[i].revision == plan.revision) ||
         !(app.drafts.get_view(plan.old) is .Some(d) && d.draft == plan.draft && d.files.is_empty() && d.quote.is_empty() && d.mentioned.is_empty() && d.excerpts.is_empty()) ||
         plan.target != .Some(app.thread.clone()) || app.git.retiring.is_some() {
-        app.notice = .Some("Kept the original thread because its draft or activity changed")
+        app.notice = .Some(.Local("Kept the original thread because its draft or activity changed"))
         return
     }
     let serial = area_request(mut app,.Git,.Core(.ThreadDelete { thread: plan.old }))

@@ -599,6 +599,7 @@ priv fn side_organize(mut app: App, action: SideMsg) {
         let destination = ftll.protocol.Placement { shelf: app.side.restore_shelf }
         app.side.toast_message = "Threads moved"
         app.side.toast_title = ""
+        app.side.toast_count = 0
         app.side.undo.clear()
         app.side.placing.clear()
         for target in restores {
@@ -619,13 +620,14 @@ priv fn side_organize(mut app: App, action: SideMsg) {
     if action is .Shelve(destination) {
         app.side.undo.clear()
         app.side.placing.clear()
+        app.side.toast_count = 0
         app.side.toast_message = match destination {
             .Settled => "Thread settled", .Active => "Thread reopened", .Pinned => "Thread pinned",
             .Snoozed => "Thread snoozed", .Archived => "Thread archived"
         }
         let ids = app.side.list.selected.keys_view()
         if ids.len() == 1 && app.side.list.index.lookup(ids[0]) is .Some(i) { app.side.toast_title = app.side.list.rows[i].data.title.clone() }
-        else { app.side.toast_message = "Threads moved"; app.side.toast_title = "${ids.len()} threads" }
+        else { app.side.toast_message = "Threads moved"; app.side.toast_count = ids.len(); app.side.toast_title = "" }
     }
     if action is .Submit && menu is .EditProject(p) {
         let title = ftll.protocol.project_name(name) catch { ftll.protocol.InvalidName { message } => { app.problem = .Local(move message); return } }

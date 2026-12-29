@@ -56,7 +56,7 @@ priv fn captain_settings(cap: ftll.protocol.captain.Captain, access: bool) -> Ca
 
 priv fn captain_change(mut app: App, move action: CaptainAction) {
     if app.construct.swarm.editor is .Some(form) && form.serial != 0 { return }
-    app.construct.error = ""
+    app.construct.error = .None
     if action is .Leave(id, delete) {
         if id.value != app.construct.swarm.selected || app.construct.swarm.editor.is_some() { return }
         captain_change(mut app, .Edit(id.clone(), false))
@@ -125,9 +125,9 @@ priv fn captain_change(mut app: App, move action: CaptainAction) {
                 settings.rotate_turns = captain_limit(edit.turns)
                 let scope: Option<ftll.protocol.captain.RunsOn> = .None
                 if edit.placement_changed { scope = .Some(captain_scope(edit.machines)) }
-                if (try settings.check()) is .Err(e) { app.construct.error = e.message.clone() }
+                if (try settings.check()) is .Err(e) { app.construct.error = .Local(e.message.clone()) }
                 match try ftll.protocol.captain.check_name(edit.name) {
-                    .Err(e) => app.construct.error = e.message.clone()
+                    .Err(e) => app.construct.error = .Local(e.message.clone())
                     .Ok(name) => {
                         if app.construct.error.is_empty() {
                             edit.serial = area_request(mut app, .Construct, .Captain(.Configure { captain, name: .Some(name), settings, runs_on: scope }))

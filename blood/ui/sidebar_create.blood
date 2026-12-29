@@ -308,7 +308,7 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
         .Repo(.Created { project, note }) => {
             app.side.menu = .None
             app.side.list.release_order()
-            app.notice = .Some(note.clone() ?? if app.theme.language == .Spanish { "Se añadió ${project.name}" } else { "Added ${project.name}" })
+            app.notice = .Some(.Raw(note.clone() ?? if app.theme.language == .Spanish { "Se añadió ${project.name}" } else { "Added ${project.name}" }))
             if app.side.opening.is_none() {
                 let workspace: ftll.protocol.WorkspaceChoice = if project.git == .Some(false) { .Local } else { side_default_workspace(app, project.id) }
                 let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone(), model: app.prompts.model.clone(), workspace: move workspace }))

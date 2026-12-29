@@ -19,7 +19,7 @@ fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
         git_copy(mut v, t, "project", "${app.project} · ${app.status}")
         if app.git.workspace.checkout is .Some(w) { git_copy(mut v, t, "path", w.path) }
         v.scroll("details", ui.Box { h: .Fill }) { mut v =>
-            ftll.design.paragraph(mut v, t, "detail", proposal.detail, t.ink, ftll.design.TEXT_UI)
+            ftll.design.paragraph(mut v, t, "detail", t.word(proposal.detail), t.ink, ftll.design.TEXT_UI)
         }
         v.row("buttons", git_bar()) { mut v =>
             git_button(mut v, t, "cancel", t.word("Cancel"), .Cancel)

@@ -300,7 +300,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.feed = .None
             clear_private(mut app.files.private_reply)
             app.files.loaded = false
-            app.files.inbox = Requests { notice: reason.clone() }
+            app.files.inbox = Requests { notice: .Raw(reason.clone()) }
         }
         .AnswerFile(id, file) => {
             let _ = answer_file_result(mut app, id, file, "")
@@ -317,8 +317,8 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
         .Failed(id, reason) => {
             if answer_file_result(mut app, id, .None, reason) { return }
             if trust_result(mut app, id, reason) { return }
-            if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = reason.clone(); return }
-            if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }
+            if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = .Raw(reason.clone()); return }
+            if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = .Raw(reason.clone()); return }
             if app.files.feedback.request == .Some(id) {
                 app.files.feedback.request = .None
                 app.files.feedback.sent = .None
@@ -335,12 +335,12 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             if trust_result(mut app, id, if reply is .Core(.Accepted) { "" } else { "Could not confirm project settings." }) { return }
             if app.files.overview.pending == .Some(id) {
                 app.files.overview.pending = .None
-                if !(reply is .Core(.Accepted)) { app.files.overview.error = "Could not confirm the inbox change." }
+                if !(reply is .Core(.Accepted)) { app.files.overview.error = .Local("Could not confirm the inbox change.") }
                 return
             }
             if app.files.permissions.pending == .Some(id) {
                 app.files.permissions.pending = .None
-                if !(reply is .Core(.Accepted)) { app.files.permissions.error = "Could not confirm the permission change" }
+                if !(reply is .Core(.Accepted)) { app.files.permissions.error = .Local("Could not confirm the permission change") }
                 return
             }
             review_reply(mut app.files.inbox, id, .Some(reply), "")

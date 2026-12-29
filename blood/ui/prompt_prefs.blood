@@ -132,7 +132,7 @@ pub fn stash_result(mut app: App, saved: bool) {
         return
     }
     if std.mem.replace(mut app.prompts.toggle, .None) is .Some(on) {
-        if saved { app.notice = .Some(if on { "Next prompt suggestions on. Each uses one model request." } else { "Next prompt suggestions off" }) }
+        if saved { app.notice = .Some(.Local(if on { "Next prompt suggestions on. Each uses one model request." } else { "Next prompt suggestions off" })) }
         else { app.problem = .Local("Could not save next prompt preferences.") }
         return
     }

@@ -83,7 +83,7 @@ fn git_finish_move(mut app: App, thread: ftll.protocol.Thread) {
     if !git_destination(change, thread) || thread.project != app.project_id || app.thread != thread.id || app.draft != change.draft ||
         !(app.drafts.get_view(change.old) is .Some(old) && old.draft == change.draft && old.files.is_empty() && old.quote.is_empty()) ||
         !(app.side.list.index.lookup(change.old) is .Some(i) && app.side.list.rows[i].revision == change.revision) {
-        app.notice = .Some("Kept the original thread because its draft or activity changed")
+        app.notice = .Some(.Local("Kept the original thread because its draft or activity changed"))
         return
     }
     if change.placement is .Some(place) {

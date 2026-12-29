@@ -40,7 +40,7 @@ pub struct ConstructArea {
     pause: bool = false
     duration: u64 = 0
     stop_work: bool = false
-    error: str = ""
+    error: AppProblem = .None
     drive: CaptainDrive = CaptainDrive {}
     drafts: Map<str,CaptainDrive> = Map.new()
     swarm: SwarmPage = SwarmPage {}
@@ -98,7 +98,7 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 }
 
 priv fn construct_open(mut app: App) {
-    app.construct.error = ""
+    app.construct.error = .None
     app.construct.session.state.beside_chat = true
     if app.construct.hub_feed == 0 { app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub) }
     if app.construct.opening == 0 { app.construct.opening = area_request(mut app, .Construct, .Chief(.Open)) }
@@ -140,14 +140,14 @@ priv fn construct_effect(mut app: App, effect: ftll.canvas.EffectKind, mut cmds:
             for e in app.construct.session.state.queue {
                 if e.key == entry && e.thread is .Some(id) { cmds.send(.WatchThread(id.clone())); return }
             }
-            app.construct.error = "Open the inbox to review this decision."
+            app.construct.error = .Local("Open the inbox to review this decision.")
         }
         .Open { source, id } => match source {
             .Thread => cmds.send(.WatchThread(ftll.protocol.ThreadId { value: id.clone() }))
             .Swarm => cmds.send(.Navigate(Route { area: .Construct, path: "swarms/$id" }))
             .Machine => cmds.send(.Navigate(Route { area: .Machines, path: id.clone() }))
             .Pr | .Build => cmds.send(.Navigate(Route { area: .Git, path: id.clone() }))
-            _ => app.construct.error = "This link can’t be opened."
+            _ => app.construct.error = .Local("This link can’t be opened.")
         }
     }
 }
@@ -168,7 +168,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .Open(route) => {
             if route.place == .Panel && route.path == "scene" { stage_open(mut app) }
             if route.place != .Page { return }
-            app.construct.error = ""
+            app.construct.error = .None
             app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
             if route.path.starts_with("swarms") {
                 app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
@@ -231,8 +231,8 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .StartErrand => {
             if !app.construct.active || app.construct.errand_request != 0 { return }
             let spec = ftll.protocol.chief.ErrandSpec { brief: app.construct.errand.trim() }
-            if (try spec.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
-            app.construct.error = ""
+            if (try spec.check()) is .Err(e) { app.construct.error = .Local(e.message.clone()); return }
+            app.construct.error = .None
             app.construct.errand_request = area_request(mut app, .Construct, .Chief(.Errand { spec }))
         }
         .Tools => app.construct.tools = !app.construct.tools
@@ -296,7 +296,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
                 0 => .PauseUntil { until: app.now_ms + 3600000, stop_work }
                 1 => {
                     let .Some(until) = app.tomorrow_nine_ms else {
-                        app.construct.error = "Can’t determine tomorrow at 9 AM in your time zone."
+                        app.construct.error = .Local("Can’t determine tomorrow at 9 AM in your time zone.")
                         app.construct.pause = false
                         return
                     }
@@ -363,7 +363,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
         }
         .Failed(serial, reason) if serial == app.construct.swarm.models_request => {
             app.construct.swarm.models_request = 0
-            if app.construct.swarm.creating && app.construct.swarm.choosing_model { app.construct.error = reason.clone() }
+            if app.construct.swarm.creating && app.construct.swarm.choosing_model { app.construct.error = .Raw(reason.clone()) }
             return
         }
         .Reply(serial, _) | .Failed(serial, _) | .Bytes(serial, _) => { if visual_receive(mut app, serial, input) { return } }
@@ -425,7 +425,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 .Ok(_) if id == app.construct.canvas_feed => canvas_index(mut app.construct)
                 .Ok(.Some(.SubscribeThread { thread })) => app.watch = .Some(thread.clone())
                 .Err(e) => {
-                    app.construct.error = e.why.clone()
+                    app.construct.error = .Raw(e.why.clone())
                     if id == app.construct.canvas_feed && item is .Canvas(.Patch { .. }) {
                         area_unfollow(mut app, id)
                         app.construct.canvas_feed = area_follow(mut app, .Construct, .SubscribeCanvas { conversation: construct_id() })
@@ -441,7 +441,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             else if id == app.construct.queue_feed { app.construct.queue_feed = 0 }
             else if id == app.construct.canvas_feed { app.construct.canvas_feed = 0 }
             else { return }
-            app.construct.error = reason.clone()
+            app.construct.error = .Raw(reason.clone())
         }
         .Shell(snapshot) => {
             app.construct.references.refresh_pulls = true
@@ -527,7 +527,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             for key in app.construct.pending.keys() {
                 if app.construct.pending.lookup(key) == .Some(serial) { let _ = app.construct.pending.remove(key) }
             }
-            app.construct.error = reason.clone()
+            app.construct.error = .Raw(reason.clone())
         }
         _ => ()
     }

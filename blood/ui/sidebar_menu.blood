@@ -401,8 +401,9 @@ priv fn side_toast(app: App, mut v: ui.View<Msg>) {
             if confirmed { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.live) }
             else { ftll.design.activity(mut v, t, "saving") }
             v.col("body", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                ftll.design.label(mut v, t, "status", if confirmed { app.side.toast_message } else { t.word("Moving threads…") }, ftll.design.TEXT_UI_STRONG, t.ink)
-                if !app.side.toast_title.is_empty() { side_title(mut v, t, app.side.toast_title, false, std.num.max(64.0, width - 136.0)) }
+                ftll.design.label(mut v, t, "status", if confirmed { t.word(app.side.toast_message) } else { t.word("Moving threads…") }, ftll.design.TEXT_UI_STRONG, t.ink)
+                let title = if app.side.toast_count > 0 { t.count(app.side.toast_count, "thread", "threads") } else { app.side.toast_title.clone() }
+                if !title.is_empty() { side_title(mut v, t, title, false, std.num.max(64.0, width - 136.0)) }
             }
             ftll.design.button(mut v, t, "undo", t.word("Undo"), .Side(.Undo))
         }

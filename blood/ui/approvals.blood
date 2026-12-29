@@ -37,14 +37,14 @@ priv struct Ticket {
     reading: Option<(u64, u64)> = .None
     drops: Vec<str> = []
     sending: Option<u64> = .None
-    error: str = ""
+    error: AppProblem = .None
 }
 
 priv struct Requests {
     omitted: u64 = 0
     rows: Vec<Ticket> = []
     selected: Option<u64> = .None
-    notice: str = ""
+    notice: AppProblem = .None
 }
 
 pub enum DecisionAction {
@@ -72,9 +72,9 @@ priv fn decision_current(r: Requests) -> Option<u64> {
     decision_index(r, id)
 }
 
-priv fn decision_retire(mut r: Requests, i: u64, message: str) {
+priv fn decision_retire(mut r: Requests, i: u64, message: str, local: bool = true) {
     if r.selected == .Some(r.rows[i].revision) {
-        r.notice = message.clone()
+        r.notice = if local { .Local(message.clone()) } else { .Raw(message.clone()) }
         r.selected = .None
     }
     let _ = r.rows.remove(i) catch { std.NotFound {} => return }
