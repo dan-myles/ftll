@@ -239,9 +239,7 @@ priv fn chat_connection(move job: Ingress)
     let .Ok(request) = try receive_chat(client,shared) else { chat_error(client,401); return }
     // Never repeat a POST after a timeout or write another response after a partial stream.
     let started = false
-    forward_chat(client,shared,request,mut started) catch { _ =>
-        if !started { chat_error(client,400) }
-    }
+    if (try forward_chat(client,shared,request,mut started)).is_err() && !started { chat_error(client,400) }
 }
 
 priv fn serve_logins(socket: std.os.Fd, shared: view std.sync.Shared<std.sync.Mutex<Equipment>>)
