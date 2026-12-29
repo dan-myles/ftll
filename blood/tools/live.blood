@@ -7,6 +7,7 @@ priv layer Routed(db: ftll.store.Db, dir: str, live: ftll.construct.Live, subjec
     fn wait_answer(question: ftll.protocol.ToolQuestion) -> Option<str> fails { ftll.construct.Rejected } {
         wait_question(db,question) catch { _ => fail invalid("Could not read the answer.") }
     }
+    fn route(machine: str) -> Option<ftll.protocol.machine.Route> fails { ftll.construct.Rejected } { live.route(machine)? }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { live.labels()? }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         if input.tool=="build" {
@@ -81,6 +82,7 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
             return std.json.encode(ftll.protocol.CoreReply.Network { network: live.network()? })
         }
         if command is .Machine(.Remirror { machine }) {
+            if original is .Command { json: "",.. } { fail refused("Remirroring needs an administrator client link. Use ftll call on that link.") }
             live.remirror(machine.value,request)?
             return std.json.encode(ftll.protocol.CoreReply.Accepted)
         }

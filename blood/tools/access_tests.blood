@@ -7,6 +7,7 @@ priv layer Inspect: Router {
         if question.id.value=="push:prompt:digest" && question.push_hooks.is_some() { return .Some("Allow once") }
         .None
     }
+    fn route(machine: str) -> Option<ftll.protocol.machine.Route> fails { ftll.construct.Rejected } { .None }
     fn labels() -> Map<str,Vec<ftll.protocol.fleet.Label>> fails { ftll.construct.Rejected } { let online: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new(); online.insert("m",[]); move online }
     fn linked(machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult fails { ftll.construct.Rejected } {
         ftll.protocol.ToolResult.ok("$machine/${input.caller.value}/${input.request.value}/$now")

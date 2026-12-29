@@ -35,7 +35,7 @@ priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
     let wanted = field(call.args, "machine")
     let list: Vec<Listed> = []
     let settings = ftll.construct.settings(db)?
-    let labels = Router.labels()?
+    let labels: Map<str,Vec<ftll.protocol.fleet.Label>> = if action=="status" { Map.new() } else { Router.labels()? }
     for machine in ftll.construct.machines(db)? {
         if action == "status" {
             if machine.id.value != wanted { continue }
@@ -46,7 +46,9 @@ priv fn machines(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
                 threads.push(StatusThread { thread: t.id.value.clone(), title: t.title.clone(), project: t.project.value.clone(), status: t.status })
                 if threads.len() == 50 { break }
             }
-            return rendered(std.json.encode(Status { machine: machine.clone(), threads }))?
+            let current = machine.clone()
+            current.route = Router.route(wanted)?
+            return rendered(std.json.encode(Status { machine: current, threads }))?
         }
         let host = ftll.construct.reported_host(settings,machine.id,labels.lookup(machine.id.value) ?? [])
         let roles = host.roles
