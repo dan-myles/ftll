@@ -514,3 +514,63 @@ pub struct Fleet {
     @std.Json(omit_empty) pub activity: Option<ftll.protocol.fleet.Activity> = .None,
     @std.Json(omit_empty) pub rent: Option<ftll.protocol.provision.Rent> = .None,
 }
+
+pub fn DeviceId.as_str(id: DeviceId) -> view str { id.value }
+
+pub fn Fleet.machine(fleet: Fleet, id: ftll.protocol.MachineId) -> Option<FleetMachine> {
+    for entry in fleet.machines { if entry.machine.id == id { return .Some(entry.clone()) } }
+    .None
+}
+
+pub fn Fleet.move_of(fleet: Fleet, thread: ftll.protocol.ThreadId) -> Option<ftll.protocol.TransferMove> {
+    for entry in fleet.moves { if entry.thread == thread { return .Some(entry.clone()) } }
+    .None
+}
+
+pub struct InvalidTarget { pub message: str }
+
+pub fn ssh_target(input: str) -> ftll.protocol.Pair<str, Option<u16>> fails { InvalidTarget } {
+    let target = input.trim()
+    if target.is_empty() || target.len() > MAX_SSH_TARGET || target.starts_with("-") {
+        fail InvalidTarget { message: "Expected an SSH target such as user@host" }
+    }
+    for c in target.chars() {
+        if std.text.is_whitespace(c) || c < 32 || (c >= 127 && c <= 159) {
+            fail InvalidTarget { message: "An SSH target cannot contain whitespace or control characters" }
+        }
+        for blocked in "'\"\u{60}$$;&|<>()\\".chars() {
+            if c == blocked { fail InvalidTarget { message: "An SSH target cannot contain shell characters" } }
+        }
+    }
+    let start: u64 = 0
+    if (try std.text.rfind(target, "@")) is .Ok(at) {
+        if at == 0 { fail InvalidTarget { message: "Give a user before the @, or leave it out" } }
+        start = at + 1
+    }
+    let address = target[start..target.len()].clone()
+    let host = address.clone()
+    let digits: Option<str> = .None
+    if address.starts_with("[") {
+        let .Ok(end) = try address.find("]") else { fail InvalidTarget { message: "Missing closing bracket" } }
+        host = address[1..end].clone()
+        if end + 1 < address.len() {
+            if std.text.byte(address, end + 1) != 58 { fail InvalidTarget { message: "Only :port may follow ]" } }
+            digits = .Some(address[end + 2..address.len()].clone())
+        }
+    } else if (try address.find(":")) is .Ok(colon) {
+        if (std.text.rfind(address, ":") ?? 0) == colon {
+            host = address[0..colon].clone()
+            digits = .Some(address[colon + 1..address.len()].clone())
+        }
+    }
+    if host.is_empty() { fail InvalidTarget { message: "Give a host after the @" } }
+    let port: Option<u16> = .None
+    if digits is .Some(text) {
+        let n = std.num.parse_u64(text) ?? 0
+        if n == 0 || n > 65535 { fail InvalidTarget { message: "Invalid SSH port" } }
+        port = .Some(n.to_u16())
+    }
+    let name = target[0..start].clone()
+    name.push(host)
+    ftll.protocol.Pair { first: move name, second: port }
+}

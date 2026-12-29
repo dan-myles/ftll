@@ -6,7 +6,7 @@ pub struct BatchId {
     pub value: str,
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq)
 @std.Json(tag: "swarm", rename_all: "snake_case")
 pub enum Owner {
     Named {
@@ -236,5 +236,122 @@ pub fn Command.changes(command: Command) -> bool {
     match command {
         .Report { .. } => false,
         _ => true,
+    }
+}
+
+pub struct Invalid { pub message: str }
+pub struct Planned {
+    pub project: ftll.protocol.ProjectId,
+    pub key: str,
+    pub model: Option<str>,
+    pub brief: str,
+}
+
+pub fn check_id(id: BatchId) fails { Invalid } {
+    if id.value.is_empty() || id.value.len() > MAX_ID || !ftll.protocol.is_plain(id.value) {
+        fail Invalid { message: "Invalid batch id" }
+    }
+}
+
+pub fn fill(template: str, key: str, input: Option<str>) -> str {
+    std.text.replace(std.text.replace(template, "{key}", key), "{input}", input.clone() ?? "")
+}
+
+pub fn Launch.planned(launch: Launch) -> Vec<Planned> fails { Invalid } {
+    check_id(launch.batch)?
+    let title = launch.title.trim()
+    if title.is_empty() || std.text.char_count(title) > MAX_TITLE { fail Invalid { message: "Invalid batch title" } }
+    if launch.items.is_empty() { fail Invalid { message: "A batch needs at least one item" } }
+    if launch.max_parallel < 1 || launch.max_parallel > MAX_PARALLEL { fail Invalid { message: "Invalid parallelism" } }
+    if launch.retry.attempts < 1 || launch.retry.attempts > MAX_ATTEMPTS ||
+       launch.retry.lost_after_s < 1 || launch.retry.lost_after_s > MAX_LOST_AFTER_S {
+        fail Invalid { message: "Invalid retry policy" }
+    }
+    if launch.models.len() > MAX_MODELS { fail Invalid { message: "Too many models" } }
+    if launch.placement is .Machines { machines } {
+        if machines.is_empty() || machines.len() > MAX_MACHINES { fail Invalid { message: "Invalid machine count" } }
+    }
+    if launch.stages.len() > 7 { fail Invalid { message: "Too many follow-up stages" } }
+    for stage in launch.stages {
+        if stage.trim().is_empty() || stage.len() > 4096 { fail Invalid { message: "Invalid follow-up stage" } }
+    }
+    let fan = if launch.models.is_empty() { 1 } else { launch.models.len() }
+    let steps = launch.stages.len() + if launch.collect == .Review { 2 } else { 1 }
+    if launch.items.len() > MAX_ITEMS / fan / steps { fail Invalid { message: "Too many agents" } }
+    let keys: Set<str> = Set.new()
+    let result: Vec<Planned> = []
+    for item in launch.items {
+        let key = item.key.trim()
+        if key.is_empty() || std.text.char_count(key) > MAX_KEY || !keys.insert(key.clone()) {
+            fail Invalid { message: "Invalid or duplicate item key" }
+        }
+        for c in key.chars() {
+            if c < 32 || (c >= 127 && c <= 159) { fail Invalid { message: "Control character in item key" } }
+        }
+        if item.input is .Some(input) && input.len() > MAX_INPUT { fail Invalid { message: "Item input too long" } }
+        let brief = match item.brief { .Some(template) => fill(template, key, item.input), .None => fill(launch.brief, key, item.input) }
+        if brief.trim().is_empty() || brief.len() > MAX_BRIEF { fail Invalid { message: "Invalid item brief" } }
+        let project = item.project.clone() ?? launch.project.clone()
+        if launch.models.is_empty() {
+            result.push(Planned { project: move project, key: move key, model: .None, brief: move brief })
+        } else {
+            for model in launch.models {
+                let name = model.trim()
+                if name.is_empty() { fail Invalid { message: "Give the model a name" } }
+                result.push(Planned { project: project.clone(), key: key.clone(), model: .Some(move name), brief: brief.clone() })
+            }
+        }
+    }
+    result
+}
+
+pub fn ItemState.settled(state: ItemState) -> bool { state == .Done || state == .Failed || state == .Canceled }
+pub fn ItemState.at_work(state: ItemState) -> bool { state == .Starting || state == .Running || state == .Waiting }
+
+pub fn Rollup.of(states: Vec<ItemState>) -> Rollup {
+    let r = Rollup { queued: 0, running: 0, waiting: 0, done: 0, failed: 0, canceled: 0 }
+    for state in states {
+        match state {
+            .Queued => { r.queued += 1 },
+            .Starting | .Running => { r.running += 1 },
+            .Waiting => { r.waiting += 1 },
+            .Done => { r.done += 1 },
+            .Failed => { r.failed += 1 },
+            .Canceled => { r.canceled += 1 },
+        }
+    }
+    r
+}
+
+pub fn Rollup.total(r: Rollup) -> u32 { r.queued + r.running + r.waiting + r.landed() }
+pub fn Rollup.landed(r: Rollup) -> u32 { r.done + r.failed + r.canceled }
+
+pub fn Rollup.words(r: Rollup) -> str {
+    let n = r.total()
+    let text = if n == 1 { "1 agent" } else { "$n agents" }
+    if r.done == n { text.push(" · all done") }
+    else {
+        text.push(" · ${r.done} done")
+        if r.failed > 0 { text.push(" · ${r.failed} failed") }
+        if r.canceled > 0 { text.push(" · ${r.canceled} canceled") }
+    }
+    text
+}
+
+pub fn Batch.rollup(batch: Batch) -> Rollup {
+    let states: Vec<ItemState> = []
+    for item in batch.items { states.push(item.state) }
+    Rollup.of(states)
+}
+
+pub fn Batch.settled(batch: Batch) -> bool { batch.state != .Running }
+pub fn Batch.of(batch: Batch, project: ftll.protocol.ProjectId, owner: Owner) -> bool {
+    batch.project == project && batch.owner == owner
+}
+
+pub fn Command.batch(command: Command) -> BatchId {
+    match command {
+        .Launch { value } => value.batch.clone(),
+        .Cancel { batch } | .Report { batch } => batch.clone(),
     }
 }

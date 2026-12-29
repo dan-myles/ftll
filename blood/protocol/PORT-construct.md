@@ -8,7 +8,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | machine.rs | machine.blood, machine_tests.blood | Machine events, credentials, devices, pairing, SSH progress and health. Commands, network, registration and uplink notices included. Fleet included. Uplinks pending. |
 | settings.rs | settings.blood, settings_schema.blood, settings_validation.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies included. |
 | provider.rs | provider.blood, provider_serde_tests.blood | Catalog, sign-in, validation and routing. Optional flags use None for false. Question conditions use the two-element Pair codec. |
-| config.rs | config.blood, config_validation.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching pending. |
+| config.rs | config.blood, config_validation.blood, config_helpers.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching included. |
 | hub/mod.rs | hub.blood | Wire types. Includes command and record helpers. |
 | hub/project.rs | hub_project.blood | Wire types including Hubs. Includes command and record helpers. |
 | hub/inbox.rs | hub_inbox.blood | Wire types. Includes command and record helpers. |
@@ -17,7 +17,7 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | hub/artifact.rs | hub_artifact.blood | Wire types. Includes command and record helpers. |
 | hub/dream.rs | hub_dream.blood | Wire types. Includes command and record helpers. |
 | captain.rs | captain.blood, captain_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
-| swarm.rs | swarm.blood, swarm_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
+| swarm.rs | swarm.blood, swarm_serde_tests.blood | Batch validation, launch expansion, rollups and wire examples. |
 | automation.rs | automation.blood, automation_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | executor.rs | executor.blood, executor_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | setup.rs | setup.blood, setup_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |

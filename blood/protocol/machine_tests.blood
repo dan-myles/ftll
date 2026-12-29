@@ -23,3 +23,12 @@ test "machine event omits absent labels" {
     let line = r#"{"event":"machine.renamed","machine":"m"}"#
     assert(std.json.encode(std.json.decode<Event>(line)?) == line)
 }
+
+test "SSH targets reject option injection, shell characters and bad ports" {
+    let parsed = ssh_target("user@[::1]:2222")?
+    assert(parsed.first == "user@::1" && parsed.second == .Some(2222))
+    assert(ssh_target("::1")?.second.is_none())
+    for text in ["-F", "a b", "a;ls", "host:0", "host:65536", "host:", "[::1]x"] {
+        assert((try ssh_target(text)) is .Err(_))
+    }
+}

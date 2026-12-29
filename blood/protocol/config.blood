@@ -202,7 +202,7 @@ pub struct Setting {
     pub value: std.json.Value,
 }
 
-@derive(std.Json)
+@derive(std.Json, Eq, Ord)
 @std.Json(tag: "store", rename_all: "snake_case")
 pub enum SecretRef {
     Ftll {
