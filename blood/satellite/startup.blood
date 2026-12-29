@@ -26,7 +26,7 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
 
 pub fn standalone(args: [str]) -> u8
     needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
-        std.sys.Stdio, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
     let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
     if config.opencode.is_some() {
         std.sys.Stdio.eprintln("OpenCode supervision is unavailable in this build. Use --no-opencode for stored data.")
@@ -45,7 +45,9 @@ pub fn standalone(args: [str]) -> u8
     let owner = equipment.share()
     provide { WithoutAgent } {
     provide { SatelliteServices(move owner) } {
-        serve(equipment,config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+        let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
+        defer release_backend(move backend)
+        serve(backend,equipment,config.data_dir,listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
     }
     }
     0

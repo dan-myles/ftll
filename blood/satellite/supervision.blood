@@ -1,0 +1,78 @@
+namespace ftll.satellite
+
+priv fn server_config(program: str, loadout: Loadout, project_config: bool) -> ftll.opencode.ServerConfig
+    needs { std.sys.Env, std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let config = ftll.opencode.ServerConfig { program: program.clone(), port, home: loadout.dir.clone(), project_config }
+    loadout.configure(mut config)
+    move config
+}
+
+priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>, config: ftll.opencode.ServerConfig,
+    runtime: Vec<str>, ready: view std.sync.Channel<bool>, jobs: view std.sync.Sink<ReadJob>)
+    needs { ftll.opencode.Network, std.tasks.Tasks, std.sys.Process, std.sys.Random, ftll.backend.EventSink } {
+    let server = ftll.opencode.launch_server(config,runtime) catch { _ => { let _ = ready.send(false); return } }
+    let client = server.api.clone()
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        if config.project_config { state.normal = client.clone() }
+        else { state.restricted = .Some(client.clone()) }
+    }
+    if ready.send(true) is .Err(_) { ftll.opencode.stop(move server); return }
+    ftll.opencode.supervise(shared,config,runtime,move server) catch { _ => jobs.close() }
+}
+
+pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move initial: ftll.opencode.State,
+    move equipment: Equipment, move state: Orchestrator)
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+        ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl, std.tasks.Tasks }
+    fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError, ftll.backend.BackendError, ftll.opencode.Error } {
+    let .Some(program) = config.opencode else { fail ftll.opencode.Error.Invalid }
+    std.sys.Fs.make_dir_all(equipment.loadout.dir)?
+    let native = server_config(program,equipment.loadout,true)?
+    let restricted = server_config(program,equipment.loadout,false)?
+    if native.port == restricted.port { fail ftll.opencode.Error.Startup }
+    restore_sessions(db,mut initial)?
+    let shared = std.sync.Shared.new_mutex(move initial)
+    defer std.sync.Shared.release_mutex(move shared)
+    let machines = std.sync.Shared.new_mutex(move equipment)
+    defer std.sync.Shared.release_mutex(move machines)
+    let runtime = ftll.opencode.inherited()
+    let ready = std.sync.Channel.new<bool>(2)
+    defer std.sync.Channel.release(move ready)
+    let jobs = listener.events()
+    defer std.sync.Sink.release(move jobs)
+    let events = jobs.share()
+    provide { http.DnsLookup, BackendEvents(move events) } {
+        scope {
+            let normal = fork { run_server(shared,native,runtime,ready,jobs) }
+            let limited = fork { run_server(shared,restricted,runtime,ready,jobs) }
+            let shell = fork { ftll.opencode.shell_output(shared,false) }
+            let safe_shell = fork { ftll.opencode.shell_output(shared,true) }
+            defer {
+                listener.jobs.close()
+                std.tasks.Task.cancel(move safe_shell)
+                std.tasks.Task.cancel(move shell)
+                std.tasks.Task.cancel(move limited)
+                std.tasks.Task.cancel(move normal)
+            }
+            for _ in 0..2 {
+                if !(ready.recv_timeout(60000000000) is .Ok(true)) { fail ftll.opencode.Error.Startup }
+            }
+            let (first,second) = std.sync.Shared.with_mutex(shared) { mut s => (s.normal.clone(),s.restricted.clone()) }
+            let .Some(other) = second else { fail ftll.opencode.Error.Startup }
+            ftll.opencode.sync_keys(first,other)?
+            let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .Some(shared.share())
+            defer release_backend(move backend)
+            let handle = shared.share()
+            let home = native.home.clone()
+            let owner = machines.share()
+            provide { ftll.opencode.OpenCode(move home,move handle) } {
+                provide { SatelliteServices(move owner) } {
+                    serve(backend,machines,config.data_dir,listener,db,move state)?
+                }
+            }
+        }
+    }
+}
