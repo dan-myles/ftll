@@ -38,9 +38,18 @@ priv fn sample_restore(mut app: App, s: ftll.protocol.ThreadSnapshot) {
     app.connection = "Connected"
     app.now_ms = s.thread.updated_at + 14400000
     if s.thread.status == .Running { app.now_ms = s.runs[s.runs.len()-1].started_at + 14000 }
+    app.zone_seconds = -21600
     let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [
         ftll.protocol.Project { id: s.thread.project.clone(), name: "ftll", path: "~/src/ftll", created_at: 0 }
     ], threads: [s.thread.clone()] }
+    if s.thread.id.value == "t-stream" {
+        shell.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "p-website" }, name: "website", path: "~/src/website", created_at: 0 })
+        for (id, title) in [("t-sqlite", "Event log in SQLite"), ("t-proto", "Split the protocol into modules"), ("t-copy", "Tighten the landing page copy")] {
+            shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: id.clone() },
+                project: shell.projects[if id == "t-copy" { 1 } else { 0 }].id.clone(), title: title.clone(),
+                backend: "opencode", status: .Idle, created_at: 0, updated_at: app.now_ms - 14400000 - shell.threads.len().to_i64() })
+        }
+    }
     area_receive(mut app, .Shell(move shell))
     restore(mut app, s)
     area_receive(mut app, .Thread(s.clone()))
@@ -59,7 +68,8 @@ priv fn sample_tools(mut s: ftll.protocol.ThreadSnapshot, folded: bool) {
         sample_item(mut s, .CommandExecution { command: "git status --short", output: .Some(" M src/main.rs"), exit_code: .Some(0) })
         sample_reply(mut s, "The workspace has three crates and one modified file.")
     } else {
-        sample_item(mut s, .Tool { name: "execute", input: r#"{"code":"const out = {};\nfor (const q of [\"todo\", \"plan\"]) {\n  out[q] = (await search({ query: q })).items;\n}\nreturn out;"}"#, output: .Some(r#"{"todo":[],"plan":[]}"#) })
+        sample_item(mut s, .Tool { name: "execute", input: r#"{"code":"const out = {};\nfor (const q of [\"todo\", \"plan\"]) {\n  out[q] = (await search({ query: q })).items;\n}\nreturn out;"}"#, metadata: .Some(ftll.protocol.JsonValue { text: r#"{"toolCalls":[{"tool":"search","input":{"query":"todo"},"status":"completed"},{"tool":"search","input":{"query":"plan"},"status":"completed"}]}"# }),
+            output: .Some(r#"{"todo":[],"plan":[]}"#) })
         sample_item(mut s, .CommandExecution { command: "cargo test --workspace", output: .Some("   Compiling ftll-protocol v0.0.1\n   Compiling ftll-client v0.0.1\n   Compiling ftll-ui v0.0.1\n    Finished `test` profile in 41.2s\n     Running unittests src/lib.rs\ntest thread::timeline::tests::visibility_modes_hide_tool_calls ... ok") }, .Running)
     }
 }
@@ -151,6 +161,7 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         }
         "long-message" => "Port the diff view",
         "long-line" => "A long line",
+        "diff" => "Inline diffs",
         "tools" => "Tool calls",
         "tools-folded" => "Tool calls, folded",
         "tools-failures" | "tools-hidden" => "Check the workspace",
@@ -166,6 +177,17 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
     }
     let s = sample_snapshot(title)
     match name {
+        "diff" => {
+            sample_run(mut s, .Completed)
+            sample_item(mut s, .UserMessage { text: "Greet the name given on the command line, and add a changelog." })
+            sample_item(mut s, .FileChange { path: "/work/proj/src/main.rs", diffs: [
+                ftll.protocol.FilePatch { path: "src/main.rs", additions: 3, deletions: 1, patch: "Index: src/main.rs\n===================================================================\n--- src/main.rs\n+++ src/main.rs\n@@ -1,6 +1,8 @@\n use std::env;\n \n fn main() {\n-    println!(\"hello\");\n+    let name = env::args().nth(1).unwrap_or_else(|| \"world\".into());\n+    println!(\"hello, {name}\");\n+    std::process::exit(0);\n }\n" }
+            ] })
+            sample_item(mut s, .FileChange { path: "/work/proj/CHANGELOG.md", diffs: [
+                ftll.protocol.FilePatch { path: "CHANGELOG.md", additions: 3, deletions: 0, patch: "--- /dev/null\n+++ CHANGELOG.md\n@@ -0,0 +1,3 @@\n+# Changelog\n+\n+All notable changes to this project will be documented in this file.\n" }
+            ] })
+            sample_reply(mut s, "Done: `src/main.rs` now greets the first argument, and `CHANGELOG.md` exists.")
+        }
         "stress" => sample_stress(mut s)
         "state-fresh" => s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })
         "tools-hidden" | "tools-failures" => {
@@ -243,18 +265,31 @@ priv fn sample_transcript(mut app: App, name: str) -> bool {
         }
     }
     sample_restore(mut app, s)
+    if name == "diff" {
+        let row = app.transcript.messages.len() - 1
+        for k in 0..app.transcript.messages[row].blocks.len() {
+            if app.transcript.messages[row].blocks[k].call is .Some(c) && c.review_file {
+                disclose(mut app.transcript.messages[row], k)
+                sync_height(mut app.transcript, row)
+                break
+            }
+        }
+    }
     if name == "tools-failures" { filter_calls(mut app.transcript,.HideSuccessful) }
     if name == "tools-hidden" { filter_calls(mut app.transcript,.None) }
     if name == "reasoning" { toggle_detail(mut app.transcript, Point { row: 2 }) }
+    if name == "tools" || name == "subagent" || name == "subagent-plan" { app.now_ms = SAMPLE_TIME + 14400000 }
     if name == "tools" { toggle_detail(mut app.transcript, Point { row: 6 }) }
     if name == "quote" || name == "quote-chip" {
         app.transcript.anchor = Point { row: 1, byte: 4 }
         app.transcript.head = Point { row: 1, byte: 18 }
         if name == "quote-chip" { quote_selection(mut app) }
     }
-    if name == "subagent-plan" {
+    if name == "subagent" || name == "subagent-plan" {
         disclose(mut app.transcript.messages[2],0)
         sync_height(mut app.transcript,2)
+    }
+    if name == "subagent-plan" {
         app.git.screen = .Plan
         app.nav.panel = .Some(Route { area: .Git, place: .Panel })
     }

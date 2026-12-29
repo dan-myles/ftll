@@ -49,17 +49,19 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
     let dock = if !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
     let bottom = std.num.min(v.height()/2.0,checkout + dock + context_height(app) + app.prompt_editor.height +
         ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)
+    let below = welcome_thread(app, v.height())
+    let top = if below { welcome_bottom(app) } else { 0.0 }
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("host-menu",ui.Box { h: .Fill, style: layer }) { mut v =>
         v.key(.Escape,ui.Mods {},.CloseArea(.Sheet))
         v.rect("dismiss",ui.Box.fill())
         v.on_click(.CloseArea(.Sheet))
-        v.col("place",ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left, bottom } }) { mut v =>
+        v.col("place",ui.Box { h: .Fill, justify: if below { .Start } else { .End }, pad: ui.Insets { left, top, bottom: if below { 0.0 } else { bottom } } }) { mut v =>
             let style = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t,.Float) })
             v.col("picker",ui.Box { max_w: ftll.design.SIZE_GREETING, style, pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v,t,"title",t.word("Run this thread on"),ftll.design.TEXT_UI_STRONG,t.ink3)
-                v.scroll("hosts",ui.Box { max_h: (v.height()-bottom-96.0).clamp(ftll.design.SIZE_ROW_TWO,340.0) }) { mut v =>
-                    ftll.design.row(mut v,t,"auto",t.word("Any machine"),ftll.design.Row { detail: if t.language == .Spanish { "Ahora en $here" } else { "Now on $here" }, selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
+                v.scroll("hosts",ui.Box { max_h: (v.height()-std.num.max(top,bottom)-120.0).clamp(ftll.design.SIZE_ROW_TWO,340.0) }) { mut v =>
+                    ftll.design.row(mut v,t,"auto",t.word("Any machine"),ftll.design.Row { height: 60.0, detail: if t.language == .Spanish { "Ahora en $here" } else { "Now on $here" }, selected: pin.is_none(), meta: if pin.is_none() { "✓" } else { "" } })
                     v.on_click(.Machines(.ChooseHost(app.thread.clone(),.None)))
                     for id in host_choices(app) {
                         let issue = thread_host_issue(app,id)
@@ -68,7 +70,7 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
                         if !issue.is_empty() { detail.push(" · $issue") }
                         else if !(for c in app.side.list.projects[p].checkouts { if c.machine == id { break true } } else { false }) { detail.push(" · Clones first") }
                         let chosen = pin == .Some(id.clone())
-                        ftll.design.row(mut v,t,"host-${id.value}",label,ftll.design.Row { detail, selected: chosen, meta: if chosen { "✓" } else { "" } })
+                        ftll.design.row(mut v,t,"host-${id.value}",label,ftll.design.Row { height: 60.0, detail, selected: chosen, meta: if chosen { "✓" } else { "" } })
                         if issue.is_empty() { v.on_click(.Machines(.ChooseHost(app.thread.clone(),.Some(id.clone())))) }
                     }
                 }

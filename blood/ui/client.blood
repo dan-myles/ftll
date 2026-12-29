@@ -316,7 +316,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
             if !app.transcript.messages[row].blocks[0].expanded { fold_calls(mut app.transcript, row) }
         }
         if app.transcript.messages[row].blocks[0].expanded && app.transcript.messages[row].blocks[0].fold_end == 0 &&
-           message.blocks[0].call.is_some() && !message.blocks[0].detail.is_empty() {
+           message.blocks[0].call.is_some() && !message.blocks[0].detail.is_empty() && !expand_output(mut message) {
             let title = std.mem.replace(mut message.blocks[0].text,"")
             message.blocks[0].text = std.mem.replace(mut message.blocks[0].detail,move title)
             message.blocks[0].expanded = true

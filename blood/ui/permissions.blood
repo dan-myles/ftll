@@ -1,12 +1,14 @@
 namespace ftll.ui
 
 priv struct ThreadPermissions {
+    managing: bool = false
     grants: Vec<ftll.protocol.PermissionGrant> = []
     pending: Option<u64> = .None
     error: AppProblem = .None
 }
 
 pub enum PermissionAction {
+    Manage
     Mode(ftll.protocol.RuntimeMode)
     Revoke(ftll.protocol.PermissionGrant)
 }
@@ -29,6 +31,7 @@ priv fn permissions_apply(mut app: App, event: ftll.protocol.Event) {
 priv fn set_permission(mut app: App, thread: str, action: PermissionAction) {
     if thread.is_empty() || thread != app.thread.value || app.files.thread != thread || app.files.permissions.pending.is_some() { return }
     let command: ftll.protocol.CoreCommand = match action {
+        .Manage => { app.files.permissions.managing = !app.files.permissions.managing; return }
         .Mode(mode) => .ThreadRuntimeModeSet { thread: app.thread.clone(), mode }
         .Revoke(grant) => {
             if !app.files.permissions.grants.contains(grant) { return }
@@ -57,7 +60,7 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
         let details = [t.word("Approve each command and edit"), t.word("Ask before running commands"), t.word("OpenCode asks before each change"), t.word("Only ask before publishing an artifact")]
         for n in 0..modes.len() {
             ftll.design.row(mut v, t, "mode-$n", labels[n], ftll.design.Row {
-                selected: app.runtime_mode == modes[n], detail: details[n].clone(), meta: "${n + 1}", height: ftll.design.SIZE_THREAD_TWO
+                selected: app.runtime_mode == modes[n], detail: details[n].clone(), meta: if app.runtime_mode == modes[n] { "✓   ${n + 1}" } else { "${n + 1}" }, height: ftll.design.SIZE_THREAD_TWO
             })
             if state.pending.is_none() {
                 v.on_click(.Files(.Permission(thread.clone(), .Mode(modes[n]))))
@@ -68,7 +71,12 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "trust", t.word("Project configuration"), .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
         }
         if !state.grants.is_empty() {
-            ftll.design.label(mut v, t, "grants", t.word("Saved permissions"), ftll.design.TEXT_UI_STRONG, t.ink2)
+            ftll.design.rule(mut v, t, "divider")
+            v.row("summary", ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "grants", t.word("Saved permissions"), ftll.design.Row { height: ftll.design.SIZE_THREAD_TWO, detail: t.count(state.grants.len(), "rule", "rules") })
+                ftll.design.button(mut v, t, "manage", if state.managing { t.word("Done") } else { t.word("Manage") }, .Files(.Permission(thread.clone(), .Manage)))
+            }
+            if !state.managing { return }
             v.scroll("granted", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>
                 for n in 0..state.grants.len() {
                     let grant = state.grants[n]

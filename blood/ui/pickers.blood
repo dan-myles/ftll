@@ -122,7 +122,9 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
     let left = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
     let bottom = std.num.min(v.height() / 2.0, context_height(app) + ftll.design.SIZE_SEND + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)
-    let list_height = std.num.max(ftll.design.SIZE_ROW, std.num.min(ftll.design.SIZE_MACHINE, v.height() - bottom - ftll.design.SIZE_BAND))
+    let below = welcome_thread(app, v.height())
+    let top = if below { welcome_bottom(app) } else { 0.0 }
+    let list_height = std.num.max(ftll.design.SIZE_ROW, std.num.min(ftll.design.SIZE_MACHINE, v.height() - std.num.max(top, bottom) - ftll.design.SIZE_BAND))
     let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X12 * 2.0)
     v.stack("model-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Picker(.Closed))
@@ -131,7 +133,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
         v.key(.Enter, ui.Mods {}, .PickModel(m.selected))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Picker(.Closed))
-        v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: left + ftll.design.SPACE_X12, bottom: bottom - ftll.design.SPACE_X3 * (1.0 - progress) } }) { mut v =>
+        v.col("place", ui.Box { h: .Fill, justify: if below { .Start } else { .End }, pad: ui.Insets { left: left + ftll.design.SPACE_X12, top, bottom: if below { 0.0 } else { bottom - ftll.design.SPACE_X3 * (1.0 - progress) } } }) { mut v =>
             let bg = v.style(ui.Style { opacity: 0.78 + 0.22 * progress, blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("picker", ui.Box { w: .Fixed(width), style: bg, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
                 if m.compare.is_some() { ftll.design.label(mut v,t,"compare",t.word("Compare replies"),ftll.design.TEXT_UI_STRONG,t.ink) }
@@ -148,8 +150,15 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                         let k = m.choices[i]
                         if m.picker == .Model && m.compare is .Some(ids) {
                             let info = m.available[k]
-                            let check = if ids.contains(info.id) { "☑" } else { "☐" }
-                            ftll.design.row(mut v,t,"compare-$k","$check  ${info.provider_name} · ${info.name}",ftll.design.Row { selected: m.selected == i })
+                            let checked = ids.contains(info.id)
+                            v.row_ix(i, ui.Box { h: .Fixed(42.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
+                                style: v.style(t.interactive(if i == m.selected { t.select } else { t.row_ground }, .Rest)) }) { mut v =>
+                                let box = ui.Style { bg: .Some(if checked { t.action } else { t.well }), border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.RADIUS_CONTROL }
+                                v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(box) }) { mut v =>
+                                    if checked { ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.on_action) }
+                                }
+                                ftll.design.label(mut v, t, "name", "${info.provider_name} · ${info.name}", ftll.design.TEXT_UI, t.ink)
+                            }
                         } else if m.picker == .Model {
                             let info = m.available[k]
                             v.row_ix(i, ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_LOCATION), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0),
@@ -179,7 +188,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                 if m.compare is .Some(ids) {
                     ftll.design.label(mut v,t,"worktrees",t.word("Each model gets its own worktree"),ftll.design.TEXT_CAPTION,t.ink2)
                     if ids.len() >= 2 {
-                        ftll.design.button(mut v,t,"send",if t.language == .Spanish { "Enviar a ${ids.len()} modelos" } else { "Send to ${ids.len()} models" },.CompareSend,ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v,t,"send",if t.language == .Spanish { "Enviar a ${ids.len()} modelos" } else { "Send to ${ids.len()} models" },.CompareSend,ftll.design.Button { tone: .Primary, fill: true })
                     } else { ftll.design.label(mut v,t,"choose",t.word("Choose at least two models"),ftll.design.TEXT_UI,t.ink2) }
                     return
                 }

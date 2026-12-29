@@ -143,6 +143,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
     let style = if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
         else if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture.is_some() { ui.Style {} }
+        else if line.kind == .Code && (line.passed || line.failed) {
+            ui.Style { bg: .Some(if line.failed { theme.del_bg } else { theme.add_bg }) }
+        }
         else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
     let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
@@ -255,6 +258,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height-1.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
         }
+        if k == 2 && app.transcript.messages[i].delegation.is_some() {
+            let top = w.paragraph_gap
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: w.height-top }, fill: theme.line })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 1.0, y: top+1.0, w: w.width-2.0, h: w.height-top-2.0 }, fill: theme.well })
+        }
         find_marks(mut v,app,line,i,first,stop)
         for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
         let end = w.starts[w.starts.len()-1]
@@ -348,7 +356,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
                             let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - scroll)
                             block_view(app, mut v, i, k, y)
                             let line = m.blocks[k]
-                            k = if line.kind == .Disclosure && !line.expanded { line.until } else { k + 1 }
+                            k = if line.kind == .Disclosure && !line.expanded && line.until > k { line.until } else { k + 1 }
                         }
                     }
                     if !m.author && m.source_item.is_some() && app.run.is_none() {

@@ -37,7 +37,7 @@ priv fn filter_calls(mut t: Transcript, mode: ToolVisibility) {
         } else if t.messages[i].delegation.is_some() {
             t.messages[i].delegation_tools = mode
             let open = t.messages[i].blocks[0].expanded
-            for k in 2..t.messages[i].blocks.len()-1 {
+            for k in 3..t.messages[i].blocks.len() {
                 if t.messages[i].blocks[k].call.is_some() { card_visibility(mut t.messages[i],k,open) }
             }
         } else if t.messages[i].blocks[0].call.is_none() && t.messages[i].folded_by.is_none() { continue }

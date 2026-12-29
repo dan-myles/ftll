@@ -78,26 +78,35 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
     let app = App { theme: ftll.design.theme(dark), status: "Search branches and pull requests", project: "ftll",
         project_id: ftll.protocol.ProjectId { value: "ftll" }, thread: ftll.protocol.ThreadId { value: "parity" }, model: "opencode/big-pickle" }
     if name == "thread-details" {
+        let s = sample_snapshot(app.status)
+        s.thread.machine = .Some(ftll.protocol.MachineId { value: "studio" })
+        s.thread.workspace = .Some(ftll.protocol.Workspace { path: "~/.ftll/worktrees/ftll/search-branches", worktree: true })
+        s.thread.pr = .Some(ftll.protocol.ThreadPr { number: 128, url: "https://github.com/you/ftll/pull/128", state: .Open,
+            checks: .Passing, review: .Approved, title: "Deliver answers through the outbox", head: "ftll/search-branches", base: "main" })
+        s.thread.forked_from = .Some(ftll.protocol.ForkOrigin { thread: ftll.protocol.ThreadId { value: "t-unread" },
+            item: .Some(ftll.protocol.TurnItemId { value: "a1" }), title: "Explain the event log" })
+        sample_run(mut s, .Completed)
+        sample_item(mut s, .UserMessage { text: "Make search cover branches and pull requests." })
+        sample_item(mut s, .TodoList { todos: [
+            ftll.protocol.Todo { content: "Index branches and pull requests", status: .Completed },
+            ftll.protocol.Todo { content: "Mark matched words in results", status: .InProgress },
+            ftll.protocol.Todo { content: "Open a hit at its message", status: .Pending }
+        ] })
+        sample_item(mut s, .Subagent { session: "ses_child", agent: "explore", description: "Find the FTS5 tables",
+            prompt: "Find where the search index is created.", result: .Some("crates/ftll-store/src/migrations.rs") })
+        sample_reply(mut s, "Titles now carry the branch and pull request.")
+        sample_item(mut s, .Usage { usage: ftll.protocol.TokenUsage { input: 5712, output: 1099, cost: 0.25, cache_read: 34272, reasoning: 0, cache_write: 0 } })
+        let studio = fixture_machine("studio", false)
+        studio.backend = .Some(ftll.protocol.machine.BackendHealth { id: "opencode", healthy: true, version: .Some("2.4.6") })
+        app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", admin: true, machines: [fixture_machine("Iris", false), studio] })
+        sample_restore(mut app, s)
+        app.git.workspace.linked = s.thread.pr.clone()
+        app.git.workspace.current = "ftll/search-branches"
+        app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/.ftll/worktrees/ftll/search-branches", worktree: true, repo: true,
+            branch: .Some("ftll/search-branches"), upstream: .Some("origin/ftll/search-branches"), ahead: 2, behind: 0, staged: 0,
+            unstaged: 1, untracked: 0, conflicted: 0, at: SAMPLE_TIME })
+        app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 46544, context_window: .Some(200000) })
         app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
-        app.construct.details = .Some(ftll.protocol.Thread { id: app.thread.clone(), project: app.project_id.clone(),
-            title: app.status.clone(), backend: "OpenCode", status: .Idle, created_at: 0, updated_at: 0 })
-        app.git.thread = app.thread.value.clone()
-        app.git.project = app.project_id.value.clone()
-        app.git.workspace.status = .Some(ftll.protocol.GitStatus {
-            workspace: "~/worktrees/ftll/search-branches", worktree: true, repo: true, branch: .Some("ftll/search-branches"),
-            ahead: 2, behind: 0, staged: 0, unstaged: 1, untracked: 0, conflicted: 0, at: app.now_ms
-        })
-        app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 42, title: "Search branches", head: "ftll/search-branches",
-            url: "https://example.invalid/pull/42", state: .Open, checks: .Passing, review: .None })
-        app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 14920, context_window: .Some(200000) })
-        app.construct.totals.turns.insert("r1", TurnFacts { start: 1000, end: .Some(43000), status: .Completed })
-        app.construct.totals.input = 14920
-        app.construct.totals.output = 842
-        app.construct.totals.todos = [ftll.protocol.Todo { content: "Index branch names", status: .Completed },
-            ftll.protocol.Todo { content: "Index pull requests", status: .Completed }]
-        item(mut app, .UserMessage { text: "Make search cover branches and pull requests.", attachments: [] })
-        item(mut app, .AssistantMessage { text: "Search now indexes branch names and pull request titles. A match opens the thread at its message.", streaming: false })
-        reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
         return .Some(move app)
     }
     app.nav.page = .Some(Route { area: .Construct, path: "swarms" })

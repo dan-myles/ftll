@@ -140,6 +140,13 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
     let busy = row.status.is_running() || app.run.is_some()
     v.col("move-thread",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
         machine_heading(t,t.word("Move thread to another machine"),mut v)
+        if app.git.thread == app.thread.value && app.git.workspace.status is .Some(git) && git.branch is .Some(branch) {
+            let changes = git.staged + git.unstaged + git.untracked + git.conflicted
+            let status = if changes > 0 { if t.language == .Spanish { "$changes cambios" } else { "$changes changed" } }
+                else if git.upstream.is_none() { t.word("Local branch") }
+                else if git.ahead == 0 && git.behind == 0 { t.word("Up to date") } else { "↑${git.ahead} ↓${git.behind}" }
+            ftll.design.row(mut v, t, "branch", branch, ftll.design.Row { glyph: ftll.design.GLYPH_GIT_BRANCH, meta: status })
+        }
         v.scroll("targets",ui.Box { max_h: std.num.max(72.0,v.height()-268.0) }) { mut v =>
             for e in f.machines {
                 let m = e.machine
@@ -147,14 +154,18 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
                 let allowed = can_transfer(app,f,app.thread,m.id)
                 let reason = thread_host_issue(app,m.id)
                 let meta = if here { t.word("Current") } else if !reason.is_empty() { reason.clone() } else if !allowed { t.word("Unavailable") } else { t.word("Available") }
-                ftll.design.row(mut v,t,m.id.value,m.display_name(),ftll.design.Row { glyph: ftll.design.GLYPH_SERVER, meta, selected: s.selected == m.id.value })
+                if allowed && !here && m.load is .Some(load) && load.running_runs > 0 {
+                    meta = t.count(load.running_runs.to_u64(), "run", "runs")
+                }
+                if s.selected == m.id.value { meta.push("   ✓") }
+                ftll.design.row(mut v,t,m.id.value,m.display_name(),ftll.design.Row { height: 42.0, glyph: ftll.design.GLYPH_SERVER, meta, selected: s.selected == m.id.value })
                 if allowed { v.on_click(.Machines(.MoveTo(m.id.value.clone()))) }
             }
         }
         let target = ftll.protocol.MachineId { value: s.selected.clone() }
         let name = side_machine_name(app,.Some(target.clone()))
         let ready = !s.selected.is_empty() && can_transfer(app,f,app.thread,target)
-        let warning = if busy { t.word("The current run will be interrupted.") } else { t.word("Sending pauses during the move.") }
+        let warning = if busy { t.word("The current run will be interrupted.") } else { if t.language == .Spanish { "El envío se pausa durante el traslado." } else { "The conversation and work will move to $name. Sending pauses during the move." } }
         let help = if !app.composer.queue.is_empty() { t.word("Send or remove queued messages before moving this thread.") }
             else if !s.selected.is_empty() && !thread_host_issue(app,target).is_empty() { if t.language == .Spanish { "$name no está disponible. Reconéctala o elige otra máquina." } else { "$name is unavailable. Reconnect it or choose another machine." } }
             else if ready { if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, $name continuará desde un resumen." } else { "$warning If the session cannot travel, $name will continue from a brief." } } else { t.word("Choose an online machine with access to this project.") }

@@ -338,6 +338,19 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
     }
 }
 
+// Keep the draft editor mounted under the same key as the first reply arrives.
+priv fn welcome_thread(app: App, height: f32) -> bool {
+    app.git.empty_thread && app.git.thread == app.thread.value && !app.thread.value.is_empty() &&
+        app.transcript.messages.is_empty() && app.run.is_none() && app.watch.is_none() &&
+        !app.find.open && app.side_parent.is_none() && app.terminal.is_none() && app.nav.panel.is_none() &&
+        height > 480.0 + context_height(app) + app.prompt_editor.height
+}
+
+priv fn welcome_bottom(app: App) -> f32 {
+    ftll.design.SIZE_BAR + ftll.design.SIZE_BAND + context_height(app) + app.prompt_editor.height +
+        ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 3.0 + ftll.design.SPACE_X2
+}
+
 priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
     let t = app.theme
     v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(margin, ftll.design.SPACE_X3) }) { mut v =>
@@ -345,7 +358,15 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
         goal_panel(app, mut v)
         let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
         if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
-        v.stack("history", ui.Box { h: .Fill }) { mut v =>
+        let welcome = welcome_thread(app, v.height())
+        if welcome {
+            v.col("welcome", ui.Box { h: .Fixed(ftll.design.SIZE_BAND - ftll.design.SPACE_X3), gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
+                let title = if t.language == .Spanish { "¿En qué quieres trabajar?" } else { "What do you want to work on?" }
+                let role = if app.transcript.width < 480.0 { ftll.design.TEXT_TITLE } else { ftll.design.TEXT_DISPLAY }
+                ftll.design.label(mut v, t, "question", title, role, t.ink)
+                ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_READ, t.ink2)
+            }
+        } else { v.stack("history", ui.Box { h: .Fill }) { mut v =>
             transcript_view(app, mut v)
             if !app.transcript.follow && app.transcript.bottom() > app.transcript.scroll {
                 v.col("jump",ui.Box { h: .Fill, justify: .End, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
@@ -353,7 +374,7 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 }
             }
             selection_actions(app,mut v,false)
-        }
+        } }
         running_script(app, mut v)
         queue_view(app, mut v)
         transport(app, mut v)

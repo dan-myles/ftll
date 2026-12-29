@@ -150,6 +150,12 @@ priv fn code_scene(mut app: App, name: str) -> bool {
     }
     if name == "code-move" {
         let .Some(background) = machines_area_scene("move-dialog", app.theme.dark) else { return false }
+        if std.mem.replace(mut background.machines.fleet, .None) is .Some(fleet) {
+            fleet.machines[0].machine.label = .Some("This Mac")
+            fleet.machines[1].machine.label = .Some("Studio")
+            fleet.machines[1].machine.load = .Some(ftll.protocol.machine.Load { running_runs: 3 })
+            background.machines.fleet = .Some(move fleet)
+        }
         app.machines = move background.machines
         app.nav.sheet = move background.nav.sheet
         if app.machines.fleet is .Some(f) && !f.machines.is_empty() {

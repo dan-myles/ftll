@@ -47,19 +47,19 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let project_only = app.thread.value.is_empty()
     v.scroll("details", ui.Box { h: .Fill, pad: ui.Insets.all(18.0), gap: 12.0 }) { mut v =>
-        v.row("header", ui.Box { align: .Center }) { mut v =>
+        if project_only || !has_panel_strip(app, .Panel) { v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "title", if project_only { t.word("Project details") } else { t.word("Thread details") }, ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
             if !has_panel_strip(app, .Panel) { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close details"), .CloseArea(.Panel)) }
-        }
-        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_TITLE)
-        for project in app.construct.swarm.projects {
+        } }
+        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else if app.construct.details is .Some(current) && current.id == app.thread { current.title.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_DISPLAY)
+        if project_only { for project in app.construct.swarm.projects {
             if project.id != app.project_id { continue }
             ftll.design.paragraph(mut v, t, "path", project.path, t.ink2)
             let trust = match project.trust { .Undecided => t.word("Undecided"), .Trusted => t.word("Trusted"), .WithoutProjectConfig => t.word("Disabled") }
             detail_row(mut v, app, "config", t.word("Project configuration"), trust)
             detail_row(mut v, app, "copies", t.word("Checkouts"), "${project.checkouts.len()}")
-        }
+        } }
         if project_only { return }
         if app.construct.visuals.thread == app.thread.value && app.construct.visuals.has_scene {
             ftll.design.button(mut v, t, "scene", t.word("Open 3D scene"), .Construct(.Command(3)))
@@ -90,7 +90,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             }
             detail_row(mut v, app, "machine", t.word("Machine"), name)
             if thread.created_at > 0 && app.now_ms >= thread.created_at {
-                detail_row(mut v, app, "started", t.word("Started"), side_age(app.now_ms, thread.created_at))
+                detail_row(mut v, app, "started", t.word("Started"), "${side_age(app.now_ms, thread.created_at)} · ${turn_time(thread.created_at, app.zone_seconds)}")
             }
             detail_row(mut v, app, "agent", t.word("Agent"), agent)
             if thread.variant is .Some(variant) { detail_row(mut v, app, "variant", t.word("Effort"), variant) }
@@ -143,8 +143,8 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
         }
         let context = t.word("Nothing in context yet")
         if app.composer.usage is .Some(usage) && usage.context_tokens > 0 {
-            context = "${usage.context_tokens}"
-            if usage.context_window is .Some(limit) { context.push(if t.language == .Spanish { " de $limit" } else { " of $limit" }) }
+            context = token_count(usage.context_tokens)
+            if usage.context_window is .Some(limit) { context.push(if t.language == .Spanish { " de ${token_count(limit)}" } else { " of ${token_count(limit)}" }) }
         }
         if app.composer.session_from.is_some() {
             context.push(" · ")
@@ -220,7 +220,7 @@ priv fn detail_usage(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let totals = app.construct.totals
     let turns = t.count(totals.turns.len(), "turn", "turns")
-    detail_row(mut v, app, "turns", t.word("Usage"), if t.language == .Spanish { "${totals.input} de entrada · ${totals.output} de salida · $turns" } else { "${totals.input} in · ${totals.output} out · $turns" })
+    detail_row(mut v, app, "turns", t.word("Usage"), if t.language == .Spanish { "${totals.input} de entrada · ${totals.output} de salida · $turns" } else { "${token_count(totals.input)} in · ${token_count(totals.output)} out · $turns" })
     if totals.cost > 0.0 {
         let cents = (totals.cost * 100.0 + 0.5).to_u64()
         let amount = "${100 + cents % 100}"

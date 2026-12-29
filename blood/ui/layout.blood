@@ -138,7 +138,9 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture is .Some(p) {
         w.height = figure_height(p,width)
     }
+    if line.kind == .Code { w.height += ftll.design.SPACE_X1 }
     if prompt { w.height = content + ftll.design.SPACE_X10 }
+    if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X2 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
@@ -238,7 +240,14 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let author = !construct && k == 0 && turn_author(t, i)
         let gap = if author { ftll.design.SIZE_THREAD_LOCATION } else { 0.0 }
         let line = t.messages[i].blocks[k]
+        if k > 0 && line.kind == .Code && t.messages[i].blocks[k-1].kind == .CodeHeader { gap = ftll.design.SPACE_X3 }
+        if k > 0 && line.kind != .Code && t.messages[i].blocks[k-1].kind == .Code { gap = ftll.design.SPACE_X4 }
+        if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].kind == .Quote { gap = ftll.design.SPACE_X4 }
         if line.review.is_some() { gap = ftll.design.SPACE_X4 }
+        if t.messages[i].delegation.is_some() {
+            if k == 0 { gap += ftll.design.SPACE_X4 }
+            else { gap = ftll.design.SPACE_X3 }
+        }
         if line.kind == .Body {
             if k > 0 && t.messages[i].blocks[k-1].kind == .Body {
                 gap = if line.marker > 0 && t.messages[i].blocks[k-1].marker > 0 { 0.0 } else { ftll.design.SPACE_X3 }

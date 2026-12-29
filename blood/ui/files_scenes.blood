@@ -42,9 +42,8 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "trust" {
-        let app = operations_scene("scripts-menu", dark)
+        let app = files_area_scene("approval-command", dark)?
         app.nav.sheet = .None
-        app.project_id = ftll.protocol.ProjectId { value: "ftll" }
         app.serial = 1
         app.creating = .Some(Creation { project: app.project_id.clone(), serial: 1, prompt: "Open the event log" })
         reject(mut app, 1, "This folder has its own OpenCode config (.opencode), which can run plugins, MCP servers and formatter commands outside FTLL's permission modes.")

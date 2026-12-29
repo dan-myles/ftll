@@ -50,6 +50,10 @@ pub fn toggle_detail(mut t: Transcript, p: Point) {
         sync_height(mut t,p.row)
         return
     }
+    if p.block == 0 && expand_output(mut t.messages[p.row]) {
+        sync_height(mut t, p.row)
+        return
+    }
     let old = std.mem.replace(mut t.messages[p.row].blocks[p.block].text, "")
     let next = std.mem.replace(mut t.messages[p.row].blocks[p.block].detail, move old)
     t.messages[p.row].blocks[p.block].text = move next

@@ -32,6 +32,7 @@ pub fn rule<M>(mut v: ui.View<M>, t: Theme, key: str) {
 }
 
 pub struct Button {
+    pub fill: bool = false
     pub tone: Tone = .Secondary
     pub look: Look = .Rest
     pub large: bool = false
@@ -86,7 +87,7 @@ pub fn button<M>(mut v: ui.View<M>, t: Theme, key: str, title: str, move msg: M,
     let x = if options.large { SPACE_X5 } else if title.is_empty() { 0.0 } else { SPACE_X3 + 2.0 }
     let role = if options.large { TEXT_READ_STRONG } else { TEXT_UI_STRONG }
     let width = if options.look == .Busy { v.measure_text(title, t.font(role)) } else { 0.0 }
-    v.row(key, ui.Box { w: .Hug, min_w: if title.is_empty() { SIZE_ICON_BUTTON } else { width + x * 2.0 },
+    v.row(key, ui.Box { w: if options.fill { .Fill } else { .Hug }, min_w: if title.is_empty() { SIZE_ICON_BUTTON } else { width + x * 2.0 },
         min_h: if title.is_empty() { SIZE_ICON_BUTTON } else { h }, align: .Center, justify: .Center,
         gap: SPACE_X2, pad: ui.Insets.xy(x, 0.0), style: v.style(st) }) { mut v =>
         if !options.glyph.is_empty() { icon(mut v, "glyph", options.glyph, ink) }
