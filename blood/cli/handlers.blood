@@ -1,0 +1,72 @@
+namespace ftll.cli
+
+priv bundle Workers = { ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+    ftll.keychain.Security, ftll.gateway.Network, std.sys.Process, std.sys.Random, std.sys.Fs }
+
+priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
+    move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move a
+    let gateway: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>> = move g
+    let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move t
+    defer ftll.tools.close(move tools)
+    defer ftll.gateway.close(move gateway)
+    defer ftll.accounts.close(move accounts)
+    fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
+        provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief } {
+            provide { Commands(config,environment) } {
+                if subject == "credentials" { return ftll.accounts.serve(accounts,config.data_dir,work.clone(),live)? }
+                if subject == "executor" { return ftll.gateway.serve_executor(gateway,config.data_dir,work.clone(),live)? }
+                if live is .Some(link) {
+                    if subject == "canvas" { return ftll.tools.serve_canvas(config.data_dir,registry,work,link)? }
+                    if subject == "tools" { return ftll.tools.serve_work(config.data_dir,registry,work,link,tools)? }
+                    if subject == "chief" && work is .Job { .. } { return ftll.chief.serve_at(config.data_dir,registry,work,link,config.home)? }
+                }
+                ftll.construct.Handlers.handle(subject,work,live)?
+            }
+        }
+    }
+}
+
+priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap): ftll.construct.Handlers needs { Workers } {
+    fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
+        let dir = config.data_dir
+        provide { std.sys.Env.Fixed(environment.clone()) } {
+            match subject {
+                "config" => ftll.loadouts.serve(dir,work.clone(),live)?
+                "secrets" => ftll.loadouts.serve_secrets(dir,work.clone(),live)?
+                "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
+                "setup" => ftll.imports.serve_setup(dir,config.name,work.clone(),live)?
+                "scheduler" => {
+                    if ftll.construct.default_data_dir()? != dir { fail unavailable(subject) }
+                    ftll.scheduler.handle(work)?
+                }
+                "captain" | "chief" | "swarm" | "private_answers" => stored(config,subject,work) catch {
+                    ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
+                        fail ftll.construct.Rejected { code: "internal", message: "Cannot process $subject request" }
+                    _ => ?
+                }
+                _ => fail unavailable(subject)
+            }
+        }
+    }
+}
+
+priv fn unavailable(subject: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "unsupported", message: "This construct cannot handle $subject yet" }
+}
+
+priv fn stored(config: ftll.construct.Config, subject: str, work: ftll.construct.Work) -> str needs { Workers }
+    fails { ftll.store.Error, ftll.construct.Rejected } {
+    let dir = config.data_dir
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000)?
+    let now = std.time.wall_ns()/1000000
+    match subject {
+        "captain" => ftll.captain.run(db,dir,work,now)?
+        "chief" => ftll.chief.run_at(db,dir,work,now,config.home)?
+        "swarm" => ftll.swarm.run(db,dir,work,now)?
+        "private_answers" => ftll.tools.private_answer(db,dir,work.clone(),now)?
+        _ => fail unavailable(subject)
+    }
+}

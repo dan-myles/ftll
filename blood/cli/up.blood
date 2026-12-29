@@ -14,7 +14,7 @@ priv layer Bound(move sender: std.sync.Sink<u16>, move role: str): ftll.construc
 
 priv struct Up {
     construct: ftll.construct.Config
-    satellite: Vec<str>
+    satellite: ftll.satellite.Config
 }
 
 priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
@@ -47,20 +47,26 @@ priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftl
     construct.port = port
     construct.data_dir = "${config.data_dir}/commander"
     config.data_dir = "${config.data_dir}/satellite"
+    if !(std.sys.Fs.exists(config.data_dir) ?? true) {
+        std.sys.Fs.make_dir_all(std.path.parent(config.data_dir) ?? ".") catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot create data folder" } }
+        std.sys.Fs.create_dir_mode(config.data_dir,448) catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot create satellite folder" } }
+    }
     config.settle_machine() catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot determine satellite identity" } }
     construct.name = config.machine.clone()
     construct.home = .Some(ftll.protocol.MachineId { value: config.machine.clone() })
-    machine.push("--data-dir")
-    machine.push(config.data_dir.clone())
-    Up { construct: move construct, satellite: move machine }
+    config.listen = .Uplink
+    Up { construct: move construct, satellite: move config }
 }
 
 priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, move role: str) -> u8
-    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, ftll.construct.Handlers, ftll.construct.Socket,
+    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Workers, ftll.construct.Socket,
         std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random,
         ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
     let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
-    provide { Bound(ports.sink(),move role), ftll.swarm.Contributions } {
+    let routes = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
+    let environment = std.sys.Env.snapshot()
+    provide { Bound(ports.sink(),move role), ftll.swarm.Contributions,
+        Routes(config,environment,routes,ftll.accounts.session(),ftll.gateway.runtime(),ftll.tools.runtime()) } {
         ftll.construct.run(config,move registry) catch {
             ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
             _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
@@ -69,10 +75,10 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     0
 }
 
-priv fn serve(config: ftll.construct.Config, satellite: Option<Vec<str>>) -> u8
+priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
     needs { std.sys.Threads, std.sys.Process, std.sys.TlsRoots, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
-        ftll.construct.Handlers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
+        Workers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
         std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
     let ports = std.sync.Channel.new<u16>(1)
     defer std.sync.Channel.release(move ports)
@@ -85,10 +91,9 @@ priv fn serve(config: ftll.construct.Config, satellite: Option<Vec<str>>) -> u8
         defer std.tasks.Task.cancel(move worker)
         let port = ports.recv() ?? 0
         if port == 0 { std.sys.Process.exit(1) }
-        let flags = args.clone()
-        flags.push("--commander")
-        flags.push("127.0.0.1:$port")
-        std.sys.Process.exit(ftll.satellite.standalone(flags))
+        let local = args.clone()
+        local.commander = .Some("127.0.0.1:$port")
+        std.sys.Process.exit(ftll.satellite.run_config(move local))
     }
     1
 }
