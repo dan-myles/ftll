@@ -43,7 +43,7 @@ priv fn drain_one(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel
     }
     for owner in threads {
         let thread = ftll.protocol.ThreadId { value: owner.clone() }
-        if run.state.inflight.contains(thread) || run.delivering.contains(thread) { continue }
+        if run.state.inflight.contains(thread) || run.delivering.contains(thread) || !pr_marks(db,thread,"candidate/")?.is_empty() { continue }
         let .Some(id) = due_message(db,thread)? else { continue }
         let command = ftll.protocol.Command.Core(.QueueSendNow { thread: thread.clone(), id: id.clone() })
         let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "" }, command: move command }

@@ -1,0 +1,100 @@
+namespace ftll.satellite
+
+priv fn pilot_worker(worker: Worker, job: PilotJob) -> (ftll.protocol.autopilot.Response,bool)
+    needs { ftll.store.Sqlite, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Process, std.os.Libc, ftll.backend.Backend } {
+    let data = worker.data.clone()
+    let .Ok(db) = try ftll.store.connect("$data/$DATABASE",false) else { return (.Uncertain,true) }
+    defer ftll.store.close(move db)
+    let .Ok(root) = try std.sys.Fs.resolve("$data/repos") else { return (.Refused { reason: "Autopilot requires a managed checkout" },true) }
+    let entry: Option<str> = try ftll.worktree.repository_lock_key(job.dir)
+    let .Some(common) = entry else { return (.Uncertain,true) }
+    let valid: Option<()> = try ftll.worktree.validate_workspace(job.project.path,job.dir)
+    if !common.starts_with("$root/") || valid.is_none() {
+        return (.Refused { reason: "This is not a managed checkout for the project" },true)
+    }
+    let held = writer_lock(data,common) catch { std.os.Errno { .. } | std.sys.IoError { .. } => return (.Busy,true) }
+    defer std.os.close_quiet(move held)
+    let head = match job.step {
+        .Verify { head, .. } | .Propose { head, .. } | .Check { head, .. } | .Update { head, .. } => head.clone()
+        _ => return (.Uncertain,true)
+    }
+    if head.len() != 40 || (try checked_oid(head)).is_err() || !(pilot_current(db,job.lease) ?? false) {
+        return (.Refused { reason: "Autopilot stopped" },true)
+    }
+    let origin = move_git(job.dir,["config","--get","remote.origin.url"]) ?? ""
+    let branch = move_git(job.dir,["symbolic-ref","--short","HEAD"]) ?? ""
+    let tip = move_git(job.dir,["rev-parse","--verify","HEAD"]) ?? ""
+    if ftll.protocol.RepoKey.remote(origin) != .Some(job.lease.repo.clone()) || branch != job.lease.branch ||
+        (tip != head && !(job.step is .Update { candidate, .. } && tip == candidate)) ||
+        (move_git(job.dir,["status","--porcelain","--untracked-files=normal"]) ?? "?") != "" {
+        return (.Refused { reason: "The checkout changed while Autopilot was working" },true)
+    }
+    if job.step is .Verify { rewrite, .. } {
+        if rewrite && !owns_branch(db,job) { return (.Refused { reason: "The thread did not create this branch" },true) }
+        return (.Verified,true)
+    }
+    if job.step is .Update { candidate, .. } {
+        if candidate.len() != 40 || (try checked_oid(candidate)).is_err() ||
+            (move_git(job.dir,["rev-parse","--verify","refs/remotes/origin/$branch"]) ?? "") != candidate ||
+            !(pilot_current(db,job.lease) ?? false) { return (.Uncertain,true) }
+        if tip != candidate && (try move_git(job.dir,["reset","--keep",candidate.clone()])).is_err() {
+            return (.Refused { reason: "Update the checkout manually" },true)
+        }
+        return (.Updated,true)
+    }
+    let commit = if job.step is .Check { candidate, .. } { candidate.clone() } else { head.clone() }
+    if commit.len() != 40 || (try checked_oid(commit)).is_err() { return (.Uncertain,true) }
+    if job.step is .Check { .. } {
+        let result: Option<ftll.protocol.autopilot.Response> = try pilot_checks(worker,db,job,head,commit)
+        return (result ?? .Failed { check: "project checks or checkout verification" },true)
+    }
+    if (try std.sys.Fs.create_dir_mode(job.scratch,448)).is_err() { return (.Uncertain,true) }
+    defer { std.sys.Fs.remove_tree(job.scratch) ?? () }
+    let .Ok(parent) = try std.sys.Fs.resolve(job.scratch) else { return (.Uncertain,true) }
+    let dir = "$parent/tree"
+    if (try move_git(job.dir,["worktree","add","--quiet","--detach",dir.clone(),commit.clone()])).is_err() { return (.Uncertain,true) }
+    defer { let _ = move_git(job.dir,["worktree","remove","--force",dir.clone()]) ?? "" }
+    if !ftll.backend.Backend.capabilities().candidate_turns { return (.Refused { reason: "The backend cannot isolate this turn" },true) }
+    let result = pilot_turn(worker,db,job,dir,head)
+    let restored = (try ftll.backend.Backend.configure(job.session,.Worktree { directory: job.dir.clone(), automated: false })).is_ok()
+    if !restored {
+        if result is .Proposal { tokens, run, .. } { return (.Proposal { tokens, run: run.clone(), patch: .None },false) }
+        return (.Uncertain,false)
+    }
+    (move result,true)
+}
+
+priv fn owns_branch(db: ftll.store.Db, job: PilotJob) -> bool needs { ftll.store.Sqlite, std.sys.Process, std.sys.Env } {
+    let .Ok(key) = try move_git(job.dir,["config","--local","--get","branch.${job.lease.branch}.ftllrequest"]) else { return false }
+    let .Ok(.Some(saved)) = try db.receipt(key) else { return false }
+    if !saved.starts_with("{\"Ok\":") { return false }
+    let .Ok(.Core(.Thread { thread })) = try std.json.decode<ftll.protocol.Reply>(saved[6..saved.len()-1]) else { return false }
+    thread.id == job.lease.thread && thread.workspace.is_some() && thread.pr.is_none()
+}
+
+priv fn pilot_checks(worker: Worker, db: ftll.store.Db, job: PilotJob, head: str, commit: str) -> ftll.protocol.autopilot.Response
+    needs { ftll.store.Sqlite, std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc }
+    fails { ftll.worktree.Error, std.sys.IoError, std.os.Errno, ftll.store.Error } {
+    let tree = ftll.worktree.candidate(job.dir,commit,pilot_current(db,job.lease)?)?
+    defer { tree.discard(true) ?? () }
+    let root = std.os.DirFd.open_dir_nofollow(tree.path())?
+    defer root.close_quiet()
+    let parsed: Option<Option<ftll.protocol.RepoConfig>> = try ftll.scripts.load(root)
+    let .Some(config) = parsed else { return .Refused { reason: "Cannot read project checks" } }
+    if config is .Some(plan) {
+        for script in ftll.worktree.checks(plan)? {
+            let child = tree.start(script,pilot_current(db,job.lease)?)?
+            defer std.sys.IoChild.abort(move child)
+            loop {
+                if worker.receiver.is_closed() { return .Uncertain }
+                if tree.poll(mut child,pilot_current(db,job.lease)?)? is .Some(passed) {
+                    if !passed { return .Failed { check: script.id.clone() } }
+                    break
+                }
+            }
+        }
+    }
+    tree.check_push(job.project.id,job.lease.thread,job.lease.branch,head,pilot_current(db,job.lease)?)?
+    if !pilot_current(db,job.lease)? { return .Uncertain }
+    .Checked
+}

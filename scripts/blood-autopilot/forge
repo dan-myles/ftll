@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""The fixture PR goes green when the local bare branch advances."""
+import json
+import sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+head = (root / "local.git/refs/heads/fix").read_text().strip()
+base = (root / "base").read_text().strip()
+red = (root / "red").read_text().strip()
+graph = (root / "graph").read_text().replace("a"*40, head).replace("b"*40, base)
+reply = json.loads(graph.replace("SUCCESS", "FAILURE" if red == head else "SUCCESS"))
+repo = reply["data"]["repository"]
+if sys.argv[1] == "batch":
+    repo["p7"] = repo.pop("pullRequest")
+print(json.dumps(reply))

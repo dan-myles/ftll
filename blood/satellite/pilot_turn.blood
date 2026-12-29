@@ -1,0 +1,57 @@
+namespace ftll.satellite
+
+priv fn pilot_turn(worker: Worker, db: ftll.store.Db, job: PilotJob, dir: str, head: str) -> ftll.protocol.autopilot.Response
+    needs { std.sys.Clock, std.sys.Process, std.sys.Env, ftll.store.Sqlite, ftll.backend.Backend, std.os.Libc, std.sys.Random } {
+    let .Propose { brief, .. } = job.step else { return .Uncertain }
+    if !(pilot_current(db,job.lease) ?? false) { return .Uncertain }
+    if (try ftll.backend.Backend.configure(job.session,.Worktree { directory: dir.clone(), automated: true })) is .Err(error) {
+        if error is .Busy { return .Busy }
+        return .Refused { reason: "The backend could not verify the candidate directory and permissions" }
+    }
+    if !(pilot_current(db,job.lease) ?? false) { return .Uncertain }
+    let prompt = ftll.backend.Prompt { text: brief.clone(), files: [], skills: [], intent: .Start, replay: false }
+    let deadline = std.sys.Clock.now()+1800000000000
+    if (try ftll.backend.Backend.send(job.session,job.run,ftll.backend.Backend.new_message_ref(),prompt)) is .Err(error) {
+        if error is .Busy { return .Busy }
+        return .Uncertain
+    }
+    loop {
+        let status = db.optional("SELECT status FROM runs WHERE id=?1",[.Text(job.run.value.clone())]) ?? .None
+        if status != .Some("running") {
+            let .Ok(.Some(raw)) = try db.optional("SELECT usage FROM usage_by_run WHERE run=?1",[.Text(job.run.value.clone())]) else { return .Uncertain }
+            let .Ok(u) = try std.json.decode<ftll.protocol.TokenUsage>(raw) else { return .Uncertain }
+            let tokens = u.input.saturating_add(u.output).saturating_add(u.reasoning).saturating_add(u.cache_read).saturating_add(u.cache_write)
+            if tokens == 0 { return .Uncertain }
+            let patch: Option<str> = .None
+            if status == .Some("completed") && (pilot_current(db,job.lease) ?? false) && ready_for_checks(db,job.run) {
+                patch = try candidate_diff(dir,head)
+            }
+            return .Proposal { patch: move patch, tokens, run: job.run.clone() }
+        }
+        if worker.receiver.is_closed() || std.sys.Clock.now() >= deadline || !(pilot_current(db,job.lease) ?? false) ||
+            !(db.pending_requests(job.lease.thread.value) ?? ["unknown"]).is_empty() {
+            ftll.backend.Backend.interrupt(job.session,job.run) ?? ()
+            return .Uncertain
+        }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+}
+
+priv fn ready_for_checks(db: ftll.store.Db, run: ftll.protocol.RunId) -> bool needs { ftll.store.Sqlite } {
+    let .Ok(.Some(text)) = try db.optional("SELECT json->>'$.body.text' FROM items WHERE run=?1 AND json->>'$.body.type'='assistant_message' ORDER BY ordinal DESC LIMIT 1",[.Text(run.value.clone())]) else { return false }
+    let lines = text.trim().lines()
+    !lines.is_empty() && lines[lines.len()-1] == "READY_FOR_CHECKS"
+}
+
+priv fn candidate_diff(dir: str, head: str) -> str
+    needs { std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let invalid = move_conflict("Unable to capture a bounded patch")
+    let tree = ftll.worktree.capture(dir) catch { _ => fail invalid.clone() }
+    let cmd = std.sys.command("git")
+    cmd.cwd = dir.clone()
+    cmd.args = ["diff","--binary","--full-index","--no-renames","--no-ext-diff","--no-textconv",head.clone(),tree.clone()]
+    cmd.timeout_ns = 60000000000
+    let out = std.sys.run_bytes(cmd,2097152) catch { _ => fail invalid.clone() }
+    if out.timed_out || out.truncated || out.status != (.Code { code: 0 }) { fail invalid.clone() }
+    std.text.from_utf8(out.stdout) catch { _ => fail invalid.clone() }
+}

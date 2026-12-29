@@ -1,0 +1,187 @@
+namespace ftll.satellite
+
+priv fn step_lease(step: ftll.protocol.autopilot.Step) -> ftll.protocol.autopilot.Lease {
+    match step {
+        .Bind { lease, .. } | .Verify { lease, .. } | .Update { lease, .. } |
+        .Check { lease, .. } | .Receipt { lease } | .Propose { lease, .. } => lease.clone()
+    }
+}
+
+priv fn pilot_reply(move result: ftll.protocol.autopilot.Response) -> str {
+    let reply = ftll.protocol.ReposReply.Autopilot { result_: move result }
+    "{\"Ok\":${std.json.encode(reply)}}"
+}
+
+priv fn pilot_link(db: ftll.store.Db, lease: ftll.protocol.autopilot.Lease) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(raw) = db.thread(lease.thread.value)? else { return false }
+    let t = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail .Invalid }
+    let .Some(pr) = t.pr else { return false }
+    if !t.sidebar.shelf.is_open() || !pr.state.is_open() || pr.watch || lease.number != pr.number || lease.branch != pr.head ||
+        lease.base != pr.base || !ftll.protocol.branch_ok(lease.branch) || !ftll.protocol.branch_ok(lease.base) ||
+        std.text.lower(pr.url) != std.text.lower("https://${lease.repo.as_str()}/pull/${lease.number}") { return false }
+    let .Some(json) = db.project(t.project.value)? else { return false }
+    let p = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+    p.repo == .Some(lease.repo.clone()) && p.trust == .Trusted && !p.sidebar.scratch && !p.sidebar.archived
+}
+
+priv fn pilot_binding(db: ftll.store.Db, id: ftll.protocol.ThreadId) -> Option<ftll.protocol.autopilot.Step>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = pr_marks(db,id,"autopilot/")?
+    if rows.is_empty() { return .None }
+    if rows.len() != 1 { fail .Invalid }
+    .Some(std.json.decode<ftll.protocol.autopilot.Step>(rows[0][10..rows[0].len()]) catch { _ => fail .Invalid })
+}
+
+priv fn pilot_current(db: ftll.store.Db, lease: ftll.protocol.autopilot.Lease) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(.Bind { lease: active, active: true, paused: false }) = pilot_binding(db,lease.thread)? else { return false }
+    std.json.encode(active) == std.json.encode(lease) && pilot_link(db,lease)?
+}
+
+// Only the state owner may accept a proposal or fence its late arrival.
+// Bind bypasses the composer gate so a pause can cancel an active turn.
+priv fn pilot_immediate(db: ftll.store.Db, request: str, step: ftll.protocol.autopilot.Step, now: i64) -> Option<str>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if step is .Bind { lease, active, .. } {
+        let thread = lease.thread.clone()
+        if pilot_binding(db,thread)? is .Some(previous) {
+            if std.json.encode(previous) == std.json.encode(step) { return .Some(pilot_reply(.Bound)) }
+            if step_lease(previous).epoch >= lease.epoch { return .Some(pilot_reply(.Refused { reason: "A newer request has taken over" })) }
+        }
+        if active && (!pilot_link(db,lease)? || wake_pending(db,thread)?) {
+            return .Some(pilot_reply(.Refused { reason: "Check the linked branch, project trust and pending Watch updates" }))
+        }
+        db.begin()?
+        errdefer db.rollback()
+        PrChange.Unmark { thread: thread.clone(), prefix: "autopilot/" }.write(db)?
+        PrChange.Mark { thread: thread.clone(), key: "autopilot/${std.json.encode(step)}", at: now }.write(db)?
+        db.commit()?
+        return .Some(pilot_reply(.Bound))
+    }
+    if step is .Receipt { .. } || step is .Propose { .. } {
+        let thread = step_lease(step).thread
+        let accepted = pr_mark(db,thread,"proposal/$request")?.is_some()
+        if db.receipt(request)? is .Some(saved) {
+            if saved.starts_with("{\"Ok\":") && (try std.json.decode<ftll.protocol.ReposReply>(saved[6..saved.len()-1])) is .Ok(.Autopilot { .. }) {
+                if accepted || saved == pilot_reply(.Busy) { return .Some(saved.clone()) }
+            }
+            return .Some(pilot_reply(.Uncertain))
+        }
+        if accepted { return .Some(pilot_reply(.Uncertain)) }
+        if step is .Receipt { .. } {
+            let busy = pilot_reply(.Busy)
+            db.save_receipt(request,busy)?
+            return .Some(move busy)
+        }
+    }
+    .None
+}
+
+priv struct PilotJob {
+    request: ftll.protocol.RequestId
+    step: ftll.protocol.autopilot.Step
+    lease: ftll.protocol.autopilot.Lease
+    project: ftll.protocol.Project
+    dir: str
+    scratch: str
+    session: ftll.backend.SessionId
+    run: ftll.protocol.RunId
+}
+
+priv fn pilot_start(db: ftll.store.Db, request: ftll.protocol.RequestId, step: ftll.protocol.autopilot.Step, now: i64,
+    config: Option<Config>, maximum: Option<u64>, mode: Option<ftll.protocol.RuntimeMode>) -> PilotJob
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let lease = step_lease(step)
+    let id = lease.thread.clone()
+    if !pilot_current(db,lease)? { fail move_conflict("Autopilot is no longer active on this branch") }
+    let t = changing(db,id)?
+    let p = project_record(db,t.project)?
+    let dir = file_root(db,.Thread(id.clone()))?.path
+    if t.workspace is .Some(w) && (w.parked.is_some() || !w.repositories.is_empty()) { fail move_conflict("Autopilot needs a single open checkout") }
+    if t.status.is_running() || !pr_marks(db,id,"candidate/")?.is_empty() || !db.pending_requests(id.value)?.is_empty() ||
+        db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running' UNION ALL SELECT 1 FROM queue WHERE thread=?1 UNION ALL SELECT 1 FROM outbox WHERE thread=?1 AND discarded=0)",[.Text(id.value.clone())])? != 0 {
+        fail move_conflict("The thread is busy")
+    }
+    let session = db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(id.value.clone()),.Text(t.backend.clone())])? ?? ""
+    let .Some(local) = config else { fail move_conflict("The satellite is not configured") }
+    let name = fresh_id("candidate") catch { _ => fail ftll.store.Error.Invalid }
+    let scratch = "${local.data_dir}/ftll-autopilot-$name"
+    let run = ftll.protocol.RunId { value: "run_autopilot_${request.value}" }
+    if step is .Propose { brief, .. } {
+        if session.is_empty() || (t.login is .Some(login) && login.pin.is_some()) { fail move_conflict("The thread login is unavailable") }
+        if needs_slot(db,maximum,.None)? { fail move_conflict("The thread is busy") }
+        check_mode(mode,t.runtime_mode)?
+        let item = new_item_id() catch { _ => fail ftll.store.Error.Invalid }
+        db.begin()?
+        errdefer db.rollback()
+        PrChange.Mark { thread: id.clone(), key: "proposal/${request.value}", at: now }.write(db)?
+        let paths: Vec<str> = [session.clone(),dir.clone(),"$scratch/tree"]
+        let guard = std.json.encode(paths)
+        PrChange.Mark { thread: id.clone(), key: "candidate/$guard", at: now }.write(db)?
+        let _ = append_event(db,.RunStarted(ftll.protocol.Run { id: run.clone(), thread: id.clone(), status: .Running, started_at: now }),now)?
+        let ordinal = db.next_ordinal(id.value)?
+        let _ = append_event(db,.ItemUpserted(ftll.protocol.TurnItem {
+            id: move item, thread: id.clone(), run: .Some(run.clone()), ordinal: ordinal.to_u64(), status: .Completed,
+            body: .UserMessage { text: brief.clone(), attachments: [] }, started_at: .Some(now), ended_at: .Some(now),
+        }),now)?
+        db.commit()?
+    }
+    PilotJob { request: request.clone(), step: step.clone(), lease: move lease, project: move p, dir: move dir,
+        scratch: move scratch, run: move run, session: ftll.backend.SessionId { value: move session } }
+}
+
+priv fn pilot_finished(db: ftll.store.Db, job: PilotJob, response: ftll.protocol.autopilot.Response, restored: bool, now: i64) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result = pilot_reply(response.clone())
+    if job.step is .Propose { .. } {
+        db.begin()?
+        errdefer db.rollback()
+        finish_run(db,job.lease.thread,job.run,.Interrupted { reason: "Autopilot stopped before the turn finished" },now)?
+        if restored { PrChange.Unmark { thread: job.lease.thread.clone(), prefix: "candidate/" }.write(db)? }
+        db.save_receipt(job.request.value,result)?
+        db.commit()?
+    }
+    result
+}
+
+priv struct PilotGuard {
+    thread: ftll.protocol.ThreadId
+    key: str
+    session: ftll.backend.SessionId
+    original: str
+    dir: str
+}
+
+// Match the guard written by Rust, including the session and both directories.
+// Never replay the prompt, even if no acknowledgement was recorded.
+priv fn recover_pilots(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT m.thread,m.key,s.session FROM git_pr_marks m JOIN sessions s ON s.thread=m.thread WHERE m.key GLOB 'candidate/*'",[])? {
+        let thread = ftll.protocol.ThreadId { value: row[0].text()? }
+        if run.state.inflight.contains(thread) || run.restoring.contains(thread) { continue }
+        let key = row[1].text()?
+        let .Ok(parts) = try std.json.decode<Vec<str>>(key[10..key.len()]) else { continue }
+        if parts.len() != 3 || parts[0] != row[2].text()? { continue }
+        let root: Option<FileRoot> = try file_root(db,.Thread(thread.clone()))
+        if !(root is .Some(checkout) && checkout.path == parts[1]) { continue }
+        let guard = PilotGuard { thread: thread.clone(), key: move key, session: ftll.backend.SessionId { value: parts[0].clone() },
+            original: parts[1].clone(), dir: parts[2].clone() }
+        if queue.try_send(.RestorePilot(move guard)) is .Ok(_) { let _ = run.restoring.insert(thread.clone()) }
+    }
+}
+
+priv fn restore_pilot(data: str, guard: PilotGuard) -> bool
+    needs { ftll.backend.Backend, std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } {
+    let update = ftll.backend.SessionUpdate.Worktree { directory: guard.original.clone(), automated: false }
+    if (try ftll.backend.Backend.configure(guard.session,update)).is_err() { return false }
+    if !(std.sys.Fs.exists(guard.dir) ?? true) { return true }
+    // Only remove a verified linked tree in our own private staging area.
+    let .Ok(parent) = try std.path.parent(guard.dir) else { return false }
+    if !parent.starts_with("$data/ftll-autopilot-candidate_") || (std.path.parent(parent) ?? "") != data ||
+        guard.dir != "$parent/tree" || (std.sys.Fs.resolve(guard.dir) ?? "") != guard.dir { return true }
+    let valid: Option<()> = try ftll.worktree.validate_workspace(guard.original,guard.dir)
+    if valid.is_none() || (try move_git(guard.original,["worktree","remove","--force",guard.dir.clone()])).is_err() { return false }
+    std.sys.Fs.remove_tree(parent) ?? ()
+    true
+}

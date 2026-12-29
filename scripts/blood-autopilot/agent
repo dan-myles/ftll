@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Minimal OpenCode HTTP server. Only edit a linked, detached fixture worktree."""
+import json
+import queue
+import os
+import signal
+import sys
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+root = Path(__file__).resolve().parent
+sessions = {}
+feeds = []
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def stream(self, path):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if path.endswith("/log"):
+            self.wfile.write(b'data: {"type":"log.synced","seq":0}\n\n')
+            return
+        feed = queue.Queue()
+        feeds.append(feed)
+        feed.put([dict(type="server.connected", data={})])
+        try:
+            while True:
+                try:
+                    msg = "".join("data: " + json.dumps(event) + "\n\n" for event in feed.get(timeout=4))
+                except queue.Empty:
+                    msg = ": heartbeat\n\n"
+                self.wfile.write(msg.encode())
+                self.wfile.flush()
+        except OSError:
+            pass
+        finally:
+            feeds.remove(feed)
+
+    def prompt(self, sid, message):
+        assert "READY_FOR_CHECKS" in json.dumps(message)
+        directory = Path(sessions[sid]["location"]["directory"]).resolve()
+        assert root in directory.parents and directory.name == "tree"
+        assert directory.parent.name.lstrip(".").startswith("ftll-autopilot-")
+        assert (directory / ".git").is_file()
+        target = directory / "file.rs"
+        assert not target.is_symlink() and target.read_text() == "broken\n"
+        target.write_text("fixed\n")
+        with (root / "turns").open("a") as out:
+            print("candidate", file=out)
+        if (root / "mode").read_text() == "turn":
+            os.kill(int((root / "pid").read_text()), signal.SIGKILL)
+            return
+        tokens = dict(input=90, output=20, reasoning=5, cache=dict(read=7, write=3))
+        events = [
+            ("execution.started", {}),
+            ("inbox.delivered", dict(inboxID=message["id"])),
+            ("step.ended", dict(tokens=tokens)),
+            ("text.ended", dict(assistantMessageID="msg_"+uuid.uuid4().hex, ordinal=0, text="READY_FOR_CHECKS")),
+            ("step.ended", dict(tokens=tokens)),
+            ("execution.succeeded", {}),
+        ]
+        batch = [dict(type="session."+kind, id="evt_"+uuid.uuid4().hex,
+                      durable=dict(seq=seq), data=dict(sessionID=sid, **data))
+                 for seq, (kind, data) in enumerate(events, 1)]
+        for feed in list(feeds):
+            feed.put(batch)
+
+    def do_GET(self):
+        path = self.path.split("?")[0].removeprefix("/api/")
+        if path == "event" or path.endswith("/log"):
+            return self.stream(path)
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", "0"))) or "{}")
+        data = {}
+        if path == "session" and self.command == "POST":
+            sid = "ses_" + uuid.uuid4().hex
+            data = sessions[sid] = dict(body, id=sid)
+        elif path.startswith("session/") and path != "session/active":
+            sid = path.split("/")[1]
+            data = sessions.setdefault(sid, dict(id=sid))
+            if path.endswith(("/permission", "/inbox", "/message", "/form", "/children")):
+                data = []
+            elif path.endswith("/move"):
+                data["location"] = dict(directory=body["directory"])
+            elif path.endswith("/prompt"):
+                data = {}
+            elif self.command == "PATCH":
+                data.update(body)
+        elif path in ("session", "provider", "model", "permission", "question", "credential"):
+            data = []
+        response = json.dumps({"version": "2.4.6"} if path == "info" else {"data": data}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(response)))
+        self.end_headers()
+        self.wfile.write(response)
+        self.wfile.flush()
+        if path.endswith("/prompt"):
+            self.prompt(sid, body)
+
+    do_POST = do_PATCH = do_GET
+
+
+ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port")+1])), Handler).serve_forever()

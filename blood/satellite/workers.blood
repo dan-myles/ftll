@@ -24,6 +24,8 @@ priv enum Work {
     Blob(u64,u64,ftll.protocol.PlainRequest)
     ReportAccounts
     ProbeBackend
+    RestorePilot(PilotGuard)
+    Pilot(PilotJob)
     Detect
     Drain(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Preparation)
     Prepare(ftll.protocol.RequestId, Preparation)
@@ -44,6 +46,8 @@ priv enum Completion {
     BuildEnded
     AccountsReported
     Probed(ftll.protocol.machine.BackendHealth)
+    RestoredPilot(PilotGuard,bool)
+    Piloted(PilotJob,ftll.protocol.autopilot.Response,bool)
     Detected(Vec<ftll.protocol.fleet.Label>)
     Drained(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Result<Prepared,ftll.protocol.RpcError>)
     Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
@@ -60,7 +64,8 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             let tree: Option<str> = try capture_workspace(data,job,query)
             .Some(.Captured(job.clone(),move tree))
         }
-        .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .RestorePilot(guard) => .Some(.RestoredPilot(guard.clone(),restore_pilot(data,guard)))
+        .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -139,6 +144,11 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Pilot(task) {
+            let (result,restored) = pilot_worker(worker,task)
+            if worker.sender.send(.Done(.Piloted(task.clone(),move result,restored))).is_err() { return }
+            continue
+        }
         if job is .Search(search) {
             if grep_open(worker,search) {
                 grep_search(worker,search) catch {

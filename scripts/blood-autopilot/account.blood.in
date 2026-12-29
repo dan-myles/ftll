@@ -1,0 +1,15 @@
+priv layer Fake(move dir: str): ftll.repos.AccountHttp needs { std.sys.Process, std.sys.Clock } {
+    fn scope() -> Vec<u8> { Vec.filled<u8>(32,1) }
+    fn base() -> str { "https://api.github.com" }
+    fn database() -> str { "$dir/github.sqlite" }
+    fn now() -> i64 { std.time.wall_ns()/1000000 }
+    fn budget() -> ftll.protocol.GitHubBudget { ftll.protocol.GitHubBudget { authenticated: true } }
+    fn send(method: str,path: str,body: str,_diff: bool,_etag: Option<str>,_modified: Option<str>) -> ftll.repos.Response fails { ftll.construct.Rejected } {
+        if path.starts_with("/repos/example/project/compare/") { return ftll.repos.Response {status: 200,body: r#"{"ahead_by":1,"behind_by":0}"#} }
+        if method != "POST" || path != "/graphql" || body.contains("mutation") { fail conflict("No mutations") }
+        let cmd = std.sys.command("forge")
+        cmd.args = [if body.contains("query Watch") { "batch" } else { "fresh" }]
+        let out = std.sys.run_bytes(cmd,65536) catch { _ => fail conflict("No response") }
+        ftll.repos.Response { status: 200,body: std.text.from_utf8_lossy(out.stdout) }
+    }
+}
