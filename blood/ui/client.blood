@@ -262,13 +262,13 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
             }
             let summary = if selections.is_empty() { title.clone() } else { std.text.join(selections, "   ") }
             let state = if answers.is_some() { "Answered" } else { "Expired" }
-            single(Line { text: "$state   $summary" })
+            single(Line { text: "$state   $summary", caption: if answers.is_some() { .Answered } else { .Expired } })
         }
         .Compaction { reason, summary } => {
             let title = "Context compacted · $reason"
             if summary is .Some(text) && !text.is_empty() {
-                single(Line { text: title, detail: text.clone(), kind: .Thought })
-            } else { single(Line { text: title, kind: .Command }) }
+                single(Line { text: title, detail: text.clone(), kind: .Thought, caption: .Compaction })
+            } else { single(Line { text: title, kind: .Command, caption: .Compaction }) }
         }
         .Subagent => agent_card(item)
         .TodoList { todos } => todo_message(todos)
@@ -383,7 +383,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     }
     if snapshot.thread.forked_from is .Some(origin) && !origin.side_chat {
         let title = "Forked from"
-        let link = single(Line { text: "$title ${origin.title}", kind: .Command })
+        let link = single(Line { text: "$title ${origin.title}", kind: .Command, caption: .Fork })
         link.origin = .Some(origin.clone())
         app.transcript.push(move link)
     }

@@ -9,7 +9,11 @@ pub enum Kind { Body, Plan, Footer, Delivery, Files, User, Thought, Command, Hea
 @derive(Eq)
 pub struct Link { start: u64, end: u64, url: str }
 
+@derive(Copy, Eq)
+pub enum Caption { None, Fork, Compaction, Answered, Expired, ChangedFiles, MoreLines }
+
 pub struct Line {
+    caption: Caption = .None
     caption_language: ftll.design.Language = .English
     figures: Vec<ftll.figure.Request> = []
     figure_job: u64 = 0

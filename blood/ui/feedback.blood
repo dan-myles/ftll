@@ -378,8 +378,14 @@ priv fn issue_view(mut v: ui.View<Msg>, app: App, issue: ftll.protocol.feedback.
     v.scroll("issue-$id", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
         ftll.design.paragraph(mut v, t, "title", info.title, t.ink, ftll.design.FONT_DISPLAY)
         let age = side_age(now,info.created)
-        let reporter = if t.language == .Spanish { "Informes: ${info.reports} · Primera vez: $age" } else { "Reported ${info.reports} times · First seen $age" }
-        if age != "now" { reporter.push(" ago") }
+        let reporter = if t.language == .Spanish {
+            let when = if age == "now" { "ahora" } else { "hace $age" }
+            "Informes: ${info.reports} · Primera vez: $when"
+        } else {
+            let count = if info.reports == 1 { "once" } else { "${info.reports} times" }
+            let when = if age == "now" { "now" } else { "$age ago" }
+            "Reported $count · First seen $when"
+        }
         for report in issue.filed { if report.at_ == info.created { reporter.push(if t.language == .Spanish { " en ${report.machine.value}" } else { " on ${report.machine.value}" }); break } }
         ftll.design.paragraph(mut v,t,"reporter",reporter,t.ink2)
         if info.task is .Some(link) && !link.done {

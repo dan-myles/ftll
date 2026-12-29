@@ -81,7 +81,7 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
                         name = entry.machine.label.clone() ?? entry.machine.name.clone()
                         if entry.backend is .Some(b) {
                             agent = if b.id == "opencode" { "OpenCode" } else { b.id.clone() }
-                            if !b.healthy { agent.push(" not answering") }
+                            if !b.healthy { agent.push(if t.language == .Spanish { " no responde" } else { " not answering" }) }
                             else if b.version is .Some(version) { agent.push(" $version") }
                         }
                         break

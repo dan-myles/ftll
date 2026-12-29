@@ -3,6 +3,8 @@ namespace ftll.ui
 pub struct Call {
     verb: str = ""
     heading: str = ""
+    folded_calls: u64 = 0
+    worked_ms: i64 = 0
     output_at: u64 = 0
     glyph: str
     result: str
@@ -214,14 +216,13 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
             i += 1
             if !call.operation { break }
         }
-        let count = if calls == 1 { "1 tool call" } else { "$calls tool calls" }
         if t.tools != .All || calls <= 6 || t.messages[row].blocks.len() != 1 { continue }
-        if failed { count.push(" · Failed") }
-        let label = if ms > 0 && !timed { "Worked for ${elapsed_work(ms)} · $count" } else { count.clone() }
+        let duration = if timed { 0 } else { ms }
+        let label = folded_title(.English, calls, duration, failed)
         timed = true
         let original = std.mem.replace(mut t.messages[row].blocks[0], Line {
             text: move label, kind: .Command, fold_end: i - 3, expanded: true,
-            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, failed, result: "" })
+            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, failed, result: "", folded_calls: calls, worked_ms: duration })
         })
         t.messages[row].push(move original)
         fold_calls(mut t, row)
@@ -229,7 +230,7 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     if reply < end && !files.is_empty() {
         let label = if files.len() == 1 { "1 file changed" } else { "${files.len()} files changed" }
         let head = t.messages[reply].blocks.len()
-        let summary = Line { text: move label, kind: .Disclosure, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true }
+        let summary = Line { text: move label, kind: .Disclosure, columns: files.len(), caption: .ChangedFiles, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true }
         summary.spans.push(syntax.Span { start: 0, end: summary.text.len(), tone: .Plain })
         if added + removed > 0 {
             append_span(mut summary, "   +$added", .Addition)
@@ -268,6 +269,47 @@ priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: 
     }
 }
 
+priv fn folded_title(language: ftll.design.Language, calls: u64, duration: i64, failed: bool) -> str {
+    let count = "$calls ${language.word(if calls == 1 { "tool call" } else { "tool calls" })}"
+    if failed { count.push(" · ${language.word("Failed")}") }
+    if duration <= 0 { return move count }
+    if language == .Spanish { "Trabajó durante ${elapsed_work(duration)} · $count" }
+    else { "Worked for ${elapsed_work(duration)} · $count" }
+}
+
+priv fn localize_caption(mut line: Line, t: ftll.design.Theme) {
+    let n = line.columns
+    match line.caption {
+        .None => return
+        .MoreLines => {
+            line.text = if t.language == .Spanish { if n == 1 { "Mostrar 1 línea más" } else { "Mostrar $n líneas más" } }
+                else if n == 1 { "Show 1 more line" } else { "Show $n more lines" }
+        }
+        .ChangedFiles => {
+            // Deltas have their own color spans. Only the first span changes length.
+            let previous = std.mem.replace(mut line.spans, [])
+            let text = std.mem.replace(mut line.text, t.count(n, "file changed", "files changed"))
+            line.spans.push(syntax.Span { start: 0, end: line.text.len(), tone: .Plain })
+            for span in previous {
+                if span.start != 0 { append_span(mut line, text[span.start..span.end], span.tone) }
+            }
+        }
+        _ => {
+            let key = match line.caption {
+                .Fork => "Forked from"
+                .Compaction => "Context compacted"
+                .Answered => "Answered"
+                _ => "Expired"
+            }
+            let old = line.caption_language.word(key)
+            if !line.text.starts_with(old) { return }
+            line.text = "${t.word(key)}${line.text[old.len()..]}"
+        }
+    }
+    line.caption_language = t.language
+    line.layout = Wrap {}
+}
+
 // Replace only the verb recorded when constructing a call. Its target and
 // any streamed output are opaque, even when they look like interface copy.
 priv fn localize_activity(mut line: Line, language: ftll.design.Language) {
@@ -279,6 +321,13 @@ priv fn localize_activity(mut line: Line, language: ftll.design.Language) {
             else if line.text == current.word("Thought") { "Thought" }
             else { "Thought for" }
     } else if line.call is .Some(info) {
+        if info.folded_calls > 0 {
+            let title = folded_title(language, info.folded_calls, info.worked_ms, info.failed)
+            line.text = move title
+            line.layout = Wrap {}
+            line.caption_language = language
+            return
+        }
         if info.verb.is_empty() || (line.kind == .Command && line.expanded) { return }
         verb = info.verb.clone()
     } else { return }
@@ -293,6 +342,7 @@ priv fn localize_activity(mut line: Line, language: ftll.design.Language) {
 priv fn call_result(t: ftll.design.Theme, result: str) -> str {
     if t.language == .Spanish {
         if result.starts_with("Exit ") { return "Salida ${result[5..result.len()]}" }
+        if result.ends_with(" calls") { return "${result[0..result.len()-6]} llamadas" }
         if result.ends_with(" matches") { return "${result[0..result.len()-8]} coincidencias" }
         if result.ends_with(" files") { return "${result[0..result.len()-6]} archivos" }
     }

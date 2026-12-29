@@ -95,7 +95,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
         if !detail.is_empty() && app.side.list.project_index.lookup(b.project) is .Some(index) {
             detail = "${app.side.list.projects[index].name}/$detail"
         }
-        if b.dirty { detail.push(" with changes") }
+        if b.dirty { detail.push(if t.language == .Spanish { " con cambios" } else { " with changes" }) }
         if b.host is .Some(id) {
             for host in f.machines { if host.machine.id == id { detail.push(if t.language == .Spanish { " en ${host.machine.display_name()}" } else { " on ${host.machine.display_name()}" }) } }
         }

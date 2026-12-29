@@ -389,7 +389,7 @@ priv fn machine_menu(app: App, mut v: ui.View<Msg>) {
                         if !f.admin { return }
                         ftll.design.row(mut v,t,"mirror",t.word("Mirror again…"),ftll.design.Row { height: 36.0, look: if m.diverged.is_some() { .Rest } else { .Disabled } })
                         if m.diverged.is_some() {
-                            v.on_click(.Machines(.Ask(MachineChange { action: "Mirror again", title: "Mirror $name again?", detail: t.word("The construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), command: .Machine(.Remirror { machine: m.id.clone() }) })))
+                            v.on_click(.Machines(.Ask(MachineChange { action: "Mirror again", title: if t.language == .Spanish { "¿Volver a sincronizar $name?" } else { "Mirror $name again?" }, detail: t.word("The construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), command: .Machine(.Remirror { machine: m.id.clone() }) })))
                         }
                         for d in f.devices {
                             if d.role != .Satellite || d.name != m.name || d.status != .Active { continue }
@@ -397,7 +397,7 @@ priv fn machine_menu(app: App, mut v: ui.View<Msg>) {
                             if !still_available(app,command) { continue }
                             ftll.design.rule(mut v,t,"line")
                             ftll.design.row(mut v,t,"disconnect",t.word("Disconnect…"),ftll.design.Row { height: 36.0 })
-                            v.on_click(.Machines(.Ask(MachineChange { action: "Disconnect", title: "Disconnect $name?", detail: t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), command: move command })))
+                            v.on_click(.Machines(.Ask(MachineChange { action: "Disconnect", title: if t.language == .Spanish { "¿Desconectar $name?" } else { "Disconnect $name?" }, detail: t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), command: move command })))
                         }
                         return
                     }
