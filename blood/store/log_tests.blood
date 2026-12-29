@@ -56,6 +56,9 @@ test "log projection and snapshot fold streamed text and preserve queue order" {
         assert db.integer("SELECT ?1->>'$.items[0].body.text'='hi!' AND ?1->>'$.queue[0].id'='z' AND ?1->>'$.thread.status'='idle'", [.Text(move snapshot)])? == 1
         assert db.integer("SELECT json->>'$.sidebar.rank'=0 AND json->>'$.sidebar.placement_revision'=1 FROM threads WHERE id='t'",[])? == 1
         assert db.shell_snapshot()?.contains("mint")
+        db.batch("WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<500) INSERT INTO search_titles SELECT i,'Canary','','',0 FROM ids")?
+        assert (try db.search_before("Canary",3,0)) is .Err(Error.Sql(9))
+        assert db.search_before("Exam",3,std.u64.MAX)?.len() == 1
         assert db.search("Exam", 3)?.len() == 1
     }
 }

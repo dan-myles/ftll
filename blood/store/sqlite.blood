@@ -2,6 +2,9 @@ namespace ftll.store;
 
 // Workers share the SQLite API. Each opens and closes its own connection.
 pub shareable extern service Sqlite {
+    @c_symbol("ftll_search_expired")
+    priv fn expired() -> std.ffi.CFn<fn(u64) -> i32>
+    priv fn progress(db: u64, steps: i32, callback: u64, context: u64) = "sqlite3_progress_handler"
     priv fn connect(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
     priv fn disconnect(db: u64) -> i32 = "sqlite3_close_v2"
     priv fn timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
@@ -116,4 +119,25 @@ pub fn Db.rowid(db: Db) -> i64 needs { Sqlite } { Sqlite.rowid(db.raw) }
 
 pub fn Db.busy_timeout(db: Db, ms: i32) needs { Sqlite } fails { Error } {
     check(Sqlite.timeout(db.raw, ms))?
+}
+
+priv extern service SearchClock {
+    fn read(clock: i32, mut ts: std.os.Timespec) -> i32 = "clock_gettime"
+}
+
+// SQLite passes the opaque deadline back unchanged, never a borrowed pointer.
+@c_fn("ftll_search_expired")
+pub fn search_expired(deadline: u64) -> i32 {
+    provide { SearchClock } {
+        let ts = std.os.Timespec { sec: 0, nsec: 0 }
+        let clock = if std.os.target() is .MacOs { std.os.CLOCK_UPTIME_RAW } else { std.os.CLOCK_MONOTONIC }
+        if SearchClock.read(clock,mut ts) != 0 { return 1 }
+        if ts.sec.to_u64()*1000000000+ts.nsec.to_u64() >= deadline { 1 } else { 0 }
+    }
+}
+
+pub fn Db.search_before(db: Db, query: str, limit: u32, deadline: u64) -> Vec<str> needs { Sqlite } fails { Error } {
+    Sqlite.progress(db.raw,2000,Sqlite.expired().raw(),deadline)
+    defer Sqlite.progress(db.raw,0,0,0)
+    db.search(query,limit)?
 }

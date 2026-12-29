@@ -22,6 +22,7 @@ priv struct Task {
     stamp: u64
     subject: str
     work: Work
+    search: Option<WindowSearch> = .None
     batch: Option<EventBatch> = .None
     worker: Worker = .Subject
     notice: bool = false
@@ -76,7 +77,12 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
     }
     let device: Option<str> = match session.caller { .Owner => .None, .Device { id: name, .. } => .Some(name.clone()) }
     let work = Work.Command { request: field(envelope, "id")?, device, json: request.encode() }
-    .Some(Task { slot: session.slot, id, stamp, subject, work, worker })
+    let search: Option<WindowSearch> = .None
+    if tag == "thread.search" {
+        let .Ok(.ThreadSearch { query,limit,channel }) = try std.json.decode<ftll.protocol.CoreCommand>(request.encode()) else { fail bad_request() }
+        search = .Some(WindowSearch { query,limit: std.num.clamp(limit,1,100),channel })
+    }
+    .Some(Task { slot: session.slot, id, stamp, subject, work, worker, search })
 }
 
 priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64) {
@@ -115,7 +121,7 @@ priv fn deliver(mut host: ftll.link.Host, mut transport: Transport, slot: u64, o
     }
 }
 
-priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Pages, std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
+priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link.HostBridge, welcome: ftll.protocol.Welcome, mut listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, reads: std.sync.Channel<Task>, backups: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { Pages, std.sys.ProcSys, FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Net, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     reload_listener(mut host, mut socket, mut listener, bridge)
     let children = Vec.new_linear<SshChild>()
     defer Vec.drain_with(move children) { move child =>
@@ -218,7 +224,17 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
                         let .Some(job) = move task else { continue }
                         let account = account_of(session)
                         let submitted = match job.worker {
-                            .Read => submit(reads, mut charges, move account, move job)
+                            .Read => {
+                                let channel = job.search.clone().and_then { move s => s.channel }
+                                if channel is .Some(name) {
+                                    std.sync.Mutex.with(searches) { mut active => active.latest.insert((slot,name.clone()),stamp) }
+                                }
+                                let accepted = submit(reads,mut charges,move account,move job)
+                                if !accepted && channel is .Some(name) {
+                                    std.sync.Mutex.with(searches) { mut active => let _ = active.latest.remove((slot,name.clone())) }
+                                }
+                                accepted
+                            }
                             .Backup => submit(backups, mut charges, move account, move job)
                             .Subject | .Transfer => submit(jobs, mut charges, move account, move job)
                         }
@@ -384,6 +400,8 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
     defer std.sync.Channel.close_drain(move pages) { move peer => peer.close() }
     let jobs = std.sync.Channel.new<Task>(1024)
     defer std.sync.Channel.close_drain(move jobs) { move task => erase_task(move task) }
+    let searches = std.sync.Mutex.new(Searches {})
+    defer { let _ = std.sync.Mutex.into_inner(move searches) }
     let reads = std.sync.Channel.new<Task>(128)
     defer std.sync.Channel.close_drain(move reads) { move task => erase_task(move task) }
     let backups = std.sync.Channel.new<Task>(32)
@@ -401,10 +419,10 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
     scope {
         let web = fork { std.tasks.for_n_bounded(4,4) { _ => page_loop(live,listener.local,pages) } }
         defer std.tasks.Task.cancel(move web)
-        let archive = fork { read_loop(dir, true, backups, results, wake) }
+        let archive = fork { read_loop(searches,dir, true, backups, results, wake) }
         defer std.tasks.Task.cancel(move archive)
         let readers = fork {
-            std.tasks.for_n_bounded(4, 4) { _ => read_loop(dir, false, reads, results, wake) }
+            std.tasks.for_n_bounded(4, 4) { _ => read_loop(searches,dir, false, reads, results, wake) }
         }
         defer std.tasks.Task.cancel(move readers)
         let network = fork { run_network(listener, welcome, bridge, stop) }
@@ -428,7 +446,7 @@ pub fn Listener.listen_fleet(listener: Listener, db: ftll.store.Db, mut socket: 
             }
         }
         let current = listener.clone()
-        provide { std.sys.ProcSys } { drive(pages,live, mut host, mut socket, bridge, welcome, mut current, db, jobs, reads, backups, results)? }
+        provide { std.sys.ProcSys } { drive(searches,pages,live, mut host, mut socket, bridge, welcome, mut current, db, jobs, reads, backups, results)? }
     }
 }
 

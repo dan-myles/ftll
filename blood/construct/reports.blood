@@ -1,12 +1,12 @@
 namespace ftll.construct
 
-priv fn mirror_search(path: str, machine: str, query: str, limit: u32) -> Vec<ftll.protocol.SearchHit> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+priv fn mirror_search(path: str, machine: str, query: str, limit: u32, deadline: u64) -> Vec<ftll.protocol.SearchHit> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let mirror = ftll.store.connect(path, false)?
     defer ftll.store.close(move mirror)
     mirror.busy_timeout(0)?
     mirror.batch("PRAGMA query_only=ON")?
     let hits: Vec<ftll.protocol.SearchHit> = []
-    for json in mirror.search(query, limit)? {
+    for json in mirror.search_before(query, limit, deadline)? {
         let hit = std.json.decode<ftll.protocol.SearchHit>(json) catch { _ => fail .Invalid }
         hit.machine = .Some(ftll.protocol.MachineId { value: machine.clone() })
         hits.push(move hit)
@@ -18,12 +18,22 @@ pub fn search(db: ftll.store.Db, dir: str, query: str, requested: u32) -> Vec<ft
     let limit = std.num.clamp(requested, 1, 100)
     let deadline = std.sys.Clock.now() + 250000000
     let lists: Vec<Vec<ftll.protocol.SearchHit>> = []
-    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+    for (path,name) in search_sources(db,dir)? {
         if std.sys.Clock.now() >= deadline { break }
-        let path = mirror_path(dir, row[0].text()?)?
-        let name = row[1].text()?
-        if (try mirror_search(path, name, query, limit)) is .Ok(hits) { lists.push(move hits) }
+        if (try mirror_search(path,name,query,limit,deadline)) is .Ok(hits) { lists.push(move hits) }
     }
+    merge_search(lists,limit)
+}
+
+priv fn search_sources(db: ftll.store.Db, dir: str) -> Vec<(str,str)> needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let sources: Vec<(str,str)> = []
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        sources.push((mirror_path(dir,row[0].text()?)?,row[1].text()?))
+    }
+    sources
+}
+
+priv fn merge_search(lists: Vec<Vec<ftll.protocol.SearchHit>>, limit: u32) -> Vec<ftll.protocol.SearchHit> {
     let results: Vec<ftll.protocol.SearchHit> = []
     for i in 0..limit.to_u64() {
         let count = results.len()

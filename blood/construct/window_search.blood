@@ -1,0 +1,37 @@
+namespace ftll.construct
+
+priv struct WindowSearch {
+    query: str
+    limit: u32
+    channel: Option<str>
+}
+
+priv struct Searches {
+    latest: Map<(u64,str),u64> = Map.new()
+}
+
+priv fn superseded(searches: view std.sync.Mutex<Searches>,slot: u64,stamp: u64,request: WindowSearch) -> bool {
+    let .Some(name) = request.channel else { return false }
+    std.sync.Mutex.with(searches) { mut active => active.latest.lookup((slot,name.clone())) != .Some(stamp) }
+}
+
+priv fn window_search(db: ftll.store.Db,dir: str,searches: view std.sync.Mutex<Searches>,slot: u64,stamp: u64,request: WindowSearch) -> str
+    needs { std.tasks.Tasks, ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+    defer {
+        if request.channel is .Some(name) {
+            let key = (slot,name.clone())
+            std.sync.Mutex.with(searches) { mut active =>
+                if active.latest.lookup(key) == .Some(stamp) { let _ = active.latest.remove(key) }
+            }
+        }
+    }
+    let deadline = std.sys.Clock.now()+250000000
+    let sources = search_sources(db,dir)?
+    let lists = std.tasks.for_n_bounded(sources.len(),4) { i =>
+        let (path,machine) = sources[i]
+        if std.sys.Clock.now() >= deadline || superseded(searches,slot,stamp,request) { [] }
+        else { mirror_search(path,machine,request.query,request.limit,deadline) ?? [] }
+    }
+    let hits = if superseded(searches,slot,stamp,request) { [] } else { merge_search(lists,request.limit) }
+    std.json.encode(ftll.protocol.CoreReply.SearchResults { query: request.query.clone(), hits })
+}
