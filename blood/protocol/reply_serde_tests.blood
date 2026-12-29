@@ -5,6 +5,8 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"message_sent","run":"sample","item":"sample"}"#,
         r#"{"reply":"accepted"}"#,
         r#"{"reply":"subscribed"}"#,
+        r#"{"reply":"search_results","query":"sample","hits":[]}"#,
+        r#"{"reply":"placed","before":{"shelf":{"shelf":"active"},"rank":null},"after":{"shelf":{"shelf":"active"},"rank":null},"revision":1}"#,
         r#"{"reply":"blob","ticket":{"lane":1,"kind":"blob","route":"link"},"size":1}"#,
         r#"{"reply":"reach"}"#,
         r#"{"reply":"queued","machine":"sample","expires_at":1}"#,

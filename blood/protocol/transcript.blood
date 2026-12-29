@@ -1,0 +1,35 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum TranscriptRole {
+    User,
+    Assistant,
+}
+
+@derive(Eq, std.Json)
+pub struct TranscriptMessage {
+    pub role: TranscriptRole,
+    pub text: str,
+}
+
+pub const MAX_MESSAGES: u64 = 512
+pub const MAX_TRANSCRIPT_TEXT: u64 = 256 * 1024
+
+pub struct InvalidTranscript { pub message: str }
+
+pub fn validate_transcript(messages: [TranscriptMessage]) fails { InvalidTranscript } {
+    if messages.len() == 0 || messages.len() > MAX_MESSAGES {
+        fail InvalidTranscript { message: "Choose a conversation with 1 to 512 messages." }
+    }
+    let left = MAX_TRANSCRIPT_TEXT
+    for m in messages {
+        if m.text.len() > left {
+            fail InvalidTranscript { message: "Conversations can contain up to 256 KB of text." }
+        }
+        left -= m.text.len()
+        if m.text.trim().is_empty() || m.text.contains("\u{0}") {
+            fail InvalidTranscript { message: "Each message needs readable text." }
+        }
+    }
+}

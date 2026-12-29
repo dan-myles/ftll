@@ -7,6 +7,7 @@ test "Rust Event fixtures round trip" {
         r#"{"event":"item.upserted","item":{"id":"sample","thread":"sample","run":null,"ordinal":1,"status":"running","body":{"type":"user_message","text":"sample"}}}"#,
         r#"{"event":"item.text_appended","thread":"sample","item":"sample","text":"sample"}"#,
         r#"{"event":"thread.titled","thread":"sample","title":"sample"}"#,
+        r#"{"event":"thread.placed","thread":"sample","place":{"shelf":{"shelf":"active"},"rank":null}}"#,
         r#"{"event":"threads.reordered","threads":[]}"#,
         r#"{"event":"thread.unread_set","thread":"sample","unread":true}"#,
         r#"{"event":"thread.group_set","thread":"sample","group":null}"#,

@@ -1,0 +1,185 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, std.Json)
+@std.Json(tag: "shelf", rename_all: "snake_case")
+pub enum Shelf {
+    Active,
+    Pinned,
+    Settled,
+    Snoozed {
+        until: Option<i64> = .None,
+    },
+    Archived,
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Placement {
+    pub shelf: Shelf = .Active,
+    pub rank: Option<u32> = .None,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum TitleSource {
+    Auto,
+    User,
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Abilities {
+    pub generate_title: bool = false,
+    pub fork: bool = false,
+    pub predates_forks: bool = false,
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct ThreadSidebar {
+    pub shelf: Shelf = .Active,
+    pub rank: Option<u32> = .None,
+    pub unread: bool = false,
+    @std.Json(omit_empty) pub waiting_for_slot: Option<bool> = .None,
+    pub finished: u64 = 0,
+    pub placed_at: Option<i64> = .None,
+    pub title_revision: u64 = 0,
+    pub title_source: TitleSource = .Auto,
+    pub placement_revision: u64 = 0,
+    pub can: Abilities = Abilities {},
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct ProjectSidebar {
+    pub pinned: bool = false,
+    pub archived: bool = false,
+    pub scratch: bool = false,
+    @std.Json(omit_empty) pub icon: Option<ProjectIcon> = .None,
+    pub color: ProjectColor = .Mint,
+    @std.Json(omit_empty) pub archived_at: Option<i64> = .None,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ProjectColor {
+    Mint,
+    Blue,
+    Coral,
+    Gold,
+    Mauve,
+    Slate,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ProjectIcon {
+    Branch,
+    Web,
+    Terminal,
+    Server,
+    Docs,
+    Bot,
+    Tools,
+}
+
+@derive(Eq, std.Json)
+pub struct SearchHit {
+    pub thread: ThreadId,
+    pub project: ProjectId,
+    pub title: str,
+    pub snippet: Option<str> = .None,
+    pub item: Option<TurnItemId> = .None,
+    pub field: SearchField = .Title,
+    @std.Json(omit_empty) pub title_marks: Vec<Vec<u32>> = [],
+    @std.Json(omit_empty) pub marks: Vec<Vec<u32>> = [],
+    @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum SearchField {
+    Title,
+    Branch,
+    PullRequest,
+    Message,
+}
+
+pub const MAX_GROUP: u64 = 60
+
+pub struct InvalidName { pub message: str }
+
+priv fn has_control(text: str) -> bool {
+    for c in text.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { return true }
+    }
+    false
+}
+
+pub fn group_name(name: str) -> Option<str> fails { InvalidName } {
+    let clean = std.text.join(std.text.split_whitespace(name.replace("\u{b}", " ")), " ")
+    if clean.is_empty() { return .None }
+    if std.text.char_count(clean) > MAX_GROUP {
+        fail InvalidName { message: "A group's name is at most $MAX_GROUP characters" }
+    }
+    if has_control(clean) { fail InvalidName { message: "A group's name is plain text" } }
+    .Some(move clean)
+}
+
+pub fn project_name(name: str) -> str fails { InvalidName } {
+    let clean = name.trim()
+    if clean.is_empty() || has_control(clean) || std.text.char_count(clean) > 100 {
+        fail InvalidName { message: "Use a single line of 1 to 100 characters." }
+    }
+    clean
+}
+
+pub fn Shelf.is_open(shelf: Shelf) -> bool { shelf is .Active || shelf is .Pinned }
+
+pub fn ThreadSidebar.placement(side: ThreadSidebar) -> Placement {
+    Placement { shelf: side.shelf, rank: side.rank }
+}
+
+pub fn ThreadSidebar.place(mut side: ThreadSidebar, place: Placement, at: i64) {
+    side.shelf = place.shelf
+    side.rank = place.rank
+    side.placed_at = .Some(at)
+    side.placement_revision += 1
+}
+
+pub fn ThreadSidebar.set_rank(mut side: ThreadSidebar, rank: u32) {
+    side.rank = .Some(rank)
+    side.placement_revision += 1
+}
+
+pub fn ThreadSidebar.wake(mut side: ThreadSidebar) {
+    if side.shelf is .Settled || side.shelf is .Snoozed { .. } {
+        side.shelf = .Active
+        side.rank = .None
+        side.placement_revision += 1
+    }
+}
+
+pub fn ThreadSidebar.run_finished(mut side: ThreadSidebar, outcome: RunOutcome) {
+    side.finished += 1
+    side.unread = true
+    if outcome is .Failed { .. } { side.wake() }
+}
+
+pub fn ThreadSidebar.mark_read(mut side: ThreadSidebar, through: u64) -> bool {
+    if !side.unread || through < side.finished { return false }
+    side.unread = false
+    true
+}
+
+pub fn ThreadSidebar.last_touched(side: ThreadSidebar, updated_at: i64) -> i64 {
+    std.num.max(side.placed_at ?? updated_at, updated_at)
+}
+
+pub fn ThreadStatus.after(outcome: RunOutcome) -> ThreadStatus {
+    match outcome {
+        .Completed => .Idle,
+        .Interrupted { .. } => .Interrupted,
+        .Failed { .. } => .Failed,
+    }
+}
+
+pub fn ThreadStatus.is_running(status: ThreadStatus) -> bool {
+    status is .Running || status is .NeedsApproval || status is .NeedsInput
+}

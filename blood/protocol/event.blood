@@ -24,6 +24,10 @@ pub enum CoreEvent {
         thread: ThreadId,
         title: str,
     },
+    @std.Json(rename: "thread.placed") ThreadPlaced {
+        thread: ThreadId,
+        place: Placement,
+    },
     @std.Json(rename: "threads.reordered") ThreadsReordered {
         threads: Vec<ThreadId>,
     },
@@ -158,6 +162,7 @@ pub enum CoreEvent {
 pub enum Event {
     Core(CoreEvent),
     Machine(ftll.protocol.machine.Event),
+    Config(ftll.protocol.config.Event),
 }
 
 impl std.Json for Event {
@@ -165,6 +170,7 @@ impl std.Json for Event {
         match x {
             .Core(value) => std.Json.to_json(value, mut out, mut at),
             .Machine(value) => std.Json.to_json(value, mut out, mut at),
+            .Config(value) => std.Json.to_json(value, mut out, mut at),
         }
     }
 
@@ -174,6 +180,7 @@ impl std.Json for Event {
 
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         if read_variant<ftll.protocol.machine.Event>(bytes, mut at, depth) is .Some(value) { return .Machine(move value) }
+        if read_variant<ftll.protocol.config.Event>(bytes, mut at, depth) is .Some(value) { return .Config(move value) }
         .Core(std.Json.from_json_at(bytes, mut at, depth)?)
     }
 
@@ -190,6 +197,7 @@ pub fn Event.thread(event: Event) -> Option<view ThreadId> {
         .ItemUpserted { item } => .Some(item.thread),
         .ItemTextAppended { thread, .. } => .Some(thread),
         .ThreadTitled { thread, .. } => .Some(thread),
+        .ThreadPlaced { thread, .. } => .Some(thread),
         .ThreadUnreadSet { thread, .. } => .Some(thread),
         .ThreadGroupSet { thread, .. } => .Some(thread),
         .ThreadDeleted { thread, .. } => .Some(thread),

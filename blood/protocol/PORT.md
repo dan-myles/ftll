@@ -11,3 +11,5 @@
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
 | src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |
 | src/rpc.rs | rpc.blood, model.blood | Requests, errors and streamed events. ClientRequest, additional subscriptions and snapshots pending. |
+| src/sidebar.rs | sidebar.blood | Placement, status, naming and search records. |
+| src/transcript.rs | transcript.blood | Imported messages and validation. |
