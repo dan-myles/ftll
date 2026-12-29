@@ -24,7 +24,8 @@ priv fn example_report(name: str) -> ftll.protocol.setup.Report {
 
 priv fn example_scan() -> ftll.protocol.setup.Scan {
     ftll.protocol.setup.Scan { machine: "Iris", found: [
-        ftll.protocol.setup.Found { source: .Claude, item: "mcp:github", from_: "~/.claude.json", detail: "local: npx -y @modelcontextprotocol/server-github" },
+        ftll.protocol.setup.Found { source: .Claude, item: "mcp:github", from_: "~/.claude.json", detail: "local: npx -y @modelcontextprotocol/server-github",
+            secrets: [ftll.protocol.setup.FoundSecret { name: "GITHUB_TOKEN", what: "env GITHUB_TOKEN of mcp:github", has_value: true }] },
         ftll.protocol.setup.Found { source: .Claude, item: "skill:review", from_: "~/.claude/skills/review", detail: "3 files, 12 KB" },
         ftll.protocol.setup.Found { source: .Claude, item: "skill:release-notes", from_: "~/.claude/skills/release-notes", detail: "1 file, 4 KB" },
         ftll.protocol.setup.Found { source: .Claude, item: "rule:claude-md", from_: "~/.claude/CLAUDE.md", detail: "38 lines of house rules" },

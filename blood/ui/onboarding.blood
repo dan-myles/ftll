@@ -384,15 +384,10 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         }
         .Manage(on) => p.setup.managed = on
         .Repo(text) => p.setup.repo = move text
-        .Group(source, keep) => {
-            if p.setup.step != .Import || p.setup.imported.is_some() { return }
-            for item in p.setup.found {
-                if source.is_some() && source != .Some(item.source) { continue }
-                if keep && !p.setup.chosen.contains(item.item) { p.setup.chosen.push(item.item.clone()) }
-                if !keep { p.setup.chosen.retain { name => name != item.item } }
-            }
-        }
+        .Group(source, keep) => select_imports(mut p.setup, source, keep)
         .Include(item) => {
+            if !p.setup.open || p.setup.step != .Import || p.setup.imported.is_some() || p.setup.copying || p.setup.scanning { return }
+            if !p.setup.found.any({ found => found.item == item }) { return }
             if p.setup.chosen.contains(item) { p.setup.chosen.retain { name => name != item } }
             else { p.setup.chosen.push(move item) }
         }

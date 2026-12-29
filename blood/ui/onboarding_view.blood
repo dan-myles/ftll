@@ -254,21 +254,28 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 if p.accounts.is_empty() { primary = "Use free models" }
             }
             .Import => {
+                let es = t.language == .Spanish
+                if es { primary = "Continuar" }
                 if ob.imported is .Some(receipt) {
                     import_receipt(ob, receipt, t, mut v, form_width)
                 } else if ob.copying {
                     copying_import(ob, t, mut v, form_width)
-                } else if p.remote.live && !ob.scanned {
-                    setup_copy(t, mut v, form_width, "Look for an agent setup.", "Check this machine for tools and instructions you can bring into FTLL.")
-                    primary = "Scan again"
-                    skip = "Skip for now"
-                } else if ob.found.is_empty() {
-                    setup_copy(t, mut v, form_width, "Start fresh.", "No agent setup was found on ${p.construct}.")
+                } else if ob.found.is_empty() && (ob.scanned || !p.remote.live) {
+                    if es { setup_copy(t, mut v, form_width, "No hay nada que importar.", "No se encontraron ajustes de agentes en este Mac.") }
+                    else { setup_copy(t, mut v, form_width, "Nothing to import.", "No existing agent settings were found on this Mac.") }
+                    ftll.design.rule(mut v, t, "before")
+                    ftll.design.row(mut v, t, "scan-result", if es { "Este Mac" } else { "This Mac" },
+                        ftll.design.Row { status: .Some(.Done), meta: if es { "Búsqueda completada" } else { "Scan complete" }, height: ftll.design.SIZE_ROW_TWO })
+                    import_notes(ob, t, mut v)
                 } else {
-                    setup_copy(t, mut v, form_width, "Bring your tools along.", "Choose what to copy to your construct. Your originals stay on this Mac.")
-                    import_rows(ob, t, mut v)
-                    primary = if ob.chosen.is_empty() { "Start fresh" } else { "Import ${ob.chosen.len()} items" }
-                    skip = "Skip for now"
+                    if es { setup_copy(t, mut v, form_width, "Trae tus herramientas.", "Elige qué copiar a tu constructo. Los originales se quedan en este Mac.") }
+                    else { setup_copy(t, mut v, form_width, "Bring your tools along.", "Choose what to copy to your construct. Your originals stay on this Mac.") }
+                    if p.remote.live && !ob.scanned { primary = if es { "Volver a buscar" } else { "Scan again" } }
+                    else {
+                        import_rows(ob, t, mut v)
+                        if !ob.chosen.is_empty() { primary = if es { "Importar ${import_count(t, ob.chosen.len())}" } else { "Import ${import_count(t, ob.chosen.len())}" } }
+                    }
+                    skip = if es { "Omitir" } else { "Skip" }
                 }
             }
             .Tools => {
@@ -304,17 +311,19 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
     if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        if ob.scanning { ftll.design.button(mut v, t, "skip", "Skip", setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
-        if ob.copying { ftll.design.button(mut v, t, "stop", "Stop waiting", setup_msg(.StopWaiting)); return }
+        let es = ob.step == .Import && t.language == .Spanish
+        if ob.scanning { ftll.design.button(mut v, t, "skip", if es { "Omitir" } else { "Skip" }, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
+        if ob.copying { ftll.design.button(mut v, t, "stop", if es { "Dejar de esperar" } else { "Stop waiting" }, setup_msg(.StopWaiting)); return }
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {
             ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: if ob.tour.is_some() { "" } else { "↵" } })
             if ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none() { ftll.design.button(mut v, t, "another", "Add another", setup_msg(.Another)) }
-            if ob.step == .Import && ob.found.is_empty() && (ob.scanned || !p.remote.live) { ftll.design.button(mut v, t, "scan", "Scan again", setup_msg(.Rescan)) }
+            if ob.step == .Import && ob.found.is_empty() && (ob.scanned || !p.remote.live) { ftll.design.button(mut v, t, "scan", if es { "Volver a buscar" } else { "Scan again" }, setup_msg(.Rescan), ftll.design.Button { tone: .Quiet }) }
             if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
             if (ob.step == .Done && !ob.login && ob.tour.is_none()) || (ob.step == .Machines && (ob.waiting || !ob.joined.is_empty())) { ftll.design.button(mut v, t, "tour", "Take the tour", setup_msg(.Tour)) }
         }
-        if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none()) { ftll.design.button(mut v, t, "back", "Back", setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
+        if ob.step == .Import && ob.imported.is_none() { return }
+        if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none()) { ftll.design.button(mut v, t, "back", if es { "Atrás" } else { "Back" }, setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
     }
     if ob.step == .Machines && !ob.waiting && ob.joined.is_empty() && ob.busy.is_empty() {
         ftll.design.button(mut v, t, "ssh", "Add over SSH", .Preferences(.SetupSsh(true)), ftll.design.Button { tone: .Quiet })

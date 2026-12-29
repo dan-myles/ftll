@@ -1,65 +1,124 @@
 namespace ftll.ui
 
-priv fn import_title(item: ftll.protocol.setup.Found) -> str {
+priv fn import_selection(ob: Onboarding) -> Set<str> {
+    let selected: Set<str> = Set.new()
+    for item in ob.chosen { let _ = selected.insert(item.clone()) }
+    move selected
+}
+
+priv fn select_imports(mut ob: Onboarding, source: Option<ftll.protocol.setup.Source>, keep: bool) {
+    if !ob.open || ob.step != .Import || ob.imported.is_some() || ob.copying || ob.scanning { return }
+    let selected = import_selection(ob)
+    ob.chosen.clear()
+    for item in ob.found {
+        let matches = source.is_none() || source == .Some(item.source)
+        if (matches && keep) || (!matches && selected.contains(item.item)) { ob.chosen.push(item.item.clone()) }
+    }
+}
+
+priv fn import_title(t: ftll.design.Theme, item: ftll.protocol.setup.Found) -> str {
     let kind = item.kind()
     if kind.is_empty() { return item.item.clone() }
     let name = item.item[kind.len()+1..item.item.len()]
+    let es = t.language == .Spanish
     match kind {
         "rule" if name.ends_with("agents-md") => "AGENTS.md"
         "rule" if name.ends_with("claude-md") => "CLAUDE.md"
-        "rule" => "$name rules"
-        "mcp" => "$name server"
+        "rule" => if es { "Reglas de $name" } else { "$name rules" }
+        "mcp" => if es { "Servidor $name" } else { "$name server" }
+        "agent" if es => "Agente $name"
+        "skill" if es => "Habilidad $name"
         "agent" | "skill" => "$name $kind"
         _ => item.item.clone()
     }
 }
 
-priv fn import_rows(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    let quiet = ftll.design.Button { tone: .Quiet }
-    v.row("selection", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.label(mut v, t, "count", "${ob.chosen.len()} of ${ob.found.len()} chosen", ftll.design.TEXT_UI, t.ink2)
-        v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "all", "Select all", setup_msg(.Group(.None, true)), quiet)
-        ftll.design.button(mut v, t, "none", "Select none", setup_msg(.Group(.None, false)), quiet)
+priv fn import_entry(item: ftll.protocol.setup.Found, kept: bool, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let title = import_title(t, item)
+    let style = v.style(ui.Style { hover_bg: .Some(t.hover), radius: ftll.design.RADIUS_CONTROL, transition: t.transition(ftll.design.SNAP) })
+    let inset = ftll.design.SPACE_X2
+    v.row(item.item, ui.Box { style, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(inset, inset + ftll.design.SIZE_PIXEL) }) { mut v =>
+        let size = ftll.design.SPACE_X4
+        let box = v.style(ui.Style { border_w: 1.0, border: .Some(if kept { t.ink } else { t.line_strong }),
+            bg: .Some(if kept { t.ink } else { ui.Color.clear() }), radius: ftll.design.RADIUS_CHIP, transition: t.transition(ftll.design.SNAP) })
+        v.col("mark", ui.Box { w: .Fixed(size), pad: ui.Insets { top: ftll.design.SIZE_PIXEL } }) { mut v =>
+            v.row("check", ui.Box { style: box, h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
+                if kept { ftll.design.icon(mut v, "tick", ftll.design.GLYPH_CHECK, t.base, ftll.design.SIZE_GLYPH) }
+            }
+        }
+        v.col("info", ui.Box { gap: ftll.design.SIZE_PIXEL }) { mut v =>
+            v.row("heading", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
+                ftll.design.label(mut v, t, "title", title, ftll.design.BRAND_BODY, t.ink)
+                v.spacer("space", .Fill, .Hug)
+                ftll.design.label(mut v, t, "from", item.from_, ftll.design.TEXT_FIGURE, t.ink3)
+            }
+            ftll.design.paragraph(mut v, t, "detail", item.detail, t.ink2, ftll.design.TEXT_UI)
+            if !item.secrets.is_empty() {
+                let names = std.text.join([secret.name.clone() for secret in item.secrets], ", ")
+                let missing = item.secrets.any { secret => !secret.has_value }
+                let text = if t.language == .Spanish {
+                    let hint = if missing { "Algunos no tienen valor aquí. Asígnalo después en Ajustes." } else { "Se guarda cifrado en el constructo y nunca se muestra." }
+                    "Parece un secreto: $names. $hint"
+                } else {
+                    let hint = if missing { "Some have no value here. Set them later in Settings." } else { "Stored encrypted on the construct, never shown." }
+                    "Looks like a secret: $names. $hint"
+                }
+                ftll.design.paragraph(mut v, t, "secrets", text, t.ink3, ftll.design.TEXT_UI)
+            }
+        }
     }
-    v.scroll("items", ui.Box { max_h: ftll.design.SIZE_GREETING }) { mut v =>
-        for source in ftll.protocol.setup.Source.all() {
+    v.on_click(setup_msg(.Include(item.item.clone())))
+    v.describe_click_label("${item.source.name()} · $title")
+    v.describe_switch(kept)
+}
+
+priv fn import_notes(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    for i in 0..ob.notes.len() { ftll.design.paragraph(mut v, t, "note-$i", ob.notes[i], t.ink2, ftll.design.TEXT_UI) }
+}
+
+priv fn import_rows(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let all = if es { "Seleccionar todo" } else { "Select all" }
+    let none = if es { "No seleccionar nada" } else { "Select none" }
+    let selected = import_selection(ob)
+    let quiet = ftll.design.Button { tone: .Quiet }
+    let sources: Vec<ftll.protocol.setup.Source> = []
+    for item in ob.found { if !sources.contains(item.source) { sources.push(item.source) } }
+    v.row("selection", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
+        let text = if es { "${ob.chosen.len()} de ${ob.found.len()} seleccionados" } else { "${ob.chosen.len()} of ${ob.found.len()} chosen" }
+        ftll.design.label(mut v, t, "count", text, ftll.design.TEXT_UI, t.ink3)
+        v.describe_live_polite()
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "all", all, setup_msg(.Group(.None, true)), quiet)
+        ftll.design.button(mut v, t, "none", none, setup_msg(.Group(.None, false)), quiet)
+    }
+    v.scroll("items", ui.Box { max_h: ftll.design.SIZE_GREETING + ftll.design.SPACE_X2 }) { mut v =>
+        for source in sources {
             let count: u64 = 0
             let chosen: u64 = 0
             for item in ob.found {
                 if item.source != source { continue }
                 count += 1
-                if ob.chosen.contains(item.item) { chosen += 1 }
+                if selected.contains(item.item) { chosen += 1 }
             }
-            if count == 0 { continue }
             let name = source.name()
-            v.col(name, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                v.row("group", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.col(name, ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                let x = ftll.design.SPACE_X2
+                v.row("group", ui.Box { align: .Center, gap: x, pad: ui.Insets { left: x, right: x, top: ftll.design.SPACE_X3, bottom: ftll.design.SPACE_X1 } }) { mut v =>
                     ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
-                    ftll.design.label(mut v, t, "count", "$chosen of $count", ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "count", if es { "$chosen de $count" } else { "$chosen of $count" }, ftll.design.TEXT_FIGURE, t.ink3)
                     v.spacer("space", .Fill, .Hug)
-                    let label = if chosen == count { "Select none" } else { "Select all" }
+                    let label = if chosen == count { none } else { all }
                     ftll.design.button(mut v, t, "select", label, setup_msg(.Group(.Some(source), chosen != count)), quiet)
-                    v.describe_label("$label from $name")
+                    v.describe_click_label(if es { "$label de $name" } else { "$label from $name" })
                 }
                 for item in ob.found {
-                    if item.source != source { continue }
-                    let title = import_title(item)
-                    v.row(item.item, ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-                        ftll.design.switch(mut v, t, "include", "$name · $title", ob.chosen.contains(item.item), setup_msg(.Include(item.item.clone())))
-                        v.col("info", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                            ftll.design.row(mut v, t, "item", title, ftll.design.Row { detail: item.detail.clone(), meta: item.from_.clone() })
-                            for secret in item.secrets {
-                                let hint = if secret.has_value { "Stored encrypted on the construct." } else { "Set the value later in Settings." }
-                                ftll.design.paragraph(mut v, t, secret.name, "${secret.name} · $hint", t.ink3, ftll.design.FONT_CAPTION)
-                            }
-                        }
-                    }
+                    if item.source == source { import_entry(item, selected.contains(item.item), t, mut v) }
                 }
             }
         }
-        for i in 0..ob.notes.len() { ftll.design.paragraph(mut v, t, "note-$i", ob.notes[i], t.ink2) }
     }
+    import_notes(ob, t, mut v)
 }
 
 priv fn stop_import(mut p: Preferences) {
@@ -70,22 +129,33 @@ priv fn stop_import(mut p: Preferences) {
     p.error = "Stopped waiting. Whatever the construct already copied stays in the loadout."
 }
 
+priv fn import_count(t: ftll.design.Theme, count: u64) -> str {
+    if t.language == .Spanish { return if count == 1 { "1 elemento" } else { "$count elementos" } }
+    if count == 1 { "1 item" } else { "$count items" }
+}
+
 priv fn copying_import(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
-    setup_copy(t, mut v, form_width, "Copying your setup…", "FTLL is importing the items you selected.")
-    ftll.design.label(mut v, t, "count", "Copying ${ob.chosen.len()} items", ftll.design.TEXT_UI, t.live)
+    let es = t.language == .Spanish
+    if es { setup_copy(t, mut v, form_width, "Copiando tu configuración…", "FTLL está importando los elementos que elegiste.") }
+    else { setup_copy(t, mut v, form_width, "Copying your setup…", "FTLL is importing the items you selected.") }
+    let count = import_count(t, ob.chosen.len())
+    ftll.design.label(mut v, t, "count", if es { "Copiando $count" } else { "Copying $count" }, ftll.design.TEXT_UI, t.live)
+    let selected = import_selection(ob)
     v.col("copying", ui.Box {}) { mut v =>
         for item in ob.found {
-            if !ob.chosen.contains(item.item) { continue }
+            if !selected.contains(item.item) { continue }
             ftll.design.rule(mut v, t, "before-${item.item}")
-            ftll.design.row(mut v, t, item.item, import_title(item), ftll.design.Row { meta: "Copying…", status: .Some(.Running), height: ftll.design.SIZE_ROW_TWO })
+            ftll.design.row(mut v, t, item.item, import_title(t, item), ftll.design.Row { meta: if es { "Copiando…" } else { "Copying…" }, status: .Some(.Running), height: ftll.design.SIZE_ROW_TWO })
         }
     }
 }
 
 priv fn import_receipt(ob: Onboarding, receipt: ftll.protocol.setup.Imported, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
-    setup_copy(t, mut v, form_width, "Your setup is ready.", "Review imported rules and tools in Settings at any time.")
+    let es = t.language == .Spanish
+    if es { setup_copy(t, mut v, form_width, "Tu configuración está lista.", "Puedes revisar las reglas y herramientas importadas en Ajustes.") }
+    else { setup_copy(t, mut v, form_width, "Your setup is ready.", "Review imported rules and tools in Settings at any time.") }
     let kinds = ["rule:", "mcp:", "agent:", "skill:"]
-    let labels = ["Project rules", "MCP servers", "Agents", "Skills"]
+    let labels = if es { ["Reglas de proyecto", "Servidores MCP", "Agentes", "Habilidades"] } else { ["Project rules", "MCP servers", "Agents", "Skills"] }
     v.col("summary", ui.Box {}) { mut v =>
         for i in 0..kinds.len() {
             let count: u64 = 0
@@ -96,9 +166,21 @@ priv fn import_receipt(ob: Onboarding, receipt: ftll.protocol.setup.Imported, t:
         }
         ftll.design.rule(mut v, t, "end")
     }
-    ftll.design.paragraph(mut v, t, "loadout", "Every machine gets the ${receipt.loadout} loadout.", t.ink2, ftll.design.TEXT_UI)
-    if receipt.items.len() < ob.chosen.len() { ftll.design.paragraph(mut v, t, "changed", "Some selected items were no longer available. Scan again to check what changed.", t.ink2) }
+    let loadout = if es { "Todos los equipos reciben el perfil ${receipt.loadout}." } else { "Every machine gets the ${receipt.loadout} loadout." }
+    ftll.design.paragraph(mut v, t, "loadout", loadout, t.ink2, ftll.design.TEXT_UI)
+    if receipt.items.len() < ob.chosen.len() {
+        let text = if es { "Algunos elementos ya no estaban disponibles. Vuelve a buscar para ver qué cambió." }
+            else { "Some selected items were no longer available. Scan again to check what changed." }
+        ftll.design.paragraph(mut v, t, "changed", text, t.ink2, ftll.design.TEXT_UI)
+    }
     let count = receipt.stored.len()
-    if count > 0 { ftll.design.paragraph(mut v, t, "encrypted", if count == 1 { "Your construct encrypted 1 secret." } else { "Your construct encrypted $count secrets." }, t.ink2, ftll.design.TEXT_UI) }
-    for name in receipt.unset { ftll.design.paragraph(mut v, t, name, "Add $name in Secrets.", t.ink2) }
+    if count > 0 {
+        let text = if es { if count == 1 { "Tu constructo cifró 1 secreto." } else { "Tu constructo cifró $count secretos." } }
+            else if count == 1 { "Your construct encrypted 1 secret." } else { "Your construct encrypted $count secrets." }
+        ftll.design.paragraph(mut v, t, "encrypted", text, t.ink2, ftll.design.TEXT_UI)
+    }
+    if !receipt.unset.is_empty() {
+        let names = std.text.join(receipt.unset, ", ")
+        ftll.design.paragraph(mut v, t, "unset", if es { "Asigna un valor a $names en Ajustes." } else { "Set $names in Settings." }, t.ink2, ftll.design.TEXT_UI)
+    }
 }

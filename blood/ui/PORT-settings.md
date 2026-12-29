@@ -39,7 +39,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Animated strands and artwork changes differ. |
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
-| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Scan again, grouped selection, secret hints, copying, stop waiting and grouped receipt. Conflict resolution and detailed review missing. |
+| onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Source and item selection, file details, secret names, scan notes, rescan, copying, stop waiting and grouped receipt. Selection and receipt support Spanish. The host minimize action and elapsed time during copying are missing. Blood exposes checked rows as switches. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote, onboarding_ssh | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. Map and tour choices follow the login decision. The onboarding_ssh module reuses the Machines editor, review and job feed. Live invitation QR is opt-in and unavailable in headless scenes. Pairing, QR scanning and SSH installation remain unverified. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_project, onboarding_remote | GitHub repository validation, review, add another, skip, confirmed workspace choice and first thread after setup confirmation. Live thread creation remains unverified. |
 | connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
@@ -53,7 +53,7 @@ The shell routes PreferenceAction through Msg.Preferences. The scripted service 
 
 The desktop calls start_preferences once per live window. Drain take_preferences each turn by move. Map each PreferenceEffect to its worker using the window, serial and device revision. Deliver preference_result or preference_failed to the same window. Call close_preferences before discarding a window. Never clone or replay a pairing link. The first request loads only device settings. StartLocal is sent only after a local role choice. Its Connected reply invokes setup_local_ready. That enables asynchronous progress, checks, account listing, imports, managed Executor configuration and project creation. The desktop binds device storage, CLI installation, discovery, pairing, start at login, reconnect and offline send. It drains take_sensitive through Op.Sensitive, discards unsent operations and routes each response back through the Settings area. The device writer merges language and connection activity into the shared document and broadcasts confirmed saves. Fleet, queue and hub subscriptions provide the authoritative state for machine roles, notification pauses and swarm changes. The synchronous live adapter supports upgrade consent only. Credential-bearing requests stay off the ordinary replay queue. Never log these requests or state. The masked control holds a private bounded buffer and wipes it on edit cancellation, navigation and submission. Window teardown clears outstanding secrets. Command-V reads at most the remaining field capacity, wipes its local buffer and skips field history. The system clipboard remains under user control. Native paste has not been exercised on the shared clipboard.
 
-The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
+The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
 
@@ -66,6 +66,8 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
 A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
+
+In a separate native import window, Tab and Space selected all seven items, cleared the list, selected the four Claude Code entries and excluded one. Return showed a receipt for the remaining selection.
 
 After adding page transitions, a native runner repeated the masked pairing cancellation, nearby approval and local import receipt paths with the desktop scope. Right, Left, Return and Command-period advanced, reversed, advanced and closed the tour. The runner checked navigation, not motion timing.
 
@@ -132,10 +134,10 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-done-installing | 5.54 | 4.93 | Summary facts, login and tour actions |
 | ob-done-login | 7.16 | 6.55 | Summary facts, login and tour actions |
 | ob-done-one | 6.74 | 6.11 | Summary facts, login and tour actions |
-| ob-import | 9.22 | 9.1 | Switches, source notes and receipt spacing |
-| ob-import-copying | 5.97 | 5.8 | Switches, source notes and receipt spacing |
-| ob-import-done | 4.73 | 4.51 | Switches, source notes and receipt spacing |
-| ob-import-empty | 5.77 | 5.54 | Switches, source notes and receipt spacing |
+| ob-import | 7.96 | 7.81 | Secret hint wraps, title width and art texture |
+| ob-import-copying | 5.97 | 5.8 | Missing Hide and running time, status glyphs differ |
+| ob-import-done | 4.73 | 4.51 | Receipt spacing and status glyphs |
+| ob-import-empty | 3.77 | 3.53 | Status glyph, divider and heading width |
 | ob-launch | 7.77 | 7.29 | Settled frame only, no reveal captured |
 | ob-machines | 6.05 | 5.48 | Link delivery, machine count and timing |
 | ob-machines-joined | 8.97 | 9.33 | Link delivery, machine count and timing |
