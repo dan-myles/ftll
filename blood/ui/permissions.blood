@@ -44,9 +44,9 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let state = app.files.permissions
     let thread = app.thread.value
-    v.col("permissions", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X2 }) { mut v =>
+    v.col("permissions", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3 }) { mut v =>
         v.row("head", ui.Box { align: .Center }) { mut v =>
-            ftll.design.heading(mut v, t, "title", "Thread permissions")
+            ftll.design.label(mut v, t, "title", "Permission mode", ftll.design.TEXT_UI_STRONG, t.ink2)
             v.spacer("fill", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(.Sheet))
         }
@@ -68,7 +68,7 @@ priv fn permissions_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.button(mut v, t, "trust", "Project configuration", .Navigate(Route { area: .Files, place: .Sheet, path: "trust" }))
         }
         if !state.grants.is_empty() {
-            ftll.design.heading(mut v, t, "grants", "Allowed in this thread")
+            ftll.design.label(mut v, t, "grants", "Saved permissions", ftll.design.TEXT_UI_STRONG, t.ink2)
             v.scroll("granted", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>
                 for n in 0..state.grants.len() {
                     let grant = state.grants[n]

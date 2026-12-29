@@ -112,7 +112,17 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
             filter_models(mut app.models)
             if app.mentions is .Some(m) && m.prefix == "@" && !m.query.is_empty() {
                 let picks = local_mentions(app,std.text.lower(m.query))
-                if std.mem.replace(mut app.mentions,.None) is .Some(active) { active.local = move picks; app.mentions = .Some(move active) }
+                if std.mem.replace(mut app.mentions,.None) is .Some(active) {
+                    // A late catalog inserts models before the files. Keep the
+                    // selected file visible and under Return as the list grows.
+                    if active.selected >= active.local.len() && active.selected - active.local.len() < active.files.len() {
+                        let file = active.selected - active.local.len()
+                        if file < 8 && picks.len() + file >= 8 { picks.truncate(7 - file) }
+                        active.selected = picks.len() + file
+                    }
+                    active.local = move picks
+                    app.mentions = .Some(move active)
+                }
             }
         } else { app.problem = "Expected a list of models" }
         return false

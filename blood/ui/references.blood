@@ -88,12 +88,16 @@ priv fn reference_scene(mut app: App, history: bool) {
     sync_draft(mut app)
     let m = Mentions { prefix: "#", start: app.draft.len() - 2, caret: app.draft.len(), revision: app.prompts.revision,
         query: "9", project: app.project_id.clone(), history }
-    let rows: Vec<ftll.protocol.PullsRow> = [sample_pull(app.now_ms, 96, "Hub overview counts come from totals and indexes", "ana"),
-        sample_pull(app.now_ms, 95, "Clients watching hubs share one read per change", "bo"),
-        sample_pull(app.now_ms, 94, "Composer gaps to parity", "you"),
-        sample_pull(app.now_ms, 93, "Many strays during a held write make one more", "cy"),
-        sample_pull(app.now_ms, 91, "The swarm page finished", "ana")]
+    let rows = reference_rows(app.now_ms)
     if history { for i in 0..rows.len() { rows[i].state = if rows[i].number == 94 { .Closed } else { .Merged } } }
     load_references(mut m, rows)
     app.mentions = .Some(move m)
+}
+
+priv fn reference_rows(now: i64) -> Vec<ftll.protocol.PullsRow> {
+    [sample_pull(now, 96, "Hub overview counts come from totals and indexes", "ana"),
+        sample_pull(now, 95, "Clients watching hubs share one read per change", "bo"),
+        sample_pull(now, 94, "Composer gaps to parity", "you"),
+        sample_pull(now, 93, "Many strays during a held write make one more", "cy"),
+        sample_pull(now, 91, "The swarm page finished", "ana")]
 }

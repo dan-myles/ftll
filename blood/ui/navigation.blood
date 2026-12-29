@@ -83,17 +83,22 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
         return
     }
     if route.area == .Machines && route.path == "host-picker" { host_menu(app,mut v); return }
+    let permissions = route.area == .Files && route.path == "permissions" && v.height() >= 660.0 && v.width() >= 560.0
     let popover = route.area == .Machines && route.path == "move" && v.width() >= 680.0 && v.height() >= 440.0
-    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: if popover { .None } else { .Some(t.scrim) } })
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: if popover || permissions { .None } else { .Some(t.scrim) } })
     v.stack("area-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
         v.key(.Escape, ui.Mods {}, .CloseArea(route.place))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.CloseArea(route.place))
-        v.col("center", ui.Box { h: .Fill, align: if panel || popover { .End } else { .Center }, justify: if popover { .Start } else { .Center }, pad: if popover { ui.Insets { top: ftll.design.SIZE_THREAD_TWO, right: 148.0 } } else { ui.Insets {} } }) { mut v =>
+        v.col("center", ui.Box { h: .Fill, align: if permissions { .Start } else if panel || popover { .End } else { .Center }, justify: if permissions { .End } else if popover { .Start } else { .Center },
+            pad: if permissions { ui.Insets {
+                left: (v.width() - thread_width(app, v.width()) - (panel_width(app, v.width()) ?? 0.0) + thread_margin(thread_width(app, v.width())) + 140.0).clamp(0.0, v.width() - 452.0),
+                bottom: ftll.design.SIZE_SEND + ftll.design.SPACE_X4
+            } } else if popover { ui.Insets { top: ftll.design.SIZE_THREAD_TWO, right: 148.0 } } else { ui.Insets {} } }) { mut v =>
             let setup = route.area == .Machines && !app.machines.setup_id.is_empty()
             let radius = if setup { ftll.design.BRAND_RADIUS_SHEET } else { ftll.design.RADIUS_FLOAT }
             let surface = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float, radius) })
-            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if route.area == .Files && route.path == "init" { 524.0 } else if setup { 576.0 } else if popover { 404.0 } else if route.area == .Machines && route.path == "connect" { 560.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
+            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if permissions { 440.0 } else if route.area == .Files && route.path == "init" { 524.0 } else if setup { 576.0 } else if popover { 404.0 } else if route.area == .Machines && route.path == "connect" { 560.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
                 area_draw(app, mut v, route)
             }
         }

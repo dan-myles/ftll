@@ -198,8 +198,8 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     if m.prefix != "@" && !m.local.is_empty() { command_view(app, mut v, m); return }
     if m.prefix == "/" || m.prefix == "$$" { return }
     let t = app.theme
-    let left = navigation_width(app,v.width()) + branch_width(app, thread_width(app, v.width())) + ftll.design.SPACE_X4
-    let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0)
+    let left = navigation_width(app,v.width()) + branch_width(app, thread_width(app, v.width())) + thread_margin(thread_width(app, v.width()))
+    let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 5.0 + (if has_checkout(app) { ftll.design.SIZE_ROW } else { 0.0 }))
     let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X4)
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
     let n = mention_count(m)
@@ -213,9 +213,19 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
                 ftll.design.label(mut v,t,"note",note,ftll.design.TEXT_UI,t.ink2)
             }
             for i in 0..n {
-                let (name,detail) = if i < m.local.len() { (m.local[i].label.clone(),m.local[i].detail.clone()) }
-                    else { let file = m.files[i - m.local.len()]; (file.path.clone(),if file.directory == .Some(true) { "Folder" } else { "File" }) }
-                ftll.design.row(mut v,t,"pick-$i",name,ftll.design.Row { meta: detail, selected: i == m.selected })
+                if i == 0 && !m.local.is_empty() { ftll.design.label(mut v, t, "local", "Threads and projects", ftll.design.TEXT_CAPTION, t.ink2) }
+                if i == m.local.len() && i > 0 { ftll.design.label(mut v, t, "files", "Files", ftll.design.TEXT_CAPTION, t.ink2) }
+                if i < m.local.len() {
+                    ftll.design.row(mut v, t, "pick-$i", m.local[i].label, ftll.design.Row {
+                        detail: m.local[i].detail.clone(), selected: i == m.selected, height: ftll.design.SIZE_THREAD_LOCATION })
+                } else {
+                    let file = m.files[i - m.local.len()]
+                    let parts = file.path.split("/")
+                    let name = if parts.is_empty() || parts[parts.len()-1].is_empty() { file.path.clone() } else { parts[parts.len()-1].clone() }
+                    ftll.design.row(mut v, t, "pick-$i", name, ftll.design.Row {
+                        detail: file.path.clone(), selected: i == m.selected, height: ftll.design.SIZE_THREAD_LOCATION,
+                        glyph: if file.directory == .Some(true) { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT } })
+                }
                 v.on_click(.Mention(.Pick(m.revision,m.local.len(),i)))
             }
         }

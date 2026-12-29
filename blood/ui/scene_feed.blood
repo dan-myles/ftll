@@ -11,6 +11,9 @@ pub struct SceneFeed {
 priv fn motion_scene(name: str, dark: bool) -> Option<App> {
     let times: Vec<i64> = []
     let base = match name {
+        "motion-approval" => { times = [400]; "approval-command" }
+        "motion-mentions" => { times = [300, 600, 1200, 1900]; "composer-idle" }
+        "motion-references" => { times = [300, 1100]; "composer-idle" }
         "motion-composer" => { times = [400, 530, 1100]; "composer-idle" }
         "motion-pickers" => { times = [400, 1100, 1800, 2500, 3200, 3350, 3900, 4600, 5300, 6000]; "composer-idle" }
         "motion-thread" => { times = [300, 700, 1400, 1800, 2400, 2700, 3200]; "streaming" }
@@ -22,6 +25,15 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
     }
     let app = scene(base, dark)?
     app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    if name == "motion-mentions" || name == "motion-references" {
+        let files = name == "motion-mentions"
+        let query = if files { "flash" } else { "9" }
+        app.draft = if files { "Check the transition in @flash" } else { "Check the release notes against #9" }
+        sync_draft(mut app)
+        app.mentions = .Some(Mentions { prefix: if files { "@" } else { "#" }, loading: .Some(1), start: app.draft.len() - query.len() - 1,
+            caret: app.draft.len(), revision: app.prompts.revision, query, project: app.project_id.clone() })
+        if files { app.models.request = .Some(2); app.models.available.clear() }
+    }
     if name == "motion-composer" { app.draft = "Check the event log." }
     .Some(move app)
 }
@@ -91,6 +103,17 @@ priv fn feed_picker(mut app: App, step: u64) {
 
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
+        "motion-approval" => {
+            apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "decision" },
+                thread: app.thread.clone(), ordinal: 2, status: .Completed, body: .ApprovalRequest {
+                    approval: ftll.protocol.ApprovalId { value: "approve" }, kind: .Command, action: "Run this command now",
+                    resources: ["git push -u origin feat/wal"], always: ["git push *"], decision: .Some(.Once)
+                } } }))
+            let thread = app.thread.clone()
+            feed_status(mut app, thread.value, .Running)
+            apply(mut app, .Core(.ThreadStatusChanged { thread, status: .Running }))
+        }
+        "motion-references" | "motion-mentions" => provide { Scripted } { feed_completion(mut app, step) }
         "motion-sidebar" => feed_sidebar(mut app, step)
         "motion-thread" => feed_thread(mut app, step)
         "motion-pickers" => feed_picker(mut app, step)
@@ -115,8 +138,8 @@ priv fn feed_event(mut app: App, step: u64) {
                 app.side.filter_text = "event"
                 app.side.search = .Some(2)
                 app.side.searched = false
-            } else if side_list_scene("sidebar-search", app.theme.dark) is .Some(found) {
-                side_area_receive(mut app, .Reply(2, .Core(.SearchResults { query: "event", hits: found.side.hits.clone() })))
+            } else {
+                side_area_receive(mut app, .Reply(2, .Core(.SearchResults { query: "event", hits: event_hits() })))
             }
         }
         _ => ()
@@ -139,4 +162,43 @@ pub fn scene_at(mut app: App, ms: i64) -> bool {
         feed_event(mut app, i)
     }
     true
+}
+
+priv fn event_hits() -> Vec<ftll.protocol.SearchHit> {
+    let hits: Vec<ftll.protocol.SearchHit> = []
+    let fields: Vec<ftll.protocol.SearchField> = [.Title, .PullRequest, .Branch, .Message]
+    let titles = ["Explain the event log", "Run the migration on staging", "Bump wgpu and fix the build", "Stream replies into the transcript"]
+    let snippets = ["", "#42 Compact the event log nightly", "ftll/event-bus-cleanup", "…so every event the mirror ingests updates the index in the same transaction…"]
+    let ids = ["t5", "t2", "t4", "t1"]
+    let machines = ["This Mac", "studio", "forge", "studio"]
+    let offsets = [12u32, 16u32, 5u32, 12u32]
+    for i in 0..fields.len() {
+        let mark = ftll.protocol.Pair<u32,u32> { first: offsets[i], second: offsets[i] + 5 }
+        hits.push(ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: ids[i].clone() },
+            project: ftll.protocol.ProjectId { value: "p-ftll" }, title: titles[i].clone(), field: fields[i],
+            machine: .Some(ftll.protocol.MachineId { value: machines[i].clone() }),
+            snippet: if i == 0 { .None } else { .Some(snippets[i].clone()) }, item: if i == 3 { .Some(ftll.protocol.TurnItemId { value: "a1" }) } else { .None },
+            title_marks: if i == 0 { [mark] } else { [] }, marks: if i == 0 { [] } else { [mark] } })
+    }
+    move hits
+}
+
+priv fn feed_completion(mut app: App, step: u64) needs { Client } {
+    let refs = app.feed.name == "motion-references"
+    let cmds = ui.Cmds.new<Msg>()
+    if step == 0 && refs {
+        let _ = reference_result(mut app, .Reply(1, .Pulls(.List { rows: reference_rows(app.now_ms), me: .None })))
+    } else if step == 0 {
+        let _ = acknowledge(mut app, 1, .Core(.Files { files: [
+            ftll.protocol.FileMatch { path: "src/flash.rs" }, ftll.protocol.FileMatch { path: "tests/flash_test.rs" }
+        ] }))
+    } else if !refs && step == 1 {
+        mention_update(mut app, .Move(false), mut cmds)
+    } else if !refs && step == 2 {
+        let models: Vec<ftll.protocol.ModelInfo> = [scene_model("deepseek-v4.1-flash-free", "DeepSeek V4.1 Flash Free", ["low", "high", "max"], 200000)]
+        let _ = acknowledge(mut app, 2, .Core(.Models { models, default_: .None }))
+    } else if app.mentions is .Some(m) {
+        let pick = MentionAction.Pick(m.revision, m.local.len(), if refs { 1 } else { m.selected })
+        mention_update(mut app, pick, mut cmds)
+    }
 }
