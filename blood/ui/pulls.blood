@@ -245,11 +245,17 @@ priv fn review_act(mut app: App, label: str, detail: str, move act: ftll.protoco
     let .Some(p) = app.git.reviews.page else { return }
     let project = app.project_id.clone()
     let number = p.row.number
-    let text = "#$number · ${p.row.title}\n${p.row.head} → ${p.row.base}\n${p.head_oid}\n\n$detail"
+    // The body, labels and reviewer names come from the user or the forge.
+    let suffix = match act {
+        .Close | .Reopen | .Ready | .Merge { .. } => app.theme.word(detail)
+        _ => detail.clone()
+    }
+    let text = "#$number · ${p.row.title}\n${p.row.head} → ${p.row.base}\n${p.head_oid}\n\n$suffix"
     git_propose(mut app.git, label, text, .Pulls(.Act { project, number, act: move act }))
 }
 
 priv fn review_issue(mut app: App, move msg: ReviewMsg) {
+    let es = app.theme.language == .Spanish
     let .Some(p) = app.git.reviews.issue else { return }
     let number = p.row.number
     let project = app.project_id.clone()
@@ -274,31 +280,32 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
         .Reviewer(add, value) => if add { .Assignees { add: [name] } } else { .Assignees { remove: [value.clone()] } }
         .IssueStart => {
             let title = "#$number · ${p.row.title}"
-            let detail = "Create a thread in the project checkout and link it to $title. Leave the issue brief in the composer without sending it."
+            let detail = if es { "Crea un hilo en la copia de trabajo del proyecto y vincúlalo a $title. Deja el resumen de la incidencia en el editor sin enviarlo." } else { "Create a thread in the project checkout and link it to $title. Leave the issue brief in the composer without sending it." }
             git_propose(mut app.git, "Start a thread", detail, .Core(.ThreadCreate { project, title: .Some(move title) }))
             return
         }
         .IssueLink => {
             let thread = app.thread.clone()
-            git_propose(mut app.git, "Link issue", "Link #$number to this thread.", .Issues(.Plain(.Link { thread, number: .Some(number) })))
+            git_propose(mut app.git, "Link issue", if es { "Vincula #$number a este hilo." } else { "Link #$number to this thread." }, .Issues(.Plain(.Link { thread, number: .Some(number) })))
             return
         }
         _ => return
     }
     if act.invalid() is .Some(why) { app.git.error = .Local(why.clone()); return }
     let detail = match act {
-        .Comment { body } => "Post comment\n$body"
+        .Comment { body } => if es { "Publicar comentario\n$body" } else { "Post comment\n$body" }
         .Close { reason } => if reason == .Completed { "Close as completed" } else { "Close as not planned" }
         .Reopen => "Reopen issue"
-        .Labels { add, remove } => if add.is_empty() { "Remove label ${remove[0]}" } else { "Add label ${add[0]}" }
-        .Assignees { add, remove } => if add.is_empty() { "Unassign ${remove[0]}" } else { "Assign ${add[0]}" }
+        .Labels { add, remove } => if add.is_empty() { if es { "Quitar etiqueta ${remove[0]}" } else { "Remove label ${remove[0]}" } } else { if es { "Añadir etiqueta ${add[0]}" } else { "Add label ${add[0]}" } }
+        .Assignees { add, remove } => if add.is_empty() { if es { "Quitar la asignación de ${remove[0]}" } else { "Unassign ${remove[0]}" } } else { if es { "Asignar a ${add[0]}" } else { "Assign ${add[0]}" } }
     }
     let title = p.row.title.clone()
     let label = if act is .Close || act is .Reopen { detail.clone() } else { "Update issue" }
-    git_propose(mut app.git, label, "#$number · $title\n$detail", .Issues(.Act { project, number, act: move act }))
+    git_propose(mut app.git, label, "#$number · $title\n${app.theme.word(detail)}", .Issues(.Act { project, number, act: move act }))
 }
 
 fn review_update(mut app: App, move msg: ReviewMsg) {
+    let es = app.theme.language == .Spanish
     let issues = app.git.reviews.issues
     let number = app.git.reviews.number
     let project = app.project_id.clone()
@@ -461,13 +468,13 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
                 .Guide => git_send(mut app, .Pulls(.Plain(.Guide { project, thread, number, head })))
                 .Post => {
                     if app.git.reviews.reply is .Some(parent) {
-                        review_act(mut app, "Post reply", "Reply to comment $parent\n$body", .LineReply { parent, body })
+                        review_act(mut app, "Post reply", if es { "Responder al comentario $parent\n$body" } else { "Reply to comment $parent\n$body" }, .LineReply { parent, body })
                     } else { review_act(mut app, "Post comment", body, .Comment { body: body.clone() }) }
                 }
                 .Line => {
                     let .Some(act) = line_comment(app.git, head) else { app.git.error = .Local("Select consecutive lines on one side of a hunk"); return }
                     let .LineComment { path, line, side, body, start, .. } = act else { return }
-                    let location = if side == .Left { "Before" } else { "After" }
+                    let location = app.theme.word(if side == .Left { "Before" } else { "After" })
                     let detail = "$path · $location ${start ?? line}–$line\n$body"
                     review_act(mut app, "Post line comment", detail, move act)
                 }
@@ -666,7 +673,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
                     std.text.push_char(mut body, ch)
                     count += 1
                 }
-                let brief = "Work on issue #$number: ${issue.row.title}\n${issue.url}\n"
+                let brief = if app.theme.language == .Spanish { "Trabaja en la incidencia #$number: ${issue.row.title}\n${issue.url}\n" } else { "Work on issue #$number: ${issue.row.title}\n${issue.url}\n" }
                 if !body.trim().is_empty() { brief.push("\n${body.trim()}\n") }
                 app.drafts.insert(id.clone(), ThreadDraft { draft: move brief, quote: "", files: [] })
                 review_confirm(mut app, .Issues(.Plain(.Link { thread: id, number: .Some(number) })))
@@ -682,7 +689,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             }
         }
         .Core(.Accepted) if sent is .Some(.Issues(.Plain(.Link { .. }))) => {
-            app.git.result = "Linked issue #$number"
+            app.git.result = .Linked(number)
         }
         .Core(.Accepted) if sent is .Some(.Core(.GitPrLink { .. })) => {
             if sent is .Some(.Core(.GitPrLink { thread, .. })) { review_start(mut app, thread) }
@@ -690,7 +697,7 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Core(.MessageSent { .. }) if sent is .Some(.Core(.MessageSend { .. })) => {
             if sent is .Some(.Core(.MessageSend { thread, .. })) { let _ = app.drafts.remove(thread) }
             app.git.reviews.brief = ""
-            app.git.result = "The machine received the first message in the new thread"
+            app.git.result = .Local("The machine received the first message in the new thread")
         }
         .Pulls(.View { view_ }) => review_page(mut app, view_)
         .Pulls(.Guide { head, stops }) if app.git.reviews.page is .Some(p) && p.head_oid == head => {
@@ -754,13 +761,15 @@ priv fn review_checkout(mut app: App, choice: Option<u64>) {
     if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = .Local("Shorten the first message"); return }
     let number = r.number
     let title = "#$number ${page.row.title}"
-    let where_ = "New worktree for ${page.row.head}"
+    let es = app.theme.language == .Spanish
+    let where_ = if es { "Nuevo árbol de trabajo para ${page.row.head}" } else { "New worktree for ${page.row.head}" }
     let workspace: ftll.protocol.WorkspaceChoice = if choice is .Some(i) {
         if i >= r.choices.len() { return }
-        where_ = "Existing checkout at ${r.choices[i]}"
+        where_ = if es { "Copia de trabajo en ${r.choices[i]}" } else { "Existing checkout at ${r.choices[i]}" }
         .Worktree { path: r.choices[i].clone() }
     } else { .PullRequest { number } }
-    let detail = "$title\n$where_\nReviewed head · ${page.head_oid}\n\nCreate a new thread, link #$number and send this message\n$text"
+    let detail = if es { "$title\n$where_\nCommit revisado · ${page.head_oid}\n\nCrea un hilo, vincula #$number y envía este mensaje\n$text" }
+        else { "$title\n$where_\nReviewed head · ${page.head_oid}\n\nCreate a new thread, link #$number and send this message\n$text" }
     let project = app.project_id.clone()
     git_propose(mut app.git, "Create thread and send", detail, .Core(.ThreadCreate { project, title: .Some(move title), workspace }))
 }

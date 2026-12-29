@@ -41,7 +41,7 @@ pub struct GitArea {
     project: str = ""
     pending: Option<u64> = .None
     error: AppProblem = .None
-    result: str = ""
+    result: GitResult = .None
 }
 
 pub enum GitMsg {
@@ -77,7 +77,7 @@ fn git_send(mut app: App, move command: ftll.protocol.Command) {
     let id = area_request(mut app, .Git, move command)
     app.git.pending = .Some(id)
     app.git.error = .None
-    app.git.result = ""
+    app.git.result = .None
 }
 
 // The toolbar switches tabs without navigating. Keep the route in sync
@@ -271,7 +271,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             app.git.error = .None
             let thread = app.thread.clone()
             let project = app.project_id.clone()
-            if screen == .Linked { app.git.result = ""; app.git.created = .None; pilot_panel(mut app) }
+            if screen == .Linked { app.git.result = .None; app.git.created = .None; pilot_panel(mut app) }
             if (screen == .Menu || screen == .Linked) && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
             if screen == .Branches {
                 git_present(mut app, "branches")
@@ -339,7 +339,7 @@ priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
                 if !g.result.is_empty() {
                     v.row("receipt", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                         ftll.design.icon(mut v, "check", ftll.design.GLYPH_CHECK, t.ok)
-                        ftll.design.paragraph(mut v, t, "text", g.result, t.ink, ftll.design.TEXT_UI)
+                        ftll.design.paragraph(mut v, t, "text", g.result.text(t), t.ink, ftll.design.TEXT_UI)
                     }
                 }
                 if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error.text(t), t.failure, ftll.design.TEXT_UI) }
@@ -518,7 +518,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             if app.git.lookup.finding == .Some(id) { app.git.lookup.finding = .None }
             app.git.reviews.verifying = .None
             if app.git.screen == .Pulls && (app.git.sent is .Some(.Core(.GitPrLink { .. })) || app.git.sent is .Some(.Core(.MessageSend { .. }))) {
-                app.git.result = "The new thread still has the first message as a draft"
+                app.git.result = .Local("The new thread still has the first message as a draft")
             }
             if app.git.form.loading_files {
                 app.git.reader = PatchReader { split: app.git.reader.split }

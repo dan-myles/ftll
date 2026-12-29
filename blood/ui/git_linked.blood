@@ -53,7 +53,7 @@ fn linked_update(mut app: App, move msg: LinkedMsg) {
                     let watch = !pr.watch
                     let effect = if watch { "New failures, reviews and comments will send follow-up messages to the agent in this thread." }
                         else { "Stop sending new failures, reviews and comments to the agent in this thread." }
-                    git_propose(mut app.git, if watch { "Watch pull request" } else { "Stop watching" }, "$label\n\n$effect", .Core(.GitPrWatch { thread, watch }))
+                    git_propose(mut app.git, if watch { "Watch pull request" } else { "Stop watching" }, "$label\n\n${app.theme.word(effect)}", .Core(.GitPrWatch { thread, watch }))
                 }
                 .Unlink => git_propose(mut app.git, "Unlink pull request", if app.theme.language == .Spanish { "Desvincula $label de este hilo y deja de seguirla. La PR no cambiará." } else { "Remove $label from this thread and stop watching it. This leaves the pull request unchanged." }, .Core(.GitPrUnlink { thread }))
                 _ => ()
@@ -114,7 +114,7 @@ fn linked_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) -> bool {
             } else { app.notice = .Some(.Local("Created a linked thread. Open it from the sidebar when ready.")) }
         }
         app.git.lookup = PrLookup {}
-        app.git.result = "Created a linked worktree thread"
+        app.git.result = .Local("Created a linked worktree thread")
         return true
     }
     if app.git.screen == .Linked && reply is .Core(.Accepted) {

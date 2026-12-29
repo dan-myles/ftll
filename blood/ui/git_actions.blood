@@ -21,6 +21,39 @@ pub struct GitForm {
     excluded: Set<str> = Set.new()
 }
 
+pub enum GitResult {
+    None
+    Local(str)
+    Pull(str)
+    Linked(u64)
+    Completed(ftll.protocol.GitActionDone)
+    Restored(u32, bool)
+}
+
+pub fn GitResult.is_empty(result: GitResult) -> bool { result is .None }
+
+pub fn GitResult.text(result: GitResult, t: ftll.design.Theme) -> str {
+    let es = t.language == .Spanish
+    match result {
+        .None => ""
+        .Local(key) => t.word(key)
+        .Pull(refs) => refs.clone()
+        .Linked(number) => if es { "Incidencia #$number vinculada" } else { "Linked issue #$number" }
+        .Completed(done) => {
+            let text = ""
+            if done.commit is .Some(sha) { text.push(if es { "Commit $sha creado. " } else { "Committed $sha. " }) }
+            if done.pushed is .Some(dest) { text.push(if es { "Cambios subidos a $dest. " } else { "Pushed to $dest. " }) }
+            if done.pr is .Some(pr) { text.push("PR #${pr.number} · ${pr.title}") }
+            if text.is_empty() { t.word("No changes reported") } else { move text }
+        }
+        .Restored(files, undo) => {
+            let count = t.count(files.to_u64(), "file", "files")
+            if es { if undo { "Se deshizo la restauración de $count" } else if files == 1 { "Se restauró $count" } else { "Se restauraron $count" } }
+            else if undo { "Undid restore for $count" } else { "Restored $count" }
+        }
+    }
+}
+
 pub struct GitProposal {
     label: str
     detail: str
@@ -86,11 +119,13 @@ pub enum GitEdit {
 
 fn git_propose(mut g: GitArea, label: str, detail: str, move command: ftll.protocol.Command) {
     g.error = .None
-    g.result = ""
+    g.result = .None
     g.proposal = .Some(GitProposal { label: label.clone(), detail: detail.clone(), command: move command })
 }
 
 priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
+    let t = app.theme
+    let es = t.language == .Spanish
     let form = app.git.form
     if !form.message.marked.is_empty() || !form.description.marked.is_empty() { return }
     let action = form.action
@@ -101,8 +136,8 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
     let approved: Option<ftll.protocol.HookApproval> = .None
     let detail = ""
     if app.git.workspace.status is .Some(s) {
-        let branch = s.branch.clone() ?? "Detached HEAD"
-        let upstream = s.upstream.clone() ?? "No upstream"
+        let branch = s.branch.clone() ?? t.word("Detached HEAD")
+        let upstream = s.upstream.clone() ?? t.word("No upstream")
         detail.push("$branch · $upstream · ↑${s.ahead} ↓${s.behind}\n")
         if s.conflicted != 0 && action.commits() { app.git.error = .Local("Resolve conflicts before committing"); return }
     }
@@ -113,7 +148,7 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
             return
         }
         let selected: Vec<str> = []
-        detail.push("${message.subject}\n\n${message.body}\n\nInclude the current contents of these paths\n")
+        detail.push("${message.subject}\n\n${message.body}\n\n${t.word("Include the current contents of these paths")}\n")
         for file in app.git.reader.files {
             if form.excluded.contains(file.path) { continue }
             selected.push(file.path.clone())
@@ -132,22 +167,23 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
             let .Some(p) = form.preview else { app.git.error = .Local("Load the outgoing commits first"); return }
             reviewed = .Some(p.digest.clone())
             let count = if p.count == 1 { "1 commit" } else { "${p.count} commits" }
-            detail.push("Push $count from ${p.source} to ${p.destination}\n")
-        } else { detail.push("Push this branch and all outgoing commits to its remote.\n") }
+            detail.push(if es { "Subir $count de ${p.source} a ${p.destination}\n" } else { "Push $count from ${p.source} to ${p.destination}\n" })
+        } else { detail.push("${t.word("Push this branch and all outgoing commits to its remote.")}\n") }
     }
     if action.opens_pr() {
         if form.title.trim().is_empty() { app.git.error = .Local("Enter a pull request title"); return }
         let base: Option<str> = if form.base.trim().is_empty() { .None } else { .Some(form.base.trim().clone()) }
         pr = .Some(ftll.protocol.PrText { base: base.clone(), title: form.title.clone(), body: form.description.doc.to_str(), draft: form.draft })
-        let target = base ?? "the default branch"
-        let kind = if form.draft { "draft pull request" } else { "pull request" }
-        detail.push("Open a $kind into $target\n${form.title}\n${form.description.doc.text()}")
+        let target = base ?? t.word("the default branch")
+        let kind = t.word(if form.draft { "draft pull request" } else { "pull request" })
+        detail.push(if es { "Abrir una $kind en $target" } else { "Open a $kind into $target" })
+        detail.push("\n${form.title}\n${form.description.doc.text()}")
     }
     if form.hooks is .Some(h) {
         let .Some(decision) = choice else { return }
         if h.project != app.project_id || h.thread != .Some(app.thread.clone()) { app.git.error = .Local("The hook request belongs to another checkout"); return }
         approved = .Some(ftll.protocol.HookApproval { digest: h.digest.clone(), choice: decision })
-        detail.push("\n${decision.label()} for ${h.destination}\n")
+        detail.push(if es { "\n${t.word(decision.label())} para ${h.destination}\n" } else { "\n${decision.label()} for ${h.destination}\n" })
         for name in h.names { detail.push("$name\n") }
     } else if choice.is_some() { return }
     let thread = app.thread.clone()
@@ -189,6 +225,7 @@ priv fn git_field(mut g: GitArea, field: GitField, move text: str) {
 }
 
 fn git_edit(mut app: App, move edit: GitEdit) {
+    let es = app.theme.language == .Spanish
     let thread = app.thread.clone()
     let action = app.git.form.action
     match move edit {
@@ -264,7 +301,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.workspace.searched = move name
             git_send(mut app, .Core(.GitRefs { thread, query, limit: ftll.protocol.MAX_REFS }))
         }
-        .Switch(branch) => git_propose(mut app.git, "Switch branch", "Check out $branch in this workspace.", .Core(.GitSwitch { thread, branch }))
+        .Switch(branch) => git_propose(mut app.git, "Switch branch", if es { "Cambia a $branch en este espacio de trabajo." } else { "Check out $branch in this workspace." }, .Core(.GitSwitch { thread, branch }))
         .Stay => app.git.workspace.stay = !app.git.workspace.stay
         .Create => {
             let name = app.git.workspace.branch.trim().clone()
@@ -273,19 +310,19 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             let from_: Option<str> = if base.is_empty() { .None } else { .Some(base.clone()) }
             let origin = from_.clone() ?? "HEAD"
             let stay = app.git.workspace.stay
-            let effect = if stay { "Keep the current branch checked out." } else { "Switch this checkout to $name." }
-            git_propose(mut app.git, "Create branch", "Create $name from $origin. $effect", .Core(.GitBranchCreate { thread, name, from_, stay: .Some(stay) }))
+            let effect = if stay { app.theme.word("Keep the current branch checked out.") } else { if es { "Cambia esta copia de trabajo a $name." } else { "Switch this checkout to $name." } }
+            git_propose(mut app.git, "Create branch", if es { "Crea $name a partir de $origin. $effect" } else { "Create $name from $origin. $effect" }, .Core(.GitBranchCreate { thread, name, from_, stay: .Some(stay) }))
         }
         .Local => git_choose_workspace(mut app, "Start a thread in the project checkout", .Local)
         .Worktree(path) => {
             let detail = ""
             let workspace: ftll.protocol.WorkspaceChoice = if path is .Some(p) {
-                detail = "Start a new thread in $p"
+                detail = if es { "Iniciar un hilo en $p" } else { "Start a new thread in $p" }
                 .Worktree { path: p.clone() }
             } else {
                 let base = app.git.workspace.base.trim().clone()
                 let start = if base.is_empty() { "HEAD" } else { base.clone() }
-                detail = "Start a new thread in a new worktree from $start"
+                detail = if es { "Iniciar un hilo en un árbol de trabajo nuevo a partir de $start" } else { "Start a new thread in a new worktree from $start" }
                 .NewWorktree { base: if base.is_empty() { .None } else { .Some(move base) } }
             }
             git_choose_workspace(mut app, detail, move workspace)
@@ -295,7 +332,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             if force && (!app.git.error.is_empty() || app.git.reader.files.is_empty()) { return }
             let .Some(w) = app.git.workspace.checkout else { return }
             if !w.worktree || w.parked.is_some() { return }
-            let detail = if force { "Delete ${w.path} including uncommitted changes. This cannot be undone." } else { "Remove ${w.path} if clean. Keep its branch." }
+            let detail = if force { if es { "Elimina ${w.path}, incluidos los cambios sin confirmar. Esta acción no se puede deshacer." } else { "Delete ${w.path} including uncommitted changes. This cannot be undone." } } else { if es { "Elimina ${w.path} si no tiene cambios. Conserva su rama." } else { "Remove ${w.path} if clean. Keep its branch." } }
             if !force { git_overlay(mut app, "remove") }
             git_propose(mut app.git, if force { "Delete changes and remove" } else { "Remove worktree" }, detail, .Core(.GitWorktreeRemove { thread, force }))
         }
@@ -308,7 +345,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .ApplyRestore => {
             let .Some(plan) = app.git.workspace.plan else { return }
             let paths: Vec<str> = []
-            let detail = "Replace selected paths with their contents before this turn. Later edits in these files will be lost.\n"
+            let detail = if es { "Restaura el contenido anterior a este turno en las rutas seleccionadas. Se perderán los cambios posteriores en estos archivos.\n" } else { "Replace selected paths with their contents before this turn. Later edits in these files will be lost.\n" }
             for file in plan.files {
                 if app.git.form.excluded.contains(file.path) { continue }
                 paths.push(file.path.clone())
@@ -327,7 +364,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Pull => git_propose(mut app.git, "Pull", "Fast-forward the current checkout from its upstream.", .Repo(.GitPull { thread }))
         .Link => {
             let pr = app.git.workspace.link.trim().clone()
-            if !pr.is_empty() { git_propose(mut app.git, "Link pull request", "Link $pr to this thread.", .Core(.GitPrLink { thread, pr })) }
+            if !pr.is_empty() { git_propose(mut app.git, "Link pull request", if es { "Vincula $pr a este hilo." } else { "Link $pr to this thread." }, .Core(.GitPrLink { thread, pr })) }
         }
         .Unlink => git_propose(mut app.git, "Unlink pull request", "Remove this thread’s pull request link.", .Core(.GitPrUnlink { thread }))
         .Watch(watch) => git_propose(mut app.git, if watch { "Watch pull request" } else { "Stop watching" }, "Change notifications for this thread’s linked pull request.", .Core(.GitPrWatch { thread, watch }))
@@ -341,7 +378,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.comments.clear()
             app.git.summary = ""
             git_dismiss(mut app)
-            app.git.result = if reply is .Core(.MessageSent | .Accepted) { "Review sent to thread" } else { "Review queued" }
+            app.git.result = .Local(if reply is .Core(.MessageSent | .Accepted) { "Review sent to thread" } else { "Review queued" })
         }
         .Core(.GitRefs { refs, truncated }) if app.nav.sheet is .Some(s) && s.area == .Git && s.path == "pr" => {
             app.git.form.bases = .Some(pr_bases(app.git.workspace, refs))
@@ -374,15 +411,12 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         }
         .Repo(.GitHookPreview { text }) => app.git.form.script = text.clone()
         .Core(.GitActionDone { done }) if sent is .Some(.Core(.GitAction { .. })) => {
-            let text = ""
-            if done.commit is .Some(sha) { text.push("Committed $sha. ") }
-            if done.pushed is .Some(dest) { text.push("Pushed to $dest. ") }
-            if done.pr is .Some(pr) { text.push("PR #${pr.number} · ${pr.title}"); app.git.workspace.linked = .Some(pr.clone()) }
+            if done.pr is .Some(pr) { app.git.workspace.linked = .Some(pr.clone()) }
             git_dismiss(mut app)
             app.git.form = GitForm {}
             app.git.push_due = if done.pushed.is_some() { .Some(false) } else if done.commit.is_some() { .Some(true) } else { .None }
             git_load(mut app, .Uncommitted)
-            app.git.result = if text.is_empty() { "No changes reported" } else { move text }
+            app.git.result = .Completed(done.clone())
         }
         .Repo(.RestorePlan { plan }) => {
             app.git.workspace.plan = .Some(plan.clone())
@@ -391,15 +425,14 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
         .Repo(.Restored { restored }) if sent is .Some(.Repo(.GitRestore { .. })) || sent is .Some(.Repo(.GitRestoreUndo { .. })) => {
             app.git.workspace.kept = if sent is .Some(.Repo(.GitRestoreUndo { .. })) { .None } else { .Some(restored.clone()) }
             app.git.workspace.plan = .None
-            let count = if restored.files == 1 { "1 file" } else { "${restored.files} files" }
-            app.git.result = if sent is .Some(.Repo(.GitRestoreUndo { .. })) { "Undid restore for $count" } else { "Restored $count" }
+            app.git.result = .Restored(restored.files, sent is .Some(.Repo(.GitRestoreUndo { .. })))
             app.git.screen = .Menu
         }
-        .Repo(.Pulled { pulled }) if sent is .Some(.Repo(.GitPull { .. })) => app.git.result = "${pulled.branch} · ${pulled.before} → ${pulled.after}"
+        .Repo(.Pulled { pulled }) if sent is .Some(.Repo(.GitPull { .. })) => app.git.result = .Pull("${pulled.branch} · ${pulled.before} → ${pulled.after}")
         .Core(.Thread { thread }) if (sent is .Some(.Core(.ThreadCreate { .. })) || sent is .Some(.Placement(.ThreadCreate { .. }))) && thread.project == app.project_id => git_workspace_created(mut app, thread)
         .Core(.Accepted) if sent.is_some() => {
             git_dismiss(mut app)
-            app.git.result = "The machine accepted the request"
+            app.git.result = .Local("The machine accepted the request")
             app.git.screen = .Menu
         }
         _ => app.git.error = .Local("The machine returned an unexpected reply")

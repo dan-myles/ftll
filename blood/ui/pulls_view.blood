@@ -442,7 +442,7 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
             box.pad = ui.Insets.xy(24.0,if full { 32.0 } else { 24.0 })
             v.col("review", box) { mut v =>
                 if !g.error.is_empty() { ftll.design.label(mut v, t, "problem", g.error.text(t), ftll.design.TEXT_UI, t.failure) }
-                if !g.result.is_empty() { git_copy(mut v, t, "result", g.result) }
+                if !g.result.is_empty() { git_copy(mut v, t, "result", g.result.text(t)) }
                 if g.pending.is_none() && g.created is .Some(id) { ftll.design.button(mut v, t, "thread", t.word("Open new thread"), .WatchThread(id.clone())) }
                 if g.pending.is_some() { git_copy(mut v, t, "loading", t.word("Waiting for the machine…")) }
                 else if !git_modal(app) && g.proposal is .Some(proposal) { git_confirmation(app, mut v, proposal) }

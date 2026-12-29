@@ -37,7 +37,7 @@ fn repositories_open(mut app: App) {
     app.git.repositories = RepositoryPage {}
     app.git.created = .None
     app.git.error = .None
-    app.git.result = ""
+    app.git.result = .None
     repository_totals(mut app)
     if !git_grouped(app.git) {
         let project = app.project_id.clone()

@@ -42,7 +42,9 @@ fn git_choose_workspace(mut app: App, detail: str, move workspace: ftll.protocol
     let command: ftll.protocol.Command = if row.data.machine is .Some(machine) {
         .Placement(.ThreadCreate { project, title, model, workspace: move workspace, on_: .Machine { machine: machine.clone() } })
     } else { .Core(.ThreadCreate { project, title, model, workspace: move workspace }) }
-    git_propose(mut app.git, "Move draft", "$detail. Move your draft there and delete the empty thread “${row.data.title}” once the new thread opens.", move command)
+    let effect = if app.theme.language == .Spanish { "${app.theme.word(detail)}. Mueve el borrador allí y elimina el hilo vacío «${row.data.title}» cuando se abra el nuevo." }
+        else { "$detail. Move your draft there and delete the empty thread “${row.data.title}” once the new thread opens." }
+    git_propose(mut app.git, "Move draft", effect, move command)
 }
 
 fn git_replacement_current(app: App, change: GitReplacement) -> bool {
@@ -62,11 +64,11 @@ priv fn git_destination(change: GitReplacement, thread: ftll.protocol.Thread) ->
 
 fn git_workspace_created(mut app: App, thread: ftll.protocol.Thread) {
     app.git.created = .Some(thread.id.clone())
-    app.git.result = "Created thread in the selected workspace"
+    app.git.result = .Local("Created thread in the selected workspace")
     let .Some(change) = std.mem.replace(mut app.git.replacement, .None) else { return }
     if !git_replacement_current(app, change) || thread.id == app.thread || thread.id.value.is_empty() ||
         app.drafts.contains(thread.id) || !git_destination(change, thread) {
-        app.git.result = "Created a thread. The original thread and draft are unchanged."
+        app.git.result = .Local("Created a thread. The original thread and draft are unchanged.")
         return
     }
     app.drafts.insert(thread.id.clone(), ThreadDraft { draft: change.draft.clone(), quote: "", files: [] })

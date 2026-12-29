@@ -118,7 +118,7 @@ priv fn git_action_scene(mut app: App, name: str) {
             ]
         }
         "git-committed" => {
-            app.git.result = "Committed 031ee01."
+            app.git.result = .Completed(ftll.protocol.GitActionDone { commit: .Some("031ee01") })
             app.git.push_due = .Some(true)
         }
         "git-actions-menu" => app.git.actions_open = true
