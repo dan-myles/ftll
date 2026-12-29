@@ -1,0 +1,138 @@
+namespace ftll.release
+
+pub const HANDOVER: str = "update.lock"
+
+priv fn executable(path: str) needs { Verify } fails { Error } {
+    provide { std.mem.Arena } {
+        let p = std.ffi.CStr.from_str(path) catch { _ => fail .Unpack }
+        if Verify.chmod(p,0o755) != 0 { fail .Unpack }
+    }
+}
+
+priv fn root_binary(path: str) -> bool {
+    let i: u64 = 0
+    while path[i..path.len()].starts_with("./") { i += 2 }
+    path[i..path.len()] == "ftll"
+}
+
+priv fn extract(data: [u8], dest: str) needs { Verify,std.sys.Fs } fails { Error,std.sys.IoError,tar.Error } {
+    let reader = tar.Reader.with_options(tar.Options.raw())
+    reader.push(data)
+    reader.finish()
+    let stage = "$dest.unpacking"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage),.ReadWriteCreateNew,0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { std.sys.Fs.remove(stage) ?? () }
+    let wanted = false
+    loop {
+        match reader.next()? {
+            .Entry(h) => {
+                wanted = h.kind == .Regular && root_binary(h.path)
+                if wanted && h.size > MAX_ASSET { fail Error.TooLarge }
+            }
+            .Data { at,len } => if wanted { std.sys.Fs.write_all(fd,reader.buffer()[at..at+len])? }
+            .EntryEnd => if wanted {
+                std.sys.Fs.sync(fd,.Stable)?
+                executable(stage)?
+                std.sys.Fs.rename(stage,dest)?
+                return
+            }
+            .NeedMore | .End => fail Error.Unpack
+        }
+    }
+}
+
+priv fn unpack_binary(data: [u8], dest: str) needs { Verify,std.sys.Fs } fails { Error,std.sys.IoError,tar.Error } {
+    let archive = std.compress.gzip.decompress(data,MAX_ASSET+1048576) catch { _ => fail Error.Unpack }
+    extract(archive,dest)?
+}
+
+priv fn run(program: str, move args: Vec<str>, timeout: u64, cap: u64) -> Vec<u8> needs { std.sys.Process } fails { Error } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    cmd.timeout_ns = timeout
+    let output = std.sys.run_bytes(cmd,cap) catch { _ => fail .Download }
+    if output.truncated || output.timed_out || output.status != (.Code { code: 0 }) { fail .Download }
+    move output.stdout
+}
+
+priv fn says_version(path: str, version: str) needs { std.sys.Process } fails { Error } {
+    let out = run(path,["--version"],30000000000,4096)?
+    let text = out.to_str() catch { _ => fail .Unpack }
+    if text.trim() != "ftll $version" { fail .Unpack }
+}
+
+priv fn unpack_app(data: Vec<u8>, stage: str) -> str needs { std.sys.Process,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let into = "$stage/app"
+    std.sys.Fs.create_dir_mode(into,0o700)?
+    let zip = "$stage/$APP_ASSET"
+    std.sys.Fs.write(zip,data)?
+    let _ = run("/usr/bin/ditto",["-x","-k",zip.clone(),into.clone()],120000000000,65536)?
+    for entry in std.sys.Fs.list(into)? {
+        if entry.name.ends_with(".app") { return "$into/${entry.name}" }
+    }
+    fail Error.Unpack
+}
+
+pub struct Staged { priv path: str, priv bundle: bool, priv version: str }
+
+pub fn stage(r: Release, installed: semver.Version, channel: Channel, bundle: bool, dir: str) -> Staged needs { Verify,std.sys.Fs,std.sys.Process } fails { Error,std.sys.IoError,tar.Error } {
+    r.require_newer(installed,channel)?
+    let name = if bundle { APP_ASSET } else { "ftll-aarch64-apple-darwin.tar.gz" }
+    let sums = download(r.asset("SHA256SUMS")?,65536)?
+    let sig = download(r.asset("SHA256SUMS.minisig")?,4096)?
+    let signature = sig.to_str() catch { _ => fail Error.BadSignature }
+    let signed = verify_sums(sums,signature,r.tag_name)?
+    let _ = signed.get(name)?
+    let data = download(r.asset(name)?,MAX_ASSET)?
+    signed.check(name,data)?
+    std.sys.Fs.make_dir_all(dir)?
+    let path = if bundle { unpack_app(data,dir)? } else {
+        let dest = "$dir/ftll"
+        unpack_binary(data,dest)?
+        move dest
+    }
+    let version = r.tag_name[1..r.tag_name.len()].clone()
+    says_version(if bundle { "$path/Contents/MacOS/ftll" } else { path.clone() },version)?
+    Staged { path: move path, bundle, version: move version }
+}
+
+pub fn install(move staged: Staged, at: str) needs { Verify,std.sys.Fs,std.sys.Process,std.sys.Random } fails { Error,std.sys.IoError } {
+    let prev = "$at.prev"
+    if staged.bundle {
+        if std.sys.Fs.exists(prev)? { std.sys.Fs.remove_tree(prev)? }
+        std.sys.Fs.rename(at,prev)?
+        std.sys.Fs.rename(staged.path,at) catch {
+            e => {
+                std.sys.Fs.rename(prev,at)?
+                fail e
+            }
+        }
+    } else {
+        let uuid = std.Uuid.v4() catch { _ => fail Error.Unpack }
+        let scratch = "$at.new-${uuid.text()}"
+        errdefer { std.sys.Fs.remove(scratch) ?? () }
+        let _ = std.sys.Fs.copy_file(staged.path,scratch)?
+        executable(scratch)?
+        let fd = std.sys.Fs.open(scratch,.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.sync(fd,.Stable)?
+        let _ = std.sys.Fs.copy_file(at,prev)?
+        executable(prev)?
+        std.sys.Fs.rename(scratch,at)?
+    }
+    let binary = if staged.bundle { "$at/Contents/MacOS/ftll" } else { at.clone() }
+    says_version(binary,staged.version) catch {
+        e => {
+            undo(at,staged.bundle)?
+            fail e
+        }
+    }
+}
+
+pub fn undo(at: str, bundle: bool) needs { std.sys.Fs } fails { Error,std.sys.IoError } {
+    let prev = "$at.prev"
+    if !std.sys.Fs.exists(prev)? { fail Error.Unpack }
+    if bundle { std.sys.Fs.remove_tree(at)? }
+    std.sys.Fs.rename(prev,at)?
+}

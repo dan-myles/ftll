@@ -1,0 +1,97 @@
+namespace ftll.release
+
+@derive(Copy,Eq,std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Channel { Stable, Nightly }
+
+@derive(std.Json)
+pub struct Asset { pub name: str, pub browser_download_url: str, pub size: u64 }
+
+@derive(std.Json)
+pub struct Release {
+    pub tag_name: str
+    pub draft: bool = false
+    pub prerelease: bool = false
+    pub body: Option<str> = .None
+    pub published_at: Option<str> = .None
+    pub assets: Vec<Asset> = []
+}
+
+pub fn version_of(software: str) -> semver.Version fails { Error } {
+    if !software.starts_with("ftll ") { fail .NoRelease }
+    let words = std.text.split_whitespace(software)
+    if words.len() < 2 { fail .NoRelease }
+    semver.Version.parse(words[1]) catch { _ => fail .NoRelease }
+}
+
+pub fn Release.version(r: Release) -> semver.Version fails { Error } {
+    if r.draft || !r.tag_name.starts_with("v") { fail .NoRelease }
+    let v = semver.Version.parse(r.tag_name[1..r.tag_name.len()].clone()) catch { _ => fail .NoRelease }
+    if r.prerelease && v.pre.is_empty() { fail .NoRelease }
+    move v
+}
+
+pub fn Release.asset(r: Release, name: str) -> Asset fails { Error } {
+    for a in r.assets { if a.name == name { return a.clone() } }
+    fail .NoAsset
+}
+
+pub fn Channel.admits(channel: Channel, version: semver.Version) -> bool {
+    version.pre.is_empty() || channel == .Nightly && version.pre.as_str().starts_with("nightly.")
+}
+
+pub fn newest(releases: Vec<Release>, channel: Channel) -> Option<Release> {
+    let best: Option<Release> = .None
+    for r in releases {
+        let .Ok(v) = try r.version() else { continue }
+        if !channel.admits(v) { continue }
+        if best is .Some(found) {
+            let prior = found.version() ?? semver.Version.new(0,0,0)
+            if v < prior { continue }
+        }
+        best = .Some(r.clone())
+    }
+    move best
+}
+
+pub fn Release.require_newer(r: Release, installed: semver.Version, channel: Channel) fails { Error } {
+    let version = r.version()?
+    if !channel.admits(version) || version <= installed { fail .NotNewer }
+}
+
+priv fn get(url: str, cap: u64, asset: bool) -> Vec<u8> needs { std.sys.Process } fails { Error } {
+    let args: Vec<str> = ["--disable","--fail","--silent","--location","--proto","=https,http","--proto-redir","=https,http","--connect-timeout","20","--user-agent","ftll-updater","--max-filesize","$cap"]
+    if asset {
+        args.push("--speed-limit")
+        args.push("1")
+        args.push("--speed-time")
+        args.push("60")
+    } else {
+        args.push("--header")
+        args.push("Accept: application/vnd.github+json")
+    }
+    args.push("--")
+    args.push(url.clone())
+    run("/usr/bin/curl",move args,if asset { 0 } else { 30000000000 },cap)?
+}
+
+priv fn download(a: Asset, cap: u64) -> Vec<u8> needs { std.sys.Process } fails { Error } {
+    if a.size > cap { fail .TooLarge }
+    get(a.browser_download_url,cap,cap == MAX_ASSET)?
+}
+
+pub fn latest(api: str, channel: Channel) -> Option<Release> needs { std.sys.Process } fails { Error } {
+    let bytes = get("$api/releases?per_page=50",8388608,false)?
+    let text = bytes.to_str() catch { _ => fail .Download }
+    let releases = std.json.decode<Vec<Release>>(text) catch { _ => fail .Download }
+    newest(releases,channel)
+}
+
+pub fn release(api: str, tag: str) -> Release needs { std.sys.Process } fails { Error } {
+    let bytes = get("$api/releases/tags/$tag",8388608,false)?
+    let text = bytes.to_str() catch { _ => fail .Download }
+    let r = std.json.decode<Release>(text) catch { _ => fail .Download }
+    if r.tag_name != tag { fail .WrongRelease }
+    let _ = r.version()?
+    move r
+}

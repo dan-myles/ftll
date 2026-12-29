@@ -1,0 +1,57 @@
+namespace ftll.release
+
+priv fn refusal(body: str, signature: str, key: str, tag: str) -> Option<Error> needs { Verify } {
+    let _ = verify_key(body,signature,key,tag) catch { e => return .Some(e) }
+    .None
+}
+
+test "minisign CLI fixture requires both signatures, the release key, tag and asset digest" {
+    provide { std.sys.Host, Verify } {
+        let dir = "blood/release/fixtures/cli-signed"
+        let sums = std.sys.Fs.read_text("$dir/SHA256SUMS")?
+        let sig = std.sys.Fs.read_text("$dir/SHA256SUMS.minisig")?
+        let key = std.sys.Fs.read_text("$dir/key.pub")?.trim()
+        let verified = verify_key(sums,sig,key,"v0.1.0")?
+        assert verified.get("ftll-x.tar.gz")?.len() == 64
+        assert refusal(sums,sig,PUBLIC_KEY,"v0.1.0") == .Some(.BadSignature)
+        assert refusal("$sums ",sig,key,"v0.1.0") == .Some(.BadSignature)
+        assert refusal(sums,sig,key,"v0.1.1") == .Some(.WrongRelease)
+        assert refusal(sums,sig.replace("ftll v0.1.0","ftll v0.1.1"),key,"v0.1.1") == .Some(.BadSignature)
+        verified.check("ftll-x.tar.gz","tampered") catch { Error.Tampered => return, e => fail e }
+        fail Error.BadSignature
+    }
+}
+
+test "nightlies order before stable and older or equal versions are refused" {
+    let stable = Release { tag_name: "v1.2.0" }
+    let nightly = Release { tag_name: "v1.2.0-nightly.202612291230.g1234567", prerelease: true }
+    let newer = Release { tag_name: "v1.3.0-nightly.202612291230.g1234567", prerelease: true }
+    let list: Vec<Release> = [newer.clone(),stable.clone(),nightly.clone()]
+    let .Some(a) = newest(list,.Stable) else { fail Error.NoRelease }
+    let .Some(b) = newest(list,.Nightly) else { fail Error.NoRelease }
+    assert a.tag_name == stable.tag_name && b.tag_name == newer.tag_name
+    stable.require_newer(nightly.version()?,.Nightly)?
+    for version in [stable.version()?,newer.version()?] {
+        stable.require_newer(version,.Stable) catch { Error.NotNewer => continue, e => fail e }
+        fail Error.NoRelease
+    }
+}
+
+test "only the regular root ftll is unpacked" {
+    provide { std.sys.Host, Verify } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let archive: Vec<u8> = []
+        let w = tar.Writer.with_options(tar.Options.raw())
+        w.write_entry(tar.Header.file("../evil",2),"no",mut archive)?
+        w.write_entry(tar.Header.file("nested/ftll",2),"no",mut archive)?
+        w.write_entry(tar.Header.symlink("ftll","bad"),"",mut archive)?
+        w.write_entry(tar.Header.file("./ftll",3),"yes",mut archive)?
+        w.finish(mut archive)?
+        let dest = dir.join("out")?
+        unpack_binary(std.compress.gzip.compress(archive),dest)?
+        assert std.sys.Fs.read_text(dest)? == "yes"
+        assert (std.sys.Fs.stat(dest)?.mode & 0o777) == 0o755
+        assert std.sys.Fs.list(dir.path())?.len() == 1
+    }
+}

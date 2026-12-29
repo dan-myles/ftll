@@ -1,0 +1,10 @@
+Package {
+    name: "ftll.release"
+    caps: []
+    test_caps: [.Fs,.Env,.Process,.Random]
+    deps: [Dep { name: "semver", source: .Blood }, Dep { name: "tar", source: .Blood }]
+    ffi: Ffi {
+        symbols: ["crypto_sign_verify_detached","crypto_generichash","crypto_hash_sha256","sodium_init","chmod"]
+        macos: Link { lib_dirs: ["vendor"], libs: ["ftllsodium"] }
+    }
+}

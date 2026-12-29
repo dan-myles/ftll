@@ -1,0 +1,81 @@
+namespace ftll.release
+
+pub const PUBLIC_KEY: str = "RWQI7qLW5Zi+R61gczpq803Cay00EtXpn1ecRTtAjjPrufGSu65uBpoV";
+pub const MAX_ASSET: u64 = 1073741824
+pub const APP_ASSET: str = "FTLL-macos-arm64.zip"
+pub const GITHUB_API: str = "https://api.github.com/repos/dan-myles/ftll"
+
+pub extern service Verify {
+    priv fn init() -> i32 = "sodium_init"
+    priv fn prehash(mut digest: [u8], data: [u8], key: u64, key_len: u64) -> i32 = "crypto_generichash"
+    priv fn verify(@ptr signature: [u8], data: [u8], @ptr key: [u8]) -> i32 = "crypto_sign_verify_detached"
+    priv fn hash(@ptr mut digest: [u8], data: [u8]) -> i32 = "crypto_hash_sha256"
+    priv fn chmod(path: std.ffi.CStr, mode: u16) -> i32 = "chmod"
+}
+
+@derive(Copy,Eq)
+pub enum Error { BadSignature, WrongRelease, Tampered, TooLarge, NoAsset, NoRelease, NotNewer, Unpack, Download }
+
+pub struct Sums { priv entries: Vec<(str,str)> }
+
+pub fn Sums.get(sums: Sums, name: str) -> str fails { Error } {
+    for entry in sums.entries {
+        let (file,digest) = entry
+        if file == name { return digest.clone() }
+    }
+    fail .NoAsset
+}
+
+priv fn decode(s: str, n: u64) -> Vec<u8> fails { Error } {
+    let b = std.enc.base64_decode_vec(s,.Standard) catch { _ => fail .BadSignature }
+    if b.len() != n { fail .BadSignature }
+    move b
+}
+
+priv fn verify_key(sums: [u8], signature: str, key: str, tag: str) -> Sums needs { Verify } fails { Error } {
+    if sums.len() > 65536 || signature.len() > 4096 { fail .TooLarge }
+    if Verify.init() < 0 { fail .BadSignature }
+    let lines = signature.lines()
+    let prefix = "trusted comment: "
+    if lines.len() != 4 || !lines[0].starts_with("untrusted comment: ") || !lines[2].starts_with(prefix) { fail .BadSignature }
+    let pk = decode(key,42)?
+    let sig = decode(lines[1],74)?
+    let global = decode(lines[3],64)?
+    if pk[0] != 69 || pk[1] != 100 || sig[0] != 69 || sig[1] != 68 { fail .BadSignature }
+    for i in 2..10 { if pk[i] != sig[i] { fail .BadSignature } }
+    let digest = Vec.zeroed_u8(64)
+    if Verify.prehash(mut digest,sums,0,0) != 0 || Verify.verify(sig[10..74],digest,pk[10..42]) != 0 { fail .BadSignature }
+    let trusted = lines[2][prefix.len()..lines[2].len()]
+    let signed: Vec<u8> = []
+    signed.push_bytes(sig[10..74])
+    signed.push_str(trusted)
+    if Verify.verify(global,signed,pk[10..42]) != 0 { fail .BadSignature }
+    if trusted != "ftll $tag" { fail .WrongRelease }
+    let text = std.bytes.to_str(sums) catch { _ => fail .BadSignature }
+    let entries: Vec<(str,str)> = []
+    for line in text.lines() {
+        if line.trim().is_empty() { continue }
+        if line.len() <= 64 { fail .BadSignature }
+        for i in 0..64 { if std.enc.hex_nibble(line.byte(i)) is .None { fail .BadSignature } }
+        if !std.text.is_whitespace(std.text.decode_char(line,64).c) { fail .BadSignature }
+        let name = std.text.trim_start(line[64..line.len()])
+        let start: u64 = 0
+        while start < name.len() && name.byte(start) == 42 { start += 1 }
+        entries.push((name[start..name.len()].clone(),std.text.ascii_lower_str(line[0..64].clone())))
+    }
+    Sums { entries: move entries }
+}
+
+pub fn verify_sums(sums: [u8], signature: str, tag: str) -> Sums needs { Verify } fails { Error } {
+    verify_key(sums,signature,PUBLIC_KEY,tag)?
+}
+
+pub fn Sums.check(sums: Sums, name: str, data: [u8]) needs { Verify } fails { Error } {
+    if data.len() > MAX_ASSET { fail .TooLarge }
+    let digest = Vec.zeroed_u8(32)
+    if Verify.hash(mut digest,data) != 0 { fail .Tampered }
+    let hex: Vec<u8> = []
+    for b in digest { hex.push_hex(b.to_u64(),2,.Lower) }
+    let actual = hex.to_str() catch { _ => fail .Tampered }
+    if actual != sums.get(name)? { fail .Tampered }
+}
