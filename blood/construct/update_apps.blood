@@ -1,0 +1,67 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct Desktop { device: str, name: str, version: str, generation: u64, slot: u64 }
+
+priv fn active_client(db: ftll.store.Db,id: str) -> bool needs { ftll.store.Sqlite } {
+    (db.integer("SELECT count(*) FROM devices WHERE role='client' AND status='active' AND id=?1",[.Text(id.clone())]) ?? 0) == 1
+}
+
+priv fn connected_apps(state: Broker) -> Map<str,Desktop> {
+    let apps: Map<str,Desktop> = Map.new()
+    for slot in state.sessions.keys_view() {
+        let .Some(session) = state.sessions.get_view(slot) else { continue }
+        let .Device { id,.. } = session.caller else { continue }
+        if session.satellite || session.software.is_none() { continue }
+        let .Ok(version) = try std.text.strip_prefix(session.software.clone() ?? "","ftll-client ") else { continue }
+        if (try semver.Version.parse(version)).is_err() { continue }
+        if apps.get_view(id) is .Some(old) && old.generation > session.joined { continue }
+        apps.insert(id.clone(),Desktop { device: id.clone(),name: session.name.clone(),version: version.clone(),generation: session.joined,slot })
+    }
+    apps
+}
+
+priv fn desktops(db: ftll.store.Db,state: Broker) -> Vec<Desktop> needs { ftll.store.Sqlite } {
+    let apps = connected_apps(state)
+    let result: Vec<Desktop> = []
+    for id in apps.keys_view() {
+        if active_client(db,id) && apps.get_view(id) is .Some(app) { result.push(app.to_owned()) }
+    }
+    result.sort_by { a,b => std.text.cmp(a.device,b.device) }
+    result
+}
+
+priv fn waiting_connected(state: Broker,w: Waiting) -> bool {
+    if !w.desktop { return state.feeds.links.lookup(w.machine) == .Some(w.generation) }
+    let apps = connected_apps(state)
+    apps.get_view(w.machine) is .Some(app) && app.generation == w.generation && app.slot == w.slot
+}
+
+priv fn offer_desktop(db: ftll.store.Db,move call: LiveCall,mut waiting: Vec<Waiting>,mut state: Broker,mut host: ftll.link.Host,mut transport: Transport,now: u64)
+    needs { ftll.store.Sqlite,std.sys.Poll,std.sys.Clock } {
+    if waiting.len() >= 128 || now >= call.deadline { refuse_live(move call); return }
+    for app in desktops(db,state) {
+        if call.generation != .Some(app.generation) { continue }
+        let wire = state.client_wire
+        state.client_wire += 1
+        let LiveCall { payload,answer,deadline,.. } = move call
+        send_peer(mut host,mut transport,app.slot,.Request(wire,((deadline-now+999999)/1000000).to_u32(),move payload))
+        waiting.push(Waiting { desktop: true,slot: app.slot,generation: app.generation,machine: app.device.clone(),wire,deadline,answer })
+        return
+    }
+    refuse_live(move call)
+}
+
+priv fn app_list(live: Live) -> Vec<Desktop> needs { std.sys.Clock } fails { Rejected } {
+    let bytes = invoke(live,.None,.None,std.bytes.of_str("apps"),5000)?
+    std.json.decode_bytes<Vec<Desktop>>(bytes) catch { _ => fail offline() }
+}
+
+priv fn stage_client(live: Live,app: Desktop,ask: ftll.protocol.StageApp) -> ftll.protocol.UpdateProgress needs { std.sys.Clock } fails { Rejected } {
+    let bytes = exchange(live,.None,.Rpc,.Some(app.generation),.None,std.bytes.of_str(std.json.encode(ask)),600000)?
+    let progress = std.json.decode_bytes<ftll.protocol.UpdateProgress>(bytes) catch { _ => fail bad_request() }
+    match progress {
+        .AwaitingConsent | .Restarting | .Failed { .. } => progress.clone()
+        _ => fail board_invalid("The app returned an unexpected update status.")
+    }
+}

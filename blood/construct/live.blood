@@ -40,6 +40,7 @@ priv linear struct LiveCall {
 }
 
 priv linear struct Waiting {
+    desktop: bool = false
     collection: Option<Collection> = .None
     slot: u64
     generation: u64
@@ -148,7 +149,7 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
     let i = waiting.len()
     while i > 0 {
         i -= 1
-        if waiting[i].deadline <= now || state.feeds.links.lookup(waiting[i].machine) != .Some(waiting[i].generation) {
+        if waiting[i].deadline <= now || !waiting_connected(state,waiting[i]) {
             let .Some(waiter) = waiting.try_remove(i) else { continue }
             if waiter.deadline <= now { send_peer(mut host, mut transport, waiter.slot, .Cancel(waiter.wire)) }
             reject_waiter(move waiter)
@@ -158,7 +159,16 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
         if !(call.io is .Rpc | .Pin | .Collect(_)) { tails.push(move call); continue }
+        if call.machine.is_none() && call.generation.is_some() {
+            offer_desktop(db,move call,mut waiting,mut state,mut host,mut transport,now)
+            continue
+        }
         let .Some(machine) = call.machine else {
+            if call.payload.len() == 4 && (std.bytes.to_str(call.payload) ?? "") == "apps" {
+                let LiveCall { answer,.. } = move call
+                finish_live(move answer,.Ok(std.bytes.of_str(std.json.encode(desktops(db,state)))))
+                continue
+            }
             let machines: Vec<str> = []
             let labels: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new()
             let detected = !call.payload.is_empty()
@@ -232,7 +242,8 @@ priv fn live_reply(db: ftll.store.Db, mut waiting: Vec<Waiting>, state: Broker, 
             return true
         }
         let .Some(waiter) = waiting.try_remove(i) else { return false }
-        if !still_active(db, state, slot) || waiter.deadline <= std.sys.Clock.now() || state.feeds.links.lookup(waiter.machine) != .Some(waiter.generation) {
+        let active = if waiter.desktop { active_client(db,waiter.machine) } else { still_active(db,state,slot) }
+        if !active || waiter.deadline <= std.sys.Clock.now() || !waiting_connected(state,waiter) {
             reject_waiter(move waiter)
             return true
         }

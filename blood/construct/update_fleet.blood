@@ -1,0 +1,141 @@
+namespace ftll.construct
+
+// Keep the Rust journal shape. A transition is durable before its request
+// leaves this process. An acknowledgement alone never proves a restart.
+@derive(std.Json)
+priv struct Rollout { version: str, rows: Vec<UpdateRow> = [] }
+@derive(std.Json)
+priv struct UpdateRow { participant: ftll.protocol.UpdateParticipant, history: Vec<ftll.protocol.UpdateTransition> = [] }
+
+priv fn transition_update(mut row: UpdateRow,progress: ftll.protocol.UpdateProgress,now: i64) {
+    if !row.history.is_empty() && row.participant.progress == progress { return }
+    row.participant.progress = progress.clone()
+    while row.history.len() >= 32 { let _ = row.history.try_remove(0) }
+    row.history.push(ftll.protocol.UpdateTransition { at: now,attempt: row.participant.attempt,progress: progress.clone() })
+}
+
+priv fn add_target(mut fleet: Rollout,target: ftll.protocol.UpdateTarget,name: str,current: Option<str>,now: i64) {
+    let part = ftll.protocol.UpdateParticipant { target: target.clone(),name: name.clone(),current: current.clone(),attempt: 1,progress: .Queued }
+    let row = UpdateRow { participant: part }
+    transition_update(mut row,if current == .Some(fleet.version.clone()) { .Current } else { .Queued },now)
+    fleet.rows.push(move row)
+}
+
+priv fn rollout_status(fleet: Rollout) -> ftll.protocol.Fleet {
+    let participants: Vec<ftll.protocol.UpdateParticipant> = []
+    for row in fleet.rows { participants.push(row.participant.clone()) }
+    ftll.protocol.Fleet { version: fleet.version.clone(),participants }
+}
+
+priv fn newer(wanted: str,installed: str) -> bool {
+    let .Ok(v) = try semver.Version.parse(wanted) else { return false }
+    let .Ok(old) = try semver.Version.parse(installed) else { return false }
+    v.cmp_precedence(old) == .Greater
+}
+
+priv fn find_target(fleet: Rollout,target: ftll.protocol.UpdateTarget) -> u64 fails { Rejected } {
+    for i in 0..fleet.rows.len() { if fleet.rows[i].participant.target == target { return i } }
+    fail board_invalid("This machine isn't in the update.")
+}
+
+priv fn retry_target(mut fleet: Rollout,target: ftll.protocol.UpdateTarget,attempt: u32,now: i64) fails { Rejected } {
+    let i = find_target(fleet,target)?
+    if attempt < fleet.rows[i].participant.attempt { return }
+    if attempt != fleet.rows[i].participant.attempt || attempt == 4294967295 || !(fleet.rows[i].participant.progress is .Failed { .. }) {
+        fail board_invalid("Only a failed update can be retried.")
+    }
+    fleet.rows[i].participant.attempt += 1
+    transition_update(mut fleet.rows[i],.Queued,now)
+}
+
+priv fn update_error(message: str) -> Rejected { Rejected { code: "internal",message: message.clone() } }
+
+priv fn rollout_read(dir: str,now: i64) -> Option<Rollout> needs { std.sys.Fs } fails { Rejected } {
+    let path = "$dir/updates/fleet.json"
+    let broken = update_error("Could not read the fleet update journal.")
+    if !(std.sys.Fs.exists(path) catch { _ => fail broken }) { return .None }
+    let body = std.sys.Fs.read_text(path) catch { _ => fail broken }
+    let fleet = std.json.decode<Rollout>(body) catch { _ => fail broken }
+    if fleet.rows.is_empty() || fleet.rows[0].participant.target != .Construct || (try semver.Version.parse(fleet.version)).is_err() { fail broken }
+    let seen: Set<str> = Set.new()
+    for row in fleet.rows {
+        if row.history.is_empty() || row.history.len() > 32 || row.participant.attempt == 0 || !seen.insert(std.json.encode(row.participant.target)) { fail broken }
+    }
+    fleet.rows[0].participant.current = .Some(ftll.link.VERSION.clone())
+    if fleet.version == ftll.link.VERSION { transition_update(mut fleet.rows[0],.Current,now) }
+    else if fleet.rows[0].participant.progress is .Restarting {
+        transition_update(mut fleet.rows[0],.Failed { reason: "The Construct restarted on its previous version." },now)
+    }
+    .Some(move fleet)
+}
+
+priv fn checkpoint(dir: str,fleet: Rollout) needs { std.sys.Fs,std.sys.Random } fails { Rejected } {
+    let error = update_error("Couldn't save the update before restarting.")
+    let folder = "$dir/updates"
+    std.sys.Fs.make_dir_all(folder) catch { _ => fail error }
+    let tmp = "$folder/fleet-${fresh(16)?}.tmp"
+    errdefer { std.sys.Fs.remove(tmp) ?? () }
+    write_synced(tmp,std.bytes.of_str(std.json.encode(fleet))) catch { _ => fail error }
+    std.sys.Fs.rename(tmp,"$folder/fleet.json") catch { _ => fail error }
+}
+
+priv fn pending_release(fleet: Rollout) -> bool {
+    newer(fleet.version,ftll.link.VERSION) && !(fleet.rows[0].participant.progress is .Failed { .. })
+}
+
+priv fn start_rollout(config: Config,status: ftll.protocol.UpdateStatus,version: str,now: i64) -> Rollout fails { Rejected } {
+    if status.phase is .Applying { .. } { fail board_conflict("The Construct is already restarting.") }
+    if version != status.current {
+        if !newer(version,status.current) || !(status.available is .Some(v) && v.version == version) {
+            fail board_conflict("The available release changed. Check for updates again.")
+        }
+        if status.unsupported is .Some(reason) { fail Rejected { code: "unsupported",message: reason.clone() } }
+    }
+    let fleet = Rollout { version: version.clone() }
+    add_target(mut fleet,.Construct,config.name,.Some(status.current.clone()),now)
+    for m in status.machines {
+        if config.home != .Some(m.machine.clone()) { add_target(mut fleet,.Satellite { machine: m.machine.clone() },m.name,m.version,now) }
+    }
+    for app in status.clients { add_target(mut fleet,app.target,app.name,app.current,now) }
+    fleet
+}
+
+priv fn observe_update(mut row: UpdateRow,version: str,current: Option<str>,online: bool,now: i64) {
+    row.participant.current = current.clone()
+    if online && current == .Some(version.clone()) { transition_update(mut row,.Current,now); return }
+    if row.participant.progress is .Failed { .. } { return }
+    if row.participant.progress is .Restarting | .Downloading { .. } {
+        let last = row.history[row.history.len()-1].at
+        let grace: i64 = if row.participant.progress is .Restarting { 60000 } else { 600000 }
+        if now >= last && now-last >= grace { transition_update(mut row,.Failed { reason: "The machine did not return on the new release." },now) }
+        return
+    }
+    if !online { transition_update(mut row,.Offline,now); return }
+    let .Some(old) = current else { transition_update(mut row,.Failed { reason: "This machine didn't report an FTLL version." },now); return }
+    if !newer(version,old) { transition_update(mut row,.Failed { reason: "This machine already runs an equal or newer version." },now); return }
+    if !(row.participant.progress is .AwaitingConsent | .Waiting { .. }) { transition_update(mut row,.Queued,now) }
+}
+
+// A single outstanding satellite is the canary. Failed or unconfirmed
+// restarts stop further handoffs until a retry or a new handshake.
+priv fn next_offer(fleet: Rollout) -> Option<u64> {
+    if fleet.version != ftll.link.VERSION || !(fleet.rows[0].participant.progress is .Current) { return .None }
+    let next: Option<u64> = .None
+    let waiting = false
+    for i in 1..fleet.rows.len() {
+        let p = fleet.rows[i].participant
+        if !(p.target is .Satellite { .. }) { continue }
+        match p.progress {
+            .Failed { .. } | .Restarting | .Downloading { .. } => return .None
+            .Queued => if next.is_none() { next = .Some(i) }
+            .Waiting { .. } => waiting = true
+            _ => ()
+        }
+    }
+    if next.is_some() || waiting { return next }
+    for i in 1..fleet.rows.len() {
+        let p = fleet.rows[i].participant
+        if p.target is .Client { .. } && p.progress is .Queued { return .Some(i) }
+    }
+    .None
+}

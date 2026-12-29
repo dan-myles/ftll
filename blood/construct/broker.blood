@@ -1,6 +1,8 @@
 namespace ftll.construct
 
 priv struct Session {
+    software: Option<str> = .None
+    joined: u64 = 0
     slot: u64
     caller: Caller
     route: Option<ftll.protocol.machine.Route> = .None
@@ -18,6 +20,8 @@ priv struct Session {
 }
 
 priv struct Broker {
+    joins: u64 = 0
+    client_wire: u64 = 1
     dream_check: i64 = 0
     sessions: Map<u64, Session>
     calls: Vec<Call> = []
@@ -66,7 +70,8 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
         Rejected { code, message } => return .Admit(.Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() }))
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Stop
     }
-    state.sessions.insert(slot, Session { slot, caller, route: if !peer.remote { .Some(.Local) } else if peer.endpoint.is_some() { .None } else { .Some(.Direct) }, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: h.name.clone(), satellite: h.role == .Satellite })
+    state.joins += 1
+    state.sessions.insert(slot, Session { slot, caller, software: h.software.clone(), joined: state.joins, route: if !peer.remote { .Some(.Local) } else if peer.endpoint.is_some() { .None } else { .Some(.Direct) }, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: h.name.clone(), satellite: h.role == .Satellite })
     state.revision += 1
     state.fleet = .None
     .Admit(.None)

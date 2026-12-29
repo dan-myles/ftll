@@ -165,6 +165,7 @@ pub fn run_with_fleet(config: Config, move subjects: Subjects) needs { FleetExtr
     if handed { settings.listen = .Some("loopback") }
     server.config = .Some(move settings)
     server.subjects = move subjects
+    std.sys.Fs.write_durable("$dir/update-ready","${std.sys.Process.pid()}",.Stable)?
     Ready.bound(port)
     server.listen_fleet(db, mut socket)?
 }

@@ -6,7 +6,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 
 | Reference | Blood files | Coverage |
 | --- | --- | --- |
-| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. QUIC binds the caller to its authenticated endpoint. Accurate revoke counts remain. |
+| `auth.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood), [listen.blood](listen.blood), [server.blood](server.blood) | TCP credentials, pairing and active-device checks. Active links check revocation on each turn. QUIC binds the caller to its authenticated endpoint. Device lists and revocations use live authenticated link counts. |
 | `auth/devices.rs` | [auth.blood](auth.blood), [devices.blood](devices.blood) | SQLite pairing codes, approvals, token hashes and key revocation. |
 | `auth/scopes.rs` | [scopes.blood](scopes.blood) | Command and request scope checks. Descriptive text remains. |
 | `auth/tests.rs` | [auth_tests.blood](auth_tests.blood), [scopes_tests.blood](scopes_tests.blood) | Coverage includes pairing replay, approvals, revocation, scope and registration checks. Live races remain. |
@@ -61,8 +61,8 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay in [fleet.blood](fleet.blood). |
 | `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
 | `release.rs` |  | Missing |
-| `release/apps.rs` |  | Missing |
-| `release/fleet.rs` |  | Missing |
+| `release/apps.rs` | [update_apps.blood](update_apps.blood) | Desktop offers pin the latest authenticated client generation. Driver integration pending. |
+| `release/fleet.rs` | [update_fleet.blood](update_fleet.blood) | Journal, attempt history, retry, recovery and canary selection. Driver integration pending. |
 | `schema.rs` | [schema.blood](schema.blood) | Construct migration sequence. |
 | `search/mod.rs` | [reports.blood](reports.blood) | Round-robin FTS results. Cancellation and parallel reads remain. |
 | `server/agents.rs` | [agents.blood](agents.blood) | One-shot Git and grep subscriptions with generation checks, deadlines, result limits and unsubscribe. Terminal attachment supports bidirectional IO. |

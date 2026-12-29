@@ -5,14 +5,14 @@ priv struct FlowWatch {
     time: u64 = 0
 }
 
-priv fn count_frame(mut totals: Map<u64, FlowTotals>, slot: u64, frame: ftll.link.Frame, sending: bool, bridges: Vec<Bridge>, generation: Option<u64>) {
+priv fn count_frame(mut totals: Map<u64, FlowTotals>, slot: u64, frame: ftll.link.Frame, sending: bool, bridges: Vec<Bridge>, generation: Option<u64>, tail: bool) {
     let index: u64 = 0
     let size = match frame {
         .Request(_, _, data) => 17 + data.len()
         .Reply(_, data) | .Error(_, data) => 13 + data.len()
         .Notify(data) => 5 + data.len()
         .LaneData(id, data) => {
-            index = ftll.link.slot(.Some(.Blob))
+            index = ftll.link.slot(.Some(if tail { .Tail } else { .Blob }))
             for bridge in bridges {
                 if (bridge.client == slot && bridge.down == id) || (generation == .Some(bridge.generation) && bridge.up == id) {
                     index = ftll.link.slot(.Some(bridge.kind))
@@ -144,7 +144,11 @@ priv fn publish_flows(mut watchers: Vec<Watcher>, state: Broker, listener: Liste
 priv fn meter(mut transport: Transport, state: Broker, slot: u64, frame: ftll.link.Frame, sending: bool) {
     let generation: Option<u64> = .None
     if state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) { generation = .Some(feed.cursor.generation) }
-    count_frame(mut transport.totals, slot, frame, sending, state.bridges, generation)
+    let tail = false
+    if frame is .LaneData(lane,_) && state.sessions.get_view(slot) is .Some(s) {
+        for t in s.tails { if t.lane == lane { tail = true; break } }
+    }
+    count_frame(mut transport.totals, slot, frame, sending, state.bridges, generation, tail)
 }
 
 priv fn meter_lanes(mut transport: Transport, state: Broker, slot: u64, output: Output) {

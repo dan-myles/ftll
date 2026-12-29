@@ -79,7 +79,7 @@ priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot
 }
 
 priv fn send_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
-    if !(frame is .LaneData(_, _)) { count_frame(mut transport.totals, slot, frame, true, [], .None) }
+    if !(frame is .LaneData(_, _)) { count_frame(mut transport.totals, slot, frame, true, [], .None, false) }
     send_unmetered(mut host, mut transport, slot, frame)
 }
 
@@ -224,6 +224,15 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
             }
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let result = turn(mut state, slot, input, listener, db)?
+            if input is .Hello(_,_) | .Left {
+                listener.device_links = Map.new()
+                for key in state.sessions.keys_view() {
+                    if state.sessions.get_view(key) is .Some(s) && s.caller is .Device { id,.. } {
+                        let count = listener.device_links.lookup(id) ?? 0
+                        listener.device_links.insert(id.clone(),count+1)
+                    }
+                }
+            }
             if input is .Frame(.Request(_, _, _)) | .Left { track_flows(mut watchers, state, slot) }
             meter_lanes(mut transport, state, slot, result)
             deliver(mut host, mut transport, slot, result, welcome)

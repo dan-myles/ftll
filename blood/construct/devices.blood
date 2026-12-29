@@ -27,7 +27,7 @@ pub fn devices(db: ftll.store.Db, listener: Listener) -> Vec<ftll.protocol.machi
             created: row[5].integer()?,
             last_seen: if row[6] is .Integer(at) { .Some(at) } else { .None },
             endpoint: if row[7] is .Blob(key) { .Some(std.enc.hex_str(key)) } else { .None },
-            phrase
+            links: listener.device_links.lookup(row[0].text()?) ?? 0, phrase
         }
         list.push(move device)
     }
@@ -42,7 +42,7 @@ priv fn device_request(db: ftll.store.Db, listener: Listener, caller: Caller, co
             for current in devices(db, listener)? {
                 if current.id.value != id { continue }
                 let _ = revoke(db, id, now)?
-                let closed: u32 = if caller is .Device { id: client, .. } && client == id { 1 } else { 0 }
+                let closed = current.links
                 return std.json.encode(ftll.protocol.CoreReply.Revoked { device: current.clone(), closed })
             }
             fail .Invalid

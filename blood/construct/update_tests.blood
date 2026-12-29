@@ -1,0 +1,27 @@
+namespace ftll.construct
+
+test "an unconfirmed satellite stops a rollout across restart until the right attempt is retried" {
+    provide { std.sys.Host } {
+        let root = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let fleet = Rollout { version: ftll.link.VERSION.clone() }
+        add_target(mut fleet,.Construct,"home",.Some(ftll.link.VERSION.clone()),1)
+        for name in ["one","two"] {
+            add_target(mut fleet,.Satellite { machine: ftll.protocol.MachineId { value: name.clone() } },name,.Some("0.0.1"),1)
+        }
+        assert next_offer(fleet) == .Some(1)
+        transition_update(mut fleet.rows[1],.Restarting,2)
+        checkpoint(root.path(),fleet)?
+        let .Some(resumed) = rollout_read(root.path(),3)? else { fail bad_request() }
+        assert next_offer(resumed).is_none()
+        observe_update(mut resumed.rows[1],ftll.link.VERSION,.Some("0.0.1"),false,60003)
+        assert resumed.rows[1].participant.progress is .Failed { .. } && next_offer(resumed).is_none()
+        let first = resumed.rows[1].participant.target.clone()
+        retry_target(mut resumed,first,1,60004)?
+        retry_target(mut resumed,first,1,60005)?
+        assert resumed.rows[1].participant.attempt == 2 && next_offer(resumed) == .Some(1)
+        observe_update(mut resumed.rows[1],ftll.link.VERSION,.Some(ftll.link.VERSION.clone()),true,60006)
+        assert next_offer(resumed) == .Some(2)
+        assert !newer("0.2.0+build2","0.2.0+build1") && !newer("0.1.0","0.2.0") && !newer("0.2.0","unknown")
+    }
+}

@@ -6,6 +6,7 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    priv device_links: Map<str,u32> = Map.new()
     priv reports: Map<str, MachineReport> = Map.new()
     pub software: str
     pub home: Option<ftll.protocol.MachineId> = .None
