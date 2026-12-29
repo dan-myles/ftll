@@ -1,0 +1,247 @@
+namespace ftll.satellite
+
+pub struct ForgeJob {
+    command: ftll.protocol.Command
+    project: ftll.protocol.Project
+    owner: Option<ftll.protocol.Thread> = .None
+    session: Option<ftll.backend.SessionId> = .None
+}
+
+pub struct ForgeResult {
+    reply: ftll.protocol.Reply = .Core(.Accepted)
+    event: Option<ftll.protocol.CoreEvent> = .None
+}
+
+priv fn plan_forge(db: ftll.store.Db, call: MachineCall) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let owner: Option<ftll.protocol.Thread> = .None
+    let session: Option<ftll.backend.SessionId> = .None
+    let project = match call.command {
+        .Core(.GitForge { thread } | .GitPrLink { thread,.. } | .GitPrUnlink { thread } | .GitPrRefresh { thread } | .GitPrWatch { thread,.. }) |
+        .Issues(.Plain(.Link { thread,.. })) => {
+            let current = changing(db,thread)?
+            if call.command is .Core(.GitPrWatch { watch: true,.. }) {
+                for mark in pr_marks(db,thread,"autopilot/")? {
+                    let step = std.json.decode<ftll.protocol.autopilot.Step>(mark[10..mark.len()]) catch { _ => fail ftll.store.Error.Invalid }
+                    if step is .Bind { active: true,.. } { fail ftll.protocol.RpcError.bad_request("Turn off Autopilot before starting Watch") }
+                }
+            }
+            owner = .Some(current.clone())
+            current.project.clone()
+        }
+        .Pulls(.Plain(.Guide { thread,project,.. })) => {
+            let current = thread_record(db,thread)?
+            if current.project != project { fail ftll.protocol.RpcError.bad_request("Choose a thread from this project") }
+            let .Some(value) = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? else {
+                fail move_conflict("This thread has no agent session")
+            }
+            session = .Some(ftll.backend.SessionId { value: move value })
+            owner = .Some(move current)
+            project.clone()
+        }
+        .Core(.GitPrResolve { project,.. }) | .Issues(.Act { project,.. }) | .Pulls(.Act { project,.. }) |
+        .Issues(.Plain(.List { project,.. } | .View { project,.. })) |
+        .Pulls(.Plain(.List { project,.. } | .View { project,.. } | .Diff { project,.. })) => project.clone()
+        _ => fail unsupported_feature("Unknown forge command")
+    }
+    .Forge(ForgeJob { project: project_record(db,project)?, command: call.command.clone(), owner: move owner, session: move session })
+}
+
+priv fn read_linked(rpc: ConstructRpc, project: ftll.protocol.ProjectId, move selector: ftll.protocol.PullSelector, watch: bool)
+    -> (ftll.protocol.PrInfo,ftll.protocol.ThreadPr) needs { std.sys.Clock } fails { ftll.protocol.RpcError, ftll.worktree.ForgeError } {
+    let reply = rpc.request<ftll.protocol.PullRead>(.Request(.RepoPullRead { project: project.clone(), selector: move selector, fresh: true }),60000)?
+    let .Found { view_,.. } = reply else { fail move_conflict("The Construct could not read this pull request") }
+    ftll.worktree.pull_info(view_,watch)?
+}
+
+priv fn pull_selector(input: str) -> ftll.protocol.PullSelector fails { ftll.protocol.RpcError } {
+    let text = input.trim()
+    if text.starts_with("https://") && text.len() <= 4096 { return .Url(text.clone()) }
+    let n = std.num.parse_u64(std.text.strip_prefix(text,"#") ?? text.clone()) ?? 0
+    if n == 0 { fail ftll.protocol.RpcError.bad_request("Choose a pull request number or URL") }
+    .Number(n)
+}
+
+priv fn thread_forge(worker: Worker, job: ForgeJob, owner: ftll.protocol.Thread, dir: str, managed: bool) -> ForgeResult
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Clock }
+    fails { ftll.protocol.RpcError, ftll.worktree.ForgeError, ftll.worktree.Error, std.sys.IoError } {
+    let id = owner.id
+    let .Some(rpc) = worker.rpc else { fail move_conflict("Connect to the Construct") }
+    match job.command {
+        .Core(.GitForge { .. }) => {
+            if managed { return ForgeResult { reply: rpc.call(.Request(.RepoForge),30000)? } }
+            ForgeResult { reply: .Core(.Forge { forge: ftll.worktree.local_forge(dir) }) }
+        }
+        .Core(.GitPrUnlink { .. }) => {
+            if owner.pr.is_none() { return ForgeResult {} }
+            ForgeResult { event: .Some(.ThreadPrUnlinked { thread: id.clone() }) }
+        }
+        .Core(.GitPrLink { pr,.. }) => {
+            let selector = pull_selector(pr)?
+            let (_,linked) = if managed { read_linked(rpc,job.project.id,move selector,false)? }
+                else { ftll.worktree.local_pull(dir,selector,false)? }
+            ForgeResult { event: .Some(.ThreadPrLinked { thread: id.clone(), pr: move linked }) }
+        }
+        .Core(.GitPrWatch { watch,.. }) => {
+            let .Some(current) = owner.pr else { fail ftll.protocol.RpcError { code: .NotFound, message: "No pull request is linked to this thread" } }
+            if current.watch == watch { return ForgeResult {} }
+            let next = current.clone()
+            next.watch = watch
+            ForgeResult { event: .Some(.ThreadPrUpdated { thread: id.clone(), pr: move next }) }
+        }
+        .Core(.GitPrRefresh { .. }) => {
+            let .Some(previous) = owner.pr else { return ForgeResult {} }
+            let (_,linked) = if managed { read_linked(rpc,job.project.id,.Number(previous.number),previous.watch)? }
+                else { ftll.worktree.local_pull(dir,.Number(previous.number),previous.watch)? }
+            if linked == previous { return ForgeResult {} }
+            ForgeResult { event: .Some(.ThreadPrUpdated { thread: id.clone(), pr: move linked }) }
+        }
+        .Issues(.Plain(.Link { number,.. })) => {
+            let issue: Option<ftll.protocol.ThreadIssue> = .None
+            if number is .Some(n) {
+                if n == 0 { fail ftll.protocol.RpcError.bad_request("Choose an issue number") }
+                if managed {
+                    issue = .Some(rpc.request<ftll.protocol.ThreadIssue>(.Request(.RepoIssueRead { thread: id.clone(), number: n }),60000)?)
+                } else {
+                    let page = ftll.worktree.gitlab(dir)?.issue(n)?
+                    issue = .Some(ftll.protocol.ThreadIssue { number: n, url: page.url.clone(), title: page.row.title.clone() })
+                }
+            }
+            if issue == owner.issue { return ForgeResult {} }
+            ForgeResult { event: .Some(.ThreadIssueSet { thread: id.clone(), issue: move issue }) }
+        }
+        _ => fail unsupported_feature("This forge action is unavailable")
+    }
+}
+
+priv fn review_guide(worker: Worker, job: ForgeJob, number: u64, head: str) -> ForgeResult
+    needs { std.sys.Clock, ftll.backend.Backend, MachineServices }
+    fails { ftll.protocol.RpcError, ftll.worktree.ForgeError, ftll.worktree.Error, ftll.backend.BackendError } {
+    let .Some(rpc) = worker.rpc else { fail move_conflict("Connect to the Construct") }
+    let .Some(owner) = job.owner else { fail ftll.worktree.ForgeError.Invalid }
+    let .Some(session) = job.session else { fail ftll.worktree.ForgeError.Invalid }
+    if !ftll.backend.Backend.capabilities().generate_text { fail unsupported_feature("This backend cannot write review guides") }
+    let model = owner.model.clone()
+    if model.is_none() { model = ftll.backend.Backend.models(job.project.path)?.default_model }
+    if model.is_none() { fail ftll.protocol.RpcError.bad_request("Choose a model for this thread") }
+    let project = job.project.id
+    let data = rpc.request<ftll.protocol.ReviewData>(.Request(.RepoReviewRead { project: project.clone(), read: .Page { number } }),60000)?
+    let page = ftll.worktree.review_source(data,number)?
+    let patch = rpc.request<ftll.protocol.ReviewData>(.Request(.RepoReviewRead { project: project.clone(), read: .Diff { number } }),60000)?
+    let .Diff { text } = patch else { fail ftll.worktree.ForgeError.Invalid }
+    let (files,_) = ftll.worktree.review_patches(text,false)?
+    let guide = ftll.worktree.guide(page,number,head,files)?
+    if selected_login(owner) is .Some(pin) {
+        let config = login_config(owner,pin) catch { _ => fail move_conflict("The selected login is unavailable") }
+        ftll.backend.Backend.configure(session,.Login { config, pin: .Some(pin.clone()), replay: false })?
+        model = .None
+    }
+    let answer = ftll.backend.Backend.generate_text(session,guide.prompt,model)?
+    let stops = guide.stops(answer.text)?
+    let latest = rpc.request<ftll.protocol.ReviewData>(.Request(.RepoReviewRead { project: project.clone(), read: .Head { number } }),60000)?
+    if !(latest is .Head { oid } && oid == head) { fail move_conflict("The pull request changed. Refresh before reviewing.") }
+    ForgeResult { reply: .Pulls(.Guide { head: head.clone(), stops: move stops }) }
+}
+
+priv fn forge_command(worker: Worker, job: ForgeJob) -> ForgeResult
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc, ftll.backend.Backend, MachineServices }
+    fails { ftll.protocol.RpcError, ftll.worktree.ForgeError, ftll.worktree.Error, std.sys.IoError, ftll.backend.BackendError } {
+    let root = resolve_project(job.project.path)?
+    let dir = root.clone()
+    if job.owner is .Some(owner) && owner.workspace is .Some(w) {
+        if !w.repositories.is_empty() || w.parked.is_some() { fail move_conflict("Choose a single active checkout") }
+        dir = w.path.clone()
+    }
+    ftll.worktree.validate_workspace(root,dir)?
+    let common = ftll.worktree.repository_lock_key(dir)?
+    let managed = ftll.worktree.upstream(dir,common.starts_with("${worker.data}/repos/"))?
+    if job.command is .Pulls(.Plain(.Guide { number,head,.. })) {
+        if !managed { fail unsupported_feature("Review guides require a GitHub pull request") }
+        return review_guide(worker,job,number,head)?
+    }
+    if job.owner is .Some(owner) { return thread_forge(worker,job,owner,dir,managed)? }
+    if job.command is .Core(.GitPrResolve { pr,.. }) {
+        let selector = pull_selector(pr)?
+        if managed {
+            let .Some(rpc) = worker.rpc else { fail move_conflict("Connect to the Construct") }
+            let (info,_) = read_linked(rpc,job.project.id,move selector,false)?
+            return ForgeResult { reply: .Core(.PullRequest { pr: move info }) }
+        }
+        let (info,_) = ftll.worktree.local_pull(dir,selector,false)?
+        return ForgeResult { reply: .Core(.PullRequest { pr: move info }) }
+    }
+    if managed { fail unsupported_feature("Ask the Construct to manage this repository") }
+    let lab = ftll.worktree.gitlab(dir)?
+    let reply: ftll.protocol.Reply = match job.command {
+        .Issues(.Plain(.List { filter,query,limit,.. })) => .Issues(.List { rows: lab.issues(filter,query,limit)? })
+        .Issues(.Plain(.View { number,.. })) => .Issues(.View { view_: lab.issue(number)? })
+        .Issues(.Act { number,act,.. }) => {
+            if act.invalid() is .Some(why) { fail ftll.protocol.RpcError.bad_request(why) }
+            lab.issue_act(number,act)?
+            .Core(.Accepted)
+        }
+        .Pulls(.Plain(.List { filter,query,limit,captain,.. })) => {
+            if captain.is_some() { fail unsupported_feature("Captain review requires GitHub") }
+            .Pulls(.List { rows: lab.pulls(filter,query,limit)? })
+        }
+        .Pulls(.Plain(.View { number,.. })) => {
+            let (page,_) = lab.pull(number)?
+            .Pulls(.View { view_: move page })
+        }
+        .Pulls(.Plain(.Diff { number,head,.. })) => .Pulls(lab.patch(number,head)?)
+        .Pulls(.Act { number,act,.. }) => {
+            if act.invalid() is .Some(why) { fail ftll.protocol.RpcError.bad_request(why) }
+            let (page,same) = lab.pull(number)?
+            if act is .Merge { head,.. } && head != page.head_oid { fail move_conflict("The merge request changed") }
+            lab.act(number,act,same)?
+            .Core(.Accepted)
+        }
+        _ => fail unsupported_feature("This forge action is unavailable")
+    }
+    ForgeResult { reply: move reply }
+}
+
+priv fn prepare_forge(worker: Worker, job: ForgeJob) -> Prepared
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc, ftll.backend.Backend, MachineServices }
+    fails { ftll.protocol.RpcError } {
+    let result = forge_command(worker,job) catch {
+        ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        ftll.worktree.ForgeError.Missing => fail unsupported_feature("Install the forge command line tool")
+        ftll.worktree.ForgeError.RateLimited => fail move_conflict("The forge is rate limiting requests. Try again later.")
+        ftll.worktree.ForgeError.Unsupported => fail unsupported_feature("The forge does not support this action")
+        _ => fail move_conflict("The forge could not complete the request. Check the remote and sign-in.")
+    }
+    .Forged(move result)
+}
+
+priv fn save_forge(db: ftll.store.Db, call: MachineCall, result: ForgeResult, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,call.request,{ =>
+        if result.event is .Some(event) {
+            if event is .ThreadPrUnlinked { thread } {
+                let owner = thread_record(db,thread) catch { _ => return .Err(.Store(.Invalid)) }
+                if owner.pr is .Some(pr) {
+                    let _ = db.execute("INSERT OR REPLACE INTO git_pr_marks(thread,key,at) VALUES(?1,?2,?3)",
+                        [.Text(thread.value.clone()),.Text("ignore:${pr.number}"),.Integer(now)]) catch { e => return .Err(.Store(e)) }
+                    let _ = db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND key=?2",
+                        [.Text(thread.value.clone()),.Text("watch:${pr.number}")]) catch { e => return .Err(.Store(e)) }
+                }
+            }
+            if call.command is .Core(.GitPrWatch { thread,watch }) && event is .ThreadPrUpdated { pr,.. } {
+                let key = "watch:${pr.number}"
+                let unmark = PrChange.Unmark { thread: thread.clone(), prefix: key.clone() }
+                unmark.write(db) catch { e => return .Err(.Store(e)) }
+                if watch {
+                    let mark = PrChange.Mark { thread: thread.clone(), key, at: now }
+                    mark.write(db) catch { e => return .Err(.Store(e)) }
+                }
+            }
+            if event is .ThreadPrLinked { thread,pr } {
+                let _ = db.execute("DELETE FROM git_pr_marks WHERE thread=?1 AND key=?2",
+                    [.Text(thread.value.clone()),.Text("ignore:${pr.number}")]) catch { e => return .Err(.Store(e)) }
+            }
+            let _ = append_event(db,event.clone(),now) catch { e => return .Err(.Store(e)) }
+        }
+        .Ok(result.reply.clone())
+    })?
+}

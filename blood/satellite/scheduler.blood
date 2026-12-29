@@ -11,6 +11,7 @@ priv struct Scheduler {
     upkeep: Vec<(ftll.protocol.ThreadId,bool)> = []
     retired: Vec<ftll.protocol.ThreadId> = []
     busy: StandIns = StandIns {}
+    watches: GitWatches = GitWatches {}
     activity: Activity = Activity {}
     captures: std.VecDeque<GitCapture> = std.VecDeque.new()
     capturing: Set<ftll.protocol.ThreadId> = Set.new()
@@ -255,6 +256,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
         .Upkeep(_,_) | .Ports(_,_,_) => fail ftll.store.Error.Invalid
+        .Sampled(thread,sample) => emit_git(mut run.watches,listener,thread,sample,now)?
         .Captured(job,tree) => {
             let _ = run.capturing.remove(job.thread)
             if tree is .Some(value) { save_capture(db,job,value)? }
@@ -340,6 +342,9 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             if result is .Ok(.Interrupted) && pending.call.command is .Transfer(.Freeze { .. }) {
                 run.stopping.insert(request.clone(),std.sys.Clock.now()+60000000000)
                 return
+            }
+            if result is .Ok(.WroteGit(_)) || result is .Ok(.Restored(_,_)) || result is .Ok(.Initialized(_)) {
+                if !run.watches.active.is_empty() { run.watches.wake = 0 }
             }
             let outcome = match result {
                 .Err(error) => refusal(db,pending.call,error)?

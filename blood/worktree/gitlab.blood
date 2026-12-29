@@ -157,3 +157,16 @@ pub fn GitLab.act(repo: GitLab, number: u64, action: ftll.protocol.PullsAct, sam
         _ => fail .Unsupported,
     }
 }
+
+pub fn GitLab.patch(repo: GitLab, number: u64, expected: Option<str>) -> ftll.protocol.PullsReply
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError, Error } {
+    if number == 0 { fail ForgeError.Invalid }
+    let path = "/merge_requests/$number"
+    let before = std.json.decode<MergeRequest>(api(repo,path,"GET",[])?) catch { _ => fail ForgeError.Invalid }
+    if before.iid != number || before.sha.is_none() || (expected.is_some() && expected != before.sha) { fail ForgeError.Invalid }
+    let text = api(repo,"$path/raw_diffs","GET",[])?
+    let after = std.json.decode<MergeRequest>(api(repo,path,"GET",[])?) catch { _ => fail ForgeError.Invalid }
+    if after.iid != number || after.sha != before.sha { fail ForgeError.Invalid }
+    let (files,cut) = review_patches(text,false)?
+    .Diff { files: move files, cut: .Some(cut) }
+}

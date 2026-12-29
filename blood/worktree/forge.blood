@@ -108,3 +108,32 @@ pub fn gh_view(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.En
     let fields = "number,url,title,state,updatedAt,closedAt,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles"
     cli(std.sys.Env.var("FTLL_GH") ?? "gh", dir, ["pr", "view", "$number", "--json", fields])?
 }
+
+pub fn local_forge(dir: str) -> ftll.protocol.Forge needs { std.sys.Process, std.sys.Env, std.os.Libc } {
+    let found: Option<GitLab> = try gitlab(dir)
+    let .Some(repo) = found else { return .Unknown }
+    match try cli(repo.bin,dir,["auth","status","--hostname",repo.host.clone()]) {
+        .Err(.Missing) => .GlabMissing
+        .Err(_) => .GlabSignedOut
+        .Ok(_) => .Ready { login: .None }
+    }
+}
+
+pub fn local_pull(dir: str, selector: ftll.protocol.PullSelector, watch: bool)
+    -> (ftll.protocol.PrInfo,ftll.protocol.ThreadPr)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError, Error, std.sys.IoError } {
+    let repo = gitlab(dir)?
+    let n = match selector {
+        .Number(n) => n
+        .Url(url) | .Branch(url) => repo.select_pull(url)? ?? 0
+    }
+    if n == 0 { fail ForgeError.Invalid }
+    let (page,same) = repo.pull(n)?
+    let row = page.row
+    let info = ftll.protocol.PrInfo { number: n, url: page.url.clone(), title: row.title.clone(), state: row.state,
+        head: row.head.clone(), base: row.base.clone(), author: row.author.clone(), body: page.body.clone(),
+        same_repo: same, additions: row.additions, deletions: row.deletions, files: page.files.len().to_u32() }
+    let linked = ftll.protocol.ThreadPr { number: n, url: page.url.clone(), title: row.title.clone(), state: row.state,
+        head: row.head.clone(), base: row.base.clone(), checks: row.checks, review: row.review, watch }
+    (move info,move linked)
+}

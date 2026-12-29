@@ -48,15 +48,19 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
             route_read(lanes,slot,job.clone())?
         }
         .Left(slot) => {
+            drop_watch(mut run.watches,slot,.None)
             stop_searches(listener,slot)
             let _ = run.clients.remove(slot)
             route_read(lanes,slot,job.clone())?
         }
         .Heartbeat(slot) | .Request(slot,_,_) | .Refresh(slot) => route_read(lanes,slot,job.clone())?
         .Read(output) => {
-            if output is .Search(search) {
+            if output is .Live(sub) {
+                if run.clients.contains(sub.slot) { watch_git(mut run.watches,listener,sub)? }
+            } else if output is .Search(search) {
                 if run.clients.contains(search.slot) { start_search(listener,lanes,queue,search)? }
             } else if output is .CancelSearch(slot,id,rpc) {
+                drop_watch(mut run.watches,slot,.Some(rpc))
                 stop_search(listener,slot,rpc)
                 listener.deliver(.Frames(slot,[answer(id,.Core(.Accepted))],false))?
             } else if output is .Blob(slot,rpc,request) {
@@ -64,7 +68,13 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
                     listener.deliver(.Frames(slot,[failure(rpc,move_conflict("Stream workers are busy"))],false))?
                 }
             } else if output is .Command(slot,rpc,call) {
-                if run.clients.contains(slot) && submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
+                if call.command is .Core(.GitRefresh { thread }) {
+                    let result = if db.thread(thread.value)?.is_some() {
+                        if !run.watches.active.is_empty() { run.watches.wake = 0 }
+                        answer(rpc,.Core(.Accepted))
+                    } else { failure(rpc,ftll.protocol.RpcError { code: .NotFound, message: "No such thread" }) }
+                    listener.deliver(.Frames(slot,[move result],false))?
+                } else if run.clients.contains(slot) && submit(mut run,slot,rpc,call) is .Some(reply) { listener.deliver(move reply)? }
             } else { listener.deliver(output.clone())? }
         }
         .CaughtUp(index) => {
@@ -165,9 +175,10 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             observe_commits(mut run,db,seq,now)?
             for index in 0..lanes.len() { notify_reader(mut run,lanes,index)? }
         }
+        sample_git(mut run.watches,db,queue,now)?
         advance_scripts(mut shells,listener,db,now)?
         let ports = std.num.min(shells.scripts.deadline,poll_scripts(mut shells,queue,now)?)
-        let wake = std.num.min(ports,std.num.min(run.activity.wake,run.busy.wake))
+        let wake = std.num.min(run.watches.wake,std.num.min(ports,std.num.min(run.activity.wake,run.busy.wake)))
         for request in run.stopping.keys_view() {
             if run.stopping.lookup(request) is .Some(deadline) { wake = std.num.min(wake,deadline) }
         }

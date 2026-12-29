@@ -21,6 +21,7 @@ priv enum Work {
     Upkeep(Upkeep)
     Ports(u32,i64)
     GitCapture(GitCapture,GitQuery)
+    GitSample(ftll.protocol.ThreadId,GitQuery)
     Reload
     Stage(UpdateRequest)
     Blob(u64,u64,ftll.protocol.PlainRequest)
@@ -45,6 +46,7 @@ priv enum Completion {
     Upkeep(Upkeep,Result<UpkeepActions,ftll.protocol.RpcError>)
     Ports(u32,i64,Option<Vec<u16>>)
     Captured(GitCapture,Option<str>)
+    Sampled(ftll.protocol.ThreadId,Option<ftll.protocol.GitStatus>)
     Reloaded(bool)
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
     BuildEnded
@@ -68,6 +70,10 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
         .Ports(pid,created) => {
             let ports: Option<Vec<u16>> = try ftll.scripts.listening(pid)
             .Some(.Ports(pid,created,move ports))
+        }
+        .GitSample(thread,query) => {
+            let status: Option<ftll.protocol.GitStatus> = try git_sample(query)
+            .Some(.Sampled(thread.clone(),move status))
         }
         .GitCapture(job,query) => {
             let tree: Option<str> = try capture_workspace(data,job,query)
@@ -215,6 +221,11 @@ priv fn work_loop(worker: Worker)
         if job is .ReportAccounts {
             report_accounts(worker)
             if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.Forge(plan)) {
+            let result = try prepare_forge(worker,plan)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
             continue
         }
         if job is .Prepare(request,.Folder(plan)) {

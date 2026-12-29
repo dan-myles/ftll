@@ -92,7 +92,9 @@ priv fn execute_git_job(data: str, dir: str, job: GitJob, managed: bool, link: v
                     let .Core(.Forge { forge }) = rpc.call(.Request(.RepoForge),30000)? else { fail move_conflict("Missing GitHub status") }
                     if forge.why() is .Some(reason) { fail unsupported_feature(reason) }
                 }
-            } else if action.opens_pr() { fail unsupported_feature("This checkout needs a pull request provider") }
+            } else if action.opens_pr() && !ftll.worktree.local_forge(dir).ready() {
+                fail unsupported_feature("Sign in to GitLab before opening a merge request")
+            }
             let opening: Option<ftll.worktree.NewPull> = match ftll.worktree.run_approved(dir,steps,mut done,mut hashes)? {
                 .Review(hooks) => return GitResult { reply: .Core(.PushHooks { hooks: move hooks }) }
                 .Publish(plan,request) => {
@@ -109,7 +111,12 @@ priv fn execute_git_job(data: str, dir: str, job: GitJob, managed: bool, link: v
                 .Open(request) => .Some(request.clone())
                 .Complete => .None
             }
-            if opening is .Some(request) {
+            if opening is .Some(request) && !linked {
+                let lab = ftll.worktree.gitlab(dir) catch { _ => fail move_conflict("Check the GitLab origin") }
+                let url = lab.create_pull(request) catch { _ => fail move_conflict("GitLab did not confirm the merge request") }
+                let (_,linked_pr) = ftll.worktree.local_pull(dir,.Url(move url),false) catch { _ => fail move_conflict("Refresh the merge request in GitLab") }
+                done.pr = .Some(move linked_pr)
+            } else if opening is .Some(request) {
                 let .Some(rpc) = link else { fail ftll.worktree.Error.Invalid }
                 let .Some(url) = job.project.remote else { fail ftll.worktree.Error.Invalid }
                 let _ = ftll.worktree.check_origin(dir,url)?

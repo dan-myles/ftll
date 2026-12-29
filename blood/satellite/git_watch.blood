@@ -1,0 +1,107 @@
+namespace ftll.satellite
+
+pub struct LiveGit {
+    slot: u64
+    rpc: u64
+    id: ftll.protocol.RequestId
+    thread: ftll.protocol.ThreadId
+    limit: u32
+    last: Option<ftll.protocol.GitStatus> = .None
+}
+
+priv struct GitWatches {
+    active: Vec<LiveGit> = []
+    running: Set<ftll.protocol.ThreadId> = Set.new()
+    due: Set<ftll.protocol.ThreadId> = Set.new()
+    wake: u64 = std.u64.MAX
+}
+
+priv fn drop_watch(mut watches: GitWatches, slot: u64, rpc: Option<u64>) {
+    let i = watches.active.len()
+    while i > 0 {
+        i -= 1
+        if watches.active[i].slot == slot && (rpc.is_none() || rpc == .Some(watches.active[i].rpc)) {
+            let _ = watches.active.remove(i) catch { std.NotFound { .. } => return }
+        }
+    }
+    if watches.active.is_empty() { watches.wake = std.u64.MAX; watches.due.clear() }
+}
+
+priv fn watch_git(mut watches: GitWatches, listener: Listener, sub: LiveGit) fails { ftll.link.LinkError } {
+    if watches.active.len() >= 512 {
+        listener.deliver(.Frames(sub.slot,[failure(sub.rpc,move_conflict("Too many active Git subscriptions"))],false))?
+        return
+    }
+    listener.deliver(.Frames(sub.slot,[answer(sub.rpc,.Core(.Subscribed))],false))?
+    let _ = watches.due.insert(sub.thread.clone())
+    watches.active.push(sub.clone())
+    if watches.wake == std.u64.MAX { watches.wake = 0 }
+}
+
+// One in-flight snapshot per thread, with at most two workers checking Git.
+// File changes outside FTLL are picked up even if the event log stays idle.
+priv fn sample_git(mut watches: GitWatches, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: u64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if watches.active.is_empty() { return }
+    if watches.wake <= now {
+        for sub in watches.active { let _ = watches.due.insert(sub.thread.clone()) }
+        watches.wake = now+5000000000
+    }
+    if watches.running.len() >= 2 || watches.due.is_empty() { return }
+    for id in watches.due.items() {
+        if watches.running.contains(id) { continue }
+        let plan = thread_git(db,id,.Diff(.Uncommitted)) catch {
+            ftll.protocol.RpcError { .. } => { let _ = watches.due.remove(id); continue }
+            e => fail e
+        }
+        let .Git(query) = plan else { fail ftll.store.Error.Invalid }
+        if queue.try_send(.GitSample(id.clone(),move query)) is .Err(_) { break }
+        let _ = watches.running.insert(id.clone())
+        let _ = watches.due.remove(id)
+        if watches.running.len() >= 2 { break }
+    }
+}
+
+priv fn git_sample(query: GitQuery) -> ftll.protocol.GitStatus
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let dir = query.checkout ?? resolve_project(query.project)?
+    let combined = ftll.protocol.GitStatus { workspace: dir.clone(), worktree: query.checkout.is_some(), repo: false,
+        ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0, at: 0 }
+    if query.members.len() == 1 {
+        let valid: Option<()> = try ftll.worktree.validate_workspace(query.project,dir)
+        if valid.is_none() { return move combined }
+        return ftll.worktree.status(dir,query.checkout.is_some(),0)
+    }
+    combined.repo = true
+    for target in git_targets(query,dir)? {
+        let state = ftll.worktree.status(target.dir,true,0)
+        combined.checkouts.push(ftll.protocol.CheckoutStatus { folder: target.folder.clone(), repo: state.repo,
+            changed: state.changed(), branch: state.branch.clone(), head: state.head.clone() })
+        combined.repo = combined.repo && state.repo
+        combined.staged += state.staged
+        combined.unstaged += state.unstaged
+        combined.untracked += state.untracked
+        combined.conflicted += state.conflicted
+        combined.ahead += state.ahead
+        combined.behind += state.behind
+    }
+    move combined
+}
+
+priv fn emit_git(mut watches: GitWatches, listener: Listener, thread: ftll.protocol.ThreadId, sample: Option<ftll.protocol.GitStatus>, now: i64)
+    fails { ftll.link.LinkError } {
+    let _ = watches.running.remove(thread)
+    let .Some(status) = sample else { return }
+    for i in 0..watches.active.len() {
+        let sub = watches.active[i]
+        if sub.thread != thread || sub.last == sample { continue }
+        let value = status.clone()
+        value.at = now
+        let feed = Subscription { id: sub.id.clone(), topic: .Thread(thread.clone()), max_frame: sub.limit }
+        let payload = notification(feed,.Plain(.Git { value: move value })) catch {
+            ftll.protocol.RpcError { .. } => { listener.deliver(.Stop(sub.slot))?; continue }
+        }
+        listener.deliver(.Frames(sub.slot,[.Notify(std.bytes.of_str(payload))],false))?
+        watches.active[i].last = sample.clone()
+    }
+}

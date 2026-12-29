@@ -20,6 +20,7 @@ priv enum ReadJob {
 }
 
 pub enum ReadResult {
+    Live(LiveGit)
     Search(GrepJob)
     CancelSearch(u64,u64,u64)
     Blob(u64,u64,ftll.protocol.PlainRequest)
@@ -53,6 +54,14 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
         .Plain(request) => {
             if terminal_request(request) || conn.peer == .Commander && (request is .BlobGet { .. } || request is .BlobPut { .. } || request is .DeviceWatch { .. } || request is .SceneWatch { .. }) {
                 return .Blob(slot,id,request.clone())
+            }
+            if request is .SubscribeLive { thread } {
+                if conn.feeds.contains(envelope.id) || conn.searches.contains(envelope.id) {
+                    fail ftll.protocol.RpcError { code: .Conflict, message: "Subscription ID is in use" }
+                }
+                let _ = thread_record(db,thread)?
+                conn.searches.insert(envelope.id.clone(),id)
+                return .Live(LiveGit { slot, rpc: id, id: envelope.id.clone(), thread: thread.clone(), limit: conn.limit })
             }
             if request is .SubscribeGrep { scope, query } {
                 if conn.feeds.contains(envelope.id) || conn.searches.contains(envelope.id) {

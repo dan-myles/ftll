@@ -145,7 +145,7 @@ priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: 
                 }
                 .Stop(owner) => if owner == slot { fail ftll.link.LinkError.Closed }
                 .Failed => fail ftll.link.LinkError.Closed
-                .Search(_) | .CancelSearch(_,_,_) | .Blob(_,_,_) | .Command(_,_,_) => fail ftll.link.LinkError.Protocol("Unexpected command result")
+                .Live(_) | .Search(_) | .CancelSearch(_,_,_) | .Blob(_,_,_) | .Command(_,_,_) => fail ftll.link.LinkError.Protocol("Unexpected command result")
             }
         }
         if std.sys.Clock.now() >= next {

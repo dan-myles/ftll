@@ -17,6 +17,7 @@ pub enum Preparation {
     Search(FileRoot,ftll.protocol.FilesCommand)
     Git(GitQuery)
     WriteGit(GitJob)
+    Forge(ForgeJob)
     Folder(FolderJob)
     PublishFolder(RegisteredFolder)
     Restore(RestoreJob)
@@ -45,6 +46,7 @@ pub enum Prepared {
     Catalog(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
     WroteGit(GitResult)
+    Forged(ForgeResult)
     Initialized(ftll.protocol.Project)
     Registered(RegisteredFolder)
     Pinned(RestoreWrite)
@@ -101,6 +103,8 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Core(.GitAction { thread, .. } | .GitSwitch { thread, .. } | .GitBranchCreate { thread, .. } | .GitWorktreeRemove { thread,.. }) |
         .Repo(.GitPull { thread }) => plan_git_write(db,call,thread)?
         .Repo(.GitRestorePlan { thread,.. } | .GitRestore { thread,.. } | .GitRestoreUndo { thread,.. }) => restore_job(db,call,thread)?
+        .Core(.GitForge { .. } | .GitPrLink { .. } | .GitPrRefresh { .. } | .GitPrResolve { .. } | .GitPrUnlink { .. } | .GitPrWatch { .. }) |
+        .Pulls(_) | .Issues(_) => plan_forge(db,call)?
         .Repo(.GitInit { project,.. } | .GitPublish { project,.. }) => folder_job(db,call,project)?
         .Repo(.GitHookPreview { hooks,index }) => {
             let read = GitRead.Hook(hooks.clone(),index)
@@ -233,7 +237,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
             _ => fail move_conflict("Check the restored files. The saved versions remain at ${write.job.kept}")
         }
-        .Folder(_) | .PublishFolder(_) => fail unsupported_feature("Connect to the satellite to manage Git repositories")
+        .Forge(_) | .Folder(_) | .PublishFolder(_) => fail unsupported_feature("Connect to the satellite to manage Git repositories")
         .WriteGit(job) => .WroteGit(write_git(data,job)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
@@ -357,6 +361,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
         }
         .Pinned(_) => fail ftll.store.Error.Invalid
         .Restored(write,notice) => finish_restore(db,call.request,write,notice,now)?
+        .Forged(result) => save_forge(db,call,result,now)?
         .Registered(_) => fail ftll.store.Error.Invalid
         .Initialized(project) => {
             upsert_git(db,project,now)?
