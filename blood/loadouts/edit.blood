@@ -58,6 +58,7 @@ priv fn edit(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.confi
         .LoadoutPut { loadout,expect } => {
             loadout.validate() catch { _ => fail invalid("Invalid loadout") }
             if loadout.name == "executor" { fail invalid("Executor is built in") }
+            for item in loadout.items { if item is .Mcp(server) { check_metadata(server)? } }
             let json = std.json.encode(loadout)
             if should_save(db,"config_loadouts",loadout.name,json,expect,ftll.protocol.config.MAX_LOADOUTS)? {
                 loads.insert(loadout.name.clone(),loadout.clone())
@@ -106,6 +107,7 @@ priv fn edit(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.confi
         }
         .McpPut { server,expect } => {
             server.validate() catch { _ => fail invalid("Invalid MCP server") }
+            check_metadata(server)?
             let json = std.json.encode(server)
             if should_save(db,"config_mcp",server.name,json,expect,1024)? {
                 let _ = db.execute("INSERT OR REPLACE INTO config_mcp(name,json,revision,updated_at) VALUES(?1,?2,?3,?4)",[.Text(server.name.clone()),.Text(move json),.Integer(rev.value.to_i64()),.Integer(now)])?

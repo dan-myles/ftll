@@ -19,6 +19,7 @@ priv fn answer(mut stream: http.HttpStream, id: u64) -> std.json.Value
             let .Some(frame) = move event else { fail backend() }
             defer frame.data.zeroize()
             let .Ok(msg) = try std.json.Value.parse(frame.data) else { continue }
+            defer wipe_json(move msg)
             if msg.get_view("id") is .Some(n) && n.as_u64() == .Some(id) {
                 let .Some(result) = msg.get_view("result") else { fail backend() }
                 return result.to_owned()
@@ -28,6 +29,7 @@ priv fn answer(mut stream: http.HttpStream, id: u64) -> std.json.Value
     let bytes = stream.read_all_bytes() catch { _ => fail backend() }
     defer bytes.zeroize()
     let msg = std.json.Value.parse_bytes(bytes) catch { _ => fail backend() }
+    defer wipe_json(move msg)
     let .Some(n) = msg.get_view("id") else { fail backend() }
     if n.as_u64() != .Some(id) { fail backend() }
     let .Some(result) = msg.get_view("result") else { fail backend() }
@@ -73,9 +75,10 @@ priv fn remote_test(db: ftll.store.Db, dir: str, url: str, headers: Map<str,str>
     }
     let session = ""
     defer session.zeroize()
-    let _ = post(url,resolved,mut session,INITIALIZE,1)?
+    wipe_json(post(url,resolved,mut session,INITIALIZE,1)?)
     let _ = post(url,resolved,mut session,INITIALIZED,0)?
     let list = post(url,resolved,mut session,LIST_TOOLS,2)?
+    defer wipe_json(move list)
     if !session.is_empty() { values.push(session.clone()) }
     tools(list,values)
 }

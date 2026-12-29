@@ -1,0 +1,59 @@
+namespace ftll.loadouts
+
+pub fn looks_secret(key: str, value: str) -> bool {
+    if value.trim().is_empty() || !ftll.protocol.config.secret_refs(value).is_empty() { return false }
+    let upper = std.text.ascii_upper_str(key)
+    for word in ["TOKEN","SECRET","PASSWORD","PASSWD","API_KEY","APIKEY","ACCESS_KEY","PRIVATE_KEY","CREDENTIAL","COOKIE","AUTHORIZATION","X-API-KEY","API-KEY"] {
+        if upper.contains(word) { return true }
+    }
+    if upper.ends_with("_KEY") || upper.ends_with("_PAT") { return true }
+    for prefix in ["sk-","sk_","ghp_","gho_","ghs_","ghu_","github_pat_","glpat-","xoxb-","xoxp-","AKIA","AIza","Bearer ","hf_","npm_","shpat_"] {
+        if value.starts_with(prefix) { return true }
+    }
+    if value.len() < 32 { return false }
+    let digit = false
+    let letter = false
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b >= '0' && b <= '9' { digit = true }
+        else if std.text.is_ascii_alnum(b) { letter = true }
+        else if b != '-' && b != '_' && b != '=' && b != '+' { return false }
+    }
+    digit && letter
+}
+
+pub fn sensitive_argument(arg: str) -> bool {
+    let lower = std.text.ascii_lower_str(arg)
+    defer lower.zeroize()
+    for flag in ["--token","--api-key","--password","--authorization","authorization: bearer ","--access-token","--client-secret"] {
+        if lower.contains(flag) { return true }
+    }
+    if lower.contains("://") && (lower.contains("@") || lower.contains("?")) { return true }
+    if (try arg.find("=")) is .Ok(split) && looks_secret(arg[0..split],arg[split+1..arg.len()]) { return true }
+    looks_secret("",arg)
+}
+
+// Catalog entries, inline servers and their revisions appear in public events.
+priv fn check_fields(fields: Map<str,str>) fails { ftll.construct.Rejected } {
+    for key in fields.keys_view() {
+        if fields.get_view(key) is .Some(value) && looks_secret(key,value) {
+            fail invalid("Use a secret reference for MCP credentials")
+        }
+    }
+}
+
+priv fn check_metadata(server: ftll.protocol.config.McpServer) fails { ftll.construct.Rejected } {
+    match server.transport {
+        .Local { command,env, .. } => {
+            for arg in command {
+                if sensitive_argument(arg) { fail invalid("Keep credentials out of MCP arguments") }
+            }
+            check_fields(env)?
+        }
+        .Remote { url,headers } => {
+            if url.contains("@") || url.contains("?") || url.contains("#") { fail invalid("Keep credentials out of MCP URLs") }
+            check_fields(headers)?
+        }
+        .Executor => ()
+    }
+}

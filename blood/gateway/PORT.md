@@ -12,7 +12,7 @@ the OpenSSL archive and system trust roots from ftll.link.
 | executor/mod.rs, store.rs | executor.blood, ftll.loadouts | host wiring |
 | executor/supervise.rs | supervise.blood | background restart, adoption and graceful shutdown. Real install untested |
 | executor/proxy.rs | proxy.blood | SSE events use Tail. Other responses are buffered up to the protocol limit |
-| executor/apps.rs | apps.blood | live deployment against Executor unverified |
+| executor/apps.rs | apps.blood | loopback deployment and receipt replay verified. Real Executor untested |
 
 Remote HTTP requires TLS except on loopback. Tests exercise local stdio,
 refusal of an untrusted certificate and a loopback session with SSE.

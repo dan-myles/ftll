@@ -1,0 +1,82 @@
+namespace ftll.gateway
+
+test "app deployment sends only a gateway capability and receipts retain neither credential" {
+    provide { std.sys.Host,std.os.Libc,ftll.link.OpenSsl,Https,std.tasks.PoolTasks,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium } {
+        let dir = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.loadouts.subject())?
+        subjects.register(ftll.loadouts.catalog_subject())?
+        subjects.register(ftll.loadouts.executor_subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let _ = ftll.vaults.change(db,vault,"create","KEY",.None,.Set { value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
+        let env: Map<str,str> = Map.new()
+        env.insert("AUTH","Bearer {secret:KEY}")
+        let server = ftll.protocol.config.McpServer { name: "example",transport: .Local { command: ["example"],env: move env,cwd: .None },disabled: false,broker: [] }
+        let headers: Map<str,str> = Map.new()
+        headers.insert("Authorization","Bearer synthetic-test")
+        let unsafe_server = ftll.protocol.config.McpServer { name: "bad",transport: .Remote { url: "https://example.invalid/mcp",headers: move headers },disabled: false,broker: [] }
+        let rejected: Option<str> = try ftll.loadouts.command(db,dir.path(),"unsafe",.McpPut { server: move unsafe_server },2)
+        assert rejected.is_none()
+        let _ = ftll.loadouts.command(db,dir.path(),"safe",.McpPut { server: move server },3)?
+        let gateway = bind(dir.path())?
+        defer std.sys.Net.close_quiet(move gateway)
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        persist(db,.Attach { url: "http://127.0.0.1:$port/mcp",key: .None })?
+        scope {
+            let mock = fork {
+                let until = std.sys.Clock.now()+60000000000
+                for step in 0..5 {
+                    if !(wait_for_io(listener.borrow().raw_fd(),-2,until) catch { _ => fail ftll.link.LinkError.Timeout }) { fail ftll.link.LinkError.Timeout }
+                    let fd = std.sys.Net.accept(listener) catch { _ => fail ftll.link.LinkError.Closed }
+                    defer std.sys.Net.close_quiet(move fd)
+                    let channel = ftll.link.Stream.socket(fd) catch { _ => fail ftll.link.LinkError.Closed }
+                    defer ftll.link.Stream.close(move channel)
+                    let head = ""
+                    while !head.ends_with("\r\n\r\n") {
+                        let byte = channel.read_exact(1,until)?
+                        head.push_scalar(byte[0].to_u32())
+                        assert head.len() < 4096
+                    }
+                    let length: u64 = 0
+                    for line in head.split("\r\n") {
+                        if std.text.ascii_lower_str(line).starts_with("content-length:") {
+                            length = std.num.parse_u64(line[15..line.len()].trim()) ?? 0
+                        }
+                    }
+                    assert length > 0 && length < 16384
+                    let bytes = channel.read_exact(length,until)?
+                    defer bytes.zeroize()
+                    let body = std.text.from_utf8_slice(bytes) catch { _ => fail ftll.link.LinkError.Closed }
+                    defer body.zeroize()
+                    assert !body.contains("synthetic-test")
+                    if step == 3 { assert body.contains("tools.executor.apps.deploy") && body.contains("/catalog/example/") }
+                    let result = match step {
+                        0 => r#"{"id":1,"result":{}}"#
+                        1 => ""
+                        2 => r#"{"id":2,"result":{"structuredContent":{"status":"completed","execution":{"value":{"ok":true,"value":{"version":"1"}}}}}}"#
+                        3 => r#"{"id":3,"result":{"structuredContent":{"status":"completed","execution":{"value":{"ok":true,"value":{"app":{"id":"app","slug":"demo"}}}}}}}"#
+                        _ => r#"{"id":4,"result":{"structuredContent":{"items":[{"path":"demo.echo"}]}}}"#
+                    }
+                    channel.write("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${result.len()}\r\nConnection: close\r\n\r\n$result",until)?
+                }
+            }
+            let result = try publish(db,dir.path(),"example","publish")
+            std.tasks.Task.join(move mock)?
+            let receipt = result?
+            assert receipt.contains("demo.echo")
+            assert publish(db,dir.path(),"example","publish")? == receipt
+            let token = capability(db,dir.path(),"example",false)?
+            defer token.zeroize()
+            for text in db.strings("SELECT json FROM events UNION ALL SELECT reply FROM catalog_receipts UNION ALL SELECT token FROM catalog_exposed",[])? {
+                assert !text.contains(token) && !text.contains("synthetic-test")
+            }
+        }
+    }
+}

@@ -73,6 +73,7 @@ priv fn operation(mut client: Client, path: str, input: str)
 priv fn deploy(mut client: Client, name: str, gateway: str, existing: str)
     -> ftll.protocol.catalog.Exposed needs { Network } fails { ftll.construct.Rejected } {
     let framework = operation(mut client,"tools.executor.framework.release","{}")?
+    defer wipe_json(move framework)
     let version = std.json.encode(required(framework,"version")?)
     let manifest = "{\"name\":\"ftll-$name\",\"private\":true,\"type\":\"module\",\"dependencies\":{\"apps\":$version,\"@modelcontextprotocol/sdk\":\"1.32.1\"}}"
     let code = source(gateway)
@@ -146,7 +147,7 @@ priv fn publish(db: ftll.store.Db, dir: str, name: str, request: str)
         client.headers.insert("authorization","Bearer $key")
         mask.push(key.clone())
     }
-    let _ = post(client.url,client.headers,mut client.session,INITIALIZE,1)?
+    wipe_json(post(client.url,client.headers,mut client.session,INITIALIZE,1)?)
     let _ = post(client.url,client.headers,mut client.session,INITIALIZED,0)?
     let token = capability(db,dir,name,true)?
     defer token.zeroize()
