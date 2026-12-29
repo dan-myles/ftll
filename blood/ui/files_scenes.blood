@@ -128,6 +128,14 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     .Some(move app)
 }
 
+pub fn files_scene_image(mut app: App, bytes: [u8]) {
+    let path = "docs/sounion-sunset.png"
+    app.files.browser.pending_path = path.clone()
+    browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent {
+        path, hash: "opened", size: bytes.len, body: .Image { mime: "image/png", base64: std.enc.base64_str(bytes, .Standard) }
+    } }))
+}
+
 priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
     let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Stream replies into the transcript",
         model: "Big pickle", thread: ftll.protocol.ThreadId { value: "thread" }, connection: "Connected" }
@@ -135,6 +143,7 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
     item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
     item(mut app, .AssistantMessage { streaming: false, text: "Deltas are joined on the daemon before they reach the app.\n\n1. The coalescer appends to the last delta for the same item.\n2. Anything else flushes the held delta first.\n3. The pump flushes every 33 ms." })
     app.files.browser.scope = .Some(browser_scope(app))
+    if name == "files-image" { return .Some(move app) }
     if name == "files-markdown" {
         let text = "# Event log\n\nStream replies into the transcript.\n\n## Storage\n\nUse a write-ahead log to keep readers moving while a turn is saved.\n\n> Back up the database before migrating."
         app.files.browser.pending_path = "README.md"
@@ -162,11 +171,15 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
                 ftll.protocol.GrepLine { line: 62, text: "pub enum FilesScope {", ranges: [[9, 19]] },
                 ftll.protocol.GrepLine { line: 78, text: "impl std.Json for FilesScope {", ranges: [[18, 28]] }
             ] }], done: .Some(ftll.protocol.GrepDone { searched: 480, skipped: 0 }) })
-    } else if name == "files-edit" || name == "files-code" || name == "files-conflict" {
+    } else if name == "files-edit" || name == "files-open-in" || name == "files-code" || name == "files-conflict" {
         let text = "namespace ftll.protocol\n\npub const MAX_FILE_ENTRIES: u64 = 5_000\npub const MAX_TEXT: u64 = 4 * 1024 * 1024\n\n@derive(Eq, Hash)\npub enum FilesScope {\n    Thread(ThreadId),\n    Project(ProjectId),\n}\n"
         app.files.browser.pending_path = "files.blood"
         browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "files.blood", hash: "opened", size: text.len(), body: .Text { text } } }))
-        if name != "files-code" { edit_document(mut app, .Edit(1)) }
+        if name == "files-open-in" {
+            browser_reply(mut app.files.browser, 2, .Workspace(.Editors { editors: [
+                ftll.protocol.Editor { id: "vscode", name: "Visual Studio Code" }, ftll.protocol.Editor { id: "zed", name: "Zed" }
+            ] }))
+        } else if name != "files-code" { edit_document(mut app, .Edit(1)) }
         if name == "files-conflict" {
             edit_document(mut app, .Line(1, 0, 2, "pub const MAX_FILE_ENTRIES: u64 = 6_000"))
             edit_document(mut app, .Save(1))

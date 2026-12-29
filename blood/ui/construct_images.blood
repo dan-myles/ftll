@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub enum PictureSource {
+    File(str)
     Export(str, Vec<u8>)
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
     Chart(str, u32)
@@ -10,6 +11,7 @@ pub enum PictureSource {
 
 @derive(Copy)
 pub enum PictureTarget {
+    File
     Export
     Ground
     Artifact
@@ -39,6 +41,12 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
+        .File(encoded) => {
+            if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
+                && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
+                (try image.decode(bytes, image.Caps { max_pixels: 16000000 })).ok()
+            } else { .None }
+        }
         .Export => { result.problem = "Saving requires a desktop window."; .None }
         .Chart(spec, width) => {
             match try ftll.chart.checked(spec) {
@@ -78,6 +86,13 @@ priv fn schedule_picture(mut app: App, target: PictureTarget, move source: Pictu
 
 pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     match result.target {
+        .File if app.files.image_job == .Some(result.serial) => {
+            app.files.image_job = .None
+            if app.files.browser.doc is .Some(doc) && app.files.image_serial == .Some(doc.serial)
+                && result.pixels is .Some(pixels) {
+                app.files.picture = ftll.design.upload(mut window, pixels)
+            }
+        }
         .Export => {
             if result.problem.is_empty() { app.notice = .Some("Saved PNG") }
             else { app.problem = result.problem.clone() }

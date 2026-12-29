@@ -40,6 +40,10 @@ pub fn main() -> u8 {
             if !name.is_empty() {
                 let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
                 if (name == "visual-html" || name == "visual-diagram" || name == "visual-expanded") && !example_visual(mut scene, name, dark) { return 2 }
+                if name == "files-image" {
+                    let .Ok(bytes) = try std.sys.Fs.read("${design_assets()}/backdrop/sounion-sunset.png") else { return 2 }
+                    ftll.ui.files_scene_image(mut scene, bytes)
+                }
                 if name.starts_with("thread-3d") && !lighthouse(mut scene) { return 2 }
                 if name == "fleet-devices-live" {
                     let .Ok(clip) = try std.sys.Fs.read("blood/video/examples/screen.h264") else { return 2 }

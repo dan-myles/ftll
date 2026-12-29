@@ -10,6 +10,7 @@ pub struct FilesArea {
     feedback: FeedbackPanel = FeedbackPanel {}
     scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
+    image_job: Option<u64> = .None
     image_serial: Option<u64> = .None
     picture: Option<ftll.design.Art> = .None
     finder: Browser = Browser {}
@@ -340,11 +341,15 @@ priv fn files_area_window(mut app: App, mut window: ui.Window) -> bool needs { u
         if app.files.picture is .Some(old) { window.release_image(old.id) }
         app.files.picture = .None
         app.files.image_serial = picture
-        if picture.is_some() && b.doc is .Some(d) && d.file.body is .Image { base64, .. }
-            && base64.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
-            && (try std.enc.base64_decode_vec(base64, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE
-            && (try image.decode(bytes, image.Caps { max_pixels: 16000000 })) is .Ok(pixels) {
-            app.files.picture = ftll.design.upload(mut window, pixels)
+        app.files.image_job = .None
+        if picture.is_some() && std.mem.replace(mut app.files.browser.doc, .None) is .Some(doc) {
+            if doc.file.body is .Image { mime, .. } {
+                let stub = ftll.protocol.FilesBody.Image { mime: mime.clone(), base64: "" }
+                if std.mem.replace(mut doc.file.body, move stub) is .Image { base64: encoded, .. } {
+                    app.files.image_job = .Some(schedule_picture(mut app, .File, .File(move encoded)))
+                }
+            }
+            app.files.browser.doc = .Some(move doc)
         }
         return true
     }

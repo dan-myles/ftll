@@ -141,7 +141,7 @@ priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
         .Image { mime, .. } => {
             if app.files.image_serial == .Some(id) && app.files.picture is .Some(art) {
                 ftll.design.artwork(mut v, "image", art, std.num.min(v.width(), v.height() / art.aspect))
-            } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) { "Image preview unavailable" } else { "Loading image…" }, mime) }
+            } else { ftll.design.heading(mut v, t, "image", if app.files.image_serial == .Some(id) && app.files.image_job.is_none() { "Image preview unavailable" } else { "Loading image…" }, mime) }
         }
     }
     for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }
