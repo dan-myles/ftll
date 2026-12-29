@@ -31,7 +31,7 @@ jobs:
           sed -i.bak 's/^pub const VERSION: str = .*/pub const VERSION: str = "99.0.0"/' blood/link/build.blood
           toolchain/blood build ftll.cli.main --release -o "$RUNNER_TEMP/ftll"
           codesign --force --sign - --timestamp=none "$RUNNER_TEMP/ftll"
-          clang -fobjc-arc -framework Cocoa scripts/blood-release/security-window.m -o "$RUNNER_TEMP/security-window"
+          clang -fobjc-arc -framework Cocoa -framework Security scripts/blood-release/security-window.m -o "$RUNNER_TEMP/security-window"
           python3 -B scripts/blood-release/keychain.py download
       - name: Leave the launch agent unattended during replacement
         if: runner.environment == 'github-hosted'

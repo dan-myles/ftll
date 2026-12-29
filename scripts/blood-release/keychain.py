@@ -41,8 +41,7 @@ def download(root):
                             f"https://github.com/dan-myles/ftll/releases/download/{tag}/{name}"], check=True)
 
 
-def check_item(account=None):
-    login = Path.home() / "Library/Keychains/login.keychain-db"
+def check_item(login, account=None):
     default = subprocess.check_output(["security", "default-keychain", "-d", "user"], text=True)
     if Path(default.strip().strip('"')) != login:
         raise RuntimeError("Expected the runner's login keychain")
@@ -78,7 +77,12 @@ def drill(stack, root, home, successor):
     if digest(old) == digest(candidate):
         raise RuntimeError("Expected distinct builds")
     print(OLD, "to", successor, version)
-    check_item()
+    login = Path.home() / "Library/Keychains/login.keychain-db"
+    check_item(login)
+    locked = subprocess.run([root / "security-window", "locked"], **QUIET).returncode
+    if locked not in (0, 1):
+        raise RuntimeError("Cannot determine login keychain status")
+    print("Hosted login keychain locked", bool(locked))
     if observe(root):
         raise RuntimeError("Security window already present")
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Handler))
@@ -108,18 +112,54 @@ def drill(stack, root, home, successor):
     del remote["FTLL_KEYCHAIN"]
     opts = dict(env=remote, cwd=peer)
     name = "probe-" + secrets.token_hex(5)
-    try:
-        join = subprocess.run([exe, "join", pairing["link"], "--name", name], capture_output=True,
-                              timeout=60, **opts)
-    except subprocess.SubprocessError:
-        raise RuntimeError("Join did not complete") from None
-    if join.returncode or b"The device token is in the macOS Keychain." not in join.stdout:
+    def join_once(limit):
+        try:
+            with subprocess.Popen([exe, "join", pairing["link"], "--name", name], stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, **opts) as joining:
+                try:
+                    deadline = time.monotonic() + limit
+                    while time.monotonic() < deadline:
+                        try:
+                            output, _ = joining.communicate(timeout=0.3)
+                            return joining.returncode == 0 and b"in the macOS Keychain." in output
+                        except subprocess.TimeoutExpired:
+                            if observe(root):
+                                print("Security window during initial Rust pairing")
+                                return False
+                    print("Rust pairing timed out")
+                    return False
+                finally:
+                    if joining.poll() is None:
+                        joining.kill()
+        except subprocess.SubprocessError:
+            raise RuntimeError("Join did not complete") from None
+
+    joined = join_once(15)
+    if not joined and locked:
+        # Leave the runner's locked login keychain intact. Give the same user
+        # a fresh file keychain with the default item access policy.
+        print("Testing a separate unlocked default keychain")
+        wait_for("Dismissal after join exit", lambda: not observe(root))
+        login = home / "disposable.keychain-db"
+        password = secrets.token_hex(32)
+        for args in [["create-keychain", "-p", password, login],
+                     ["list-keychains", "-d", "user", "-s", login],
+                     ["default-keychain", "-d", "user", "-s", login],
+                     ["unlock-keychain", "-p", password, login]]:
+            try:
+                if subprocess.run(["security", *args], timeout=10, **QUIET).returncode:
+                    raise RuntimeError("Could not prepare disposable keychain")
+            except subprocess.SubprocessError:
+                raise RuntimeError("Keychain setup timed out") from None
+        check_item(login)
+        joined = join_once(30)
+    if not joined:
         raise RuntimeError("Rust did not store the pairing in the macOS Keychain")
     record = folder / "commander.json"
     original = record.read_bytes()
     account = json.loads(original)["fingerprint"] + ".satellite." + name
-    check_item(account)
-    print("Published Rust stored a fresh satellite pairing in the login keychain")
+    check_item(login, account)
+    print("Published Rust stored a fresh satellite pairing in", login.name)
 
     def online(number):
         sub = f"fleet-{number}"
@@ -177,7 +217,7 @@ def drill(stack, root, home, successor):
     os.kill(int(pid), 0)
     if online(13) != (machine, OLD[1:] if restored else version):
         raise RuntimeError("Different machine or version")
-    check_item(account)
+    check_item(login, account)
     if record.read_bytes() != original or any((folder / "keychain").rglob("*")):
         raise RuntimeError("Pairing changed or a file fallback exists")
     print("Same satellite authenticated on", "original" if restored else "successor", "without file fallback")
