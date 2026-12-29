@@ -77,6 +77,9 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
         run.fleet.next = 0
         refresh_fleet(mut run.fleet,queue,std.sys.Clock.now())
     }
+    if (job is .Open(_,.Commander,_) || job is .Heartbeat(_)) && std.sys.Clock.now() >= run.scene_scan {
+        if queue.try_send(.LookScenes(!run.adopted)) is .Ok(_) { run.scene_scan = std.u64.MAX }
+    }
     let applied = job is .Done(.Prepared(_,.Ok(.Machine(result)))) && result.reply is .Account(.Applied { .. })
     if run.agents && run.account_scan != std.u64.MAX && (applied || (job is .Heartbeat(_) && std.sys.Clock.now() >= run.account_scan)) {
         if queue.try_send(.ReportAccounts) is .Ok(_) { run.account_scan = std.u64.MAX }

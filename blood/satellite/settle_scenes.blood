@@ -1,0 +1,56 @@
+namespace ftll.satellite
+
+// Save and publish while the session still exists. A failed publication
+// must leave a session for the next pass, including after process restart.
+priv fn settle_scene(db: ftll.store.Db, rpc: ConstructRpc, data: str, session: str)
+    needs { ftll.devices.SceneHost, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl }
+    fails { ftll.store.Error, std.os.Errno, std.sys.IoError, ftll.devices.SceneError, ftll.protocol.RpcError } {
+    let .Ok(guard) = try scene_guard(data,session) else { return }
+    defer std.sys.Fs.close_quiet(move guard)
+    let .Some(record) = scene_snapshot(rpc,session) else { return }
+    if !record.open || record.busy.is_some() { return }
+    let existing: Option<ftll.protocol.Thread> = if db.thread(record.owner.value)? is .Some(raw) {
+        .Some(std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid })
+    } else { .None }
+    let idle = std.sys.Clock.now().saturating_sub(record.touched)/1000000000
+    if !ftll.devices.should_settle(existing,idle) { return }
+    if existing.is_some() {
+        refuse_moving(db,record.owner)?
+        let root = file_root(db,.Thread(record.owner.clone()))?
+        if root.path != record.workspace.path || current_slot(rpc) == 0 { return }
+        let dir = std.os.DirFd.open_dir_nofollow(root.canonical()?)?
+        defer dir.close_quiet()
+        let saved = record.scene.finish(dir)?
+        if !publish_scene(rpc,record,record.scene.stage(.None),saved) { return }
+    }
+    record.scene.end()?
+    std.sync.Shared.with_mutex(rpc.calls) { mut state => let _ = state.scenes.remove(session) }
+}
+
+priv fn look_scenes(worker: Worker, rpc: ConstructRpc, adopt: bool) -> bool
+    needs { ftll.devices.SceneHost, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } {
+    if !scene_enabled(worker.data) { return false }
+    let .Ok(db) = try ftll.store.connect("${worker.data}/$DATABASE",false) else { return false }
+    defer ftll.store.close(move db)
+    if adopt {
+        let listed: Option<Vec<str>> = try ftll.devices.listed_scenes(worker.data)
+        let .Some(sessions) = listed else { return false }
+        if !sessions.is_empty() {
+            let .Ok(ids) = try db.strings("SELECT id FROM threads",[]) else { return false }
+            for id in ids {
+                let thread = ftll.protocol.ThreadId { value: id.clone() }
+                let session = ftll.devices.session_name(thread)
+                if !sessions.contains(session) { continue }
+                let root: Option<FileRoot> = try file_root(db,.Thread(thread.clone()))
+                if root is .Some(found) { adopt_scene(rpc,worker.data,thread,found,session) }
+            }
+        }
+    }
+    let open = std.sync.Shared.with_mutex(rpc.calls) { mut state => state.scenes.keys() }
+    for session in open {
+        if worker.receiver.is_closed() { break }
+        let attempted: Option<()> = try settle_scene(db,rpc,worker.data,session)
+        if attempted.is_none() { continue }
+    }
+    true
+}

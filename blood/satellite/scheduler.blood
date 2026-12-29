@@ -13,6 +13,8 @@ priv struct Scheduler {
     restarting: bool = false
     staging: bool = false
     builds: u64 = 0
+    scene_scan: u64 = 0
+    adopted: bool = false
     account_scan: u64 = 0
     fleet: FleetCache = FleetCache {}
     state: Orchestrator
@@ -171,6 +173,10 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         .Staged(_,_) => fail ftll.store.Error.Invalid
         .Reloaded(success) => report_restart(mut run,listener,success)?
         .BuildEnded => run.builds -= 1
+        .ScenesChecked(ok) => {
+            run.scene_scan = std.sys.Clock.now()+60000000000
+            run.adopted = ok
+        }
         .AccountsReported => run.account_scan = std.sys.Clock.now()+30000000000
         .Tool(tool) => publish_tool(mut run,listener,queue,tool)?
         .Detected(labels) => detected(mut run,listener,labels)?

@@ -13,6 +13,7 @@ priv enum LaneAction {
     Send(u64,Vec<u8>)
     Receive(u64)
     Monitor(u64)
+    PollInput(u64)
     Ready(u64)
     Finish(u64)
     FinishViewer(u64)
@@ -78,7 +79,7 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
             let .Some(chunk) = link.lanes.send(id,bytes)? else { return .None }
             link.write(stream,chunk)?
         }
-        .Receive(id) => {
+        .Receive(id) | .PollInput(id) => {
             let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }
             if buffer.chunks.pop_front() is .Some(bytes) {
                 if link.lanes.consume(id,bytes.len())? is .Some(grant) { link.write(stream,grant)? }
@@ -90,6 +91,7 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
                 return .Some(.End)
             }
             bridge.buffers.insert(id,move buffer)
+            if action is .PollInput(_) { return .Some(.Done) }
             return .None
         }
         .Monitor(id) => {

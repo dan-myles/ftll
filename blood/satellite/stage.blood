@@ -1,0 +1,82 @@
+namespace ftll.satellite
+
+priv fn adopt_scene(rpc: ConstructRpc, data: str, thread: ftll.protocol.ThreadId, root: FileRoot, session: str)
+    needs { ftll.devices.SceneHost, std.sys.Clock } {
+    let .Ok(guard) = try scene_guard(data,session) else { return }
+    defer std.sys.Fs.close_quiet(move guard)
+    let scene = ftll.devices.Scene.new(data,thread,true,ftll.devices.installed(data))
+    let record = LocalScene { owner: thread.clone(), scene, workspace: root.clone(), touched: std.sys.Clock.now(), open: true }
+    std.sync.Shared.with_mutex(rpc.calls) { mut state =>
+        if !state.scenes.contains(session) { state.scenes.insert(session.clone(),record.clone()) }
+    }
+}
+
+priv fn scene_snapshot(rpc: ConstructRpc, session: str) -> Option<LocalScene> {
+    std.sync.Shared.with_mutex(rpc.calls) { mut state => state.scenes.lookup(session) }
+}
+
+priv fn pump_stage(worker: Worker, rpc: ConstructRpc, slot: u64, id: u64, thread: ftll.protocol.ThreadId, session: str)
+    needs { ftll.devices.SceneHost, std.sys.Clock } fails { ftll.blobs.Error } {
+    let _ = lane_call(rpc,slot,.Ready(id),lane_limit())?
+    let viewer = ftll.devices.Viewer.new()
+    let previous: Option<ftll.protocol.SceneStage> = .None
+    let pending: Vec<u8> = []
+    let ended = false
+    while !worker.receiver.is_closed() {
+        // Coalesce a burst of drag and resize messages before rendering.
+        for _ in 0..16 {
+            let input = lane_call(rpc,slot,.PollInput(id),lane_limit())?
+            if input is .End { ended = true; break }
+            let .Data(bytes) = input else { break }
+            pending.append_copy(bytes)
+            loop {
+                let .Some(event) = ftll.protocol.SceneUp.take(mut pending) catch { _ => fail ftll.blobs.Error.Invalid } else { break }
+                viewer.view.apply(event)
+            }
+        }
+        let .Some(record) = scene_snapshot(rpc,session) else { break }
+        if record.owner != thread { break }
+        let stage = record.scene.stage(record.busy)
+        if previous != .Some(stage.clone()) {
+            let packet = record.scene.stage_packet(record.busy) catch { _ => fail ftll.blobs.Error.Invalid }
+            lane_write(rpc,slot,id,packet,lane_limit())?
+            if previous is .Some(old) && old.takes != stage.takes { viewer.view.pending = .Some(.Final) }
+            previous = .Some(move stage)
+        }
+        if record.open && record.busy.is_none() && viewer.view.pending.is_some() {
+            if (try scene_guard(worker.data,session)) is .Ok(guard) {
+                defer std.sys.Fs.close_quiet(move guard)
+                let frame: Option<Option<Vec<u8>>> = try viewer.next(record.scene)
+                if frame is .Some(.Some(bytes)) { lane_write(rpc,slot,id,bytes,lane_limit())? }
+            }
+        }
+        std.time.sleep(std.time.millis(if ended { 200 } else { 40 }))
+    }
+    let _ = lane_call(rpc,slot,.FinishViewer(id),lane_limit())?
+}
+
+priv fn stage_job(worker: Worker, rpc: ConstructRpc, slot: u64, request: u64, thread: ftll.protocol.ThreadId)
+    needs { ftll.devices.SceneHost, std.sys.Clock, ftll.store.Sqlite } fails { ftll.protocol.RpcError } {
+    let seat = screen_seat(worker.data)?
+    defer std.sys.Fs.close_quiet(move seat)
+    if !scene_enabled(worker.data) { fail unsupported_feature("3D is off or Baku is unavailable") }
+    let absent = ftll.protocol.RpcError { code: .NotFound, message: "This thread has no open scene" }
+    let session = ftll.devices.session_name(thread)
+    let db = ftll.store.connect("${worker.data}/$DATABASE",false) catch { _ => fail absent.clone() }
+    defer ftll.store.close(move db)
+    let root = file_root(db,.Thread(thread.clone())) catch { _ => fail absent.clone() }
+    if scene_snapshot(rpc,session).is_none() {
+        let sessions: Option<Vec<str>> = try ftll.devices.listed_scenes(worker.data)
+        if sessions is .Some(names) && names.contains(session) { adopt_scene(rpc,worker.data,thread,root,session) }
+    }
+    let .Some(record) = scene_snapshot(rpc,session) else { fail absent.clone() }
+    if record.owner != thread || record.workspace.path != root.path { fail absent.clone() }
+    let ticket = offer_lane(rpc,slot,.Stage,.None) catch { _ => fail move_conflict("Cannot open the stage") }
+    let id = ticket.lane.value
+    let response = answer(request,.Fleet(.Watching { ticket }))
+    let complete: Option<()> = try {
+        let _ = lane_call(rpc,slot,.Answer(move response),lane_limit())?
+        pump_stage(worker,rpc,slot,id,thread,session)?
+    }
+    if complete.is_none() { let _ = lane_call(rpc,slot,.Reset(id),lane_limit()) ?? .End }
+}
