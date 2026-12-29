@@ -55,12 +55,22 @@ pub fn inspect_project(mut project: ftll.protocol.Project, mark_missing: bool) n
     project.repo = if project.remote is .Some(url) { ftll.protocol.RepoKey.parse(url) } else { .None }
 }
 
-pub fn register_project(db: ftll.store.Db, request: ftll.protocol.RequestId, project: ftll.protocol.Project) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn register_project(db: ftll.store.Db, request: ftll.protocol.RequestId, project: ftll.protocol.Project, attach: bool = false) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,request,{ =>
         let previous = db.project_by_path(project.path) catch { e => return .Err(.Store(e)) }
         if previous is .Some(json) {
             let found = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
+            if attach && found.id != project.id {
+                return .Err(.Refused(move_conflict("${project.path} is already project ${found.name} on this machine")))
+            }
             return .Ok(.Core(.Project(move found)))
+        }
+        if attach {
+            let other = db.project(project.id.value) catch { e => return .Err(.Store(e)) }
+            if other is .Some(json) {
+                let found = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
+                return .Err(.Refused(move_conflict("This machine already holds ${found.name} at ${found.path}")))
+            }
         }
         let _ = append_event(db,.ProjectAdded(project.clone()),project.created_at) catch { e => return .Err(.Store(e)) }
         .Ok(.Core(.Project(project.clone())))

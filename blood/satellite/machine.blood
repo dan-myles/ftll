@@ -13,7 +13,7 @@ pub struct MachineCall {
 pub fn MachineCall.authorize(call: MachineCall) fails { ftll.protocol.RpcError } {
     if call.peer == .Commander { return }
     match call.command {
-        .Core(.ScratchCreate { .. }) | .Config(.Apply { .. }) | .Transfer(_) | .Repos(_) | .Build(_) | .Device(_) | .Credentials(_) | .Provider(_) |
+        .Core(.ScratchCreate { .. } | .ProjectAttach { .. }) | .Config(.Apply { .. }) | .Transfer(_) | .Repos(_) | .Build(_) | .Device(_) | .Credentials(_) | .Provider(_) |
         .Update(.Apply { .. }) | .Update(.Release { .. }) | .Update(.Opencode { .. }) =>
             fail ftll.protocol.RpcError { code: .Forbidden, message: "Only the connected construct can make this request" }
         _ => ()

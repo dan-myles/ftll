@@ -26,7 +26,7 @@ pub enum Preparation {
     Restore(RestoreJob)
     ApplyRestore(RestoreWrite)
     Initialize(str,Option<str>)
-    Add(str)
+    Add(str,Option<ftll.protocol.ProjectId>)
     Delete(Option<str>)
     Scratch(Option<str>,ftll.protocol.RuntimeMode)
     Files(FileRoot,ftll.protocol.FilesCommand)
@@ -149,7 +149,11 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         }
         .Core(.ScratchCreate { model }) => .Scratch(model.clone(),mode_for_creation(db)?)
         .Repo(.ProjectCreate { name,parent,.. }) => .Initialize(name.clone(),parent.clone())
-        .Core(.ProjectAdd { path }) => .Add(path.clone())
+        .Core(.ProjectAdd { path }) => .Add(path.clone(),.None)
+        .Core(.ProjectAttach { project,path }) => {
+            check_project_id(project)?
+            .Add(path.clone(),.Some(project.clone()))
+        }
         .Core(.ThreadMoveProject { thread, project, model, .. }) => {
             let (source,target) = relocation(db,thread,project)?
             .Relocate(move source,move target,model.clone())
@@ -295,8 +299,12 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
             _ => fail move_conflict("Could not prepare the project folder")
         }
-        .Add(path) => {
-            let project = new_project(resolve_project(path)?,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a project ID") }
+        .Add(path,id) => {
+            let canonical = resolve_project(path)?
+            let project = match id {
+                .Some(existing) => project_with_id(existing,canonical,now)
+                .None => new_project(canonical,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a project ID") }
+            }
             inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
             .Project(move project)
         }
@@ -399,7 +407,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             "{\"Ok\":${std.json.encode(reply)}}"
         }
         .CreatedProject(project,note) => register_created(db,call.request,project,note)?
-        .Project(project) => register_project(db,call.request,project)?
+        .Project(project) => register_project(db,call.request,project,call.command is .Core(.ProjectAttach { .. }))?
         .Created(thread) => commit_thread(db,call.request,thread)?
         .Message(message,delivery) => commit_message(db,call.request,message,delivery,now,limit)?
         .Answered(reply) => commit_answer(db,call.request,reply,now)?

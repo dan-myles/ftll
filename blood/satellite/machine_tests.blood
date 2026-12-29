@@ -7,3 +7,35 @@ test "transfer authorization comes from the link even when the caller knows the 
     call.peer = .Commander
     call.authorize()?
 }
+
+test "only the Construct can attach a checkout and neither side of the mapping can be reassigned" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite, WithoutAgent, Unavailable } {
+        let root = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move root)
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let leases = Vec.new_linear<ftll.files.EditorLease>()
+        defer Vec.drain_with(move leases) { move lease => lease.close() }
+        let id = ftll.protocol.ProjectId { value: "prj_shared" }
+        let path = root.path()
+        let call = MachineCall { peer: .Client,request: ftll.protocol.RequestId { value: "attach" },
+            command: .Core(.ProjectAttach { project: id.clone(),path: "$path/." }) }
+        assert (try call.authorize()) is .Err(ftll.protocol.RpcError { code: .Forbidden,.. })
+        call.peer = .Commander
+        let work = plan_call(db,call)?
+        let prepared = prepare_call(mut leases,path,work,.None,1)?
+        let receipt = commit_call(db,call,prepared,1,.None)?
+        let .Some(raw) = db.project(id.value)? else { fail ftll.store.Error.Invalid }
+        let project = std.json.decode<ftll.protocol.Project>(raw)?
+        assert project.path == resolve_project(path)?
+        call.request.value = "repeat"
+        assert commit_call(db,call,prepare_call(mut leases,path,work,.None,2)?,2,.None)? == receipt
+        let other = project.clone()
+        other.id.value = "prj_other"
+        assert register_project(db,ftll.protocol.RequestId { value: "same-path" },other,true)?.contains("conflict")
+        other.id = id.clone()
+        other.path = "$path/other"
+        assert register_project(db,ftll.protocol.RequestId { value: "same-id" },other,true)?.contains("conflict")
+        assert db.last_seq()? == 1 && db.projects()?.len() == 1
+    }
+}

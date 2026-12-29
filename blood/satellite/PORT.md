@@ -29,7 +29,7 @@ typed data for transfer landing when needed.
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
 | src/approvals/managed.rs | managed.blood and policy_tests.blood |
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
-| src/projects.rs | projects.blood |
+| src/projects.rs | projects.blood and dispatch.blood handle project.add and Construct-only project.attach. The writer checks both the canonical path and the shared project ID in the receipt transaction. |
 | src/manage.rs scratch and delete | scratch.blood, dispatch.blood, orchestrator.blood, manage.blood and startup.blood. Construct-only creation commits the project and thread with one receipt. Deleting the bootstrap session keeps the folder. Running threads must be stopped first. Answer-file cleanup on deletion remains. |
 | src/threads.rs | threads.blood |
 | src/queue.rs | threads.blood and queue.blood |
