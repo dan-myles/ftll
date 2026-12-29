@@ -22,6 +22,7 @@ pub struct Line {
     expanded: bool = false
     hidden: bool = false
     until: u64 = 0
+    level: u64 = 2
     indent: u64 = 0
     columns: u64 = 0
     source: md.Span = md.Span { start: 0, end: 0 }

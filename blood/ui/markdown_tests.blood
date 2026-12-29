@@ -26,7 +26,7 @@ test "Markdown events preserve source ranges, styling and copy across arbitrary 
     long.append("ending*.")
     assert long.blocks.len() == 1
     assert long.blocks[0].text.len() > 4096
-    assert long.blocks[0].spans[1].tone == .Keyword
+    assert long.blocks[0].spans[1].tone == .Parameter
     assert long.blocks[0].spans[1].end > 4096
     for max in [1u64, 7u64, 31u64] {
         let m = Message {}
@@ -46,7 +46,7 @@ test "Markdown events preserve source ranges, styling and copy across arbitrary 
             let a = m.blocks[i]
             let b = whole.messages[0].blocks[i]
             assert a.text == b.text && a.kind == b.kind && a.source == b.source
-            assert a.indent == b.indent && a.columns == b.columns
+            assert a.level == b.level && a.indent == b.indent && a.columns == b.columns
             assert a.spans == b.spans && a.links == b.links
         }
         let t = Transcript {}

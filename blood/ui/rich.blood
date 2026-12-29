@@ -1,0 +1,84 @@
+namespace ftll.ui
+
+// Resolve one role for both Core Text advances and the painted fragment.
+priv fn rich_role(line: Line, tone: syntax.Tone) -> ftll.design.RichRole {
+    match tone {
+        .StringLit => .InlineCode
+        .Function => .Link
+        .Keyword => .Strong
+        .Parameter => .Emphasis
+        _ => match line.kind {
+            .Heading => .Heading(line.level)
+            .Quote => .Quote
+            .Code => .Code
+            _ => .Body
+        }
+    }
+}
+
+priv fn styled_text(kind: Kind) -> bool {
+    kind == .Body || kind == .Heading || kind == .Quote || kind == .Table || kind == .Image
+}
+
+priv fn span_font(theme: ftll.design.Theme, line: Line, tone: syntax.Tone, base: ui.Font) -> ui.Font {
+    if line.kind == .Code { return ftll.design.code_font(theme, tone) }
+    if styled_text(line.kind) { return ftll.design.rich_style(theme, rich_role(line, tone)).font }
+    base
+}
+
+priv fn span_at(spans: Vec<syntax.Span>, byte: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = spans.len()
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if spans[mid].end <= byte { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+// Keep a single byte/advance index for hit testing, wrapping and selection.
+// The tab between table cells has no span. Use the base font in these gaps.
+priv fn measure(mut w: Wrap, line: Line, theme: ftll.design.Theme, host: u64, start: u64) needs { ui.WindowHost } {
+    let at = if start == 0 { 0 } else { w.stops[start] }
+    let offset = if start == 0 { 0.0 } else { w.advances[start] }
+    w.stops.truncate(start)
+    w.advances.truncate(start)
+    w.stops.push(at)
+    w.advances.push(offset)
+    let index = span_at(line.spans, at)
+    let stops: Vec<u64> = []
+    let widths: Vec<f32> = []
+    while at < line.text.len() {
+        let base = at
+        let end = line.text.len()
+        let face = w.font
+        while index < line.spans.len() && line.spans[index].end <= at { index += 1 }
+        if index < line.spans.len() {
+            let span = line.spans[index]
+            if span.start > at { end = span.start }
+            else {
+                face = span_font(theme, line, span.tone, w.font)
+                end = span.end
+                index += 1
+                while index < line.spans.len() && line.spans[index].start == end &&
+                    span_font(theme, line, line.spans[index].tone, w.font) == face {
+                    end = line.spans[index].end
+                    index += 1
+                }
+            }
+        }
+        stops.clear()
+        widths.clear()
+        stops.push(0)
+        while at < end {
+            at = line.text.next_grapheme(at)
+            stops.push(at - base)
+        }
+        let _ = ui.host_field_offsets(host, std.bytes.of_str(line.text[base..at]), face.size_pt, face.face.to_u64(), stops, mut widths)
+        for i in 1..stops.len() {
+            w.stops.push(base + stops[i])
+            w.advances.push(offset + if widths.len() == stops.len() { widths[i] } else { i.to_f32() * face.size_pt })
+        }
+        offset = w.advances[w.advances.len() - 1]
+    }
+}

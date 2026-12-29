@@ -11,7 +11,9 @@ pub struct Pending {
 }
 
 priv struct InlineState {
-    depth: u64 = 0
+    strong: u64 = 0
+    emphasis: u64 = 0
+    deleted: u64 = 0
     url: str = ""
     start: u64 = 0
 }
@@ -24,8 +26,16 @@ priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
 
 priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
     match part {
-        .Open => state.depth += 1
-        .Close => state.depth -= 1
+        .Open { tag } => match tag {
+            .Strong => state.strong += 1
+            .Em => state.emphasis += 1
+            .Del => state.deleted += 1
+        }
+        .Close { tag } => match tag {
+            .Strong => state.strong -= 1
+            .Em => state.emphasis -= 1
+            .Del => state.deleted -= 1
+        }
         .Link { dest, safe, .. } => {
             state.start = line.text.len()
             let url = std.text.from_utf8_slice(dest) ?? ""
@@ -38,7 +48,8 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
         }
         .Image => { if line.text.is_empty() && line.kind == .Body { line.kind = .Image } }
         .EndImage => ()
-        .Text { text } => append_span(mut line, text, if !state.url.is_empty() { .Function } else if state.depth > 0 { .Keyword } else { .Plain })
+        .Text { text } => append_span(mut line, text, if !state.url.is_empty() { .Function } else if state.deleted > 0 { .Deletion }
+            else if state.strong > 0 { .Keyword } else if state.emphasis > 0 { .Parameter } else { .Plain })
         .Code { text } => append_span(mut line, text, .StringLit)
         .Autolink { text, safe, .. } => {
             let start = line.text.len()
@@ -50,13 +61,23 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
     }
 }
 
-// Only the provisional suffix is replaceable. Reuse its measured prefix when
-// inline parsing left the displayed bytes alone, even if their tone changed.
+// A closing delimiter can restyle existing text without changing its bytes.
+// Reuse measured lines only when the earlier runs still have their faces.
+priv fn stable_faces(previous: Line, next: Line) -> bool {
+    if previous.level != next.level || previous.spans.len() > next.spans.len() { return false }
+    for i in 0..previous.spans.len() {
+        let a = previous.spans[i]
+        let b = next.spans[i]
+        if a.start != b.start || a.tone != b.tone || a.end > b.end { return false }
+    }
+    true
+}
+
 priv fn place(mut m: Message, mut at: u64, move line: Line) {
     if at >= m.blocks.len() { m.push(move line) }
     else {
         let same = line.kind == m.blocks[at].kind && line.indent == m.blocks[at].indent
-        if same && line.text.starts_with(m.blocks[at].text) && line.kind != .Table {
+        if same && line.text.starts_with(m.blocks[at].text) && line.kind != .Table && stable_faces(m.blocks[at], line) {
             line.layout = std.mem.replace(mut m.blocks[at].layout, Wrap {})
             if line.text.len() != m.blocks[at].text.len() { line.layout.extended = true }
         } else { m.heights.set(at, ui.engine.height_units(estimate(line))) }
@@ -123,6 +144,7 @@ priv fn consume(mut m: Message, mut at: u64, batch: md.Batch, mut inl: md.Inline
             .Heading { text, .. } | .Para { text, .. } => {
                 let kind: Kind = if batch.events[i] is .Heading { .Heading } else if quotes > 0 { .Quote } else { .Body }
                 let line = Line { text: "", kind, source, indent }
+                if batch.events[i] is .Heading { level, .. } { line.level = level }
                 if !marker.is_empty() { append_span(mut line, marker, .Plain); marker = "" }
                 let state = InlineState {}
                 inl.parse(text.slice(batch.text)) { part => inline_event(mut line, mut state, part) }

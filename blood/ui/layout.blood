@@ -30,36 +30,16 @@ priv fn estimate(line: Line) -> f32 {
 }
 
 priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
+    if styled_text(line.kind) || line.kind == .Code { return ftll.design.rich_style(theme, rich_role(line, .Plain)).font }
     theme.font(match line.kind {
-        .Code | .Table | .Command => ftll.design.BRAND_CODE
+        .Command => ftll.design.BRAND_CODE
         .CodeHeader => ftll.design.TEXT_CAPTION
-        .Disclosure | .Heading | .Thought => ftll.design.FONT_LABEL
+        .Disclosure | .Thought => ftll.design.FONT_LABEL
         _ => ftll.design.TEXT_REPLY
     })
 }
 
-priv fn measure(mut w: Wrap, text: str, host: u64, start: u64) needs { ui.WindowHost } {
-    let base = if start == 0 { 0 } else { w.stops[start] }
-    let offset = if start == 0 { 0.0 } else { w.advances[start] }
-    w.stops.truncate(start)
-    w.advances.truncate(start)
-    let stops: Vec<u64> = [0]
-    let at = base
-    while at < text.len() {
-        at = text.next_grapheme(at)
-        stops.push(at - base)
-    }
-    let advances: Vec<f32> = []
-    if at > base {
-        let _ = ui.host_field_offsets(host, std.bytes.of_str(text[base..at]), w.font.size_pt, w.font.face.to_u64(), stops, mut advances)
-    }
-    for i in 0..stops.len() {
-        w.stops.push(base + stops[i])
-        w.advances.push(offset + if advances.len() == stops.len() { advances[i] } else { i.to_f32() * w.font.size_pt })
-    }
-}
-
-priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f: ui.Font) -> bool needs { ui.WindowHost } {
     let same = line.layout.width == width && line.layout.font == f
     if same && !line.layout.extended { return false }
     let w = std.mem.replace(mut line.layout, Wrap {})
@@ -73,7 +53,7 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
     } else { w.starts.clear() }
     if w.extended || w.font != f || w.stops.is_empty() || line.kind == .Table {
         w.font = f
-        measure(mut w, text, host, lo)
+        measure(mut w, line, theme, host, lo)
     }
     w.width = width
     w.extended = false
@@ -152,7 +132,7 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
         if cursor < 0 || cursor >= t.heights.total() { break }
         let (i, k, y) = t.locate(cursor)
         let f = font(theme, t.messages[i].blocks[k])
-        if shape(mut t.messages[i].blocks[k], host, width, f) {
+        if shape(mut t.messages[i].blocks[k], theme, host, width, f) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
             t.messages[i].heights.set(k, size)

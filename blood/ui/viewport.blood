@@ -1,15 +1,5 @@
 namespace ftll.ui
 
-priv fn ink(t: ftll.design.Theme, tone: syntax.Tone) -> ui.Color {
-    match tone {
-        .Keyword | .Function => t.action
-        .StringLit | .Number => t.ok
-        .Comment => t.ink3
-        .Type => t.merged
-        _ => t.ink
-    }
-}
-
 priv fn advance(w: Wrap, byte: u64) -> f32 {
     let lo: u64 = 0
     let hi = w.stops.len() - 1
@@ -20,14 +10,32 @@ priv fn advance(w: Wrap, byte: u64) -> f32 {
     w.advances[lo]
 }
 
-priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, origin: f32, y: f32) {
+priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, origin: f32, y: f32, selected: bool = false) {
     if span.tone == .Space { return }
     let w = line.layout
     let x = origin + advance(w, span.start)
-    let color = if line.kind == .Writing { theme.live } else { ink(theme, span.tone) }
+    let face = span_font(theme, line, span.tone, w.font)
+    let color = if line.kind == .Writing { theme.live } else { theme.ink }
+    if line.kind == .Code { color = ftll.design.code_ink(theme, span.tone) }
+    else if styled_text(line.kind) {
+        let style = ftll.design.rich_style(theme, rich_role(line, span.tone))
+        color = style.ink
+        let width = advance(w, span.end) - advance(w, span.start)
+        if span.tone == .StringLit && !selected {
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x, y, w: width, h: w.font.line_height }, fill: style.chip, radius: ftll.design.SPACE_X1
+            })
+        }
+        if style.underline.a > 0.0 || span.tone == .Deletion {
+            let rule = if span.tone == .Deletion { w.font.line_height / 2.0 } else { w.font.line_height - ftll.design.SIZE_PIXEL }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect { x, y: y + rule, w: width, h: ftll.design.SIZE_PIXEL / 2.0 }, fill: if span.tone == .Deletion { color } else { style.underline }
+            })
+        }
+    }
     let _ = v.paint_text(line.text[span.start..span.end], ui.PaintText {
         at: ui.Rect { x, y, w: std.num.max(w.font.size_pt, w.width - x), h: w.font.line_height },
-        font: w.font, color
+        font: face, color
     })
 }
 
@@ -66,19 +74,14 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
     if line.spans.is_empty() {
         run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, origin, y)
     } else {
-        let a0: u64 = 0
-        let b0 = line.spans.len()
-        while a0 < b0 {
-            let mid = (a0 + b0) / 2
-            if line.spans[mid].end <= start { a0 = mid + 1 } else { b0 = mid }
-        }
+        let a0 = span_at(line.spans, start)
         for index in a0..line.spans.len() {
             let span = line.spans[index]
             if span.start >= end { break }
             if span.end > start {
                 run(mut v, theme, line, syntax.Span {
                     start: std.num.max(start, span.start), end: std.num.min(end, span.end), tone: span.tone
-                }, origin, y)
+                }, origin, y, b > a && span.start < b && span.end > a)
             }
         }
     }
