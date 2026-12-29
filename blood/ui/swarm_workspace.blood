@@ -87,6 +87,37 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
     }
 }
 
+priv fn captain_session(mut v: ui.View<Msg>, t: ftll.design.Theme, cap: ftll.protocol.captain.Captain, now: i64) {
+    ftll.design.rule(mut v, t, "session-edge")
+    ftll.design.label(mut v, t, "placement", "Runs on", ftll.design.FONT_SUBHEAD, t.ink)
+    let lead = if cap.machine is .Some(machine) { machine.value.clone() } else { "Any machine" }
+    if cap.model is .Some(model) { lead.push(" · $model") }
+    ftll.design.paragraph(mut v, t, "lead", "Captain · $lead", t.ink)
+    let crew = match cap.runs_on {
+        .Any => "Any machine"
+        .Machines { machines } => std.text.join([id.value.clone() for id in machines], ", ")
+    }
+    ftll.design.paragraph(mut v, t, "placement-crew", "Crew · $crew", t.ink)
+    ftll.design.label(mut v, t, "turns", "${cap.turns} of ${cap.settings.rotate_turns()} turns", ftll.design.TEXT_CAPTION, t.ink2)
+    ftll.design.label(mut v, t, "activity", "Recent activity", ftll.design.FONT_SUBHEAD, t.ink)
+    if !cap.pending.is_empty() {
+        let title = if cap.pending.len() == 1 { cap.pending[0].summary.clone() } else { "${cap.pending.len()} events" }
+        ftll.design.row(mut v, t, "pending", title, ftll.design.Row { detail: "Queued for the next wake", status: .Some(.Waiting) })
+    }
+    for i in 0..std.num.min(8, cap.wakes.len()) {
+        let wake = cap.wakes[i]
+        let title = if wake.events == 1 && !wake.summaries.is_empty() { wake.summaries[0].clone() }
+            else if wake.events == 1 { "1 event" } else { "${wake.events} events" }
+        let state = match wake.state { .Sending => "Waking", .Sent => "Sent", .Done => "Handled", .Failed => "Delivery failed" }
+        let mark: ftll.design.Status = match wake.state { .Sending | .Sent => .Running, .Done => .Done, .Failed => .Failed }
+        let detail = if now >= wake.at_ { "$state · ${side_age(now, wake.at_)}" } else { state.clone() }
+        ftll.design.row(mut v, t, "wake-${wake.id}", title, ftll.design.Row { detail, status: .Some(mark) })
+    }
+    if cap.pending.is_empty() && cap.wakes.is_empty() {
+        ftll.design.paragraph(mut v, t, "none", "The captain wakes when an agent finishes or needs you.", t.ink2)
+    }
+}
+
 priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.ProjectId, owner: ftll.protocol.swarm.Owner,
     lead: Option<ftll.protocol.ThreadId>, crew: Vec<ftll.protocol.hub.project.Worker>, goal: Option<str>, paused: bool,
     revision: u64, archived: bool, repos: u64) {
@@ -169,6 +200,9 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
         }
     }
     if owner is .Named { captain } {
+        for cap in app.construct.hubs.captains {
+            if cap.id == captain { captain_session(mut v, t, cap, app.now_ms); break }
+        }
         v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
             ftll.design.button(mut v, t, "demote", "Make it a thread", .Construct(.Captain(.Leave(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
             ftll.design.button(mut v, t, "delete", "Delete…", .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
