@@ -200,6 +200,7 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
         .Provision(action) => {
             let .Some(r) = f.rent else { return false }
             if !r.provider.connected || !f.admin { return false }
+            if (action is .Add || action is .Resume) && rental_limit(r).is_some() { return false }
             if action is .Add { size, ttl_secs, provider, .. } {
                 let g = r.provider.guard
                 return provider == r.provider.name && g.sizes.contains(size) && ttl_secs is .Some(ttl) && ttl > 0 && ttl <= g.ttl_max_secs
@@ -208,14 +209,21 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
                 let same = match action {
                     .Stop { id } | .Drain { id, .. } => id == m.id && m.provider_state == "running" && m.op.is_none()
                     .Resume { id } | .Delete { id } => id == m.id && m.provider_state == "stopped" && m.op.is_none()
-                    .Cancel { id } => id == m.id && (m.health == "pending" || m.health == "pairing")
+                    .Cancel { id } => id == m.id && rental_setup(m)
                     .Retry { id } => id == m.id && m.error.is_some()
                     _ => false
                 }
                 if same { return true }
             }
         }
-        .Update(.Fleet { version }) => return f.admin && s.versions is .Some(status) && status.available is .Some(update) && update.version == version
+        .Update(.Fleet { version }) => return f.admin && s.versions is .Some(status) && status.available is .Some(update) && update.version == version && status.fleet.is_none() && status.unsupported.is_none()
+        .Update(.Retry { version, attempt, target }) => {
+            if f.admin && s.versions is .Some(status) && status.fleet is .Some(plan) && plan.version == version {
+                for item in plan.participants {
+                    if item.target == target { return item.attempt == attempt && item.progress is .Failed }
+                }
+            }
+        }
         .Transfer(.Move { thread, to, interrupt }) => {
             let .Some(index) = app.side.list.index.lookup(thread) else { return false }
             let busy = app.side.list.rows[index].data.status.is_running() || app.run.is_some()

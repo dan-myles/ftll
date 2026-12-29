@@ -11,20 +11,24 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     let f = ftll.protocol.machine.Fleet { commander: "Iris", home: .Some(home), admin: true, machines: [] }
     let labels: Vec<str> = ["Iris", "studio", "pi"]
     if app.machines.page == .Map {
-        labels = ["Iris", "studio", "build-box", "pi", "render", "laptop", "studio-west"]
+        labels = ["Iris", "studio", "pi", "boat-3f9a2c", "boat-71be04", "boat-c02d55"]
+        f.you = .Some(ftll.protocol.machine.DeviceId { value: "viewer" })
+        f.devices.push(ftll.protocol.machine.Device { id: ftll.protocol.machine.DeviceId { value: "viewer" }, name: "MacBook", role: .Client, status: .Active, created: 0, links: 1 })
     }
     for label in labels {
         if name == "state-no-machines" { break }
         let local = label == "Iris"
-        let online = label != "pi" && label != "render" && label != "laptop"
+        let online = label != "pi" && label != "boat-71be04" && label != "boat-c02d55"
         let id = std.text.lower(label)
         let m = ftll.protocol.machine.Machine {
             id: ftll.protocol.MachineId { value: id.clone() }, name: label.clone(), os: if local { "macOS" } else { "Linux" },
             arch: if label == "studio" { "x86_64" } else { "aarch64" }, software: "ftll 0.1.0", log: ftll.protocol.LogId { value: id.clone() },
             last_seen: 0, status: if online { .Online } else { .Offline }, route: if local { .Some(.Local) } else if label == "studio" { .Some(.RelayedCommander) } else if online { .Some(.Direct) } else { .None }
         }
-        let roles = ftll.protocol.fleet.Roles { build: !local, build_slots: 4, devices: !local }
-        f.machines.push(ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, device_capacity: 6 }) })
+        let roles = ftll.protocol.fleet.Roles { build: !local && label != "pi", build_slots: 4, devices: !local && label != "pi" }
+        let tags: Vec<ftll.protocol.fleet.Label> = []
+        if label.starts_with("boat-") { tags.push(ftll.protocol.fleet.Label { key: "provider", value: .Some("boat"), detected: .Some(true) }) }
+        f.machines.push(ftll.protocol.machine.FleetMachine { machine: move m, host: .Some(ftll.protocol.fleet.Host { roles, labels: tags, device_capacity: 6 }) })
     }
     if name == "machines-satellite" {
         app.machines.selected = "studio"
@@ -38,7 +42,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         let rate = ftll.protocol.flows.Rate { kind: .Files, out_bytes: 2600000, in_bytes: 0, out_messages: 1, in_messages: 0 }
         app.machines.flows = .Some(ftll.protocol.flows.Flows { at_: 0, links: [
             ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "studio" }), route: .Some(.RelayedCommander), rtt_ms: .Some(38), rates: [rate] },
-            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "build-box" }), route: .Some(.Direct), rtt_ms: .Some(4), rates: [ftll.protocol.flows.Rate { kind: .Devices, out_bytes: 0, in_bytes: 4200000, out_messages: 0, in_messages: 40 }] }
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "boat-3f9a2c" }), route: .Some(.Direct), rtt_ms: .Some(61), rates: [ftll.protocol.flows.Rate { kind: .Turns, out_bytes: 900000, in_bytes: 0, out_messages: 1, in_messages: 0 }] },
+            ftll.protocol.flows.LinkFlow { peer: .Viewer, route: .Some(.Direct), rtt_ms: .Some(4), rates: [ftll.protocol.flows.Rate { kind: .Devices, out_bytes: 0, in_bytes: 4200000, out_messages: 0, in_messages: 40 }] }
         ] })
     }
     let thread = ftll.protocol.ThreadId { value: "thread" }
@@ -83,6 +88,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         }
     }
     app.machines.fleet = .Some(move f)
+    refresh_motion(mut app.machines)
     if name == "boat-confirm" { review_rental(mut app.machines) }
     .Some(move app)
 }

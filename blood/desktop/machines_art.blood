@@ -2,7 +2,7 @@ namespace ftll.desktop
 
 priv fn load_machines(root: str) -> Vec<image.Image> needs { std.sys.Fs } {
     let images: Vec<image.Image> = []
-    for name in ["brand/construct-small", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-mac"] {
+    for name in ["brand/construct-small", "onboarding/particle-server", "onboarding/particle-studio", "onboarding/particle-vm", "onboarding/particle-mac", "onboarding/particle-terminal", "brand/fleet-field"] {
         let .Ok(bytes) = try std.sys.Fs.read("$root/$name.png") else { break }
         let .Ok(pixels) = try image.decode(bytes, image.Caps {}) else { break }
         images.push(move pixels)

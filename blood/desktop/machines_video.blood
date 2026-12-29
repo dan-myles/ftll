@@ -2,11 +2,13 @@ namespace ftll.desktop
 
 priv struct PhoneData {
     lease: str
+    submitted: u64 = 0
     bytes: Vec<u8> = []
 }
 
 priv struct PhoneFrame {
     lease: str
+    submitted: u64 = 0
     pixel: u64 = 0
     width: u64 = 0
     height: u64 = 0
@@ -45,6 +47,7 @@ priv fn phone_worker(queue: std.sync.Channel<PhoneData>, output: std.sync.Channe
                 ftll.video.Error.Oversize | ftll.video.Error.Empty | ftll.video.Error.NoMeta | ftll.video.Error.BadMeta | ftll.video.Error.BadSize | ftll.video.Error.Description | ftll.video.Error.AccessUnit | ftll.video.Error.Missing => .Some(PhoneFrame { lease: lease.clone(), error: "Invalid video data. Close the mirror and reconnect." })
             }
             if frame is .Some(result) {
+                result.submitted = data.submitted
                 if output.try_send(result.clone()).is_err() {
                     if output.try_recv() is .Ok(old) { release_phone(old) }
                     if output.try_send(result.clone()).is_err() { release_phone(result) }
@@ -76,21 +79,31 @@ priv fn phone_turn(mut desk: Desktop, mut runner: ui.app.Runner<u64, Action>, qu
         active = lease.clone()
         let bytes = std.mem.replace(mut desk.pages[i].state.machines.video, [])
         if first && !bytes.is_empty() { submitted = true }
-        if first && !bytes.is_empty() && queue.try_send(PhoneData { lease: lease.clone(), bytes }).is_err() {
+        if first && !bytes.is_empty() && queue.try_send(PhoneData { lease: lease.clone(), submitted: std.perf.now_ns(), bytes }).is_err() {
+            submitted = false
             ftll.ui.phone_error(mut desk.pages[i].state, "Screen data arrived too quickly. Reopen the mirror.")
             runner.invalidate(id)
             changed = true
         }
     }
-    if !previous.is_empty() && active.is_empty() { let _ = queue.try_send(PhoneData { lease: "" }) }
+    if !previous.is_empty() && active.is_empty() {
+        // Discard queued fragments before resetting the stream, even after overflow.
+        while queue.try_recv().is_ok() {}
+        let _ = queue.try_send(PhoneData { lease: "" })
+    }
     previous = active.clone()
-    let frame = if snap && submitted && !active.is_empty() { output.recv() catch { std.sync.ChannelClosed {} => return changed } }
+    let frame = if snap && submitted && !active.is_empty() {
+        output.recv_timeout(15000000000) catch {
+            std.sync.RecvTimeoutError.Closed => return changed
+            std.sync.RecvTimeoutError.Timeout => PhoneFrame { lease: active.clone(), error: "No decoded picture arrived.", submitted: std.perf.now_ns() }
+        }
+    }
         else { let .Ok(p) = output.try_recv() else { return changed }; move p }
     defer release_phone(frame)
     let reason = if frame.error.is_empty() { "Cannot display this screen." } else { frame.error.clone() }
     let .Some(slot) = ui.ExternalSlot.new(7) else { return changed }
     for i in 0..desk.pages.len() {
-        if desk.pages[i].state.machines.lease != frame.lease { continue }
+        if desk.pages[i].state.machines.lease != frame.lease || desk.pages[i].state.machines.opening > frame.submitted { continue }
         let id = desk.pages[i].id
         let bound = false
         if frame.pixel != 0 {

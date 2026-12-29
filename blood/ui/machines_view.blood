@@ -144,7 +144,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     let home = f.home == .Some(m.id.clone())
     let online = m.status == .Online
     v.row("head", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        machine_art(app.machines, t, if home { 0 } else { 1 }, 56.0, online, mut v)
+        machine_art(app.machines, t, if home { 0 } else { machine_icon(entry) }, 56.0, online, mut v)
         ftll.design.label(mut v, t, "title", name, ftll.design.BRAND_PAGE_TITLE, t.ink)
         v.spacer("space", .Fill, .Hug)
         if f.admin { machine_button(mut v, t, "rename", "Rename", .Page(.Rename)) }
@@ -264,8 +264,7 @@ priv fn can_transfer(app: App, f: ftll.protocol.machine.Fleet, thread: ftll.prot
         let .Ok(members) = try ftll.protocol.settings.repositories(value) else { return false }
         for member in members {
             let .Some(ix) = list.project_index.lookup(member.project) else { return false }
-            let present = false
-            for c in list.projects[ix].checkouts { if c.machine == to { present = true; break } }
+            let present = for c in list.projects[ix].checkouts { if c.machine == to { break true } } else { false }
             if !present { return false }
         }
     }

@@ -13,7 +13,11 @@ pub struct MachinesArea {
     credentials: Map<str, Vec<ftll.protocol.credential.Local>> = Map.new()
     art: Vec<ftll.design.Art> = []
     tick: u64 = 0
+    moving: bool = false
     zoom: f32 = 1.0
+    zoom_target: f32 = 1.0
+    drag_x: f32 = 0.0
+    drag_y: f32 = 0.0
     pan_x: f32 = 0.0
     pan_y: f32 = 0.0
     muted: Vec<ftll.protocol.flows.FlowKind> = []
@@ -47,6 +51,7 @@ pub struct MachinesArea {
     build: str = ""
     log: str = ""
     offset: u64 = 0
+    opening: u64 = 0
     touching: bool = false
     lease: str = ""
     video: Vec<u8> = []
@@ -81,6 +86,7 @@ pub enum MachinesMsg {
     BuildHost(str)
     ThreadBuilds
     Zoom(f32)
+    StartPan
     Pan(f32, f32)
     Inspect(ftll.protocol.flows.Peer)
     Filter(ftll.protocol.flows.FlowKind)
@@ -257,12 +263,18 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             if !previous.is_empty() { area_screen(mut app, previous, false) }
             if !id.is_empty() { area_screen(mut app, id, true) }
             app.machines.video.clear()
+            app.machines.opening = std.perf.now_ns()
             app.machines.touching = false
             app.machines.lease = move id
         }
         .Zoom(amount) => {
-            if amount == 0.0 { app.machines.zoom = 1.0; app.machines.pan_x = 0.0; app.machines.pan_y = 0.0 }
-            else { app.machines.zoom = std.num.clamp(app.machines.zoom+amount, 0.5, 2.5) }
+            if amount == 0.0 { app.machines.zoom_target = 1.0; app.machines.pan_x = 0.0; app.machines.pan_y = 0.0 }
+            else { app.machines.zoom_target = std.num.clamp(app.machines.zoom_target+amount, 0.5, 2.5) }
+            if app.theme.reduced_motion { app.machines.zoom = app.machines.zoom_target }
+        }
+        .StartPan => {
+            app.machines.drag_x = app.machines.pan_x
+            app.machines.drag_y = app.machines.pan_y
         }
         .Pan(x, y) => { app.machines.pan_x = x; app.machines.pan_y = y }
         .Inspect(peer) => {
@@ -272,6 +284,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
         .Filter(kind) => {
             if app.machines.muted.contains(kind) { app.machines.muted.retain { item => item != kind } }
             else { app.machines.muted.push(kind) }
+            refresh_motion(mut app.machines)
         }
         .Tap(usage) => phone_tap(mut app, usage, false)
         .Type(text) => phone_type(mut app, text)
@@ -323,15 +336,17 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                 app.machines.error = "The fleet changed. Review the action again."
             }
             app.machines.fleet = .Some(value.clone())
+            refresh_motion(mut app.machines)
             if !app.machines.lease.is_empty() {
                 let found = false
-                if value.activity is .Some(activity) { for lease in activity.leases { if lease.id == app.machines.lease { found = true } } }
+                if value.activity is .Some(activity) { for lease in activity.leases { if lease.id == app.machines.lease && lease.expires > app.now_ms { found = true } } }
                 if !found { phone_error(mut app, "The lease ended.") }
             }
         }
         .Feed(id, .Plain(.Flows { value })) if id == s.traffic && app.connection != "Disconnected" => {
             app.machines.flows = .Some(value.clone())
             app.machines.sampled = std.perf.now_ns()
+            refresh_motion(mut app.machines)
         }
         .Failed(id, reason) | .FeedStopped(id, reason) => {
             if id == s.subscription {
@@ -346,7 +361,11 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
             if bytes.len()+s.video.len() > 16777216 { phone_error(mut app, "Screen data exceeded the buffer. Reopen the mirror.") }
             else { app.machines.video.append_copy(bytes) }
         }
-        .Ended(id) if id == s.lease => { app.machines.lease = ""; app.machines.error = "Screen sharing ended. Open the device again to reconnect." }
+        .Ended(id) if id == s.lease => {
+            app.machines.lease = ""
+            app.machines.video.clear()
+            app.machines.error = "Screen sharing ended. Open the device again to reconnect."
+        }
         .Reply(id, reply) if id == s.pending => {
             app.machines.pending = 0
             match reply {
@@ -413,6 +432,14 @@ priv fn machines_area_prepare(mut app: App, _host: u64, _width: f32, _height: f3
         app.machines = MachinesArea { active: true, page: s.page, subscription: s.subscription, traffic: s.traffic, art, slot: s.slot }
         return true
     }
+    if !app.machines.lease.is_empty() && app.machines.fleet is .Some(f) && f.activity is .Some(a) {
+        for device in a.leases {
+            if device.id == app.machines.lease && device.expires <= app.now_ms {
+                phone_error(mut app, "The device lease expired. Request a new lease to reconnect.")
+                return true
+            }
+        }
+    }
     if app.machines.pairing is .Some(p) && p.expires <= app.now_ms {
         app.machines.pairing = .None
         app.machines.code = .None
@@ -436,19 +463,33 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
         if !app.machines.lease.is_empty() { phone_error(mut app, "Mirror paused. Reopen to reconnect.") }
         return false
     }
+    if !app.machines.lease.is_empty() && app.machines.slot.is_none() && app.machines.opening != 0 &&
+        std.perf.now_ns()-app.machines.opening > 15000000000 {
+        phone_error(mut app, "No picture received. Check the device host and reopen the mirror.")
+        return true
+    }
     if app.machines.page != .Map || app.machines.change.is_some() { return false }
     if app.machines.traffic == 0 && app.machines.subscription != 0 && app.machines.error.is_empty() {
         let id = area_follow(mut app, .Machines, .SubscribeFlows)
         app.machines.traffic = id
     }
-    if app.machines.flows.is_none() { return false }
-    if app.machines.sampled != 0 && std.perf.now_ns() - app.machines.sampled > ftll.protocol.flows.SAMPLE_MS * 4000000 {
+    let zooming = app.machines.zoom != app.machines.zoom_target
+    if app.machines.flows.is_none() && !zooming { return false }
+    if app.machines.flows.is_some() && app.machines.sampled != 0 && std.perf.now_ns() - app.machines.sampled > ftll.protocol.flows.SAMPLE_MS * 4000000 {
         app.machines.flows = .None
         return true
     }
-    if !app.theme.reduced_motion && app.machines.sampled != 0 && app.machines.flows is .Some(flows) && moving_links(flows, app.machines.muted) {
+    if zooming || (!app.theme.reduced_motion && app.machines.sampled != 0 && app.machines.moving) {
         let tick = std.perf.now_ns()/33333333
-        if tick != app.machines.tick { app.machines.tick = tick; return true }
+        if tick != app.machines.tick {
+            app.machines.tick = tick
+            if zooming {
+                let delta = app.machines.zoom_target-app.machines.zoom
+                if app.theme.reduced_motion || std.f32.abs(delta) < 0.005 { app.machines.zoom = app.machines.zoom_target }
+                else { app.machines.zoom += delta*0.38 }
+            }
+            return true
+        }
     }
     false
 }

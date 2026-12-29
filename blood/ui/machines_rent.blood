@@ -20,9 +20,29 @@ priv fn rental_time(seconds: u64) -> str {
     "$seconds s"
 }
 
+priv fn rental_setup(vm: ftll.protocol.provision.Rented) -> bool {
+    !vm.ready && (vm.op == .Some("create") || vm.op == .Some("bootstrap"))
+}
+
+priv fn rental_limit(r: ftll.protocol.provision.Rent) -> Option<str> {
+    let p = r.provider
+    let active = 0u32
+    for m in r.machines {
+        if m.provider != p.name { continue }
+        match m.provider_state {
+            "requested" | "starting" | "running" | "stopping" => active += 1
+            _ => {}
+        }
+    }
+    if active >= p.guard.max_running { return .Some("Running machine limit reached. Stop a machine or review provider limits in Settings.") }
+    if p.spent_micro_dollars >= p.guard.monthly_cap_micro_dollars { return .Some("Monthly cap reached. Review provider limits in Settings.") }
+    .None
+}
+
 priv fn review_rental(mut s: MachinesArea) {
     let .Some(f) = s.fleet else { return }
     let .Some(r) = f.rent else { return }
+    if rental_limit(r) is .Some(reason) { s.error = reason.clone(); return }
     let name = s.edit.trim()
     let p = r.provider
     let guard = p.guard
@@ -37,7 +57,8 @@ priv fn review_rental(mut s: MachinesArea) {
     }
     let extension = if guard.auto_extend { "Busy machines can extend automatically." } else { "Automatic extension is off." }
     let cost = machine_cost(guard.monthly_cap_micro_dollars)
-    let desc = "This creates a ${form.size} machine on ${p.name} for ${rental_time(form.duration)}. The provider will charge your account. No price estimate is available. $extension Monthly cap: $cost."
+    let account = p.account.clone() ?? p.name.clone()
+    let desc = "This creates a ${form.size} machine on ${p.name} for ${rental_time(form.duration)}. The provider will charge $account. No price estimate is available. $extension Monthly cap: $cost."
     let command: ftll.protocol.Command = .Provision(.Add { provider: p.name.clone(), name: .Some(name.clone()), size: form.size.clone(), ttl_secs: .Some(form.duration), duties: form.duties.clone() })
     s.error = ""
     s.change = .Some(MachineChange { title: "Rent $name?", detail: desc, command })
@@ -52,7 +73,9 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
     let g = p.guard
     let cost = machine_cost(p.spent_micro_dollars)
     ftll.design.row(mut v, t, "provider", p.account.clone() ?? p.name.clone(), ftll.design.Row { detail: "$cost spent · ${machine_cost(g.monthly_cap_micro_dollars)} monthly cap", meta: if p.connected { "Connected" } else { "Disconnected" } })
+    if p.warn { ftll.design.paragraph(mut v,t,"warn","You’ve used at least 80% of the monthly cap.",t.ink) }
     if !p.connected { ftll.design.paragraph(mut v, t, "setup", "Connect Boat in Settings to manage rented machines.", t.ink2); return }
+    if rental_limit(r) is .Some(reason) { ftll.design.paragraph(mut v,t,"limit",reason,t.failure) }
     if s.page == .AddRent {
         ftll.design.field(mut v, t, "name", "Machine name", s.edit) { move text => .Machines(.Edit(move text)) }
         ftll.design.heading(mut v, t, "size", "Size")
@@ -94,7 +117,7 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
             if vm.op is .Some(op) { ftll.design.paragraph(mut v, t, "operation", op, t.ink2) }
             if f.admin {
                 v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    if vm.health == "pending" || vm.health == "pairing" {
+                    if rental_setup(vm) {
                         ask_machine(mut v, t, "cancel", "Cancel setup", "Cancel setup for $name?", "This deletes the new machine. Charges already incurred may still apply.", .Provision(.Cancel { id: vm.id.clone() }))
                     } else if vm.op.is_none() {
                         if state == "running" {
