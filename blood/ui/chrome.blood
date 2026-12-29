@@ -112,7 +112,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, if overview { "Swarm overview" } else { "Toggle panel" },
             if app.nav.panel.is_some() { .CloseArea(.Panel) }
             else if overview { .Navigate(Route { area: .Hub, place: .Panel, path: "overview" }) }
-            else { .Navigate(Route { area: .Git, place: .Panel }) })
+            else { .RecallPanel })
         icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, "Commands", .Palette)
     }
     ftll.design.rule(mut v, t, "bar-rule")

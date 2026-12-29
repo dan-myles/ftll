@@ -11,7 +11,12 @@ pub struct WindowPrefs {
 
 priv fn remember_tab(mut app: App, route: Route) {
     let tab = match route.area {
-        .Git => if route.path == "pulls" { "pr" } else if route.path == "changes" { "diff" } else { return }
+        .Git => match route.path {
+            "linked" => "pr"
+            "plan" => "plan"
+            "" | "changes" => "diff"
+            _ => if route.path.starts_with("turn/") { "diff" } else { return }
+        }
         .Construct => if route.path == "scene" { "3d" } else if route.path == "details" { "details" } else { return }
         .Files => "files"
         .Machines => if route.path == "devices" { "device" } else if route.path == "builds" { "builds" } else { return }
@@ -29,7 +34,8 @@ priv fn recall_panel(app: App, mut cmds: ui.Cmds<Msg>) {
         "3d" => Route { area: .Construct, place: .Panel, path: "scene" }
         "details" => Route { area: .Construct, place: .Panel, path: "details" }
         "files" => Route { area: .Files, place: .Panel, path: "files" }
-        "pr" => Route { area: .Git, place: .Panel, path: "pulls" }
+        "pr" => Route { area: .Git, place: .Panel, path: "linked" }
+        "plan" => Route { area: .Git, place: .Panel, path: "plan" }
         "device" => Route { area: .Machines, place: .Panel, path: "devices" }
         "builds" => Route { area: .Machines, place: .Panel, path: "builds" }
         _ => Route { area: .Git, place: .Panel, path: "changes" }

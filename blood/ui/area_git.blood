@@ -68,7 +68,18 @@ fn git_send(mut app: App, move command: ftll.protocol.Command) {
     app.git.result = ""
 }
 
+// The toolbar switches tabs without navigating. Keep the route in sync
+// for a copied window as well as the next time the panel opens.
+priv fn git_panel_tab(mut app: App, path: str) {
+    let .Some(panel) = app.nav.panel else { return }
+    if panel.area != .Git { return }
+    let route = Route { area: .Git, place: .Panel, path: path.clone() }
+    remember_tab(mut app,route)
+    app.nav.panel = .Some(move route)
+}
+
 priv fn git_load(mut app: App, move scope: ftll.protocol.DiffKind) {
+    git_panel_tab(mut app,"changes")
     app.git.screen = .Changes
     app.git.reader = PatchReader { split: app.git.reader.split }
     app.git.scope = scope.clone()
@@ -162,6 +173,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if id.is_empty() { app.git.error = "Choose a turn to review"; return }
             git_load(mut app, .Turn { run: ftll.protocol.RunId { value: move id } })
         }
+        .Open(route) if route.path == "plan" => cmds.send(.Git(.Show(.Plan)))
         .Open(route) if route.path == "linked" => cmds.send(.Git(.Show(.Linked)))
         .Open(route) if route.path == "worktrees" => cmds.send(.Git(.Show(.Worktrees)))
         .Open(route) if route.path == "branches" => cmds.send(.Git(.Show(.Branches)))
@@ -189,6 +201,8 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
         }
         .Scope(scope) => { git_dismiss(mut app); git_load(mut app, move scope) }
         .Show(screen) => {
+            if screen == .Plan { git_panel_tab(mut app,"plan") }
+            if screen == .Linked { git_panel_tab(mut app,"linked") }
             app.git.screen = screen
             app.git.error = ""
             let thread = app.thread.clone()
