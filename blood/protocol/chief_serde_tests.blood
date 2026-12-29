@@ -1,0 +1,31 @@
+namespace ftll.protocol.chief
+
+test "serde chief Command" {
+    for line in [
+        r#"{"command":"chief.snapshot"}"#,
+        r#"{"command":"chief.activity"}"#,
+        r#"{"command":"chief.review","proposal":1,"revision":null}"#,
+        r#"{"command":"chief.undo_idea","idea":1}"#,
+        r#"{"command":"chief.open"}"#,
+        r#"{"command":"chief.errand","spec":{"brief":"example","minutes":30,"turns":30}}"#,
+        r#"{"command":"chief.pause","stop_work":false}"#,
+        r#"{"command":"chief.pause_until","until":1,"stop_work":false}"#,
+        r#"{"command":"chief.resume"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde chief Reply" {
+    for line in [
+        r#"{"reply":"chief.activity","entries":[]}"#,
+        r#"{"reply":"chief.errand","id":"example"}"#,
+        r#"{"reply":"chief.chief","state":"off","today":{"ideas_today":0,"errands":[],"running":[],"batches":1,"waiting_on_you":1,"issues":[],"open_issues":0,"cleanup":{"activation":0,"queued":0,"fixing":0,"fixed":0,"needs_you":0},"online":1,"offline":1,"tokens":0,"reserved":0,"budget":0},"at":1}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

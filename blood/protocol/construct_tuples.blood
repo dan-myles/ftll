@@ -26,3 +26,32 @@ impl<A: std.Json, B: std.Json> std.Json for Pair<A, B> {
         fail std.json.Bad { at: 0, expected: "pair", found: .Missing }
     }
 }
+
+@derive(Copy)
+pub struct Triple<A, B, C> { pub first: A, pub second: B, pub third: C }
+
+impl<A: std.Json, B: std.Json, C: std.Json> std.Json for Triple<A, B, C> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, "[")
+        std.Json.to_json(x.first, mut out, mut at)
+        std.json.put(mut out, mut at, ",")
+        std.Json.to_json(x.second, mut out, mut at)
+        std.json.put(mut out, mut at, ",")
+        std.Json.to_json(x.third, mut out, mut at)
+        std.json.put(mut out, mut at, "]")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let list: Vec<JsonValue> = std.Json.from_json_at(bytes, mut at, depth)?
+        if list.len() != 3 { fail std.json.Bad { at: at, expected: "triple", found: .OpenList } }
+        Triple { first: std.json.decode<A>(list[0].text)?, second: std.json.decode<B>(list[1].text)?, third: std.json.decode<C>(list[2].text)? }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "triple", found: .Missing }
+    }
+}

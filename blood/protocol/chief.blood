@@ -1,0 +1,151 @@
+namespace ftll.protocol.chief
+
+@derive(std.Json)
+pub struct Presence {
+    pub state: State,
+    pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub project: Option<ftll.protocol.ProjectId> = .None,
+    pub machine: Option<ftll.protocol.MachineId> = .None,
+    pub drive_revision: u64,
+    pub audit_revision: u64,
+}
+
+@derive(std.Json)
+pub struct Activity {
+    @std.Json(omit_empty) pub idea: Option<u64> = .None,
+    pub action: str,
+    pub target: Option<str> = .None,
+    pub summary: str,
+    pub reason: str,
+    pub outcome: str,
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum State {
+    Off,
+    Starting,
+    Idle,
+    Working,
+    Paused,
+    NoHost,
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct ErrandSpec {
+    pub brief: str,
+    @std.Json(omit_empty) pub output: Option<str> = .None,
+    pub minutes: u32 = 30,
+    pub turns: u32 = 30,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum ErrandState {
+    Starting,
+    Running,
+    Finished,
+    Failed,
+    Partial,
+}
+
+@derive(std.Json)
+pub struct Errand {
+    pub id: str,
+    pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub state: ErrandState,
+    @std.Json(rename: "at") pub at_: i64,
+    pub deadline: i64,
+}
+
+@derive(std.Json)
+pub struct Today {
+    pub ideas_today: u32 = 0,
+    pub errands: Vec<Errand> = [],
+    pub running: Vec<ftll.protocol.Pair<str, u32>>,
+    pub batches: u32,
+    pub waiting_on_you: u32,
+    pub issues: Vec<ftll.protocol.Triple<u64, u8, str>>,
+    pub open_issues: u32 = 0,
+    pub cleanup: ftll.protocol.feedback.CleanupCounts = ftll.protocol.feedback.CleanupCounts { activation: 0, queued: 0, fixing: 0, fixed: 0, needs_you: 0 },
+    pub online: u32,
+    pub offline: u32,
+    pub tokens: u64 = 0,
+    pub reserved: u64 = 0,
+    pub budget: u64 = 0,
+    @std.Json(omit_empty) pub paused: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Proposal {
+    pub thread: Option<ftll.protocol.ThreadId> = .None,
+    pub id: u64,
+    pub run: u64,
+    pub path: str,
+    pub text: str,
+}
+
+@derive(std.Json)
+pub struct Chief {
+    pub state: State,
+    @std.Json(omit_empty) pub thread: Option<ftll.protocol.ThreadId> = .None,
+    @std.Json(omit_empty) pub project: Option<ftll.protocol.ProjectId> = .None,
+    @std.Json(omit_empty) pub machine: Option<ftll.protocol.MachineId> = .None,
+    pub today: Today,
+    @std.Json(omit_empty) pub proposals: Vec<Proposal> = [],
+    @std.Json(rename: "at") pub at_: i64,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "chief.snapshot")
+    Snapshot,
+    @std.Json(rename: "chief.activity")
+    Activity,
+    @std.Json(rename: "chief.review")
+    Review {
+        proposal: u64,
+        revision: Option<u64> = .None,
+    },
+    @std.Json(rename: "chief.undo_idea")
+    UndoIdea {
+        idea: u64,
+    },
+    @std.Json(rename: "chief.open")
+    Open,
+    @std.Json(rename: "chief.errand")
+    Errand {
+        spec: ErrandSpec,
+    },
+    @std.Json(rename: "chief.pause")
+    Pause {
+        stop_work: bool = false,
+    },
+    @std.Json(rename: "chief.pause_until")
+    PauseUntil {
+        until: i64,
+        stop_work: bool = false,
+    },
+    @std.Json(rename: "chief.resume")
+    Resume,
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "chief.activity")
+    Activity {
+        entries: Vec<Activity>,
+    },
+    @std.Json(rename: "chief.errand")
+    Errand {
+        id: str,
+    },
+    @std.Json(rename: "chief.chief")
+    Chief {
+        @std.Json(flatten) value: Chief,
+    },
+}
