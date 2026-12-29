@@ -56,6 +56,7 @@ priv fn login_answer(mut p: Preferences, reply: ftll.protocol.Reply) {
         }
         p.login.done = state is .Complete
         if p.login.done {
+            p.account_refresh.signed_in_until = std.perf.now_ns() + 20000000000
             p.remote.queue(.Account(.List), .Accounts)
             p.remote.queue(.Provider(.List { machine: .None }), .Providers)
         }

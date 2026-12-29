@@ -110,7 +110,7 @@ priv fn accounts_page(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.
         }
         if !empty { ftll.design.button(mut v, t, "add", add, vault_msg(.AddAccount), ftll.design.Button { tone: .Primary }) }
     }
-    if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", if es { "Los hilos nuevos usan ${p.first_model}." } else { "New threads use ${p.first_model}." }, t.ink2) }
+    first_model_line(p, t, mut v)
     v.col("accounts", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
         ftll.design.rule(mut v, t, "before")
         if empty {

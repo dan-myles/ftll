@@ -10,6 +10,7 @@ pub struct Preferences {
     system: Option<SystemAppearance> = .None
     subscriptions: bool = false
     accounts_loaded: bool = false
+    account_refresh: AccountRefresh = AccountRefresh {}
     first_model: str = ""
     rent: Option<ftll.protocol.provision.Rent> = .None
     disconnecting: bool = false

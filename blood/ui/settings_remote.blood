@@ -3,9 +3,9 @@ namespace ftll.ui
 // Only commands that can safely use the client's ordinary retry queue belong here.
 // A pending reply keeps only the information required to verify its result.
 pub enum SettingsAwait {
-    FirstRead(ftll.protocol.credential.AccountId, u64)
-    FirstCatalog(ftll.protocol.credential.AccountId, u64, u64)
-    FirstWrite(str, u64)
+    FirstRead(ftll.protocol.credential.Pin, bool)
+    FirstCatalog(ftll.protocol.credential.Pin, u64, bool)
+    FirstWrite(ftll.protocol.credential.Pin, str, u64)
     Providers
     BrowseProviders(ftll.protocol.settings.Level, Option<ftll.protocol.MachineId>)
     Swarm
@@ -230,6 +230,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if asked is .SaveServer { app.preferences.remote.server_pending = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
+        if asked is .Allowance { app.preferences.allowance.clear(); return }
         if asked is .CheckInvitation { return }
         if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
@@ -269,19 +270,20 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
     if asked is .Setup(wait) { setup_result(mut p, wait, reply); return }
     match reply {
         .Settings(.Values { values }) if asked is .FirstRead => {
-            let .FirstRead(id, version) = asked else { return }
+            let .FirstRead(pin, refreshed) = asked else { return }
+            if !current_first(p, pin) { return }
             if p.remote.saving || values.rev < p.synced.rev { return }
             p.synced = values.clone()
             p.remote.loaded = true
             for entry in values.entries { if entry.key == "models.default" { return } }
-            p.remote.queue(.Provider(.List { machine: .None }), .FirstCatalog(id.clone(), version, values.rev))
+            p.remote.queue(.Provider(.List { machine: .None }), .FirstCatalog(pin.clone(), values.rev, refreshed))
         }
-        .Provider(.Catalog { catalog }) if asked is .FirstCatalog => { if asked is .FirstCatalog(id, version, rev) { first_catalog(mut p, id, version, rev, catalog) } }
+        .Provider(.Catalog { catalog }) if asked is .FirstCatalog => { if asked is .FirstCatalog(pin, rev, refreshed) { first_catalog(mut p, pin, rev, refreshed, catalog) } }
         .Settings(.Values { values }) if asked is .FirstWrite => {
-            let .FirstWrite(model, rev) = asked else { return }
+            let .FirstWrite(pin, model, rev) = asked else { return }
             if values.rev > rev && values.rev >= p.synced.rev && values.get("models.default", .Global) == .Some(.Str { value: model.clone() }) {
                 p.synced = values.clone()
-                p.first_model = model.clone()
+                if current_first(p, pin) { p.first_model = model.clone() }
             } else { p.remote.queue(.Settings(.Get), .Read) }
         }
         .Provider(.Catalog { catalog }) if asked is .Providers => p.providers = catalog.providers.clone()
@@ -350,8 +352,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             }
         }
         .Account(.Accounts { accounts }) if asked is .Accounts => {
-            first_account(mut p, accounts)
-            if !accounts.is_empty() { p.remote.queue(.Account(.Usage), .Allowance) }
+            account_list(mut p, accounts, false)
         }
         .Account(.Usage { reports }) if asked is .Allowance => p.allowance = reports.clone()
         .Secret(.Overview { value }) if asked is .Secrets => store_overview(mut p, value)

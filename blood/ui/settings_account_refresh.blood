@@ -1,0 +1,73 @@
+namespace ftll.ui
+
+// A pending machine copy or sign-in needs a fresh account list. Unchanged
+// lists keep the usage deadline, even when the host wakes for other work.
+pub struct AccountRefresh {
+    list_due: u64 = 0
+    usage_due: u64 = 0
+    signed_in_until: u64 = 0
+    applying: bool = false
+    waiting: Option<ftll.protocol.credential.Pin> = .None
+}
+
+priv fn account_visible(p: Preferences) -> bool {
+    if p.setup.open { return p.setup.step == .Accounts }
+    p.open && p.page == .Accounts && !p.searching && !p.directory
+}
+
+priv fn account_identity_changed(before: Vec<ftll.protocol.credential.Account>, after: Vec<ftll.protocol.credential.Account>) -> bool {
+    if before.len() != after.len() { return true }
+    for i in 0..before.len() {
+        if before[i].id != after[i].id || before[i].version != after[i].version { return true }
+        let applied = before[i].machines.any { m => m.applied is .Applied }
+        if applied != (after[i].machines.any { m => m.applied is .Applied }) { return true }
+    }
+    false
+}
+
+priv fn account_usage(mut p: Preferences, now: u64) {
+    if p.accounts.is_empty() || !account_visible(p) || now < p.account_refresh.usage_due { return }
+    if p.remote.latest.lookup("allowance") is .Some(id) && p.remote.pending.contains(id) { return }
+    p.account_refresh.usage_due = now + 60000000000
+    p.remote.queue(.Account(.Usage), .Allowance)
+}
+
+priv fn account_turn(mut p: Preferences, now: u64) {
+    if !account_visible(p) || !p.accounts_loaded || !(p.connection.phase is .Connected || p.connection.phase is .Back) { return }
+    account_usage(mut p, now)
+    if !p.account_refresh.applying && p.login.wait.is_none() && now >= p.account_refresh.signed_in_until { return }
+    if now < p.account_refresh.list_due || p.remote.changing_account { return }
+    if p.remote.latest.lookup("accounts") is .Some(id) && p.remote.pending.contains(id) { return }
+    p.account_refresh.list_due = now + 2000000000
+    p.remote.queue(.Account(.List), .Accounts)
+}
+
+priv fn account_list(mut p: Preferences, accounts: Vec<ftll.protocol.credential.Account>, initial: bool) {
+    let now = std.perf.now_ns()
+    if account_identity_changed(p.accounts, accounts) {
+        p.account_refresh.usage_due = 0
+        let _ = p.remote.latest.remove("allowance")
+        if !p.allowance.is_empty() {
+            let versions: Map<ftll.protocol.credential.AccountId, u64> = Map.new()
+            for a in accounts { versions.insert(a.id.clone(), a.version) }
+            p.allowance.retain { report => versions.lookup(report.id) == .Some(report.version) }
+        }
+    }
+    p.account_refresh.list_due = now + 2000000000
+    p.account_refresh.applying = accounts.any { a => a.machines.any { m => m.applied is .Pending } }
+    let first = !initial && p.accounts_loaded && p.accounts.is_empty() && !accounts.is_empty()
+    p.accounts = accounts.clone()
+    p.accounts_loaded = true
+    account_usage(mut p, now)
+    if p.accounts.is_empty() { p.first_model = ""; p.account_refresh.waiting = .None; return }
+    if first && !p.remote.saving {
+        let pin = ftll.protocol.credential.Pin { account: accounts[0].id.clone(), version: accounts[0].version }
+        p.remote.queue(.Settings(.Get), .FirstRead(move pin, false))
+    } else if p.account_refresh.waiting is .Some(pin) {
+        if !current_first(p, pin) { p.account_refresh.waiting = .None }
+        else if !(accounts[0].machines.any { m => m.applied is .Pending }) {
+            p.remote.queue(.Settings(.Get), .FirstRead(pin.clone(), true))
+            p.account_refresh.waiting = .None
+        }
+    }
+}

@@ -180,9 +180,7 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         .Setup(.Progress { progress }) if wait is .Save(step, done) && progress.step == step && progress.finished == done => enter_setup(mut p, progress)
         .Setup(.Report { report }) if wait is .Doctor => p.setup.report = .Some(report.clone())
         .Account(.Accounts { accounts }) if wait is .Accounts => {
-            p.accounts = accounts.clone()
-            p.accounts_loaded = true
-            if !accounts.is_empty() { p.remote.queue(.Account(.Usage), .Allowance) }
+            account_list(mut p, accounts, true)
         }
         .Setup(.Scan { scan }) if wait is .Scan => {
             p.setup.found = scan.found.clone()

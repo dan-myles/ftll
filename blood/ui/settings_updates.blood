@@ -34,6 +34,10 @@ priv fn moving_update(status: ftll.protocol.UpdateStatus, reviewing: bool) -> bo
 priv fn service_turn(mut app: App) {
     if !app.preferences.remote.live { return }
     if (!app.preferences.open || app.preferences.setup.open) && (app.preferences.remote.fleet != 0 || app.preferences.remote.queue_id != 0) { settings_feeds(mut app) }
+    if account_visible(app.preferences) {
+        account_turn(mut app.preferences, std.perf.now_ns())
+        send_settings(mut app)
+    }
     let p = app.preferences
     if p.services.pending_update || !p.open || p.setup.open || p.searching || p.directory || !p.error.is_empty() ||
         (p.page != .Updates && p.page != .Backups) {

@@ -18,6 +18,7 @@ priv fn setup_accounts(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui
         if es { setup_copy(t, mut v, width, if subscriptions { "Tus suscripciones." } else { "Tus cuentas." }, "Tú eliges qué cuenta usar. Si alcanzas un límite, cambia de cuenta o espera a que se restablezca.") }
         else { setup_copy(t, mut v, width, if subscriptions { "Your subscriptions." } else { "Your accounts." }, "You choose which account to use. If you reach a limit, switch accounts or wait for it to reset.") }
     }
+    first_model_line(p, t, mut v)
     v.col("accounts", ui.Box {}) { mut v =>
         ftll.design.rule(mut v, t, "before")
         for a in p.accounts { account_row(p, a, now, t, mut v) }
