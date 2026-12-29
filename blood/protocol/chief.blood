@@ -149,3 +149,27 @@ pub enum Reply {
         @std.Json(flatten) value: Chief,
     },
 }
+
+pub const ID: str = "chief"
+pub const PROFILE: str = "memory/USER.md"
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .Snapshot | .Activity => false,
+        _ => true,
+    }
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn ErrandSpec.check(spec: ErrandSpec) fails { Invalid } {
+    if spec.brief.trim().is_empty() || spec.brief.len() > 8192 { fail Invalid { message: "Give the errand a brief of 1 to 8192 bytes." } }
+    if spec.minutes < 1 || spec.minutes > 30 || spec.turns < 1 || spec.turns > 30 {
+        fail Invalid { message: "An errand takes 1 to 30 minutes and 1 to 30 turns." }
+    }
+    if spec.output is .Some(file) {
+        if file.is_empty() || file.len() > 120 || file.starts_with(".") || !ftll.protocol.is_plain(file) {
+            fail Invalid { message: "Use a plain file name in the scratch folder, such as report.md." }
+        }
+    }
+}

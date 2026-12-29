@@ -243,3 +243,123 @@ pub enum Reply {
         entries: Map<str, std.json.Value>,
     },
 }
+
+pub const MAX_SLUG: u64 = 64
+pub const MAX_TITLE: u64 = 160
+pub const MAX_TAGS: u64 = 12
+pub const MAX_TAG: u64 = 32
+pub const MAX_NOTE: u64 = 500
+pub const MAX_INLINE: u64 = 56 * 1024
+pub const MAX_TEXT: u64 = 2 * 1024 * 1024
+pub const MAX_HTML: u64 = 60 * 1024
+pub const MAX_UPLOAD: u64 = 32 * 1024 * 1024
+pub const MAX_ARTIFACTS: u64 = 1_000
+pub const MAX_VERSIONS: u64 = 500
+pub const MAX_COMMENT: u64 = 4 * 1024
+pub const MAX_QUOTE: u64 = 1_000
+pub const MAX_COMMENTS: u64 = 2_000
+pub const MAX_PATH: u64 = 500
+pub const HISTORY: u64 = 200
+pub const READ_LINES: u32 = 400
+pub const READ_MAX: u32 = 2_000
+pub const LINK_TTL: i64 = 10 * 60 * 1000
+pub const MAX_KV_KEY: u64 = 128
+pub const MAX_KV_VALUE: u64 = 16 * 1024
+pub const MAX_KV_KEYS: u64 = 256
+pub const MAX_KV_BYTES: u64 = 256 * 1024
+
+pub fn Kind.name(x: Kind) -> str {
+    match x {
+        .Markdown => "markdown",
+        .Html => "html",
+        .Json => "json",
+        .Image => "image",
+        .CodeRef => "code_ref",
+        .FileRef => "file_ref",
+    }
+}
+
+pub fn Kind.parse(text: str) -> Option<Kind> {
+    match text {
+        "markdown" => .Some(.Markdown),
+        "html" => .Some(.Html),
+        "json" => .Some(.Json),
+        "image" => .Some(.Image),
+        "code_ref" => .Some(.CodeRef),
+        "file_ref" => .Some(.FileRef),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .Pin { .. } | .Archive { .. } | .Tag { .. } | .Comment { .. } | .Resolve { .. } | .Share { .. } | .Kv { set: .Some(_), .. } => true,
+        _ => false,
+    }
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn check_kv_key(key: str) fails { Invalid } {
+    if key.is_empty() || key.len() > MAX_KV_KEY { fail Invalid { message: "Invalid key size" } }
+    for c in key.chars() {
+        if c < 32 || (c >= 127 && c <= 159) { fail Invalid { message: "A key cannot contain controls" } }
+    }
+}
+
+pub fn check_slug(slug: str) fails { Invalid } {
+    if slug.is_empty() || slug.len() > MAX_SLUG || !std.text.is_ascii_alnum(slug.byte(0))
+        || !ftll.protocol.is_plain(slug) || std.text.ascii_lower_str(slug) != slug {
+        fail Invalid { message: "Invalid artifact slug" }
+    }
+}
+
+pub fn check_ref_path(path: str) fails { Invalid } {
+    if path.is_empty() || path.len() > MAX_PATH || path.contains("\0") || path.contains("\\") {
+        fail Invalid { message: "Invalid reference path" }
+    }
+    for part in path.split("/") {
+        if part.is_empty() || part == "." || part == ".." || part == ".git" {
+            fail Invalid { message: "Expected a path within the checkout" }
+        }
+    }
+}
+
+pub fn check_tags(tags: [str]) -> Vec<str> fails { Invalid } {
+    let result: Vec<str> = []
+    for raw in tags {
+        let tag = std.text.lower(raw.trim())
+        check_kv_key(tag)?
+        if tag.len() > MAX_TAG || tag.contains(",") { fail Invalid { message: "Invalid artifact tag" } }
+        if !result.contains(tag) { result.push(move tag) }
+    }
+    if result.len() > MAX_TAGS { fail Invalid { message: "Too many artifact tags" } }
+    result
+}
+
+pub fn Kind.is_text(kind: Kind) -> bool { kind != .Image }
+
+pub fn Kind.max_size(kind: Kind) -> u64 {
+    match kind {
+        .Image => MAX_UPLOAD, .Html => MAX_HTML,
+        .Markdown | .Json => MAX_TEXT,
+        .CodeRef | .FileRef => MAX_INLINE,
+    }
+}
+
+pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
+    match command {
+        .List { project, .. } => project.clone(),
+        .Read { project, .. } => project.clone(),
+        .History { project, .. } => project.clone(),
+        .Pin { project, .. } => project.clone(),
+        .Archive { project, .. } => project.clone(),
+        .Tag { project, .. } => project.clone(),
+        .Comment { project, .. } => project.clone(),
+        .Resolve { project, .. } => project.clone(),
+        .Preview { project, .. } => project.clone(),
+        .Share { project, .. } => project.clone(),
+        .Open { project, .. } => project.clone(),
+        .Kv { project, .. } => project.clone(),
+    }
+}

@@ -260,3 +260,91 @@ pub enum Event {
         by: Actor,
     },
 }
+
+pub const MAX_TITLE: u64 = 200
+pub const MAX_BODY: u64 = 8 * 1024
+pub const MAX_LABELS: u64 = 10
+pub const MAX_LABEL: u64 = 40
+pub const MAX_DEPS: u64 = 20
+pub const MAX_TASK_ARTIFACTS: u64 = 16
+pub const MAX_TASKS: u64 = 100_000
+pub const MAX_PAGE: u32 = 200
+pub const LEASE_MS: i64 = 30 * 60 * 1000
+pub const MIN_LEASE_MS: i64 = 60 * 1000
+pub const MAX_LEASE_MS: i64 = 4 * 60 * 60 * 1000
+pub const REVIEW_CAP: u32 = 2
+pub const GENERAL: str = "general"
+pub const NOTICE_OPEN: str = "<ftll-board>"
+pub const NOTICE_CLOSE: str = "</ftll-board>"
+pub const MAX_CHANNEL: u64 = 40
+pub const SUMMARY_ITEMS: u64 = 20
+
+pub fn TaskStatus.name(x: TaskStatus) -> str {
+    match x {
+        .Todo => "todo",
+        .InProgress => "in_progress",
+        .InReview => "in_review",
+        .Done => "done",
+        .Cancelled => "cancelled",
+    }
+}
+
+pub fn TaskStatus.parse(text: str) -> Option<TaskStatus> {
+    match text {
+        "todo" => .Some(.Todo),
+        "in_progress" => .Some(.InProgress),
+        "in_review" => .Some(.InReview),
+        "done" => .Some(.Done),
+        "cancelled" => .Some(.Cancelled),
+        _ => .None,
+    }
+}
+
+pub fn TaskStatus.words(x: TaskStatus) -> str {
+    match x {
+        .Todo => "To do",
+        .InProgress => "In progress",
+        .InReview => "In review",
+        .Done => "Done",
+        .Cancelled => "Cancelled",
+    }
+}
+
+pub fn PostKind.name(x: PostKind) -> str {
+    match x {
+        .Note => "note",
+        .Status => "status",
+        .Decision => "decision",
+        .Handoff => "handoff",
+        .Question => "question",
+        .Review => "review",
+    }
+}
+
+pub fn PostKind.parse(text: str) -> Option<PostKind> {
+    match text {
+        "note" => .Some(.Note),
+        "status" => .Some(.Status),
+        "decision" => .Some(.Decision),
+        "handoff" => .Some(.Handoff),
+        "question" => .Some(.Question),
+        "review" => .Some(.Review),
+        _ => .None,
+    }
+}
+
+pub fn TaskStatus.settled(status: TaskStatus) -> bool { status == .Done || status == .Cancelled }
+
+pub fn BoardView.tasks(project: ftll.protocol.ProjectId, limit: u32) -> BoardView {
+    BoardView { project: project.clone(), limit }
+}
+
+pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
+    match command {
+        .TaskCreate { project, .. } => project.clone(),
+        .TaskSetStatus { project, .. } => project.clone(),
+        .ReviewGrant { project, .. } => project.clone(),
+        .ReviewChanges { project, .. } => project.clone(),
+        .Post { project, .. } => project.clone(),
+    }
+}

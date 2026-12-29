@@ -57,3 +57,97 @@ pub struct Wake {
     @std.Json(omit_empty) pub rotation: Option<bool> = .None,
     @std.Json(omit_empty) pub summaries: Vec<str> = [],
 }
+
+pub const WAKE_OPEN: str = "<ftll-wake"
+pub const WAKE_CLOSE: str = "</ftll-wake>"
+pub const ROTATION_OPEN: str = "<ftll-rotation>"
+
+pub fn InboxKind.name(x: InboxKind) -> str {
+    match x {
+        .ThreadCompleted => "thread_completed",
+        .ThreadFailed => "thread_failed",
+        .ManualWake => "manual_wake",
+        .BriefDue => "brief_due",
+        .ErrandFinished => "errand_finished",
+        .ErrandFailed => "errand_failed",
+        .AutomationFired => "automation_fired",
+        .OutboxAnswered => "outbox_answered",
+        .TaskReady => "task_ready",
+        .TaskInReview => "task_in_review",
+        .TaskCompleted => "task_completed",
+        .TaskFailed => "task_failed",
+        .LeaseExpired => "lease_expired",
+        .BoardMention => "board_mention",
+        .BoardAnswer => "board_answer",
+        .ArtifactPublished => "artifact_published",
+        .ArtifactComment => "artifact_comment",
+        .DreamCompleted => "dream_completed",
+        .ThreadWaiting => "thread_waiting",
+        .ProjectMessage => "project_message",
+        .BatchSettled => "batch_settled",
+        .IssueFiled => "issue_filed",
+    }
+}
+
+pub fn InboxKind.parse(text: str) -> Option<InboxKind> {
+    match text {
+        "thread_completed" => .Some(.ThreadCompleted),
+        "thread_failed" => .Some(.ThreadFailed),
+        "manual_wake" => .Some(.ManualWake),
+        "brief_due" => .Some(.BriefDue),
+        "errand_finished" => .Some(.ErrandFinished),
+        "errand_failed" => .Some(.ErrandFailed),
+        "automation_fired" => .Some(.AutomationFired),
+        "outbox_answered" => .Some(.OutboxAnswered),
+        "task_ready" => .Some(.TaskReady),
+        "task_in_review" => .Some(.TaskInReview),
+        "task_completed" => .Some(.TaskCompleted),
+        "task_failed" => .Some(.TaskFailed),
+        "lease_expired" => .Some(.LeaseExpired),
+        "board_mention" => .Some(.BoardMention),
+        "board_answer" => .Some(.BoardAnswer),
+        "artifact_published" => .Some(.ArtifactPublished),
+        "artifact_comment" => .Some(.ArtifactComment),
+        "dream_completed" => .Some(.DreamCompleted),
+        "thread_waiting" => .Some(.ThreadWaiting),
+        "project_message" => .Some(.ProjectMessage),
+        "batch_settled" => .Some(.BatchSettled),
+        "issue_filed" => .Some(.IssueFiled),
+        _ => .None,
+    }
+}
+
+pub fn InboxKind.human(kind: InboxKind) -> bool {
+    match kind {
+        .ManualWake | .BriefDue | .OutboxAnswered | .BoardAnswer | .ArtifactComment => true,
+        _ => false,
+    }
+}
+
+pub fn wake_line(kind: InboxKind, summary: str, detail: str) -> str {
+    if detail.is_empty() { return "- ${kind.name()}: $summary\n" }
+    "- ${kind.name()}: $summary [$detail]\n"
+}
+
+pub struct WakeMessage { pub rotation: bool, pub events: Vec<str>, pub human: bool }
+
+pub fn parse_wake(text: str) -> Option<WakeMessage> {
+    let rotation = text.starts_with(ROTATION_OPEN)
+    if !rotation && !text.starts_with(WAKE_OPEN) { return .None }
+    let start = text.find(WAKE_OPEN) catch { NotFound {} => return .None }
+    let end = text.find_from(WAKE_CLOSE, start) ?? text.len()
+    let human = false
+    let events: Vec<str> = []
+    for line in text[start + WAKE_OPEN.len()..end].clone().lines() {
+        if !line.starts_with("- ") { continue }
+        let split = line.find_from(": ", 2) catch { NotFound {} => continue }
+        let kind = line[2..split].clone()
+        if InboxKind.parse(kind) is .Some(k) { if k.human() { human = true } }
+        if kind == "manual_wake" { events.push("You asked it to look") }
+        else {
+            let stop = line.find_from(" [", split + 2) ?? line.len()
+            events.push(line[split + 2..stop].trim())
+        }
+    }
+    .Some(WakeMessage { rotation, events: move events, human })
+}

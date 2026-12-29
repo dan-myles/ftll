@@ -66,3 +66,32 @@ pub enum Reply {
         archive: Archive,
     },
 }
+
+pub const KEEP: u32 = 7
+pub const MAX_KEEP: u32 = 60
+
+pub fn Reason.name(x: Reason) -> str {
+    match x {
+        .Nightly => "nightly",
+        .Manual => "manual",
+        .BeforeRestore => "before-restore",
+    }
+}
+
+pub fn Reason.parse(text: str) -> Option<Reason> {
+    match text {
+        "nightly" => .Some(.Nightly),
+        "manual" => .Some(.Manual),
+        "before-restore" => .Some(.BeforeRestore),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .List => false,
+        _ => true,
+    }
+}
+
+pub fn Status.last(status: Status) -> Option<Backup> { status.backups.get_cloned(0) }

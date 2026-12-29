@@ -55,3 +55,12 @@ pub enum Event {
         exposed: Exposed,
     },
 }
+
+pub const MAX_TOOLS: u64 = 1024
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .Exposed => false,
+        _ => true,
+    }
+}

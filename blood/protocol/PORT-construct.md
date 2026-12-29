@@ -9,13 +9,13 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | settings.rs | settings.blood, settings_schema.blood, settings_validation.blood, settings_tests.blood | All 54 definitions and 21 pages, search, commands, override chain and machine projection. Validation, device loading and usage replies included. |
 | provider.rs | provider.blood, provider_serde_tests.blood | Catalog, sign-in, validation and routing. Optional flags use None for false. Question conditions use the two-element Pair codec. |
 | config.rs | config.blood, config_validation.blood, config_tests.blood, config_serde_tests.blood | Wire records, loadout validation, redaction and assignment ranks. Reference interpolation, route specs and pattern matching pending. |
-| hub/mod.rs | hub.blood | Wire types. Domain helpers pending. |
-| hub/project.rs | hub_project.blood | Wire types including Hubs. Domain helpers pending. |
-| hub/inbox.rs | hub_inbox.blood | Wire types. Domain helpers pending. |
-| hub/memory.rs | hub_memory.blood | Wire types. Domain helpers pending. |
-| hub/board.rs | hub_board.blood | Wire types. Domain helpers pending. |
-| hub/artifact.rs | hub_artifact.blood | Wire types. Domain helpers pending. |
-| hub/dream.rs | hub_dream.blood | Wire types. Domain helpers pending. |
+| hub/mod.rs | hub.blood | Wire types. Includes command and record helpers. |
+| hub/project.rs | hub_project.blood | Wire types including Hubs. Includes command and record helpers. |
+| hub/inbox.rs | hub_inbox.blood | Wire types. Includes command and record helpers. |
+| hub/memory.rs | hub_memory.blood | Wire types. Includes command and record helpers. |
+| hub/board.rs | hub_board.blood | Wire types. Includes command and record helpers. |
+| hub/artifact.rs | hub_artifact.blood | Wire types. Includes command and record helpers. |
+| hub/dream.rs | hub_dream.blood | Wire types. Includes command and record helpers. |
 | captain.rs | captain.blood, captain_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | swarm.rs | swarm.blood, swarm_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | automation.rs | automation.blood, automation_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
@@ -33,4 +33,4 @@ Blood namespaces follow the Rust module path under `ftll.protocol`.
 | flows.rs | flows.blood | Link rates, peers, labels and flow queries. |
 | canvas.rs | canvas.blood, canvas_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
 | placement.rs | placement.blood, placement_serde_tests.blood | Wire types and Rust examples. Domain helpers tracked separately. |
-| hub/outbox.rs | hub_outbox.blood | Policy, times, levels, held notifications. Ask and Notice await Decision. |
+| hub/outbox.rs | hub_outbox.blood | Policy, times, levels, held notifications. Ask validation, Notice and policy decisions included. |

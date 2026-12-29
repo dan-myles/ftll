@@ -126,3 +126,17 @@ test "requests carry only MCP headers" {
     request.method = "PUT"
     assert((try request.validate()).is_err())
 }
+
+pub const PINNED: str = "2.0.0-beta.83"
+pub const PACKAGE: str = "executor"
+pub const CLOUD_URL: str = "https://mcp.executor.sh/mcp"
+pub const SERVER: str = "executor"
+pub const MAX_INLINE: u64 = 256 * 1024
+pub const MAX_RESPONSE: u64 = 64 * 1024 * 1024
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .Status => false,
+        _ => true,
+    }
+}

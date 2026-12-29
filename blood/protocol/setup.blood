@@ -149,3 +149,91 @@ pub enum Reply {
         imported: Imported,
     },
 }
+
+pub const MAX_FACTS: u64 = 16
+pub const MAX_FACT: u64 = 200
+pub const MAX_ITEMS: u64 = 512
+pub const LOADOUT: str = "imported"
+
+pub fn Source.name(x: Source) -> str {
+    match x {
+        .Claude => "Claude Code",
+        .OpenCode => "OpenCode",
+        .Codex => "Codex",
+        .Cursor => "Cursor",
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .State | .Doctor { .. } | .ImportScan { .. } => false,
+        _ => true,
+    }
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn Progress.fact(p: Progress, step: Step) -> Option<str> {
+    for fact in p.facts { if fact.step == step { return .Some(fact.text.clone()) } }
+    .None
+}
+
+pub fn Progress.validate(p: Progress) fails { Invalid } {
+    if p.facts.len() > MAX_FACTS { fail Invalid { message: "Too many facts" } }
+    for fact in p.facts { if fact.text.len() > MAX_FACT { fail Invalid { message: "Fact too long" } } }
+}
+
+pub fn Command.validate(command: Command) fails { Invalid } {
+    match command {
+        .Save { progress } => progress.validate()?,
+        .ImportApply { items, .. } if items.len() > MAX_ITEMS => fail Invalid { message: "Too many items" },
+        _ => (),
+    }
+}
+
+pub fn Command.on_machine(command: Command) -> Option<Option<ftll.protocol.MachineId>> {
+    match command {
+        .Doctor { machine } | .Fix { machine, .. } => .Some(machine.clone()),
+        _ => .None,
+    }
+}
+
+pub fn Report.first_failure(report: Report) -> Option<Check> {
+    for check in report.checks { if check.verdict == .Fail { return .Some(check.clone()) } }
+    .None
+}
+
+pub fn Report.passed(report: Report) -> bool { report.first_failure().is_none() }
+
+pub fn Found.kind(found: Found) -> str {
+    let end = found.item.find(":") ?? 0
+    found.item[0..end].clone()
+}
+
+pub fn Step.next(step: Step) -> Step {
+    match step {
+        .Welcome => .Commander,
+        .Commander => .Agent,
+        .Agent => .Accounts,
+        .Accounts => .Import,
+        .Import => .Tools,
+        .Tools => .Project,
+        .Project => .Machines,
+        .Machines => .Done,
+        .Done => .Done,
+    }
+}
+
+pub fn Step.previous(step: Step) -> Step {
+    match step {
+        .Welcome => .Welcome,
+        .Commander => .Welcome,
+        .Agent => .Commander,
+        .Accounts => .Agent,
+        .Import => .Accounts,
+        .Tools => .Import,
+        .Project => .Tools,
+        .Machines => .Project,
+        .Done => .Machines,
+    }
+}

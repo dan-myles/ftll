@@ -143,3 +143,115 @@ pub struct Hubs {
     @std.Json(omit_empty) pub captains: Vec<ftll.protocol.captain.Captain> = [],
     @std.Json(omit_empty) pub batches: Vec<ftll.protocol.swarm.Batch> = [],
 }
+
+pub const COALESCE_MS: u64 = 10_000
+pub const WAKES_PER_HOUR: u32 = 50
+pub const TIGHT_WAKES: u32 = 5
+pub const TIGHT_WINDOW_MS: i64 = 3 * 60 * 1000
+pub const COOLDOWN_MS: i64 = 5 * 60 * 1000
+pub const FAILED_WAKES: u32 = 5
+pub const ROTATE_TURNS: u32 = 40
+pub const ROTATE_HOURS: u32 = 24
+pub const FALLBACK_AFTER: u32 = 3
+pub const FALLBACK_MODEL: str = "opencode/big-pickle"
+pub const CONTEXT_CAP: u64 = 3_800
+pub const MAX_GOAL: u64 = 2_000
+
+pub fn UsageRole.name(x: UsageRole) -> str {
+    match x {
+        .Orchestrator => "orchestrator",
+        .Worker => "worker",
+        .Delegate => "delegate",
+        .Dream => "dream",
+    }
+}
+
+pub fn UsageRole.parse(text: str) -> Option<UsageRole> {
+    match text {
+        "orchestrator" => .Some(.Orchestrator),
+        "worker" => .Some(.Worker),
+        "delegate" => .Some(.Delegate),
+        "dream" => .Some(.Dream),
+        _ => .None,
+    }
+}
+
+pub fn Role.is_planner(role: Role) -> bool { role == .Pm || role == .Dream || role == .Captain }
+pub fn Context.planner(context: Context) -> bool { context.role.is_planner() }
+pub fn AlertKind.stops(kind: AlertKind) -> bool { kind != .Fallback }
+
+pub fn Hub.is_pm(hub: Hub, thread: ftll.protocol.ThreadId) -> bool {
+    hub.pm == .Some(thread.clone()) || hub.sessions.contains(thread)
+}
+
+pub fn Hubs.is_pm(hubs: Hubs, thread: ftll.protocol.ThreadId) -> bool {
+    for hub in hubs.hubs { if hub.is_pm(thread) { return true } }
+    false
+}
+
+pub fn Hubs.get(hubs: Hubs, project: ftll.protocol.ProjectId) -> Option<Hub> {
+    for hub in hubs.hubs { if hub.project == project { return .Some(hub.clone()) } }
+    .None
+}
+
+pub fn Hubs.captain(hubs: Hubs, id: ftll.protocol.captain.CaptainId) -> Option<ftll.protocol.captain.Captain> {
+    for captain in hubs.captains { if captain.id == id { return .Some(captain.clone()) } }
+    .None
+}
+
+pub fn Hubs.captain_of(hubs: Hubs, thread: ftll.protocol.ThreadId) -> Option<ftll.protocol.captain.Captain> {
+    for captain in hubs.captains { if captain.is_captain(thread) { return .Some(captain.clone()) } }
+    .None
+}
+
+pub fn Settings.accepts_messages(s: Settings) -> bool { s.accept_messages ?? true }
+
+pub fn Settings.worker_model(s: Settings, purpose: Purpose) -> Option<str> {
+    let .Some(prefs) = s.worker_preferences else { return .None }
+    match purpose { .Implementation => prefs.implementation.clone(), .Review => prefs.review.clone() }
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn Settings.check(s: Settings) fails { Invalid } {
+    if s.goal is .Some(goal) {
+        let count: u64 = 0
+        for c in goal.chars() { count += 1 }
+        if count > MAX_GOAL { fail Invalid { message: "Goal is too long" } }
+    }
+    if s.rotate_turns == .Some(0) || s.rotate_hours == .Some(0) || s.wakes_per_hour == .Some(0) {
+        fail Invalid { message: "Turns, hours and wakes an hour are at least 1" }
+    }
+    if (s.coalesce_ms ?? 0) > 3600000 { fail Invalid { message: "Events gather for an hour at most" } }
+    if s.worker_models is .Some(models) {
+        if models.len() > 8 { fail Invalid { message: "At most 8 worker models" } }
+        for model in models { if model.len() > 200 { fail Invalid { message: "Worker model name too long" } } }
+    }
+    for model in [s.model.clone(), s.fallback_model.clone(), s.worker_model(.Implementation), s.worker_model(.Review)] {
+        if model is .Some(name) {
+            if name.is_empty() || name.len() > 200 { fail Invalid { message: "Invalid model name" } }
+        }
+    }
+}
+
+pub fn Settings.merged(current: Settings, change: Settings) -> Settings {
+    let result = current.clone()
+    if change.goal.is_some() { result.goal = change.goal.clone() }
+    if change.machine.is_some() { result.machine = change.machine.clone() }
+    if change.model.is_some() { result.model = change.model.clone() }
+    if change.fallback_model.is_some() { result.fallback_model = change.fallback_model.clone() }
+    if change.coalesce_ms.is_some() { result.coalesce_ms = change.coalesce_ms }
+    if change.wakes_per_hour.is_some() { result.wakes_per_hour = change.wakes_per_hour }
+    if change.rotate_turns.is_some() { result.rotate_turns = change.rotate_turns }
+    if change.rotate_hours.is_some() { result.rotate_hours = change.rotate_hours }
+    if change.worker_models.is_some() { result.worker_models = change.worker_models.clone() }
+    if change.worker_preferences is .Some(new) {
+        let prefs = current.worker_preferences.clone() ?? WorkerPreferences {}
+        if new.implementation.is_some() { prefs.implementation = new.implementation.clone() }
+        if new.review.is_some() { prefs.review = new.review.clone() }
+        result.worker_preferences = .Some(move prefs)
+    }
+    if change.accept_messages.is_some() { result.accept_messages = change.accept_messages }
+    if change.triage_issues.is_some() { result.triage_issues = change.triage_issues }
+    result
+}

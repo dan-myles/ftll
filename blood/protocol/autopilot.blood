@@ -122,3 +122,23 @@ pub enum Response {
         check: str,
     },
 }
+
+pub const ALLOW: str = "Allow this change"
+
+pub fn allow(oid: str) -> ftll.protocol.QueueAnswer {
+    let answers: Map<str, Vec<str>> = Map.new()
+    answers.insert("candidate", [ALLOW, oid.clone()])
+    .Answers { answers: move answers }
+}
+
+pub fn Command.thread(command: Command) -> Option<ftll.protocol.ThreadId> {
+    match command {
+        .Status { thread, .. } => .Some(thread.clone()),
+        .Candidate { thread, .. } => .Some(thread.clone()),
+        .On { thread, .. } => .Some(thread.clone()),
+        .Off { thread, .. } => .Some(thread.clone()),
+        .Pause { thread, .. } => .Some(thread.clone()),
+        .Configure { thread, .. } => .Some(thread.clone()),
+        .PauseAll { .. } => .None,
+    }
+}

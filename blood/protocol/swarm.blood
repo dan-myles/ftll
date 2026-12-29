@@ -176,3 +176,65 @@ pub enum Event {
         rollup: Rollup,
     },
 }
+
+pub const MAX_ITEMS: u64 = 100
+pub const MAX_PARALLEL: u32 = 32
+pub const MAX_MODELS: u64 = 8
+pub const MAX_ATTEMPTS: u32 = 5
+pub const MAX_TITLE: u64 = 120
+pub const MAX_KEY: u64 = 80
+pub const MAX_BRIEF: u64 = 16 * 1024
+pub const MAX_INPUT: u64 = 4 * 1024
+pub const MAX_ID: u64 = 64
+pub const ANSWER_PREVIEW: u64 = 280
+pub const MAX_MACHINES: u64 = 32
+pub const MAX_LOST_AFTER_S: u32 = 3_600
+
+pub fn ItemState.name(x: ItemState) -> str {
+    match x {
+        .Queued => "queued",
+        .Starting => "starting",
+        .Running => "running",
+        .Waiting => "waiting",
+        .Done => "done",
+        .Failed => "failed",
+        .Canceled => "canceled",
+    }
+}
+
+pub fn ItemState.parse(text: str) -> Option<ItemState> {
+    match text {
+        "queued" => .Some(.Queued),
+        "starting" => .Some(.Starting),
+        "running" => .Some(.Running),
+        "waiting" => .Some(.Waiting),
+        "done" => .Some(.Done),
+        "failed" => .Some(.Failed),
+        "canceled" => .Some(.Canceled),
+        _ => .None,
+    }
+}
+
+pub fn BatchState.name(x: BatchState) -> str {
+    match x {
+        .Running => "running",
+        .Done => "done",
+        .Canceled => "canceled",
+    }
+}
+
+pub fn BatchState.parse(text: str) -> Option<BatchState> {
+    match text {
+        "running" => .Some(.Running),
+        "done" => .Some(.Done),
+        "canceled" => .Some(.Canceled),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .Report { .. } => false,
+        _ => true,
+    }
+}

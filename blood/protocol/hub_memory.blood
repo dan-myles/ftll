@@ -194,3 +194,86 @@ pub enum Reply {
         revision: u64,
     },
 }
+
+pub const RULES: str = "INSTRUCTIONS.md"
+pub const NOTES: str = "MEMORY.md"
+pub const MAX_FILE: u64 = 64 * 1024
+pub const MAX_PATH: u64 = 120
+pub const MAX_FILES: u64 = 500
+pub const MAX_QUERY: u64 = 200
+pub const MAX_HITS: u64 = 50
+pub const READ_LINES: u32 = 200
+pub const READ_MAX: u32 = 1_000
+pub const MAX_ITEM: u64 = 500
+pub const MAX_PROBATION: u64 = 50
+pub const STALE: i64 = 14 * 24 * 60 * 60 * 1000
+pub const HISTORY: u64 = 100
+pub const REQUESTS_HEADING: str = "## Open requests"
+pub const HABITS_HEADING: str = "## Habits"
+
+pub fn Actor.as_str(x: Actor) -> str {
+    match x {
+        .User => "user",
+        .Pm => "pm",
+        .Captain => "captain",
+        .Worker => "worker",
+        .Errand => "errand",
+        .Dream => "dream",
+        .System => "system",
+    }
+}
+
+pub fn Actor.parse(text: str) -> Option<Actor> {
+    match text {
+        "user" => .Some(.User),
+        "pm" => .Some(.Pm),
+        "captain" => .Some(.Captain),
+        "worker" => .Some(.Worker),
+        "errand" => .Some(.Errand),
+        "dream" => .Some(.Dream),
+        "system" => .Some(.System),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .List { .. } | .Read { .. } | .History { .. } | .Diff { .. } => false,
+        _ => true,
+    }
+}
+
+@derive(Copy)
+pub struct InvalidPath {}
+
+pub fn check_path(path: str) -> Section fails { InvalidPath } {
+    if path.len() > MAX_PATH { fail InvalidPath {} }
+    if path == RULES { return .Rules }
+    if path == NOTES { return .Notes }
+    let parts = path.split("/")
+    if parts.len() != 2 || !parts[1].ends_with(".md") || parts[1].len() <= 3 { fail InvalidPath {} }
+    let stem = parts[1][0..parts[1].len() - 3].clone()
+    if stem.starts_with(".") || stem.contains("..") || !ftll.protocol.is_plain(stem) { fail InvalidPath {} }
+    match parts[0] {
+        "facts" => .Facts,
+        "topics" => .Topics,
+        "episodic" => .Journal,
+        _ => fail InvalidPath {},
+    }
+}
+
+pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
+    match command {
+        .List { project, .. } => project.clone(),
+        .Read { project, .. } => project.clone(),
+        .History { project, .. } => project.clone(),
+        .Diff { project, .. } => project.clone(),
+        .Write { project, .. } => project.clone(),
+        .Revert { project, .. } => project.clone(),
+        .HabitAdd { project, .. } => project.clone(),
+        .HabitEdit { project, .. } => project.clone(),
+        .Habit { project, .. } => project.clone(),
+        .RequestOpen { project, .. } => project.clone(),
+        .RequestSet { project, .. } => project.clone(),
+    }
+}

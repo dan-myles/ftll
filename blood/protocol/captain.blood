@@ -292,3 +292,47 @@ test "captain commands carry placement and paths stay in the drive" {
     }
     assert(crew_reads("CREW.md") && crew_reads("skills/x.md") && !crew_reads("NOTES.md"))
 }
+
+pub const MAX_ID: u64 = 64
+pub const AGENTS: str = "AGENTS.md"
+pub const CREW: str = "CREW.md"
+pub const NOTES: str = "NOTES.md"
+pub const MAX_FILE: u64 = 64 * 1024
+pub const MAX_FILES: u64 = 300
+pub const HISTORY: u64 = 100
+pub const CREW_QUOTE: u64 = 2_000
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .DriveList { .. } | .DriveRead { .. } | .DriveHistory { .. } => false,
+        _ => true,
+    }
+}
+
+pub fn Captain.is_captain(captain: Captain, thread: ftll.protocol.ThreadId) -> bool {
+    captain.thread == .Some(thread.clone()) || captain.sessions.contains(thread)
+}
+
+pub fn label(id: CaptainId) -> str { "swarm:${id.value}" }
+pub fn Captain.label(captain: Captain) -> str { label(captain.id) }
+
+pub fn Command.captain(command: Command) -> CaptainId {
+    match command {
+        .Create { captain, .. } => captain.clone(),
+        .Promote { captain, .. } => captain.clone(),
+        .Configure { captain, .. } => captain.clone(),
+        .Repositories { captain, .. } => captain.clone(),
+        .Archive { captain, .. } => captain.clone(),
+        .Restore { captain, .. } => captain.clone(),
+        .Demote { captain, .. } => captain.clone(),
+        .Delete { captain, .. } => captain.clone(),
+        .CrewAdd { captain, .. } => captain.clone(),
+        .CrewRelease { captain, .. } => captain.clone(),
+        .Wake { captain, .. } => captain.clone(),
+        .Reset { captain, .. } => captain.clone(),
+        .DriveList { captain, .. } => captain.clone(),
+        .DriveRead { captain, .. } => captain.clone(),
+        .DriveHistory { captain, .. } => captain.clone(),
+        .DriveWrite { captain, .. } => captain.clone(),
+    }
+}

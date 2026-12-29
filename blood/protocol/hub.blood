@@ -81,3 +81,17 @@ pub enum Event {
         projects: Vec<ftll.protocol.ProjectId>,
     },
 }
+
+pub const MAX_REORDER: u64 = 500
+
+pub fn Command.project(command: Command) -> Option<ftll.protocol.ProjectId> {
+    match command {
+        .Enable { project, .. } => .Some(project.clone()),
+        .Pause { project, .. } => .Some(project.clone()),
+        .Disable { project, .. } => .Some(project.clone()),
+        .Configure { project, .. } => .Some(project.clone()),
+        .Wake { project, .. } => .Some(project.clone()),
+        .Reset { project, .. } => .Some(project.clone()),
+        .Reorder { .. } => .None,
+    }
+}

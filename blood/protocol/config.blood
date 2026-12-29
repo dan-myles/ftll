@@ -596,3 +596,25 @@ pub fn Command.changes(command: Command) -> bool {
 pub fn Scope.rank(scope: Scope) -> u8 {
     match scope { .Global => 0, .Project { .. } => 1, .Machine { .. } => 2 }
 }
+
+
+pub fn Kind.name(x: Kind) -> str {
+    match x {
+        .Mcp => "mcp",
+        .Skill => "skill",
+        .Agent => "agent",
+        .Rule => "rule",
+        .Setting => "setting",
+    }
+}
+
+pub fn Kind.parse(text: str) -> Option<Kind> {
+    match text {
+        "mcp" => .Some(.Mcp),
+        "skill" => .Some(.Skill),
+        "agent" => .Some(.Agent),
+        "rule" => .Some(.Rule),
+        "setting" => .Some(.Setting),
+        _ => .None,
+    }
+}

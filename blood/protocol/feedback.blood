@@ -210,3 +210,42 @@ pub enum Reply {
         @std.Json(flatten) value: Issue,
     },
 }
+
+pub const MAX_TITLE: u64 = 200
+pub const MAX_INTENT: u64 = 1000
+pub const MAX_DETAILS: u64 = 8000
+pub const MAX_WORKAROUND: u64 = 4000
+pub const MAX_COMMENT: u64 = 4000
+pub const MAX_TAGS: u64 = 8
+pub const MAX_TAG: u64 = 32
+pub const MAX_LIST: u32 = 100
+pub const MAX_SHOWN: u64 = 50
+pub const LOWEST: u8 = 3
+
+pub fn Status.name(x: Status) -> str {
+    match x {
+        .Triage => "triage",
+        .Todo => "todo",
+        .InProgress => "in_progress",
+        .Blocked => "blocked",
+        .Closed => "closed",
+    }
+}
+
+pub fn Status.parse(text: str) -> Option<Status> {
+    match text {
+        "triage" => .Some(.Triage),
+        "todo" => .Some(.Todo),
+        "in_progress" => .Some(.InProgress),
+        "blocked" => .Some(.Blocked),
+        "closed" => .Some(.Closed),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .List { .. } | .Get { .. } => false,
+        _ => true,
+    }
+}

@@ -136,3 +136,90 @@ pub enum Reply {
         files: Vec<ftll.protocol.Pair<str, u64>>,
     },
 }
+
+pub const IDLE_MINUTES: u32 = 60
+pub const MIN_EVENTS: u32 = 5
+pub const NIGHTLY_AT: str = "03:00"
+pub const CAP_MINUTES: u32 = 20
+pub const MAX_CAP_MINUTES: u32 = 240
+pub const MAX_SUMMARY: u64 = 2_000
+pub const MAX_TASKS: u64 = 5
+pub const MAX_HABITS: u64 = 5
+pub const MAX_TASK_TITLE: u64 = 200
+pub const MAX_TASK_BODY: u64 = 4_000
+pub const PAGE_JOURNAL: u64 = 20
+pub const PAGE_ACTIVITY: u64 = 50
+pub const MAX_ENTRY: u64 = 4_000
+pub const SHOWN: u64 = 10
+pub const LISTED: u64 = 100
+pub const INPUTS: str = "inputs"
+
+pub fn Trigger.name(x: Trigger) -> str {
+    match x {
+        .Manual => "manual",
+        .Idle => "idle",
+        .Nightly => "nightly",
+    }
+}
+
+pub fn Trigger.parse(text: str) -> Option<Trigger> {
+    match text {
+        "manual" => .Some(.Manual),
+        "idle" => .Some(.Idle),
+        "nightly" => .Some(.Nightly),
+        _ => .None,
+    }
+}
+
+pub fn RunState.name(x: RunState) -> str {
+    match x {
+        .Starting => "starting",
+        .Running => "running",
+        .Finished => "finished",
+        .Partial => "partial",
+        .Failed => "failed",
+        .Reverted => "reverted",
+    }
+}
+
+pub fn RunState.parse(text: str) -> Option<RunState> {
+    match text {
+        "starting" => .Some(.Starting),
+        "running" => .Some(.Running),
+        "finished" => .Some(.Finished),
+        "partial" => .Some(.Partial),
+        "failed" => .Some(.Failed),
+        "reverted" => .Some(.Reverted),
+        _ => .None,
+    }
+}
+
+pub fn Command.changes(command: Command) -> bool {
+    match command {
+        .List { .. } => false,
+        _ => true,
+    }
+}
+
+pub fn RunState.live(state: RunState) -> bool { state == .Starting || state == .Running }
+
+pub fn Dreams.live(dreams: Dreams) -> Option<Run> {
+    for run in dreams.runs { if run.state.live() { return .Some(run.clone()) } }
+    .None
+}
+
+pub fn Run.revised(run: Run) -> Vec<Step> {
+    let steps = run.steps.clone()
+    steps.retain { step => step.writes > 0 }
+    steps
+}
+
+pub fn Command.project(command: Command) -> ftll.protocol.ProjectId {
+    match command {
+        .List { project, .. } => project.clone(),
+        .Start { project, .. } => project.clone(),
+        .Stop { project, .. } => project.clone(),
+        .Configure { project, .. } => project.clone(),
+        .Revert { project, .. } => project.clone(),
+    }
+}

@@ -253,3 +253,12 @@ pub enum Event {
         state: FireState,
     },
 }
+
+pub const MAX_NAME: u64 = 120
+pub const MAX_TEXT: u64 = 8 * 1024
+pub const MIN_INTERVAL_MS: u64 = 60_000
+pub const MAX_INTERVAL_MS: u64 = 366 * 24 * 60 * 60 * 1000
+pub const MAX_PER_PROJECT: u64 = 200
+pub const HOOK_PREFIX: str = "/hooks/"
+pub const MAX_HOOK_BODY: u64 = 64 * 1024
+pub const SHOWN_FIRES: u64 = 5

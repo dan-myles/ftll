@@ -68,3 +68,140 @@ pub fn is_timezone(text: str) -> bool {
 }
 
 pub fn Level.queued(level: Level) -> bool { level == .Attention || level == .Urgent }
+
+pub const MAX_TITLE: u64 = 200
+pub const MAX_BODY: u64 = 4 * 1024
+pub const MIN_OPTIONS: u64 = 2
+pub const MAX_OPTIONS: u64 = 6
+pub const MAX_OPTION: u64 = 200
+pub const MAX_DEDUPE: u64 = 200
+
+pub fn Level.name(x: Level) -> str {
+    match x {
+        .Silent => "silent",
+        .Digest => "digest",
+        .Attention => "attention",
+        .Urgent => "urgent",
+    }
+}
+
+pub fn Level.parse(text: str) -> Option<Level> {
+    match text {
+        "silent" => .Some(.Silent),
+        "digest" => .Some(.Digest),
+        "attention" => .Some(.Attention),
+        "urgent" => .Some(.Urgent),
+        _ => .None,
+    }
+}
+
+@derive(std.Json)
+pub struct Ask {
+    pub level: Option<Level> = .None,
+    pub title: str,
+    pub body: str = "",
+    pub options: Vec<str> = [],
+    @std.Json(omit_empty) pub decision_card: Option<ftll.protocol.Decision> = .None,
+    pub recommended: Option<u32> = .None,
+    pub dedupe: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct Notice {
+    pub id: NoticeId,
+    pub project: ftll.protocol.ProjectId,
+    pub thread: ftll.protocol.ThreadId,
+    pub machine: ftll.protocol.MachineId,
+    pub level: Level,
+    pub title: str,
+    @std.Json(omit_empty) pub body: str = "",
+    @std.Json(omit_empty) pub options: Vec<str> = [],
+    @std.Json(omit_empty) pub decision_card: Option<ftll.protocol.Decision> = .None,
+    @std.Json(omit_empty) pub recommended: Option<u32> = .None,
+    @std.Json(omit_empty) pub dedupe: Option<str> = .None,
+    @std.Json(omit_empty) pub repeats: Option<u32> = .None,
+    @std.Json(rename: "at") pub at_: i64,
+    @std.Json(omit_empty) pub answer: Option<str> = .None,
+    @std.Json(omit_empty) pub answered_at: Option<i64> = .None,
+}
+
+pub fn Mode.parse(name: str) -> Mode {
+    match name { "quiet" => .Quiet, "active" => .Active, _ => .Balanced }
+}
+
+pub fn QuietHours.contains(q: QuietHours, minute: u16) -> bool {
+    if q.from_ <= q.to { return minute >= q.from_ && minute < q.to }
+    minute >= q.from_ || minute < q.to
+}
+
+priv fn minutes(values: ftll.protocol.settings.Values, key: str, minimum: u32) -> u32 {
+    let n = values.resolve(key, .None, .None).value.as_u64() ?? 0
+    if n > 4294967295 { return minimum }
+    std.num.max(n.to_u32(), minimum)
+}
+
+priv fn text_setting(values: ftll.protocol.settings.Values, key: str) -> str {
+    values.resolve(key, .None, .None).value.as_str() ?? ""
+}
+
+pub fn Policy.resolve(values: ftll.protocol.settings.Values) -> Policy {
+    let quiet: Option<QuietHours> = .None
+    if values.resolve("attention.quiet_hours", .None, .None).value.as_bool() ?? false {
+        if parse_clock(text_setting(values, "attention.quiet_from")) is .Some(start) {
+            if parse_clock(text_setting(values, "attention.quiet_to")) is .Some(end) {
+                quiet = .Some(QuietHours { from_: start, to: end })
+            }
+        }
+    }
+    Policy {
+        mode: Mode.parse(text_setting(values, "attention.mode")),
+        digest_minutes: minutes(values, "attention.digest_minutes", 1),
+        dedupe_minutes: minutes(values, "attention.dedupe_minutes", 0),
+        quiet, timezone: text_setting(values, "attention.timezone"),
+        away_minutes: minutes(values, "attention.away_minutes", 1),
+    }
+}
+
+pub fn Policy.digest_ms(p: Policy) -> i64 { p.digest_minutes.to_i64() * 60000 }
+pub fn Policy.dedupe_ms(p: Policy) -> i64 { p.dedupe_minutes.to_i64() * 60000 }
+pub fn Policy.away_ms(p: Policy) -> i64 { p.away_minutes.to_i64() * 60000 }
+
+pub fn Policy.notifies(policy: Policy, level: Level, held: Option<Held>) -> bool {
+    if level == .Silent || held is .Some(.Dnd { .. }) { return false }
+    if level == .Urgent { return true }
+    if held.is_some() { return false }
+    if level == .Attention { return policy.mode != .Quiet }
+    policy.mode == .Active
+}
+
+pub fn Held.until(held: Held) -> i64 {
+    match held { .Quiet { until } | .Dnd { until } => until }
+}
+
+pub struct Invalid { pub message: str }
+
+pub fn Ask.check(move ask: Ask) -> Ask fails { Invalid } {
+    ask.title = ask.title.trim()
+    ask.body = ask.body.trim()
+    if ask.title.is_empty() || ask.title.len() > MAX_TITLE || ask.title.contains("\n") || ask.body.len() > MAX_BODY {
+        fail Invalid { message: "Invalid title or body" }
+    }
+    if ask.options.is_empty() {
+        if ask.recommended.is_some() { fail Invalid { message: "A recommendation needs options" } }
+    } else {
+        if ask.options.len() < MIN_OPTIONS || ask.options.len() > MAX_OPTIONS { fail Invalid { message: "Give 2 to 6 options" } }
+        let seen: Set<str> = Set.new()
+        for i in 0..ask.options.len() {
+            let option = ask.options[i].trim()
+            if option.is_empty() || option.len() > MAX_OPTION || option.contains("\n") || !seen.insert(std.text.lower(option)) {
+                fail Invalid { message: "Give distinct one-line options" }
+            }
+            ask.options[i] = move option
+        }
+        if (ask.recommended ?? 6).to_u64() >= ask.options.len() { fail Invalid { message: "Recommend one option" } }
+    }
+    let key = (ask.dedupe.clone() ?? "").trim()
+    if key.len() > MAX_DEDUPE { fail Invalid { message: "Dedupe key too long" } }
+    ask.dedupe = if key.is_empty() { .None } else { .Some(move key) }
+    ask
+}
