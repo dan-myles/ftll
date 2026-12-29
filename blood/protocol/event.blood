@@ -253,7 +253,7 @@ pub struct EventRecord {
     pub event: Event,
 }
 
-@derive(std.Json)
+@derive(Copy, std.Json)
 priv struct RecordHeader { seq: Seq, at: i64 }
 
 impl std.Json for EventRecord {

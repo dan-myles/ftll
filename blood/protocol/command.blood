@@ -1,0 +1,332 @@
+namespace ftll.protocol
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum CoreCommand {
+    @std.Json(rename: "project.add") ProjectAdd {
+        path: str,
+    },
+    @std.Json(rename: "project.list") ProjectList,
+    @std.Json(rename: "run.interrupt") RunInterrupt {
+        thread: ThreadId,
+        run: RunId,
+    },
+    @std.Json(rename: "approval.respond") ApprovalRespond {
+        thread: ThreadId,
+        approval: ApprovalId,
+        decision: ApprovalDecision,
+    },
+    @std.Json(rename: "thread.rename") ThreadRename {
+        thread: ThreadId,
+        title: str,
+    },
+    @std.Json(rename: "thread.regenerate_title") ThreadRegenerateTitle {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.reorder") ThreadReorder {
+        threads: Vec<ThreadId>,
+    },
+    @std.Json(rename: "thread.mark_read") ThreadMarkRead {
+        thread: ThreadId,
+        through: u64,
+    },
+    @std.Json(rename: "thread.mark_unread") ThreadMarkUnread {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.group_set") ThreadGroupSet {
+        thread: ThreadId,
+        group: Option<str> = .None,
+    },
+    @std.Json(rename: "thread.resume") ThreadResume {
+        thread: ThreadId,
+        after: u64,
+    },
+    @std.Json(rename: "thread.resume_at") ThreadResumeAt {
+        thread: ThreadId,
+        resume: Option<ResumeAt> = .None,
+    },
+    @std.Json(rename: "thread.delete") ThreadDelete {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.fork") ThreadFork {
+        thread: ThreadId,
+        item: Option<TurnItemId> = .None,
+    },
+    @std.Json(rename: "thread.side_chat") ThreadSideChat {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.move_project") ThreadMoveProject {
+        thread: ThreadId,
+        project: ProjectId,
+        model: Option<str> = .None,
+        machine: Option<MachineId> = .None,
+    },
+    @std.Json(rename: "thread.search") ThreadSearch {
+        query: str,
+        limit: u32,
+        channel: Option<str> = .None,
+    },
+    @std.Json(rename: "scratch.create") ScratchCreate {
+        model: Option<str> = .None,
+    },
+    @std.Json(rename: "project.promote") ProjectPromote {
+        project: ProjectId,
+    },
+    @std.Json(rename: "project.pin") ProjectPin {
+        project: ProjectId,
+        pinned: bool,
+    },
+    @std.Json(rename: "project.archive") ProjectArchive {
+        project: ProjectId,
+        archived: bool,
+    },
+    @std.Json(rename: "git.refresh") GitRefresh {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.refs") GitRefs {
+        thread: ThreadId,
+        query: Option<str> = .None,
+        limit: u32,
+    },
+    @std.Json(rename: "git.branch_create") GitBranchCreate {
+        thread: ThreadId,
+        name: str,
+        @std.Json(rename: "from") from_: Option<str> = .None,
+        @std.Json(omit_empty) stay: Option<bool> = .None,
+    },
+    @std.Json(rename: "git.switch") GitSwitch {
+        thread: ThreadId,
+        branch: str,
+    },
+    @std.Json(rename: "git.worktrees") GitWorktrees {
+        project: ProjectId,
+        @std.Json(omit_empty) machine: Option<MachineId> = .None,
+        @std.Json(omit_empty) thread: Option<ThreadId> = .None,
+    },
+    @std.Json(rename: "git.worktree_remove") GitWorktreeRemove {
+        thread: ThreadId,
+        force: bool,
+    },
+    @std.Json(rename: "git.commits") GitCommits {
+        thread: ThreadId,
+        limit: u32,
+    },
+    @std.Json(rename: "thread.runtime_mode.set") ThreadRuntimeModeSet {
+        thread: ThreadId,
+        mode: RuntimeMode,
+    },
+    @std.Json(rename: "runtime_mode.default.set") DefaultRuntimeModeSet {
+        mode: RuntimeMode,
+    },
+    @std.Json(rename: "thread.grant.revoke") ThreadGrantRevoke {
+        thread: ThreadId,
+        grant: PermissionGrant,
+    },
+    @std.Json(rename: "project.trust.set") ProjectTrustSet {
+        project: ProjectId,
+        trust: ProjectTrust,
+    },
+    @std.Json(rename: "git.push_preview") GitPushPreview {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.forge") GitForge {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.pr_link") GitPrLink {
+        thread: ThreadId,
+        pr: str,
+    },
+    @std.Json(rename: "git.pr_unlink") GitPrUnlink {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.pr_watch") GitPrWatch {
+        thread: ThreadId,
+        watch: bool,
+    },
+    @std.Json(rename: "git.pr_refresh") GitPrRefresh {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "git.pr_resolve") GitPrResolve {
+        project: ProjectId,
+        pr: str,
+    },
+    @std.Json(rename: "model.list") ModelList {
+        project: ProjectId,
+    },
+    @std.Json(rename: "command.list") SlashCommandList {
+        project: ProjectId,
+    },
+    @std.Json(rename: "usage.limits") UsageLimits {
+        project: ProjectId,
+    },
+    @std.Json(rename: "file.search") FileSearch {
+        project: ProjectId,
+        query: str,
+        limit: u32,
+    },
+    @std.Json(rename: "thread.logins") ThreadLogins {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.configure") ThreadConfigure {
+        thread: ThreadId,
+        model: Option<str> = .None,
+        variant: Option<str> = .None,
+    },
+    @std.Json(rename: "thread.suggest") ThreadSuggest {
+        thread: ThreadId,
+        run: RunId,
+    },
+    @std.Json(rename: "thread.compact") ThreadCompact {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.clear") ThreadClear {
+        thread: ThreadId,
+    },
+    @std.Json(rename: "thread.rewind") ThreadRewind {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "command.run") SlashCommandRun {
+        thread: ThreadId,
+        name: str,
+        arguments: str,
+    },
+    @std.Json(rename: "queue.send_now") QueueSendNow {
+        thread: ThreadId,
+        id: QueuedId,
+    },
+    @std.Json(rename: "queue.update") QueueUpdate {
+        thread: ThreadId,
+        id: QueuedId,
+        text: str,
+    },
+    @std.Json(rename: "queue.remove") QueueRemove {
+        thread: ThreadId,
+        id: QueuedId,
+    },
+    @std.Json(rename: "queue.move") QueueMove {
+        thread: ThreadId,
+        id: QueuedId,
+        to: u32,
+    },
+    @std.Json(rename: "delivery.retry") DeliveryRetry {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "delivery.discard") DeliveryDiscard {
+        thread: ThreadId,
+        item: TurnItemId,
+    },
+    @std.Json(rename: "attachment.read") AttachmentRead {
+        thread: ThreadId,
+        item: TurnItemId,
+        position: u32,
+    },
+    @std.Json(rename: "project.attach") ProjectAttach {
+        project: ProjectId,
+        path: str,
+    },
+}
+
+pub enum Command {
+    Core(CoreCommand),
+    Settings(ftll.protocol.settings.Command),
+    Provider(ftll.protocol.provider.Command),
+}
+
+impl std.Json for Command {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Core(value) => std.Json.to_json(value, mut out, mut at),
+            .Settings(value) => std.Json.to_json(value, mut out, mut at),
+            .Provider(value) => std.Json.to_json(value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<ftll.protocol.settings.Command>(bytes, mut at, depth) is .Some(value) { return .Settings(move value) }
+        if read_variant<ftll.protocol.provider.Command>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
+        .Core(std.Json.from_json_at(bytes, mut at, depth)?)
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Command", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply", rename_all: "snake_case")
+pub enum CoreReply {
+    MessageSent {
+        run: RunId,
+        item: TurnItemId,
+    },
+    Accepted,
+    Subscribed,
+    Blob {
+        ticket: LaneTicket,
+        size: u64,
+    },
+    Reach {
+        @std.Json(omit_empty) target: Option<str> = .None,
+    },
+    Queued {
+        machine: MachineId,
+        expires_at: i64,
+    },
+    MessageQueued {
+        id: QueuedId,
+    },
+    Suggestion {
+        text: Option<str> = .None,
+    },
+    AppBundle {
+        blob: BlobId,
+        size: u64,
+        build: str,
+    },
+}
+
+pub enum Reply {
+    Core(CoreReply),
+    Provider(ftll.protocol.provider.Reply),
+}
+
+impl std.Json for Reply {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Core(value) => std.Json.to_json(value, mut out, mut at),
+            .Provider(value) => std.Json.to_json(value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<ftll.protocol.provider.Reply>(bytes, mut at, depth) is .Some(value) { return .Provider(move value) }
+        .Core(std.Json.from_json_at(bytes, mut at, depth)?)
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "Reply", found: .Missing }
+    }
+}
+
+pub fn Command.is_machine_command(command: Command) -> bool {
+    command is .Core(_)
+}
+
+test "subject commands share the core tag" {
+    let wire = r#"{"command":"settings.get"}"#
+    let command = decode<Command>(wire)?
+    assert(!command.is_machine_command())
+    assert(std.json.encode(command) == wire)
+    assert(decode<Command>(r#"{"command":"project.list","future":1}"#)?.is_machine_command())
+    assert((try decode<Command>(r#"{"command":"unknown"}"#)).is_err())
+}

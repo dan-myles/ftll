@@ -9,3 +9,4 @@
 | src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Project, Thread and Run await related records. |
 | src/composer.rs | composer.blood | Attachment metadata only so far. |
 | src/event.rs | event.blood | Event records and routing for available core and machine events. More subjects pending. |
+| src/command.rs | command.blood | Core tags with available payloads, settings and provider dispatch. Further variants pending. |

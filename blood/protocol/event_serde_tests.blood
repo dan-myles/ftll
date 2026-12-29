@@ -1,0 +1,45 @@
+namespace ftll.protocol
+
+test "Rust Event fixtures round trip" {
+    for line in [
+        r#"{"event":"thread.renamed","thread":"sample","title":"sample"}"#,
+        r#"{"event":"run.finished","thread":"sample","run":"sample","outcome":{"status":"completed"}}"#,
+        r#"{"event":"item.upserted","item":{"id":"sample","thread":"sample","run":null,"ordinal":1,"status":"running","body":{"type":"user_message","text":"sample"}}}"#,
+        r#"{"event":"item.text_appended","thread":"sample","item":"sample","text":"sample"}"#,
+        r#"{"event":"thread.titled","thread":"sample","title":"sample"}"#,
+        r#"{"event":"threads.reordered","threads":[]}"#,
+        r#"{"event":"thread.unread_set","thread":"sample","unread":true}"#,
+        r#"{"event":"thread.group_set","thread":"sample","group":null}"#,
+        r#"{"event":"thread.deleted","thread":"sample"}"#,
+        r#"{"event":"thread.status_changed","thread":"sample","status":"idle"}"#,
+        r#"{"event":"thread.runtime_mode_set","thread":"sample","mode":"approval_required"}"#,
+        r#"{"event":"runtime_mode.default_set","mode":"approval_required"}"#,
+        r#"{"event":"thread.permissions_granted","thread":"sample","grants":[]}"#,
+        r#"{"event":"thread.permission_revoked","thread":"sample","grant":{"action":"sample","pattern":"sample"}}"#,
+        r#"{"event":"project.trust_set","project":"sample","trust":"undecided"}"#,
+        r#"{"event":"thread.pr_unlinked","thread":"sample"}"#,
+        r#"{"event":"thread.worktree_parked","thread":"sample","branch":null}"#,
+        r#"{"event":"thread.resume_set","thread":"sample","resume":null}"#,
+        r#"{"event":"thread.slot_wait","thread":"sample","waiting":true}"#,
+        r#"{"event":"thread.configured","thread":"sample","model":null,"variant":null}"#,
+        r#"{"event":"items.removed","thread":"sample","ordinal":1}"#,
+        r#"{"event":"queue.updated","thread":"sample","id":"sample","text":"sample"}"#,
+        r#"{"event":"queue.removed","thread":"sample","id":"sample"}"#,
+        r#"{"event":"queue.waiting","thread":"sample","id":"sample"}"#,
+        r#"{"event":"queue.moved","thread":"sample","id":"sample","to":1}"#,
+        r#"{"event":"item.withdrawn","thread":"sample","item":"sample"}"#,
+        r#"{"event":"queue.failed","thread":"sample","id":"sample","message":"sample"}"#,
+        r#"{"event":"thread.session_started","thread":"sample","ordinal":1}"#,
+        r#"{"event":"thread.session_bound","thread":"sample","backend":"sample","session":"sample","fresh":true}"#,
+        r#"{"event":"thread.frozen","thread":"sample","transfer":"sample","to":"sample"}"#,
+        r#"{"event":"thread.thawed","thread":"sample","transfer":"sample"}"#,
+        r#"{"event":"delivery.failed","thread":"sample","item":"sample","error":"sample","refused":true}"#,
+        r#"{"event":"delivery.retrying","thread":"sample","item":"sample"}"#,
+        r#"{"event":"delivery.discarded","thread":"sample","item":"sample"}"#,
+        r#"{"event":"delivery.cleared","thread":"sample","item":"sample"}"#,
+        r#"{"event":"thread.launched","thread":"sample"}"#,
+    ] {
+        let message = decode<Event>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}

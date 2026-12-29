@@ -1,0 +1,18 @@
+namespace ftll.protocol
+
+test "Rust Reply fixtures round trip" {
+    for line in [
+        r#"{"reply":"message_sent","run":"sample","item":"sample"}"#,
+        r#"{"reply":"accepted"}"#,
+        r#"{"reply":"subscribed"}"#,
+        r#"{"reply":"blob","ticket":{"lane":1,"kind":"blob","route":"link"},"size":1}"#,
+        r#"{"reply":"reach"}"#,
+        r#"{"reply":"queued","machine":"sample","expires_at":1}"#,
+        r#"{"reply":"message_queued","id":"sample"}"#,
+        r#"{"reply":"suggestion","text":null}"#,
+        r#"{"reply":"app_bundle","blob":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","size":1,"build":"sample"}"#,
+    ] {
+        let message = decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
