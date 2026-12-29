@@ -79,6 +79,15 @@ the online machine. It adds a project through Construct and retries the same
 request to verify receipt replay. A separate step runs a live `opencode/big-pickle` session through
 the OpenCode driver in a fresh home, without repository credentials.
 
+The optional `live_cli` check also sends a prompt through the installed
+Construct and satellite. It requires a satellite with OpenCode startup
+enabled. To check interoperability locally, use `--satellite` to select
+a second binary. Both roles use a temporary home and a file keychain.
+
+```sh
+python3 scripts/blood-linux-smoke.py ./ftll --satellite ./ftll-reference --opencode "$(command -v opencode)"
+```
+
 ## Protocol API
 
 Use `ftll.protocol.Command.Core(CoreCommand.ProjectList)` for a core command

@@ -1,20 +1,25 @@
 """Exercise the installed roles through protocol 156 on a private loopback socket."""
+import argparse
 import json
+import os
+import signal
 import socket
 import struct
 import subprocess
-import sys
 import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
 
 def stop(child):
-    child.terminate()
+    try:
+        os.killpg(child.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
     try:
         child.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        child.kill()
+        os.killpg(child.pid, signal.SIGKILL)
         child.wait(timeout=5)
 
 
@@ -31,9 +36,9 @@ def receive(stream):
     return frame[0], frame[1:]
 
 
-def command(client, stream, number, request_id, **args):
+def request(client, stream, number, request_id, kind="command", **args):
     send(client, struct.pack(">BQI", 2, number, 60000),
-         dict(id=request_id, request=dict(kind="command", **args)))
+         dict(id=request_id, request=dict(kind=kind, **args)))
     while True:
         kind, payload = receive(stream)
         if kind == 5:
@@ -47,14 +52,51 @@ def project_check(client, stream, home, machine):
     project = Path(home).resolve() / "example"
     project.mkdir()
     args = dict(command="placement.project_add", machine=machine, path=str(project))
-    first = command(client, stream, 2, "add", **args)
-    replay = command(client, stream, 3, "add", **args)
+    first = request(client, stream, 2, "add", **args)
+    replay = request(client, stream, 3, "add", **args)
     if first["project"]["path"] != str(project) or replay != first:
         raise RuntimeError("project addition did not replay the original reply")
     print("Satellite added a project and replayed its receipt")
+    return first["project"]["id"]
 
 
-def run(binary):
+def live_turn(client, stream, project):
+    request(client, stream, 4, "trust", command="project.trust.set",
+            project=project, trust="trusted")
+    created = request(client, stream, 5, "create", command="thread.create",
+                      project=project, title="Protocol check", model="opencode/big-pickle",
+                      workspace={"mode": "local"})
+    thread = created["thread"]["id"]
+    request(client, stream, 6, "turn", kind="subscribe_thread", thread=thread)
+    sent = request(client, stream, 7, "send", command="message.send", thread=thread,
+                   text="Respond with exactly ORCHID and use no tools.",
+                   attachments=[], delivery="queue")
+    texts = {}
+    while True:
+        kind, payload = receive(stream)
+        if kind != 5:
+            raise RuntimeError(f"unexpected turn frame {kind}")
+        notice = json.loads(payload)
+        if notice["subscription"] != "turn":
+            continue
+        item = notice["item"]
+        event = item.get("event")
+        if event == "item.upserted":
+            row = item["item"]
+            if row["run"] == sent["run"] and row["body"]["type"] == "assistant_message":
+                texts[row["id"]] = row["body"]["text"]
+        elif event == "item.text_appended" and item["item"] in texts:
+            texts[item["item"]] += item["text"]
+        elif event == "run.finished" and item["run"] == sent["run"]:
+            if item["outcome"]["status"] != "completed" or not any(
+                "ORCHID" in text for text in texts.values()
+            ):
+                raise RuntimeError("model turn did not produce the expected response")
+            print("Installed CLI completed an opencode/big-pickle turn")
+            return
+
+
+def run(binary, opencode, satellite_binary):
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
         data = Path(home) / "data"
@@ -62,7 +104,8 @@ def run(binary):
                    PATH="/usr/bin:/bin")
 
         def launch(*args, stdin=subprocess.DEVNULL, **extra):
-            child = subprocess.Popen([binary, *args], stdin=stdin, cwd=home,
+            program = satellite_binary if args[0] == "satellite" else binary
+            child = subprocess.Popen([program, *args], stdin=stdin, cwd=home, start_new_session=True,
                                      env={**env, **extra}, stdout=subprocess.DEVNULL,
                                      stderr=subprocess.DEVNULL)
             stack.callback(stop, child)
@@ -95,7 +138,8 @@ def run(binary):
         print("Construct accepted local client", flush=True)
         send(client, struct.pack(">BQI", 2, 1, 60000),
              dict(id="probe", request=dict(kind="subscribe_fleet")))
-        satellite = launch("satellite", "--no-opencode", "--name", "worker",
+        backend = ["--opencode-bin", opencode] if opencode else ["--no-opencode"]
+        satellite = launch("satellite", *backend, "--name", "worker",
                            "--commander", f"{host}:{port}")
         while True:
             kind, payload = receive(stream)
@@ -109,8 +153,17 @@ def run(binary):
                     if construct.poll() is not None or satellite.poll() is not None:
                         raise RuntimeError("role exited")
                     print("Construct reported the installed satellite online")
-                    return project_check(client, stream, home, machine["id"])
+                    project = project_check(client, stream, home, machine["id"])
+                    if opencode:
+                        live_turn(client, stream, project)
+                    return
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--satellite", type=Path, help="alternate binary for interoperability checks")
+    parser.add_argument("--opencode", type=Path, help="enable a live turn with this OpenCode binary")
+    args = parser.parse_args()
+    run(args.binary.resolve(), args.opencode.resolve() if args.opencode else None,
+        (args.satellite or args.binary).resolve())

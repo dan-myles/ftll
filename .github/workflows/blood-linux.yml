@@ -1,6 +1,11 @@
 name: Blood Linux
 on:
   workflow_dispatch:
+    inputs:
+      live_cli:
+        description: Run a model turn through the installed CLI (requires satellite OpenCode startup)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -72,3 +77,9 @@ jobs:
           env -i HOME="$home" PATH="$RUNNER_TEMP/bin:/usr/bin:/bin" FTLL_DATA_DIR="$home/data" \
             FTLL_KEYCHAIN=file FTLL_SMOKE_HOME="$home" FTLL_SMOKE_PORT="$port" \
             "$RUNNER_TEMP/opencode-smoke"
+      - name: Send a live prompt through the installed Construct and satellite
+        if: ${{ inputs.live_cli && !cancelled() }}
+        timeout-minutes: 5
+        run: |
+          timeout 240 python3 scripts/blood-linux-smoke.py "$HOME/.local/bin/ftll" \
+            --opencode "$RUNNER_TEMP/bin/opencode"
