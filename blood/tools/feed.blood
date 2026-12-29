@@ -1,0 +1,69 @@
+namespace ftll.tools
+
+pub fn canvas_event(db: ftll.store.Db,dir: str,work: ftll.construct.Work,now: i64)
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let .Event { log,json,.. } = work else { fail invalid("Expected an item event.") }
+    let change = std.json.decode<ftll.protocol.CoreEvent>(json) catch { _ => fail invalid("Invalid item event.") }
+    let (thread,id) = match change {
+        .ItemUpserted { item } if item.body is .AssistantMessage { .. } => (item.thread.value.clone(),item.id.value.clone())
+        .ItemTextAppended { thread,item,text } if text.contains("\n") => (thread.value.clone(),item.value.clone())
+        _ => return
+    }
+    let check = "SELECT count(*) FROM captains c JOIN mirrors m ON c.machine=m.machine LEFT JOIN transfer_moves t ON t.thread=c.thread WHERE c.id='chief' AND c.thread=?1 AND c.archived=0 AND m.log=?2 AND (t.holder IS NULL OR t.holder=m.log)"
+    let params: Vec<ftll.store.Value> = [.Text(thread.clone()),.Text(log.clone())]
+    if db.integer(check,params)? != 1 { return }
+    let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,log)?,log,false)?
+    defer ftll.store.close(move mirror)
+    let .Some(raw) = mirror.item(id)? else { return }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+    if item.thread.value!=thread || item.id.value!=id { fail .Invalid }
+    let .AssistantMessage { text,.. } = item.body else { return }
+    if !text.contains("```canvas") { return }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.integer(check,params)? != 1 { db.commit()?; return }
+    let start = ftll.canvas.Position {}
+    for row in db.query("SELECT bytes,line,inside FROM canvas_sources WHERE item=?1 AND conversation=?2",[.Text(id.clone()),.Text(ftll.protocol.canvas.CHIEF)])? {
+        start = ftll.canvas.Position { bytes: row[0].integer()?.to_u64(),line: row[1].integer()?.to_u64(),inside: row[2].integer()?!=0 }
+    }
+    let stream = ftll.canvas.resume(start)
+    let lines = stream.catch_up(text)
+    if lines.is_empty() { db.commit()?; return }
+    let doc = document(db,now)?
+    let compiler = ftll.canvas.compiler()
+    for line in lines {
+        if line.n>std.u32.MAX.to_u64() { fail .Invalid }
+        let origin = ftll.protocol.canvas.Origin.Line { item: item.id.clone(),line: line.n.to_u32() }
+        let error: Option<str> = match compiler.line(doc,line.text) {
+            .Nothing => continue
+            .Ops(ops) => paint(db,mut doc,ops,origin,now)?
+            .Refused(why) => .Some(why.clone())
+        }
+        if error is .Some(why) {
+            let note = ftll.protocol.canvas.Note { origin: origin.clone(),text: clip(why,300,"") }
+            let _ = paint(db,mut doc,[.Note { note }],origin,now)?
+        }
+        let _ = db.execute("INSERT OR REPLACE INTO canvas_sources(item,conversation,bytes,line,inside) VALUES(?1,?2,?3,?4,?5)",[.Text(id.clone()),.Text(ftll.protocol.canvas.CHIEF),.Integer(line.after.bytes.to_i64()),.Integer(line.after.line.to_i64()),.Integer(if line.after.inside { 1 } else { 0 })])?
+    }
+    db.commit()?
+}
+
+pub fn canvas_since(db: ftll.store.Db,after: Option<u64>,replay: bool,now: i64) -> Vec<ftll.protocol.canvas.Down> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let doc = document(db,now)?
+    let out: Vec<ftll.protocol.canvas.Down> = []
+    let key = ftll.protocol.canvas.CHIEF
+    if after is .Some(base) && base<=doc.revision && doc.revision-base<=ftll.protocol.canvas.KEPT_PATCHES {
+        let next = base
+        for raw in db.strings("SELECT patch FROM canvas_log WHERE conversation=?1 AND revision>?2 ORDER BY revision",[.Text(key.clone()),.Integer(base.to_i64())])? {
+            let patch = std.json.decode<ftll.protocol.canvas.Patch>(raw) catch { _ => fail .Invalid }
+            if patch.base!=next || patch.revision!=next+1 || patch.conversation.value!=key { break }
+            next = patch.revision
+            out.push(.Patch { patch,replay: if replay { .Some(true) } else { .None } })
+        }
+        if next==doc.revision { db.commit()?; return out }
+    }
+    db.commit()?
+    [.Snapshot { conversation: ftll.protocol.captain.CaptainId { value: key },document: doc }]
+}

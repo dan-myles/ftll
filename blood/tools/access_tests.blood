@@ -101,6 +101,14 @@ test "link ownership precedes replay and command targets come from the typed act
         let drawn = uplink(db,dir,"m",drawing,10)?
         assert drawn.error.is_none() && drawn.text.contains("revision")
         assert uplink(db,dir,"m",drawing,10)? == drawn
+        db.batch("INSERT INTO captains(id,project,name,runs_on,thread,machine,spec,created,updated) VALUES('chief','p','Construct','m','t','m','{}',1,1)")?
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "drawing" },thread: drawing.caller.clone(),ordinal: 1,status: .Completed,body: .AssistantMessage { text: "```canvas\nclear\n```\n",streaming: false } }
+        let _ = mirror.execute("INSERT INTO items VALUES('drawing','t',NULL,1,'completed',?1)",[.Text(std.json.encode(item))])?
+        let feed = ftll.construct.Work.Event { log: "log_a",seq: 2,json: std.json.encode(ftll.protocol.CoreEvent.ItemUpserted { item }) }
+        let base = document(db,11)?.revision
+        canvas_event(db,dir,feed,12)?
+        canvas_event(db,dir,feed,13)?
+        assert canvas_since(db,.Some(base),true,14)?.len()==1
         db.batch("DELETE FROM captain_sessions")?
         assert uplink(db,dir,"m",drawing,10)?.error == .Some(true)
         let sent = invoke(db,dir,"m","send",r#"{"action":"send","thread":"child","text":"hello","machine":"other"}"#)?
