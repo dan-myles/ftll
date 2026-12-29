@@ -3,14 +3,14 @@ namespace ftll.link
 pub const MIN_FRAME: u32 = ftll.protocol.DATA_CHUNK.to_u32() + 64
 pub const HANDSHAKE_NS: u64 = 10000000000
 
-pub fn Stream.send_handshake(s: Stream, message: ftll.protocol.Handshake, until: u64) needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+pub fn Stream.send_handshake(s: Stream, message: ftll.protocol.Handshake, until: u64) needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     let frame = Frame.Handshake(std.bytes.of_str(std.json.encode(message)))
     let bytes = frame.encode(MAX_HANDSHAKE) catch { e => fail .InvalidFrame(e) }
     s.write(std.bytes.of_str(ftll.protocol.PREAMBLE), until)?
     s.write(bytes, until)?
 }
 
-pub fn Stream.read_handshake(s: Stream, until: u64) -> ftll.protocol.Handshake needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+pub fn Stream.read_handshake(s: Stream, until: u64) -> ftll.protocol.Handshake needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     let preamble = s.read_exact(ftll.protocol.PREAMBLE.len(), until)?
     if preamble != std.bytes.of_str(ftll.protocol.PREAMBLE) { fail .InvalidHandshake }
     let .Handshake(body) = s.read_frame(MAX_HANDSHAKE, until)? else { fail .InvalidHandshake }
@@ -18,7 +18,7 @@ pub fn Stream.read_handshake(s: Stream, until: u64) -> ftll.protocol.Handshake n
     std.json.decode<ftll.protocol.Handshake>(text) catch { std.json.Bad { .. } => fail .InvalidHandshake }
 }
 
-pub fn Stream.dial(s: Stream, hello: ftll.protocol.Hello) -> ftll.protocol.Welcome needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+pub fn Stream.dial(s: Stream, hello: ftll.protocol.Hello) -> ftll.protocol.Welcome needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     if hello.protocol != ftll.protocol.PROTOCOL_VERSION || hello.max_frame < MIN_FRAME { fail .InvalidHandshake }
     let until = std.sys.Clock.now() + HANDSHAKE_NS
     s.send_handshake(.Hello(hello.clone()), until)?
@@ -52,7 +52,7 @@ pub fn trusted_role(hello: ftll.protocol.Hello, roles: Vec<ftll.protocol.Role>) 
     .Some(ftll.protocol.Refusal { code: .Role, reason: "this end does not take that role" })
 }
 
-pub fn Stream.accept(s: Stream, welcome: ftll.protocol.Welcome, admit: ftll.protocol.Hello -> Option<ftll.protocol.Refusal>) -> ftll.protocol.Hello needs { std.sys.Clock, std.os.Libc } fails { LinkError } {
+pub fn Stream.accept(s: Stream, welcome: ftll.protocol.Welcome, admit: ftll.protocol.Hello -> Option<ftll.protocol.Refusal>) -> ftll.protocol.Hello needs { std.sys.Clock, std.os.Libc, OpenSsl } fails { LinkError } {
     if welcome.protocol != ftll.protocol.PROTOCOL_VERSION || welcome.max_frame < MIN_FRAME { fail .InvalidHandshake }
     let until = std.sys.Clock.now() + HANDSHAKE_NS
     let .Hello(hello) = s.read_handshake(until)? else { fail .InvalidHandshake }

@@ -1,0 +1,49 @@
+namespace ftll.link
+
+priv fn exchange(identity: ServerIdentity, mut pin: Pin) needs { std.sys.Clock, std.os.Libc, OpenSsl, std.tasks.Tasks, std.sys.Net } fails { LinkError } {
+    let (a, b) = std.os.unix_pair_nonblocking() catch { std.os.Errno { code } => fail .Io(code) }
+    defer std.sys.Net.close_quiet(move a)
+    defer std.sys.Net.close_quiet(move b)
+    scope {
+        let server = fork {
+            let stream = Stream.server_tls(b, identity) catch { std.os.Errno { code } => fail LinkError.Io(code), _ => ? }
+            defer Stream.close(move stream)
+            stream.send(.Ping(77), MIN_FRAME, std.sys.Clock.now() + HANDSHAKE_NS)?
+        }
+        let result = try { Stream.client_tls(a, mut pin) catch { std.os.Errno { code } => fail LinkError.Io(code), _ => ? } }
+        let served = std.tasks.Task.join(move server)
+        let stream = result?
+        defer Stream.close(move stream)
+        served?
+        if stream.read_frame(MIN_FRAME, std.sys.Clock.now() + HANDSHAKE_NS)? != .Ping(77) { fail .Tls }
+    }
+}
+
+test "a learned pin sticks and an exact pin rejects a different certificate" {
+    provide { std.sys.Host, std.os.Libc, OpenSsl, std.tasks.PoolTasks } {
+        let a = ServerIdentity.generate()?
+        let b = ServerIdentity.generate()?
+        let digest = sha256(a.cert)?
+        let pin = Pin.exact(digest.clone())?
+        exchange(a, mut pin)?
+        assert((try exchange(b, mut pin)) is .Err(.PinMismatch))
+        let learn = Pin.learn()
+        exchange(a, mut learn)?
+        assert(learn.fingerprint() == .Some(digest))
+        assert((try exchange(b, mut learn)) is .Err(.PinMismatch))
+        assert(learn.fingerprint() == pin.fingerprint())
+        assert((try ServerIdentity.load(a.cert.clone(), b.key.clone())).is_err())
+    }
+}
+
+test "a stored identity persists and never replaces a damaged key" {
+    provide { std.sys.MemFs, OpenSsl } {
+        let a = ServerIdentity.load_or_create("tls")?
+        let b = ServerIdentity.load_or_create("tls")?
+        assert(a.cert == b.cert)
+        std.sys.Fs.write("tls/key.der", [0])?
+        let damaged: Option<ServerIdentity> = try ServerIdentity.load_or_create("tls")
+        assert(damaged.is_none())
+        assert(std.sys.Fs.read("tls/cert.der")? == a.cert)
+    }
+}

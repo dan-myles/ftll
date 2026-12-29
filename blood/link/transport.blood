@@ -1,12 +1,12 @@
 namespace ftll.link
 
 pub enum LinkError {
-    Closed, Timeout, InvalidFrame(FrameError), InvalidHandshake, Refused(ftll.protocol.Refusal),
+    Closed, Tls, PinMismatch, Timeout, InvalidFrame(FrameError), InvalidHandshake, Refused(ftll.protocol.Refusal),
     Protocol(str), Io(i32), LaneReset(str),
 }
 
-@derive(Copy)
-pub struct Stream {
+pub linear struct Stream {
+    priv ssl: Option<std.ffi.MutPtr<u8>> = .None,
     priv input: i32,
     priv output: i32,
 }
@@ -38,10 +38,16 @@ priv fn wait_ready(fd: i32, interest: i16, until: u64) needs { std.os.Libc, std.
     }
 }
 
-pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
     let bytes = Vec.filled<u8>(n, 0)
     let at: u64 = 0
     while at < n {
+        if s.ssl is .Some(p) {
+            if std.sys.Clock.now() >= until { fail .Timeout }
+            let rc = OpenSsl.read(p, mut bytes.items.slice_mut(at, n))
+            if rc > 0 { at += rc.to_u64() } else { tls_wait(s.input, rc, until)? }
+            continue
+        }
         wait_ready(s.input, std.os.POLLIN, until)?
         let got = std.os.Libc.read(s.input, mut bytes.items.slice_mut(at, n)) catch {
             std.os.Errno { code } => {
@@ -55,9 +61,15 @@ pub fn Stream.read_exact(s: Stream, n: u64, until: u64) -> Vec<u8> needs { std.o
     bytes
 }
 
-pub fn Stream.write(s: Stream, bytes: [u8], until: u64) needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+pub fn Stream.write(s: Stream, bytes: [u8], until: u64) needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
     let at: u64 = 0
     while at < bytes.len {
+        if s.ssl is .Some(p) {
+            if std.sys.Clock.now() >= until { fail .Timeout }
+            let rc = OpenSsl.write(p, bytes[at..bytes.len])
+            if rc > 0 { at += rc.to_u64() } else { tls_wait(s.output, rc, until)? }
+            continue
+        }
         wait_ready(s.output, std.os.POLLOUT, until)?
         let sent = std.os.Libc.write(s.output, bytes[at..bytes.len]) catch {
             std.os.Errno { code } => {
@@ -70,14 +82,14 @@ pub fn Stream.write(s: Stream, bytes: [u8], until: u64) needs { std.os.Libc, std
     }
 }
 
-pub fn Stream.read_frame(s: Stream, limit: u32, until: u64) -> Frame needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+pub fn Stream.read_frame(s: Stream, limit: u32, until: u64) -> Frame needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
     let prefix = s.read_exact(4, until)?
     let len = frame_length(prefix, limit) catch { e => fail .InvalidFrame(e) }
     let data = s.read_exact(len.to_u64(), until)?
     decode_frame(data, limit) catch { e => fail .InvalidFrame(e) }
 }
 
-pub fn Stream.send(s: Stream, frame: Frame, limit: u32, until: u64) needs { std.os.Libc, std.sys.Clock } fails { LinkError } {
+pub fn Stream.send(s: Stream, frame: Frame, limit: u32, until: u64) needs { std.os.Libc, std.sys.Clock, OpenSsl } fails { LinkError } {
     let bytes = frame.encode(limit) catch { e => fail .InvalidFrame(e) }
     s.write(bytes, until)?
 }

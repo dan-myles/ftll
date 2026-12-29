@@ -1,13 +1,15 @@
 namespace ftll.link
 
 test "an untrusted role is refused and protocol mismatch is reported before admission" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
         for version in [156u32, 999u32] {
             let (a, b) = std.os.unix_pair_nonblocking()?
             defer std.sys.Net.close_quiet(move a)
             defer std.sys.Net.close_quiet(move b)
             let client = Stream.socket(a)?
+            defer Stream.close(move client)
             let server = Stream.socket(b)?
+            defer Stream.close(move server)
             let until = std.sys.Clock.now() + HANDSHAKE_NS
             let hello = ftll.protocol.Hello { protocol: version, role: .Client, name: "phone" }
             client.send_handshake(.Hello(move hello), until)?
@@ -26,12 +28,14 @@ test "an untrusted role is refused and protocol mismatch is reported before admi
 }
 
 test "optional frames are skipped and required unknown frames close a symmetric link" {
-    provide { std.sys.Host, std.os.Libc } {
+    provide { std.sys.Host, std.os.Libc, OpenSsl } {
         let (a, b) = std.os.unix_pair_nonblocking()?
         defer std.sys.Net.close_quiet(move a)
         defer std.sys.Net.close_quiet(move b)
         let x = Stream.socket(a)?
+        defer Stream.close(move x)
         let y = Stream.socket(b)?
+        defer Stream.close(move y)
         let left = Link.new(true, MIN_FRAME, MIN_FRAME)?
         let right = Link.new(false, MIN_FRAME, MIN_FRAME)?
         let until = std.sys.Clock.now() + HANDSHAKE_NS
