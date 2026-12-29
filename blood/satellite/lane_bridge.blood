@@ -133,6 +133,12 @@ priv fn lane_jobs(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, mut bridge
             e => { end_lane_job(move answer); fail e }
         }
         if step is .Some(frame) {
+            if action is .Answer(reply) {
+                match reply {
+                    .Reply(id,_) | .Error(id,_) => std.sync.Shared.with_mutex(calls) { mut state => let _ = state.incoming.remove(id) }
+                    _ => ()
+                }
+            }
             let _ = answer.try_send(frame.clone())
             end_lane_job(move answer)
         } else {

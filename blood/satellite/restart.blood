@@ -1,5 +1,12 @@
 namespace ftll.satellite
 
+priv fn thread_limit(settings: Option<ftll.protocol.settings.MachineSettings>) -> Option<u64> {
+    let .Some(snapshot) = settings else { return .None }
+    let .Some(n) = snapshot.values.get_view(ftll.protocol.fleet.THREAD_SLOTS) else { return .None }
+    let limit = n.as_u64() ?? 0
+    if limit == 0 { .None } else { .Some(limit) }
+}
+
 priv struct Reload {
     rev: ftll.protocol.config.Rev
     hash: str

@@ -114,6 +114,8 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         Vec.drain_with(move lanes) { move lane => close_lane(move lane) }
     }
     for index in 0..4 { lanes.push_linear(reader_lane(data,listener.jobs,index)?) }
+    let persisted = load_loadout("$data/$OPENCODE_HOME") catch { _ => fail ftll.store.Error.Invalid }
+    if persisted.settings.is_some() { state.limit = thread_limit(persisted.settings) }
     let run = Scheduler { state: move state, agents: backend.is_some() }
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
     loop {
