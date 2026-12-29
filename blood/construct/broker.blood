@@ -67,7 +67,7 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
     .Admit(.None)
 }
 
-priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: ftll.store.Db, listener: Listener) -> Output needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: ftll.store.Db, listener: Listener) -> Output needs { Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     if session.caller is .Device { id, .. } {
         if db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())])? == 0 { return .Stop }
     }
@@ -154,7 +154,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     .Frames(move frames)
 }
 
-priv fn turn(mut state: Broker, slot: u64, input: Input, listener: Listener, db: ftll.store.Db) -> Output needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+priv fn turn(mut state: Broker, slot: u64, input: Input, listener: Listener, db: ftll.store.Db) -> Output needs { Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
     if input is .Left {
         state.leave(slot, db)?
         return .Frames([])

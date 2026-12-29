@@ -140,3 +140,32 @@ test "board writes replay refusals after dependencies change and release expired
         assert db.integer("SELECT count(*) FROM board_tasks WHERE status='todo' AND lease_thread IS NULL", [])? == 1
     }
 }
+
+test "extending a pause preserves the first boundary and expiry records the missed decisions once" {
+    provide { std.sys.Host, ftll.store.Sqlite, Contributions.Core } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        update_presence(db, "", .Pause { until: .Some(500) }, 100)?
+        update_presence(db, "", .Pause { until: .Some(900) }, 300)?
+        assert presence_time(db,"dnd_from")? == .Some(100)
+        let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES('x','edit',?1,0,'done',200,200)",[.Text(std.json.encode(ftll.protocol.QueueAnswer.Approval { decision: .Once }))])?
+        update_presence(db, "", .Seen, 600)?
+        assert db.integer("SELECT count(*) FROM queue_state WHERE key='brief'", [])? == 0
+        update_presence(db, "", .Seen, 900)?
+        assert presence_time(db,"dnd_from")?.is_none()
+        let .Some(raw) = db.optional("SELECT value FROM queue_state WHERE key='brief'", [])? else { fail ftll.store.Error.Invalid }
+        let brief = std.json.decode<ftll.protocol.QueueBrief>(raw)?
+        assert brief.decisions[0].text == "Allowed `edit` once" && brief.from_ == 100 && brief.to == 900
+        update_presence(db, "", .BriefDismiss, 901)?
+        update_presence(db, "", .Seen, 902)?
+        assert db.integer("SELECT count(*) FROM queue_state WHERE key='brief'", [])? == 0
+        let mirror = ftll.store.open_mirror(":memory:", "log_a", true)?
+        defer ftll.store.close(move mirror)
+        mirror.batch(r#"INSERT INTO projects VALUES('p','/work','{}');
+            INSERT INTO threads VALUES('t','p',400,'{"title":"Demo","status":"needs_input","pr":{"number":3,"state":"merged"}}');
+            INSERT INTO runs VALUES('r','t','completed','{"ended_at":300}');"#)?
+        mirror_brief(mirror, "machine", mut brief)?
+        assert brief.completed[0].text == "Demo finished on machine"
+        assert brief.merged[0].text == "#3 merged: Demo" && brief.blocked[0].text == "Demo waits for you"
+    }
+}

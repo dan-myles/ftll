@@ -1,0 +1,17 @@
+namespace ftll.construct
+
+pub service Contributions default Contributions.Core {
+    fn recover(db: ftll.store.Db, dir: str) fails { ftll.store.Error, Rejected }
+    fn fleet(db: ftll.store.Db, dir: str, hubs: ftll.protocol.hub.project.Hubs, now: i64) -> ftll.protocol.hub.project.Hubs fails { ftll.store.Error, Rejected }
+    fn entries(db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error }
+    fn answer(db: ftll.store.Db, key: str, choice: ftll.protocol.QueueAnswer, now: i64) fails { ftll.store.Error, Rejected }
+    fn on_return(db: ftll.store.Db, brief: ftll.protocol.QueueBrief) fails { ftll.store.Error }
+}
+
+pub layer Contributions.Core: Contributions {
+    fn recover(_db: ftll.store.Db, _dir: str) fails { ftll.store.Error, Rejected } {}
+    fn fleet(_db: ftll.store.Db, _dir: str, hubs: ftll.protocol.hub.project.Hubs, _now: i64) -> ftll.protocol.hub.project.Hubs fails { ftll.store.Error, Rejected } { hubs.clone() }
+    fn entries(_db: ftll.store.Db) -> Vec<ftll.protocol.QueueEntry> fails { ftll.store.Error } { [] }
+    fn answer(_db: ftll.store.Db, _key: str, _choice: ftll.protocol.QueueAnswer, _now: i64) fails { ftll.store.Error, Rejected } { fail unsupported() }
+    fn on_return(_db: ftll.store.Db, _brief: ftll.protocol.QueueBrief) fails { ftll.store.Error } {}
+}

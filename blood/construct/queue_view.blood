@@ -124,6 +124,10 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
 }
 
 pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    combined_queue(db, dir, now, [])?
+}
+
+priv fn combined_queue(db: ftll.store.Db, dir: str, now: i64, extra: Vec<ftll.protocol.QueueEntry>) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let policy = ftll.protocol.hub.outbox.Policy.resolve(settings(db)?)
     let dnd: Option<i64> = .None
     if db.optional("SELECT value FROM queue_state WHERE key='dnd_until'", [])? is .Some(text) {
@@ -142,7 +146,9 @@ pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Qu
         }
     }
     let entries: Vec<ftll.protocol.QueueEntry> = []
-    for item in queue_entries(db, dir, now)? {
+    let all = queue_entries(db, dir, now)?
+    for item in extra { all.push(item.clone()) }
+    for item in all {
         let entry = item.clone()
         let claims = db.query("SELECT state,error FROM queue_answers WHERE entry=?1", [.Text(entry.key.clone())])?
         if !claims.is_empty() {

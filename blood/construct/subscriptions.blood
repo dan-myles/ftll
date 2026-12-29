@@ -88,7 +88,7 @@ priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Opt
     }
 }
 
-priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
     match sub.request {
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
@@ -110,14 +110,16 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
             }
         }
         .SubscribeHub => {
-            let payload = notification(sub.id, .Plain(.Hub { value: hub_snapshot(db, listener.dir, now_ms())? }))
+            let now = now_ms()
+            let hubs = hub_snapshot(db, listener.dir, now)?
+            let payload = notification(sub.id, .Plain(.Hub { value: Contributions.fleet(db, listener.dir, hubs, now)? }))
             if sub.last != .Some(payload.clone()) {
                 sub.last = .Some(payload.clone())
                 notices.push(move payload)
             }
         }
         .SubscribeQueue => {
-            let payload = notification(sub.id, .Plain(.Queue { value: queue_snapshot(db, listener.dir, now_ms())? }))
+            let payload = notification(sub.id, .Plain(.Queue { value: combined_queue(db, listener.dir, now_ms(), Contributions.entries(db)?)? }))
             if sub.last != .Some(payload.clone()) {
                 sub.last = .Some(payload.clone())
                 notices.push(move payload)
@@ -155,11 +157,11 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
     }
 }
 
-priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn subscribe(db: ftll.store.Db, listener: Listener, caller: Caller, payload: str, mut subscriptions: Vec<Subscription>, mut notices: Vec<str>) -> str needs { Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
     if field(request, "kind")? == "command" {
-        return route(db, caller, payload, now_ms(), .Some(listener))?
+        return route_client(db, caller, payload, now_ms(), .Some(listener))?
     }
     caller.allow(request)?
     let id = ftll.protocol.RequestId { value: field(envelope, "id")? }

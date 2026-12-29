@@ -1,0 +1,114 @@
+namespace ftll.construct
+
+priv fn brief_decision(title: str, answer: ftll.protocol.QueueAnswer) -> str {
+    match answer {
+        .Approval { decision } => match decision {
+            .Once => "Allowed `$title` once"
+            .Always => "Always allowed `$title` in its thread"
+            .Reject => "Denied `$title`"
+        }
+        .Dismiss => "Dismissed: $title"
+        _ => "$title ${answer.words()}"
+    }
+}
+
+priv fn brief_line(row: Vec<ftll.store.Value>, text: str) -> ftll.protocol.QueueLine fails { ftll.store.Error } {
+    ftll.protocol.QueueLine { text: text.clone(), thread: hub_thread(row[0]), project: .Some(ftll.protocol.ProjectId { value: row[1].text()? }) }
+}
+
+priv fn thread_title(name: str) -> str { if name.trim().is_empty() { "A thread" } else { name.clone() } }
+
+priv fn mirror_brief(db: ftll.store.Db, machine: str, mut brief: ftll.protocol.QueueBrief) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let cap = ftll.protocol.MAX_QUEUE_BRIEF
+    let args: Vec<ftll.store.Value> = [.Integer(brief.from_), .Integer(brief.to), .Integer(cap.to_i64())]
+    let runs = "SELECT t.id,t.project,t.json->>'$.title',r.status,count(*) FROM runs r JOIN threads t ON t.id=r.thread
+        WHERE r.status IN ('completed','failed') AND r.json->>'$.ended_at'>=?1 AND r.json->>'$.ended_at'<?2
+        GROUP BY r.thread,r.status ORDER BY max(r.json->>'$.ended_at') DESC LIMIT ?3*2"
+    for row in db.query(runs,args)? {
+        let title = thread_title(row[2].text()?)
+        let n = row[4].integer()?
+        let turns = if n > 1 { " ($n turns)" } else { "" }
+        if row[3].text()? == "completed" {
+            if brief.completed.len() < cap { brief.completed.push(brief_line(row,"$title finished on $machine$turns")?) }
+        } else if brief.failed.len() < cap { brief.failed.push(brief_line(row,"$title failed on $machine$turns")?) }
+    }
+    for row in db.query("SELECT id,project,json->>'$.title',json->>'$.pr.number' FROM threads WHERE json->>'$.pr.state'='merged' AND updated_at>=?1 AND updated_at<?2 ORDER BY updated_at DESC LIMIT ?3",args)? {
+        if brief.merged.len() >= cap { break }
+        brief.merged.push(brief_line(row,"#${row[3].integer()?} merged: ${thread_title(row[2].text()?)}")?)
+    }
+    for row in db.query("SELECT id,project,json->>'$.title' FROM threads WHERE json->>'$.status' IN ('needs_input','needs_approval') ORDER BY updated_at DESC LIMIT ?1",[.Integer(cap.to_i64())])? {
+        if brief.blocked.len() >= cap { break }
+        brief.blocked.push(brief_line(row,"${thread_title(row[2].text()?)} waits for you")?)
+    }
+}
+
+priv fn make_brief(db: ftll.store.Db, dir: str, from_: i64, now: i64, dnd: bool) -> ftll.protocol.QueueBrief needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let brief = ftll.protocol.QueueBrief { from_, to: now, dnd: .Some(dnd) }
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        mirror_brief(mirror, row[1].text()?, mut brief)?
+    }
+    let args: Vec<ftll.store.Value> = [.Integer(from_), .Integer(now), .Integer(ftll.protocol.MAX_QUEUE_BRIEF.to_i64())]
+    for raw in db.strings("SELECT json FROM queue_notices WHERE at>=?1 AND at<?2 AND answered=0 ORDER BY at DESC LIMIT ?3",args)? {
+        let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(raw) catch { _ => fail .Invalid }
+        brief.unread.push(ftll.protocol.QueueLine { text: notice.title.clone(), thread: .Some(notice.thread.clone()), project: .Some(notice.project.clone()) })
+    }
+    for row in db.query("SELECT title,answer FROM queue_answers WHERE at>=?1 AND at<?2 ORDER BY at DESC LIMIT ?3",args)? {
+        let answer = std.json.decode<ftll.protocol.QueueAnswer>(row[1].text()?) catch { _ => fail .Invalid }
+        brief.decisions.push(ftll.protocol.QueueLine { text: brief_decision(row[0].text()?,answer) })
+    }
+    brief
+}
+
+priv fn presence_time(db: ftll.store.Db, key: str) -> Option<i64> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(value) = db.optional("SELECT value FROM queue_state WHERE key=?1", [.Text(key.clone())])? else { return .None }
+    .Some(std.json.decode<i64>(value) catch { _ => fail .Invalid })
+}
+
+priv fn set_presence(db: ftll.store.Db, key: str, value: Option<i64>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if value is .Some(n) {
+        let _ = db.execute("INSERT OR REPLACE INTO queue_state(key,value) VALUES(?1,?2)", [.Text(key.clone()), .Text("$n")])?
+    } else {
+        let _ = db.execute("DELETE FROM queue_state WHERE key=?1", [.Text(key.clone())])?
+    }
+}
+
+priv fn update_presence(db: ftll.store.Db, dir: str, command: ftll.protocol.QueueCommand, now: i64) needs { Contributions, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let last = presence_time(db,"last_seen")?
+    let start = presence_time(db,"dnd_from")?
+    let on = (presence_time(db,"dnd_until")? ?? 0) > now
+    let window: Option<i64> = .None
+    let dnd = false
+    match command {
+        .Pause { until } => {
+            if until is .Some(end) && (end <= now || end > now + 7 * DAY_MS) { fail Rejected { code: "bad_request", message: "do not disturb lasts from a minute to a week" } }
+            if until.is_none() && on { window = start; dnd = true }
+        }
+        .Seen => {
+            if !on && start.is_some() { window = start; dnd = true }
+            else if !on && last is .Some(at) && now - at >= ftll.protocol.hub.outbox.Policy.resolve(settings(db)?).away_ms() { window = last }
+            if window.is_none() && last is .Some(at) && now - at < 60000 { return }
+        }
+        .BriefDismiss => { set_presence(db,"brief",.None)?; return }
+        _ => fail bad_request()
+    }
+    let brief: Option<ftll.protocol.QueueBrief> = .None
+    if window is .Some(at) { brief = .Some(make_brief(db,dir,at,now,dnd)?) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if command is .Pause { until } {
+        set_presence(db,"dnd_until",until)?
+        set_presence(db,"dnd_from",if until.is_none() { .None } else if on { start } else { .Some(now) })?
+        append_event(db,now,std.json.encode(ftll.protocol.QueueEvent.Paused { until }))?
+    } else {
+        set_presence(db,"last_seen",.Some(now))?
+        if dnd { set_presence(db,"dnd_from",.None)?; set_presence(db,"dnd_until",.None)? }
+    }
+    if brief is .Some(summary) && !summary.is_empty() {
+        Contributions.on_return(db,summary)?
+        let _ = db.execute("INSERT OR REPLACE INTO queue_state(key,value) VALUES('brief',?1)",[.Text(std.json.encode(summary))])?
+    }
+    db.commit()?
+}

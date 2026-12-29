@@ -102,3 +102,14 @@ thread holder. A host composing captain context may register this tag and
 call `ftll.construct.hub_context(db, dir, machine, thread, now)?` for the
 project block. Check the requesting machine against the current thread
 holder before adding any private captain material.
+
+## Host contributions
+
+Provide a layer of `ftll.construct.Contributions` around `run`. The default
+`Contributions.Core` is for standalone use without swarm, captains or chief.
+The listener calls `recover` after local recovery and before serving clients.
+`fleet` enriches a hub subscription, and `entries` adds decisions before
+the queue applies policy and pagination. `answer` owns its transaction for
+`chief:` and `idea:` decisions. `on_return` runs inside the transaction
+that stores a new return brief. These operations borrow the owner's
+connection and must finish without waiting on a network call.
