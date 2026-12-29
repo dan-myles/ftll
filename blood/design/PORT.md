@@ -2,7 +2,8 @@
 
 The map covers the 52 Rust sources and two WGSL files under
 `native/crates/ftll-design/src`. Paths on the right are relative to this package.
-A mapped file can still have visible differences. See the review notes below.
+A mapped file can still have visible differences. See the review notes below
+and the [desktop comparison](DESKTOP.md) for app scenes and motion.
 
 | Reference | Blood implementation |
 | --- | --- |

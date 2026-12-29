@@ -253,6 +253,10 @@ On glass mix `ink3` toward `ink2` by 0.85 as in the sky gallery. Use
 
 ## Plans and palette results
 
+Call `float_progress(mut v, t, "palette-open", open)` on every draw of the
+parent. While open, style the full-window stack with `palette_layer(t, amount)`
+using that result. The layer accepts keyboard focus even on its first frame.
+
 For grouped search, keep one `PaletteItem` per result in display order. Set
 `group` only on the first result of a section. The host owns filtering, up and
 down navigation, dismissal and the action for opening beside the current pane.

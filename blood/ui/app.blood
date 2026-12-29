@@ -299,8 +299,12 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .FindStep(back) => find_step(mut app, back)
         .FindClose => app.find = Find {}
         .Palette => {
-            if app.palette.open { app.palette = Palette {} }
-            else {
+            if app.palette.open {
+                app.palette = Palette {}
+                if app.nav.page.is_none() && app.nav.sheet.is_none() && (app.terminal_hidden || app.terminal.is_none()) {
+                    cmds.focus(ui.key("page").child("layers").child("shell").child("thread").child("body").child("composer").child("draft"))
+                }
+            } else {
                 app.find = Find {}
                 app.models.picker = .Closed
                 palette_search(mut app, "")
@@ -365,8 +369,9 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             shell_view(app, mut v)
             side_overlay(app, mut v)
             area_overlay(app, mut v)
+            let amount = ftll.design.float_progress(mut v, app.theme, "palette-open", app.palette.open)
             if app.review is .Some(draft) { review_prompt(app, mut v, draft) }
-            else if app.palette.open { palette_view(app, mut v, root) }
+            else if app.palette.open { palette_view(app, mut v, root, amount) }
             else if app.models.picker != .Closed { model_picker(app, mut v, picker_progress) }
         }
         return
