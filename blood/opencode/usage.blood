@@ -1,0 +1,109 @@
+namespace ftll.opencode
+
+priv fn public_console(login: std.json.Value) -> bool {
+    let value = field(login, "metadata").get("server") catch { std.NotFound { .. } => return true }
+    let server = value.as_str() ?? ""
+    while server.ends_with("/") { server = server[0..server.len() - 1].clone() }
+    server == "https://console.opencode.ai" || server == "https://opencode.ai/console"
+}
+
+priv fn reset_time(v: std.json.Value) -> Option<i64> {
+    if v.as_i64() is .Some(at) && at > 0 { return .Some(at) }
+    let date = std.time.parse_rfc3339(v.as_str() ?? "") catch { std.Malformed { .. } => return .None }
+    if date.ns > 0 { .Some(date.ns / 1000000) } else { .None }
+}
+
+priv fn allowance(mut out: Vec<ftll.protocol.credential.Meter>, window: ftll.protocol.credential.Window,
+    used: f64, limited: bool, at: Option<i64>) {
+    if used < 0.0 || !(used <= 1.7976931348623157e308) { return }
+    let percent = if used >= 100.0 { 100u8 } else { used.to_u8() }
+    out.push(ftll.protocol.credential.Meter { window, reading: .Allowance { percent, limited }, resets_at: at })
+}
+
+priv fn budget(mut out: Vec<ftll.protocol.credential.Meter>, data: std.json.Value, key: str) -> bool {
+    let limit = field(data, "limit").as_f64() ?? (field(data, "limitDollars").as_f64() ?? 0.0)
+    let .Some(amount) = field(data, key).as_f64() else { return false }
+    if limit <= 0.0 || amount < 0.0 { return false }
+    allowance(mut out, .Budget, 100.0 * amount / limit, amount >= limit, reset_time(field(data, "resetsAt")))
+    true
+}
+
+priv fn console_meters(go: std.json.Value, budgets: std.json.Value) -> Vec<ftll.protocol.credential.Meter> {
+    let out: Vec<ftll.protocol.credential.Meter> = []
+    for key in ["rolling", "weekly", "monthly"] {
+        let m = field(go, key)
+        let .Some(used) = field(m, "percent").as_f64() else { continue }
+        let limited = if field(m, "limited").as_bool() is .Some(flag) { flag }
+            else { match string(m, "status") { "rate-limited" => true, "ok" => false, _ => continue } }
+        let window: ftll.protocol.credential.Window = match key {
+            "weekly" => .Weekly, "monthly" => .Monthly, _ => .Rolling,
+        }
+        allowance(mut out, window, used, limited, reset_time(field(m, "resetsAt")))
+    }
+    for b in array(budgets) ?? [] {
+        if !budget(mut out, b, "spent") { let _ = budget(mut out, b, "spentDollars") }
+    }
+    out
+}
+
+priv fn console_usage(data: std.json.Value, workspace: str) -> Option<Vec<ftll.protocol.credential.Meter>> {
+    if workspace.is_empty() || string(field(data, "workspace"), "id") != workspace { return .None }
+    .Some(console_meters(field(data, "go"), field(data, "budgets")))
+}
+
+priv fn account_meters(mut out: Vec<ftll.protocol.credential.Meter>, provider: str, body: std.json.Value) {
+    match provider {
+        "openai" => {
+            for key in ["primary_window", "secondary_window"] {
+                let w = field(field(body, "rate_limit"), key)
+                let .Some(used) = field(w, "used_percent").as_f64() else { continue }
+                let window: ftll.protocol.credential.Window =
+                    if field(w, "limit_window_seconds").as_u64() == .Some(604800) { .Weekly } else { .Rolling }
+                let seconds = field(w, "reset_at").as_i64() ?? 0
+                let at: Option<i64> = if seconds > 0 && seconds <= std.i64.MAX / 1000 { .Some(seconds * 1000) } else { .None }
+                allowance(mut out, window, used, used >= 100.0, at)
+            }
+        },
+        "anthropic" => {
+            for key in ["five_hour", "seven_day"] {
+                let w = field(body, key)
+                let .Some(used) = field(w, "utilization").as_f64() else { continue }
+                allowance(mut out, if key == "five_hour" { .Rolling } else { .Weekly }, used,
+                    used >= 100.0, reset_time(field(w, "resets_at")))
+            }
+        },
+        "openrouter" => {
+            let data = field(body, "data")
+            let key = match string(data, "limit_reset") {
+                "daily" => "usage_daily", "weekly" => "usage_weekly", "monthly" => "usage_monthly",
+                "" => "usage", _ => return,
+            }
+            if budget(mut out, data, key) { return }
+            let amount = field(data, "usage").as_f64() ?? -1.0
+            if amount >= 0.0 && amount < 18446744073709.0 {
+                out.push(ftll.protocol.credential.Meter {
+                    window: .Budget, reading: .Spend { usd_micros: (amount * 1000000.0 + 0.5).to_u64() },
+                })
+            }
+        },
+        _ => (),
+    }
+}
+
+priv fn header_meters(headers: Map<str, str>) -> Vec<ftll.protocol.credential.Meter> {
+    let out: Vec<ftll.protocol.credential.Meter> = []
+    for resource in ["requests", "tokens"] {
+        for anthropic in [false, true] {
+            let prefix = if anthropic { "anthropic-ratelimit-$resource-" } else { "x-ratelimit-" }
+            let suffix = if anthropic { "" } else { "-$resource" }
+            let limit = std.num.parse_u64(headers.lookup("${prefix}limit$suffix") ?? "") ?? 0
+            let left = std.num.parse_u64(headers.lookup("${prefix}remaining$suffix") ?? "") catch { std.Malformed { .. } | std.Overflow { .. } => continue }
+            if limit == 0 || left > limit { continue }
+            let at = reset_time(.Str { value: headers.lookup("${prefix}reset$suffix") ?? "" })
+            allowance(mut out, if resource == "requests" { .Requests } else { .Tokens },
+                100.0 * (limit - left).to_f64() / limit.to_f64(), left == 0, at)
+            break
+        }
+    }
+    out
+}

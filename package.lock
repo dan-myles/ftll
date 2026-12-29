@@ -69,6 +69,17 @@ Lock {
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
     LockedDep {
+      name: "http.tls"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.26"
+      commit: "5e39bf1df33b6f948a10ad29dc8060682bf0233d"
+      hash: "blake3:cef2a8ba97139b1bd70267e222b43cbe6789cafa10c97e7aa28fbc91844d020f"
+      path: "pkg/http/tls"
+      deps: ["http", "tls", "tls.io"]
+      caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    }
+    LockedDep {
       name: "image"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

@@ -1,0 +1,39 @@
+namespace ftll.opencode
+
+priv fn measured(m: ftll.protocol.credential.Meter, expected: u8, blocked: bool) -> bool {
+    m.reading is .Allowance { percent, limited } && percent == expected && limited == blocked
+}
+
+test "allowances need complete measurements and the right workspace" {
+    assert public_console(raw(r#"{"metadata":{"orgID":"work"}}"#)?)
+    assert public_console(raw(r#"{"metadata":{"server":"https://console.opencode.ai/"}}"#)?)
+    assert !public_console(raw(r#"{"metadata":{"server":"https://example.org/console"}}"#)?)
+    let data = raw(r#"{"workspace":{"id":"work"},"go":{"weekly":{"percent":91.8,"limited":false,"resetsAt":77000},"rolling":{"limited":false}},"budgets":[{"limit":12,"spent":12}]}"#)?
+    assert console_usage(data, "personal") is .None
+    let meters = console_usage(data, "work") ?? []
+    assert meters.len() == 2 && measured(meters[0], 91, false) && meters[0].resets_at == .Some(77000)
+    assert measured(meters[1], 100, true)
+    let inactive = console_meters(raw(r#"{"rolling":{"percent":99,"status":"rate-limited","resetsAt":"2026-12-16T03:17:00Z"}}"#)?,
+        raw(r#"[{"limitDollars":20,"spentDollars":4}]"#)?)
+    assert measured(inactive[0], 99, true) && inactive[0].resets_at is .Some(_)
+    assert measured(inactive[1], 20, false)
+    let out: Vec<ftll.protocol.credential.Meter> = []
+    account_meters(mut out, "openai", raw(r#"{"rate_limit":{"primary_window":{"used_percent":17,"limit_window_seconds":18000},"secondary_window":{"used_percent":100,"limit_window_seconds":604800,"reset_at":77}}}"#)?)
+    assert out[1].window == .Weekly && measured(out[1], 100, true) && out[1].resets_at == .Some(77000)
+    account_meters(mut out, "anthropic", raw(r#"{"five_hour":{"utilization":87.5}}"#)?)
+    assert measured(out[2], 87, false)
+    account_meters(mut out, "openrouter", raw(r#"{"data":{"limit":20,"usage":80,"usage_daily":8,"limit_reset":"daily"}}"#)?)
+    assert measured(out[3], 40, false)
+    account_meters(mut out, "openrouter", raw(r#"{"data":{"limit":null,"usage":8}}"#)?)
+    assert out[4].reading is .Spend { usd_micros } && usd_micros == 8000000
+    let h: Map<str, str> = Map.new()
+    h.insert("x-ratelimit-limit-tokens", "1000")
+    assert header_meters(h).is_empty()
+    h.insert("x-ratelimit-remaining-tokens", "0")
+    h.insert("anthropic-ratelimit-requests-limit", "50")
+    h.insert("anthropic-ratelimit-requests-remaining", "6")
+    h.insert("anthropic-ratelimit-requests-reset", "2026-12-16T03:17:00Z")
+    let limits = header_meters(h)
+    assert measured(limits[0], 88, false) && limits[0].resets_at is .Some(_)
+    assert measured(limits[1], 100, true)
+}

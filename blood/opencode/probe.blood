@@ -1,0 +1,140 @@
+namespace ftll.opencode
+
+priv fn models_url(provider: str, endpoint: Option<ftll.protocol.credential.Endpoint>) -> str fails { Error } {
+    if endpoint is .Some(e) {
+        if e.id != provider || !e.base_url.starts_with("https://") { fail .Invalid }
+        let url = e.base_url.clone()
+        while url.ends_with("/") { url = url[0..url.len() - 1].clone() }
+        return "$url/models"
+    }
+    match provider {
+        "anthropic" => "https://api.anthropic.com/v1/models",
+        "openai" => "https://api.openai.com/v1/models",
+        "openrouter" => "https://openrouter.ai/api/v1/key",
+        "groq" => "https://api.groq.com/openai/v1/models",
+        "mistral" => "https://api.mistral.ai/v1/models",
+        "deepseek" => "https://api.deepseek.com/models",
+        "xai" => "https://api.x.ai/v1/models",
+        "fireworks-ai" => "https://api.fireworks.ai/inference/v1/models",
+        "togetherai" => "https://api.together.xyz/v1/models",
+        _ => fail .Unsupported,
+    }
+}
+
+priv struct Measurement {
+    pub code: u16,
+    pub headers: Map<str, str> = Map.new(),
+    pub body: std.json.Value = .Null,
+}
+
+priv fn probe(url: str, token: str, anthropic: bool, extra: Map<str, str>, limit: u64)
+    -> Measurement needs { Network, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+    if token.is_empty() { fail .Invalid }
+    provide { http.tls.Live } {
+        let req = http.ClientRequest.new(.Get, url).with_timeout(http.ClientTimeout { total_ms: 4000 })
+        if anthropic {
+            req = req.with_header("x-api-key", token) catch { _ => fail .Invalid }
+            req = req.with_header("anthropic-version", "2023-06-01") catch { _ => fail .Invalid }
+        } else {
+            req = req.with_header("Authorization", "Bearer $token") catch { _ => fail .Invalid }
+        }
+        for key in extra.keys_view() {
+            req = req.with_header(key, extra.lookup(key) ?? "") catch { _ => fail .Invalid }
+        }
+        let stream = http.HttpStream.open(req, http.StreamConfig { max_body_bytes: .Some(limit) }) catch { _ => fail .Transport }
+        defer http.HttpStream.close(move stream)
+        let result = Measurement { code: stream.status() }
+        if stream.is_ok() || result.code == 429 {
+            for resource in ["requests", "tokens"] {
+                for part in ["limit", "remaining", "reset"] {
+                    for key in ["x-ratelimit-$part-$resource", "anthropic-ratelimit-$resource-$part"] {
+                        if stream.header(key) is .Some(v) { result.headers.insert(key.clone(), move v) }
+                    }
+                }
+            }
+        }
+        if stream.is_ok() {
+            let bytes = stream.read_all_bytes() ?? []
+            result.body = std.json.Value.parse_bytes(bytes) ?? std.json.Value.Null
+        }
+        result
+    }
+}
+
+priv fn check_key(provider: str, value: ftll.protocol.credential.Value, endpoint: Option<ftll.protocol.credential.Endpoint>)
+    -> ftll.protocol.credential.Check needs { Network, std.sys.Random, std.sys.TlsRoots } {
+    let key = string(raw(value.expose()) ?? std.json.Value.Null, "key")
+    if key.is_empty() { return .Unchecked { reason: "Only keys can be checked." } }
+    let url = models_url(provider, endpoint) catch { Error.Invalid | Error.Unsupported => return .Unchecked { reason: "No supported check for this provider." }, e => return .Unchecked { reason: "$e" } }
+    let result = probe(url, key, provider == "anthropic" && endpoint is .None, Map.new(), 4 * 1024 * 1024) catch { Error.Transport => return .Unchecked { reason: "The provider did not answer." }, e => return .Unchecked { reason: "$e" } }
+    let code = result.code
+    if code == 401 || code == 403 { return .Rejected { reason: "The provider refused the key (HTTP $code)." } }
+    if code < 200 || code >= 300 { return .Unchecked { reason: "The provider answered HTTP $code." } }
+    let models: Vec<str> = []
+    for model in rows(result.body, "data") {
+        if models.len() >= ftll.protocol.credential.MAX_MODELS { break }
+        if field(model, "id").as_str() is .Some(id) && !id.contains(key) { models.push(move id) }
+    }
+    .Accepted { models }
+}
+
+priv fn installed(c: Client, id: str, login: std.json.Value) -> bool needs { Network } fails { Error } {
+    for entry in stored(c)? {
+        if entry.integration == "opencode" && entry.id == id && raw(entry.value.expose())? == login { return entry.active }
+    }
+    fail .Login
+}
+
+priv fn console_read(c: Client, local: str, login: std.json.Value)
+    -> Vec<ftll.protocol.credential.Meter> needs { Network, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+    let workspace = string(field(login, "metadata"), "orgID")
+    if workspace.is_empty() { return [] }
+    if installed(c, local, login)? {
+        let body = call(c, .Get, "experimental/usage/limits", "")?
+        if !installed(c, local, login)? { return [] }
+        return console_usage(field(body, "data"), workspace) ?? []
+    }
+    if !public_console(login) { return [] }
+    let token = field(login, "access").as_str() ?? string(login, "key")
+    let extra: Map<str, str> = Map.new()
+    extra.insert("x-opencode-org-id", workspace.clone())
+    let go = probe("https://opencode.ai/zen/go/v1/usage", token, false, extra, 262144) ?? Measurement { code: 0 }
+    extra.clear()
+    extra.insert("x-org-id", workspace.clone())
+    let budgets = probe("https://opencode.ai/console/api/policies/current-budgets", token, false, extra, 262144) ?? Measurement { code: 0 }
+    console_meters(field(go.body, "usage"), budgets.body)
+}
+
+priv fn read_usage(c: Client, local: str, provider: str, value: ftll.protocol.credential.Value,
+    endpoint: Option<ftll.protocol.credential.Endpoint>) -> Vec<ftll.protocol.credential.Meter>
+    needs { Network, std.sys.Random, std.sys.TlsRoots } fails { Error } {
+    let login = raw(value.expose())?
+    let kind = string(login, "type")
+    if kind != "key" && kind != "oauth" { return [] }
+    if provider == "opencode" && endpoint is .None { return console_read(c, local, login)? }
+    let extra: Map<str, str> = Map.new()
+    let token = string(login, if kind == "key" { "key" } else { "access" })
+    let url = if kind == "key" { models_url(provider, endpoint)? }
+    else if endpoint is .Some(_) { return [] }
+    else if provider == "anthropic" {
+        extra.insert("anthropic-beta", "oauth-2025-04-20")
+        "https://api.anthropic.com/api/oauth/usage"
+    } else if provider == "openai" {
+        match string(login, "methodID") {
+            "chatgpt-token-sharing" => models_url(provider, .None)?,
+            "chatgpt-browser" | "chatgpt-headless" => {
+                let meta = field(login, "metadata")
+                let id = field(meta, "accountId").as_str() ?? string(meta, "accountID")
+                if !id.is_empty() { extra.insert("ChatGPT-Account-Id", move id) }
+                "https://chatgpt.com/backend-api/wham/usage"
+            },
+            _ => return [],
+        }
+    } else { return [] }
+    let response = probe(url, token, provider == "anthropic" && kind == "key" && endpoint is .None, extra, 262144)?
+    let result = header_meters(response.headers)
+    if endpoint is .None && (kind == "oauth" || provider == "openrouter") {
+        account_meters(mut result, provider, response.body)
+    }
+    result
+}
