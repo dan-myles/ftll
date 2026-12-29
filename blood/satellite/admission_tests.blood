@@ -118,6 +118,29 @@ test "automatic reads stay hidden, stale approvals release updates and restart r
     }
 }
 
+test "restart expires an interrupted edit once and leaves a live approval alone" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let run = new_run(thread,1)?
+        let _ = append_event(db,.RunStarted(run.clone()),1)?
+        let body = ftll.protocol.TurnItemBody.ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "write" }, action: "edit", resources: ["file"] }
+        upsert_item(db,thread,.Some(run.id.clone()),"edit",.Running,body,.None,2)?
+        let backend = ftll.opencode.State.new()
+        restore_stops(db,mut backend,3)?
+        assert db.pending_requests("t1")?.len() == 1
+        finish_run(db,thread,run.id,.Interrupted { reason: "Stopped" },4)?
+        restore_stops(db,mut backend,5)?
+        assert db.pending_requests("t1")?.is_empty()
+        assert thread_record(db,thread)?.status == .Idle
+        let seq = db.last_seq()?
+        restore_stops(db,mut backend,6)?
+        assert db.last_seq()? == seq
+    }
+}
+
 test "removing the head passes its slot and replay cannot remove the next entry" {
     provide { std.sys.Host, ftll.store.Sqlite } {
         let db = ftll.store.open(":memory:",[satellite_subject()])?

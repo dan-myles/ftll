@@ -50,6 +50,20 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
     }
 }
 
+// Older satellites left the prompt open when OpenCode interrupted a turn
+// without replying to its permission. Children can outlive the parent run.
+priv fn expire_interrupted_requests(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.strings("SELECT i.json FROM items i JOIN runs r ON r.id=i.run AND r.thread=i.thread WHERE i.status='running' AND r.status='interrupted' AND i.json->>'$.body.type' IN ('approval_request','user_input_request') AND i.json->>'$.parent' IS NULL AND i.json->>'$.body.subagent' IS NULL",[])?
+    for raw in rows {
+        let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+        let thread = item.thread.clone()
+        item.status = .Failed
+        item.ended_at = .Some(now)
+        let _ = append_event(db,.ItemUpserted(move item),now)?
+        refresh_status(db,thread,now,false)?
+    }
+}
+
 // A stop can reach SQLite just before the satellite dies. Record the
 // undelivered state once and retain the stop flag until retry or discard.
 // Another crash before inbox cleanup must still schedule that cleanup.
@@ -57,6 +71,7 @@ priv fn restore_stops(db: ftll.store.Db, mut state: ftll.opencode.State, now: i6
     needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.backend.BackendError } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
+    expire_interrupted_requests(db,now)?
     let rows = db.query("SELECT o.thread,o.session,o.message,o.item,(o.stopped=1 AND o.discarded=0 AND o.queued IS NULL),o.failed,r.id FROM outbox o JOIN sessions s ON s.thread=o.thread AND s.session=o.session JOIN items i ON i.thread=o.thread AND i.id=o.item LEFT JOIN runs r ON r.thread=i.thread AND r.id=i.run AND r.status='running' WHERE (o.stopped=1 AND o.discarded=0 AND o.queued IS NULL) OR ((o.failed IS NOT NULL OR o.discarded=1) AND o.refused=0) OR o.queued IS NOT NULL ORDER BY o.rowid",[])?
     for row in rows {
         let stopped = row[4].integer()? == 1
