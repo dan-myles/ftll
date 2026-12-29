@@ -216,9 +216,11 @@ files alongside the draft. Removing a saved reference checks other copies
 and prompts before unlinking a paste. Startup also reclaims unreferenced
 pastes older than a day, including interrupted saves. User files are read
 again on send. Folders remain paths on the destination machine.
-The client restores the original name and MIME type from the private
-copy when preparing a rewound attachment. Each copy has a distinct UUID.
-If the encoded name cannot fit on disk, editing stops before rewind.
+A recovered attachment uses a UUID filename. A four-byte big-endian length
+precedes a JSON header with the original name, MIME type and payload size,
+then the original bytes. The client bounds the header at 64 KiB and checks
+the payload length before resending. Older drafts with the name and MIME
+type encoded in the filename still load.
 
 A temporary desktop probe used a memory clipboard, separate client and
 server homes, pinned loopback TLS on 48643 and the Rust reference. The

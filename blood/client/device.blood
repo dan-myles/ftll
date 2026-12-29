@@ -7,14 +7,16 @@ pub fn read_local(path: str, left: u64) -> ftll.protocol.Attachment needs { std.
     if info.kind == .Dir { return .Path { path: path.clone() } }
     if info.kind != .File { fail .Protocol("Choose a regular file") }
     let limit = std.num.min(left, ftll.protocol.MAX_ATTACHMENT_BYTES)
+    let name = std.path.file_name(path) ?? "attachment"
+    let private_copy = path.ends_with("/client/prompts/$name")
+    if private_copy && recovered_file(name) { return read_recovered(fd, info.len, limit)? }
     let data = std.bytes.Bytes.new()
     while data.len() <= limit {
         if std.sys.Fs.read_some_max(fd, mut data, std.num.min(65536, limit + 1 - data.len()))? == 0 { break }
     }
     if data.len() > limit { fail .Protocol("Attachment exceeds the message limit") }
-    let name = std.path.file_name(path) ?? "attachment"
     let mime = ftll.protocol.mime_for(name, data)
-    if path.ends_with("/client/prompts/$name") && recovered_meta(name) is .Some((original,kind)) {
+    if private_copy && recovered_meta(name) is .Some((original,kind)) {
         name = move original
         mime = move kind
     }

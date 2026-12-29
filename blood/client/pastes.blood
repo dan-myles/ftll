@@ -15,8 +15,22 @@ pub fn save_paste(root: str, png: bool, data: [u8]) -> str needs { std.sys.Fs, s
     move path
 }
 
-// Encode metadata as URL-safe text, so neither name nor MIME can choose
-// a path. A UUID keeps identical names in the same message independent.
+// A single private file keeps the label and payload together through a
+// crash or draft fork. Only the UUID contributes to the path.
+@derive(std.Json)
+priv struct RecoveredHeader {
+    name: str
+    mime: str
+    size: u64
+}
+
+priv const MAX_RECOVERED_HEADER: u64 = 65536
+
+priv fn recovered_file(name: str) -> bool {
+    name.len() == 47 && name.starts_with("rewound-") && name.ends_with(".v1") &&
+        (try std.Uuid.parse(name[8..44])) is .Ok(_)
+}
+
 pub fn save_recovered(root: str, file: ftll.protocol.AttachmentBytes) -> str needs { std.sys.Fs, std.sys.Random }
     fails { std.sys.IoError, ftll.link.LinkError } {
     if root.is_empty() || file.name.is_empty() || file.data.bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES {
@@ -24,13 +38,33 @@ pub fn save_recovered(root: str, file: ftll.protocol.AttachmentBytes) -> str nee
     }
     prompt_folder(root)?
     let id = std.Uuid.v4() catch { _ => fail ftll.link.LinkError.Closed }
-    let name = std.enc.base64_str(std.bytes.of_str(file.name),.UrlNoPad)
-    let mime = std.enc.base64_str(std.bytes.of_str(file.mime),.UrlNoPad)
-    let path = "$root/client/prompts/rewound-${id.text()}.$mime.$name"
-    ftll.link.write_private(path, file.data.bytes)?
+    let path = "$root/client/prompts/rewound-${id.text()}.v1"
+    let meta = std.json.encode(RecoveredHeader { name: file.name.clone(), mime: file.mime.clone(), size: file.data.bytes.len() })
+    if meta.len() > MAX_RECOVERED_HEADER { fail .Protocol("Attachment metadata is too large") }
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(meta.len().to_u32())
+    header.push_bytes(std.bytes.of_str(meta))
+    let out = std.sys.AtomicFile.create(path, 0o600)?
+    out.write_all(header) catch { e => { std.sys.AtomicFile.abort(move out); fail e } }
+    out.write_all(file.data.bytes) catch { e => { std.sys.AtomicFile.abort(move out); fail e } }
+    std.sys.AtomicFile.commit_durable(move out, .Stable)?
     move path
 }
 
+priv fn read_recovered(fd: std.os.Fd, size: u64, limit: u64) -> ftll.protocol.Attachment needs { std.sys.Fs }
+    fails { std.sys.IoError, ftll.link.LinkError } {
+    let n = std.bytes.load_u32_be(std.sys.Fs.read_exact_at(fd, 0, 4)?, 0).to_u64()
+    if n > MAX_RECOVERED_HEADER || size < 4 + n { fail .Protocol("Invalid attachment header") }
+    let header = std.sys.Fs.read_exact_at(fd, 4, n)?
+    let text = std.text.from_utf8(header) catch { _ => fail .Protocol("Invalid attachment header") }
+    let meta = std.json.decode<RecoveredHeader>(text) catch { _ => fail .Protocol("Invalid attachment header") }
+    if meta.name.is_empty() || meta.size != size - 4 - n { fail .Protocol("Invalid attachment name or size") }
+    if meta.size > limit { fail .Protocol("Attachment exceeds the message limit") }
+    let bytes = std.sys.Fs.read_exact_at(fd, 4 + n, meta.size)?
+    .Inline { name: move meta.name, mime: move meta.mime, data: ftll.protocol.InlineBytes { bytes } }
+}
+
+// Drafts written before v1 stored the MIME type and name in the filename.
 priv fn recovered_meta(name: str) -> Option<(str,str)> {
     if !name.starts_with("rewound-") || name.len() < 47 || name.byte(44) != '.' { return .None }
     for i in 8..44 {
@@ -48,7 +82,7 @@ priv fn recovered_meta(name: str) -> Option<(str,str)> {
 priv fn owned_paste(dir: str, path: str) -> bool {
     let .Ok(name) = try std.path.file_name(path) else { return false }
     if path != "$dir/$name" { return false }
-    recovered_meta(name).is_some() ||
+    recovered_file(name) || recovered_meta(name).is_some() ||
         (name.len() == 53 && name.starts_with("pasted-image-") && name.ends_with(".png")) ||
         (name.len() == 52 && name.starts_with("pasted-text-") && name.ends_with(".txt"))
 }
@@ -88,9 +122,14 @@ test "private paste bytes survive restart and a fork until the last draft clears
         let dir = "$root/client/prompts"
         let key = PromptKey { scope: "peer", thread: "thread" }
         let path = save_paste(root, true, [137, 80, 78, 71])?
-        let original = ftll.protocol.AttachmentBytes { name: "notes (1).log", mime: "text/x-log",
+        let label = ""
+        for _ in 0..6 { label.push("添付資料の確認用ファイル名") }
+        let original = ftll.protocol.AttachmentBytes { name: "$label.log", mime: "text/x-log",
             data: ftll.protocol.InlineBytes { bytes: [0, 255, 8, 10] } }
         let recovered = save_recovered(root, original)?
+        assert original.name.len() == 238 && (std.path.file_name(recovered) ?? "").len() == 47
+        let too_large: Option<ftll.protocol.Attachment> = try read_local(recovered, 3)
+        assert too_large.is_none()
         assert std.sys.Fs.stat(recovered)?.mode & 0o777 == 0o600
         let other = "$root/pasted-text-00000000-0000-0000-0000-000000000000.txt"
         ftll.link.write_private(other, [65])?
@@ -105,8 +144,18 @@ test "private paste bytes survive restart and a fork until the last draft clears
         let loaded = read_prompts(file)?
         let .Inline { data, .. } = read_local(loaded[0].value.files[0], 4)? else { fail ftll.link.LinkError.Closed }
         assert data.bytes.len() == 4 && data.bytes[0] == 137
-        let .Inline { name, mime, data: bytes } = read_local(loaded[0].value.files[2], 4)? else { fail ftll.link.LinkError.Closed }
+        let command = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: key.thread.clone() },
+            text: "edited", attachments: [.Path { path: loaded[0].value.files[2].clone() }] }
+        let .MessageSend { attachments, .. } = prepare(move command, 1)? else { fail ftll.link.LinkError.Closed }
+        let .Inline { name, mime, data: bytes } = attachments[0] else { fail ftll.link.LinkError.Closed }
         assert name == original.name && mime == original.mime && bytes.bytes == original.data.bytes
+        let legacy = "$dir/rewound-00000000-0000-0000-0000-000000000000.dGV4dC9wbGFpbg.b2xkLnR4dA"
+        ftll.link.write_private(legacy, [65])?
+        let .Inline { name: old, mime: kind, .. } = read_local(legacy, 1)? else { fail ftll.link.LinkError.Closed }
+        assert old == "old.txt" && kind == "text/plain"
+        ftll.link.write_private(recovered, [0, 0, 0, 5, 1])?
+        let truncated: Option<ftll.protocol.Attachment> = try read_local(recovered, 5)
+        assert truncated.is_none()
         let _ = prompt_job(dir, file, .Delete(4, key), now)?
         assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists(recovered)? && std.sys.Fs.exists(other)?
     }
