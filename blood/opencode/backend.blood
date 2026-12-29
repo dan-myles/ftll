@@ -1,6 +1,7 @@
 namespace ftll.opencode
 
 pub struct State {
+    priv endpoints: EndpointCatalog = EndpointCatalog {},
     priv logins: Map<str,ReplayLogin> = Map.new(),
     pub deferred: bool = false,
     pub accounts_ready: bool = false,
@@ -586,6 +587,10 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     }
 
     fn configure(session: ftll.backend.SessionId, config: ftll.backend.SessionUpdate) fails { ftll.backend.BackendError } {
+        if config is .Model(change) && change.model is .Some(id) {
+            let removed = std.sync.Shared.with_mutex(shared) { mut s => s.endpoints.removed.contains(id) }
+            if removed { fail .Other("A selected model is no longer available.") }
+        }
         let r = route(shared, session)?
         if config is .Worktree { .. } { invalidate_context(shared, session) }
         ftll.opencode.configure(r.api, r.id, config) catch { e => fail backend_error(e) }
@@ -622,7 +627,8 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn models(directory: str) -> ftll.backend.Models fails { ftll.backend.BackendError } {
         let c = normal_client(shared)?
-        ftll.opencode.models(c, directory) catch { e => fail backend_error(e) }
+        let endpoints = std.sync.Shared.with_mutex(shared) { mut s => s.endpoints.clone() }
+        list_models(c, directory, endpoints) catch { e => fail backend_error(e) }
     }
 
     fn usage_limits(directory: str) -> Option<ftll.protocol.UsageLimits> fails { ftll.backend.BackendError } {

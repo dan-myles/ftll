@@ -102,6 +102,7 @@ priv fn fleet_host(values: ftll.protocol.settings.Values, id: ftll.protocol.Mach
 }
 
 pub service FleetExtras default FleetExtras.Empty {
+    fn catalog_revision() -> u64
     fn one_password_available() -> bool
     fn automations(db: ftll.store.Db, dir: str, base: str) -> ftll.protocol.automation.Automations fails { ftll.store.Error, Rejected }
     fn canvas_since(db: ftll.store.Db, after: Option<u64>, replay: bool, now: i64) -> Vec<ftll.protocol.canvas.Down> fails { ftll.store.Error, Rejected }
@@ -109,6 +110,7 @@ pub service FleetExtras default FleetExtras.Empty {
 }
 
 pub layer FleetExtras.Empty: FleetExtras {
+    fn catalog_revision() -> u64 { 0 }
     fn one_password_available() -> bool { false }
     fn automations(_db: ftll.store.Db, _dir: str, _base: str) -> ftll.protocol.automation.Automations fails { ftll.store.Error, Rejected } { fail unsupported() }
     fn canvas_since(_db: ftll.store.Db, _after: Option<u64>, _replay: bool, _now: i64) -> Vec<ftll.protocol.canvas.Down> fails { ftll.store.Error, Rejected } { fail unsupported() }
@@ -149,6 +151,7 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
     let snapshot = ftll.protocol.machine.Fleet { commander: listener.name.clone(), home: listener.home.clone(), machines: list, admin, you,
         software: .Some(listener.software.clone()), moves: recent_moves(db, now)?, activity: .Some(move activity),
         devices: if admin { devices(db, listener)? } else { [] } }
+    snapshot.catalog_revision = .Some(FleetExtras.catalog_revision())
     if admin { FleetExtras.contribute(db,mut snapshot,now)? }
     move snapshot
 }

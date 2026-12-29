@@ -11,9 +11,14 @@ priv struct Attempt {
 }
 
 pub struct Session {
+    priv catalog_revision: u64 = 0
     priv pending: Vec<Attempt>
     priv changed: bool = false
     priv retry: Map<str,Retry> = Map.new()
+}
+
+pub fn catalog_revision(state: view std.sync.Shared<std.sync.Mutex<Session>>) -> u64 {
+    std.sync.Shared.with_mutex(state) { mut session => session.catalog_revision }
 }
 
 pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> { std.sync.Shared.new_mutex(Session { pending: [] }) }

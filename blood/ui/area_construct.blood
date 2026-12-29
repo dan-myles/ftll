@@ -356,7 +356,13 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
     match input {
         .Reply(serial, .Core(.Models { models, .. })) => {
             if serial == app.construct.swarm.models_request {
+                let selected = app.construct.swarm.model
+                if !selected.is_empty() && (app.construct.swarm.models.any { m => m.id == selected }) && !(models.any { m => m.id == selected }) {
+                    app.construct.swarm.model = ""
+                    app.construct.error = .Local("A selected model is no longer available.")
+                }
                 app.construct.swarm.models = models.clone()
+                app.construct.swarm.models_loaded = true
                 app.construct.swarm.models_request = 0
             }
             return

@@ -28,6 +28,7 @@ pub struct SwarmPage {
     choosing_model: bool = false
     models: Vec<ftll.protocol.ModelInfo> = []
     models_request: u64 = 0
+    models_loaded: bool = false
     projects: Vec<ftll.protocol.Project> = []
     project: str = ""
     creating_id: u64 = 0
@@ -60,6 +61,11 @@ pub enum SwarmMsg {
     WakeProject(ftll.protocol.ProjectId)
     Archive(ftll.protocol.captain.CaptainId, bool)
     Pause(ftll.protocol.ProjectId, bool, u64)
+}
+
+priv fn request_swarm_models(mut app: App) {
+    let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
+    app.construct.swarm.models_request = area_request(mut app, .Construct, .Core(.ModelList { project }))
 }
 
 priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>) {
@@ -137,6 +143,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             app.construct.swarm.placement = !app.construct.swarm.selected.is_empty()
             app.construct.swarm.choosing_model = false
             app.construct.swarm.models.clear()
+            app.construct.swarm.models_loaded = false
             app.construct.swarm.models_request = 0
             app.construct.swarm.model = ""
             app.construct.swarm.machines.clear()
@@ -158,6 +165,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
                 app.construct.swarm.lead = .None
                 app.construct.swarm.model = ""
                 app.construct.swarm.models.clear()
+                app.construct.swarm.models_loaded = false
                 app.construct.swarm.models_request = 0
             }
             app.construct.swarm.project = move id
@@ -169,8 +177,7 @@ priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>
             app.construct.swarm.picking = false
             app.construct.swarm.choosing_model = !app.construct.swarm.choosing_model
             if app.construct.swarm.choosing_model && app.construct.swarm.models_request == 0 {
-                let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
-                app.construct.swarm.models_request = area_request(mut app, .Construct, .Core(.ModelList { project }))
+                request_swarm_models(mut app)
             }
         }
         .Name(name) => app.construct.swarm.name = move name

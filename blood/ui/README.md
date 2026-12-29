@@ -124,12 +124,14 @@ Use follow_link for FTLL links in loaded projects. The review sheet only
 creates a draft after an explicit click. Pairing links, opening other
 projects, and native URL dispatch are pending.
 
-Opening the model picker requests ModelList for the current project. The
-host passes replies to acknowledge with the originating request serial.
+Opening the model picker requests ModelList for the current project. A
+satellite account receipt advances the catalog revision on the fleet feed.
+The host refreshes open pickers and mentions once per observed revision.
+Only the latest request serial can replace the rows. The picker keeps the
+same scroll container and locates the highlighted model by ID.
 ThreadConfigured selects the model and effort, including changes on other
 clients. The context meter prefers the reported window over the model limit.
-The composer-models scene supplies the catalog directly. Provider filters,
-account names and manual models from settings still need wiring.
+The composer-models scene supplies the catalog directly.
 
 A delivery failure adds a notice to the original sent message. Retry and
 Discard keep its item ID. Only a matching event removes the actions or

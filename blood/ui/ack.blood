@@ -104,15 +104,38 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
         else { app.clearing.clear(); app.problem = .Local("Could not confirm queue removal") }
         return false
     }
+    if app.models.pending is .Some(pick) && pick.serial == serial {
+        if reply is .Core(.Accepted) { confirm_model(mut app,pick) }
+        else { app.problem = .Local("A selected model is no longer available.") }
+        app.models.pending = .None
+        return false
+    }
     if app.models.request == .Some(serial) {
         app.models.request = .None
         if reply is .Core(.Models { models, default_ }) {
+            let highlighted = model_choice(app.models,app.models.selected)
+            app.models.stale = false
             app.models.catalog = .Some(models.clone())
             app.models.revision = .None
             picker_catalog(mut app)
             if app.models.id.is_empty() { app.models.id = default_.clone() ?? "" }
             update_model(mut app)
             filter_models(mut app.models)
+            if !highlighted.is_empty() {
+                for i in 0..app.models.choices.len() {
+                    if model_choice(app.models,i) == highlighted { app.models.selected = i; break }
+                }
+            }
+            if app.models.compare is .Some(ids) {
+                let kept: Vec<str> = []
+                for id in ids {
+                    if (app.models.available.any { model => model.id == id }) { kept.push(id.clone()) }
+                }
+                if kept.len() != ids.len() {
+                    app.models.compare = .Some(move kept)
+                    app.problem = .Local("A selected model is no longer available.")
+                }
+            }
             if app.mentions is .Some(m) && m.prefix == "@" && !m.query.is_empty() {
                 let picks = local_mentions(app,std.text.lower(m.query))
                 if std.mem.replace(mut app.mentions,.None) is .Some(active) {
@@ -122,6 +145,9 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
                         let file = active.selected - active.local.len()
                         if file < 8 && picks.len() + file >= 8 { picks.truncate(7 - file) }
                         active.selected = picks.len() + file
+                    } else if active.selected < active.local.len() {
+                        let text = active.local[active.selected].text
+                        active.selected = for i in 0..picks.len() { if picks[i].text == text { break i } } else { 0 }
                     }
                     active.local = move picks
                     app.mentions = .Some(move active)
@@ -213,7 +239,15 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
             return
         }
     }
-    if app.models.request == .Some(serial) { app.models.request = .None; app.models.picker = .Closed }
+    if app.models.pending is .Some(pick) && pick.serial == serial {
+        app.models.pending = .None
+        app.problem = .Raw(reason.clone())
+        return
+    }
+    if app.models.request == .Some(serial) {
+        app.models.request = .None
+        if app.models.catalog.is_none() { app.models.picker = .Closed }
+    }
     else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
     else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None; app.spoken = "Message failed to send" }
     else if app.serial != serial { return }

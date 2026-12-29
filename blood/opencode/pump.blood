@@ -533,7 +533,7 @@ pub fn watch_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
         }
         if restricted { state.restricted_generation = generation } else { state.normal_generation = generation }
         if restricted { state.restricted = .Some(c.clone()); state.restricted_pid = pid }
-        else { state.normal = c.clone() }
+        else { state.normal = c.clone(); state.endpoints.removed = Set.new() }
     }
     pump(shared, c, restricted)?
 }

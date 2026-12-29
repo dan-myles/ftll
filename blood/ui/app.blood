@@ -197,7 +197,7 @@ pub enum Msg {
     Picker(Picker)
     PickMove(bool)
     ModelQuery(str)
-    PickModel(u64)
+    PickModel(u64, str)
     SceneStep(u64)
     EditGoal
     NextCopy
@@ -539,7 +539,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Reset => create_thread(mut app, "")
         .NewDraft(text) => create_thread(mut app, text)
         .Picker(kind) => open_picker(mut app, kind, mut cmds)
-        .PickModel(i) => select_model(mut app, i)
+        .PickModel(i, id) => select_model(mut app, i, id)
         .PickMove(back) => {
             let n = app.models.choices.len()
             if n > 0 { app.models.selected = (app.models.selected + (if back { n - 1 } else { 1 })) % n }

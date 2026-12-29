@@ -137,7 +137,29 @@ priv fn default_model(c: Client, directory: str) -> Option<str> needs { Network 
     .Some(name)
 }
 
-pub fn models(c: Client, directory: str) -> ftll.backend.Models needs { Network } fails { Error } {
+priv struct EndpointCatalog {
+    current: Map<str,ftll.protocol.ModelInfo> = Map.new()
+    removed: Set<str> = Set.new()
+}
+
+pub fn State.apply_endpoints(mut state: State, endpoints: Vec<ftll.protocol.credential.Endpoint>) {
+    let current: Map<str,ftll.protocol.ModelInfo> = Map.new()
+    for ep in endpoints {
+        if ep.id.starts_with("ftll-pin-") { continue }
+        for model in ep.models {
+            let id = "${ep.id}/${model.id}"
+            let name = if model.name.is_empty() { model.id.clone() } else { model.name.clone() }
+            current.insert(id.clone(),ftll.protocol.ModelInfo { id: id.clone(), provider: ep.id.clone(), provider_name: ep.name.clone(), name, images: false, variants: [] })
+            let _ = state.endpoints.removed.remove(id)
+        }
+    }
+    for id in state.endpoints.current.keys_view() {
+        if !current.contains(id) { let _ = state.endpoints.removed.insert(id.clone()) }
+    }
+    state.endpoints.current = move current
+}
+
+priv fn list_models(c: Client, directory: str, endpoints: EndpointCatalog) -> ftll.backend.Models needs { Network } fails { Error } {
     let started = std.sys.Clock.now()
     loop {
         let names: Map<str, str> = Map.new()
@@ -145,7 +167,11 @@ pub fn models(c: Client, directory: str) -> ftll.backend.Models needs { Network 
             names.insert(string(provider, "id"), string(provider, "name"))
         }
         let available: Vec<ftll.protocol.ModelInfo> = []
+        let missing = endpoints.current.clone()
         for model in list(c, located("model", directory))? {
+            let id = model_name(model)
+            let endpoint = missing.remove(id)
+            if endpoints.removed.contains(id) { continue }
             if field(model, "enabled").as_bool() == .Some(false) || string(model, "status") == "deprecated" { continue }
             let .Some(provider) = field(model, "providerID").as_str() else { continue }
             if provider.starts_with("ftll-pin-") || field(model, "id").as_str() is .None { continue }
@@ -154,18 +180,21 @@ pub fn models(c: Client, directory: str) -> ftll.backend.Models needs { Network 
                 if field(variant, "id").as_str() is .Some(v) { variants.push(move v) }
             }
             available.push(ftll.protocol.ModelInfo {
-                id: model_name(model), name: string(model, "name"),
-                provider_name: names.lookup(provider) ?? provider.clone(), provider,
+                id, name: if endpoint is .Some(info) { info.name.clone() } else { string(model, "name") },
+                provider_name: if endpoint is .Some(info) { info.provider_name.clone() } else { names.lookup(provider) ?? provider.clone() }, provider,
                 context: field(field(model, "limit"), "context").as_u64(), variants,
                 images: strings(field(model, "capabilities"), "input").contains("image"),
             })
         }
+        for id in missing.keys() { if missing.remove(id) is .Some(info) { available.push(move info) } }
         if !available.is_empty() || std.sys.Clock.now() - started > 3000000000 {
             available.sort_by { a, b =>
                 if a.provider_name == b.provider_name { std.text.cmp(a.name, b.name) }
                 else { std.text.cmp(a.provider_name, b.provider_name) }
             }
-            return ftll.backend.Models { models: available, default_model: default_model(c, directory)? }
+            let default_ = default_model(c, directory)?
+            if default_ is .Some(id) && endpoints.removed.contains(id) { default_ = .None }
+            return ftll.backend.Models { models: available, default_model: default_ }
         }
         std.sys.Clock.sleep(std.time.millis(100))
     }

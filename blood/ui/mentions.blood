@@ -152,10 +152,8 @@ priv fn mention_refresh(mut app: App) needs { Client } {
         app.serial += 1
         let ctx = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: 0, serial: app.serial }
         if (try Client.dispatch(command,ctx)).is_ok() { m.loading = .Some(app.serial) } else { m.failed = true }
-        if app.models.available.is_empty() && app.models.request.is_none() {
-            app.serial += 1
-            ctx.serial = app.serial
-            if (try Client.dispatch(.ModelList { project: app.project_id.clone() },ctx)).is_ok() { app.models.request = .Some(app.serial) }
+        if (app.models.stale || app.models.available.is_empty()) && app.models.request.is_none() {
+            let _ = request_models(mut app)
         }
     }
     app.mentions = .Some(move m)

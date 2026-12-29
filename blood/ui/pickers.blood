@@ -3,7 +3,15 @@ namespace ftll.ui
 @derive(Copy, Eq)
 pub enum Picker { Closed, Model, Effort, Login }
 
+priv struct ModelSelection {
+    serial: u64
+    id: str
+    variant: Option<str>
+    swarm: Option<ftll.protocol.ProjectId>
+}
+
 pub struct Models {
+    pending: Option<ModelSelection> = .None
     compare: Option<Vec<str>> = .None
     catalog: Option<Vec<ftll.protocol.ModelInfo>> = .None
     revision: Option<u64> = .None
@@ -11,6 +19,7 @@ pub struct Models {
     accounts: ThreadAccounts = ThreadAccounts {}
     available: Vec<ftll.protocol.ModelInfo> = []
     request: Option<u64> = .None
+    stale: bool = false
     id: str = ""
     variant: str = ""
     picker: Picker = .Closed
@@ -33,7 +42,7 @@ priv fn update_model(mut app: App) {
 priv fn filter_models(mut m: Models) {
     m.choices.clear()
     m.selected = 0
-    if m.picker == .Closed || (m.picker != .Login && m.request.is_some()) { return }
+    if m.picker == .Closed || (m.picker != .Login && m.request.is_some() && m.catalog.is_none()) { return }
     if m.picker == .Login {
         m.selected = login_index(m.accounts) ?? 0
         for i in 0..=m.accounts.choices.len() { m.choices.push(i) }
@@ -62,6 +71,25 @@ priv fn filter_models(mut m: Models) {
     }
 }
 
+priv fn request_models(mut app: App) -> bool needs { Client } {
+    app.models.request = .None
+    let command: ftll.protocol.CoreCommand = .ModelList { project: app.project_id.clone() }
+    if !request(mut app, move command) { return false }
+    app.models.request = .Some(app.serial)
+    true
+}
+
+pub fn refresh_models(mut app: App) needs { Client } {
+    if app.construct.swarm.creating && (app.construct.swarm.choosing_model || app.construct.swarm.models_loaded || app.construct.swarm.models_request != 0) {
+        request_swarm_models(mut app)
+    }
+    app.models.stale = true
+    if app.models.picker == .Model || app.models.picker == .Effort ||
+        (app.mentions is .Some(m) && m.prefix == "@" && !m.query.is_empty()) {
+        let _ = request_models(mut app)
+    } else { app.models.request = .None }
+}
+
 priv fn open_picker(mut app: App, picker: Picker, mut cmds: ui.Cmds<Msg>) needs { Client } {
     app.models.compare = .None
     app.models.picker = if app.models.picker == picker { .Closed } else { picker }
@@ -71,10 +99,8 @@ priv fn open_picker(mut app: App, picker: Picker, mut cmds: ui.Cmds<Msg>) needs 
     if picker == .Login {
         if !can_switch(app) { app.models.picker = .Closed; return }
         app.models.accounts.refresh = true
-    } else if app.models.request.is_none() && (picker == .Model || app.models.available.is_empty()) {
-        let command: ftll.protocol.CoreCommand = .ModelList { project: app.project_id.clone() }
-        if !request(mut app, move command) { app.models.picker = .Closed; return }
-        app.models.request = .Some(app.serial)
+    } else if app.models.request.is_none() && (picker == .Model || app.models.stale || app.models.available.is_empty()) {
+        if !request_models(mut app) { app.models.picker = .Closed; return }
     }
     filter_models(mut app.models)
     if picker == .Model {
@@ -82,7 +108,21 @@ priv fn open_picker(mut app: App, picker: Picker, mut cmds: ui.Cmds<Msg>) needs 
     }
 }
 
-priv fn select_model(mut app: App, i: u64) needs { Client } {
+priv fn model_choice(m: Models, i: u64) -> str {
+    if m.picker == .Model && i < m.choices.len() { return m.available[m.choices[i]].id.clone() }
+    ""
+}
+
+priv fn select_model(mut app: App, position: u64, expected: str) needs { Client } {
+    let i = if app.models.picker == .Model {
+        if expected.is_empty() { return }
+        for row in 0..app.models.choices.len() {
+            if app.models.available[app.models.choices[row]].id == expected { break row }
+        } else {
+            app.problem = .Local("A selected model is no longer available.")
+            return
+        }
+    } else { position }
     if i >= app.models.choices.len() { return }
     let index = app.models.choices[i]
     if app.models.picker == .Login { choose_login(mut app, index); return }
@@ -109,10 +149,16 @@ priv fn select_model(mut app: App, i: u64) needs { Client } {
     let command: ftll.protocol.CoreCommand = .ThreadConfigure { thread: app.thread.clone(), model: .Some(model.clone()), variant: variant.clone() }
     app.models.picker = .Closed
     if !request(mut app, move command) { return }
-    remember_model(mut app,model,variant)
-    if swarm is .Some(project) {
-        let settings = ftll.protocol.hub.project.Settings { model: .Some(move model) }
-        let _ = area_request(mut app, .Hub, .Hub(.Configure { project, settings }))
+    let pick = ModelSelection { serial: app.serial, id: move model, variant, swarm }
+    if app.demo { confirm_model(mut app,pick) }
+    else { app.models.pending = .Some(move pick) }
+}
+
+priv fn confirm_model(mut app: App, pending: ModelSelection) {
+    remember_model(mut app,pending.id,pending.variant)
+    if pending.swarm is .Some(project) {
+        let settings = ftll.protocol.hub.project.Settings { model: .Some(pending.id.clone()) }
+        let _ = area_request(mut app, .Hub, .Hub(.Configure { project: project.clone(), settings }))
     }
 }
 
@@ -130,7 +176,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
         v.key(.Escape, ui.Mods {}, .Picker(.Closed))
         v.key(.Up, ui.Mods {}, .PickMove(true))
         v.key(.Down, ui.Mods {}, .PickMove(false))
-        v.key(.Enter, ui.Mods {}, .PickModel(m.selected))
+        v.key(.Enter, ui.Mods {}, .PickModel(m.selected,model_choice(m,m.selected)))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Picker(.Closed))
         v.col("place", ui.Box { h: .Fill, justify: if below { .Start } else { .End }, pad: ui.Insets { left: left + ftll.design.SPACE_X12, top, bottom: if below { 0.0 } else { bottom - ftll.design.SPACE_X3 * (1.0 - progress) } } }) { mut v =>
@@ -143,7 +189,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                     ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_UI_STRONG, t.ink)
                 }
                 if m.choices.is_empty() {
-                    ftll.design.label(mut v, t, "empty", if m.request.is_some() { t.word("Loading models…") } else { t.word("Nothing matches.") }, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "empty", if m.request.is_some() && m.catalog.is_none() { t.word("Loading models…") } else { t.word("Nothing matches.") }, ftll.design.TEXT_UI, t.ink2)
                 }
                 v.scroll("list", ui.Box { max_h: list_height }) { mut v =>
                     for i in 0..m.choices.len() {
@@ -178,7 +224,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
                             let name = if k == 0 { t.word("Default") } else { m.available[at].variants[k - 1].clone() }
                             ftll.design.row(mut v, t, "effort-$i", name, ftll.design.Row { selected: m.selected == i })
                         }
-                        v.on_click(.PickModel(i))
+                        v.on_click(.PickModel(i,model_choice(m,i)))
                         if m.compare is .Some(ids) { v.describe_switch(ids.contains(m.available[k].id)) }
                         else { v.describe_radio(m.selected == i) }
                     }

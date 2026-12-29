@@ -1,5 +1,14 @@
 namespace ftll.protocol.machine
 
+test "fleet model catalog revision is optional" {
+    for line in [
+        r#"{"commander":"test","machines":[],"admin":false}"#,
+        r#"{"catalog_revision":3,"commander":"test","machines":[],"admin":false}"#,
+    ] {
+        assert std.json.encode(std.json.decode<Fleet>(line)?) == line
+    }
+}
+
 test "credentials round trip and hide their secrets" {
     for auth in ["local:abc", "token:def", "code:ghi:jkl", "ask:mno"] {
         let credential = Credential.parse(auth)?

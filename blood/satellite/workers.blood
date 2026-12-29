@@ -453,7 +453,11 @@ priv fn work_loop(worker: Worker)
         if perform(mut leases,worker.rpc,worker.data,job,worker.limit) is .Some(done) {
             if job is .Prepare(_,.Machine(call)) && call.command is .Credentials(.Apply { .. }) &&
                 done is .Prepared(_,.Ok(.Machine(_))) && worker.backend is .Some(agent) {
-                let waiting = std.sync.Shared.with_mutex(agent) { mut state => state.pending_logins() }
+                let endpoints = std.sync.Shared.with_mutex(worker.equipment) { mut equipment => applied_endpoints(equipment.credentials) }
+                let waiting = std.sync.Shared.with_mutex(agent) { mut state =>
+                    state.apply_endpoints(endpoints)
+                    state.pending_logins()
+                }
                 for key in waiting.keys_view() {
                     let .Some(thread) = waiting.get_view(key) else { continue }
                     let .Some(pin) = selected_login(thread) else { continue }

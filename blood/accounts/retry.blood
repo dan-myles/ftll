@@ -7,7 +7,7 @@ priv struct Retry { next: u64, delay: u64 }
 // current rows and scope after the broker confirms the machine is online.
 priv fn update_machine(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str,
     live: ftll.construct.Live, machine: str, first: bool) needs { Host } fails { ftll.construct.Rejected } {
-    let result = try deliver(db,dir,live,machine,first)
+    let result = try deliver(state,db,dir,live,machine,first)
     let now = std.sys.Clock.now()
     std.sync.Shared.with_mutex(state) { mut session =>
         let previous = session.retry.remove(machine)

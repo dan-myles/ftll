@@ -20,6 +20,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    catalog_revision: Option<u64> = .None
     menu: NativeMenu = NativeMenu {}
     suggestion_serial: u64 = 0
     window: WindowStore = WindowStore {}

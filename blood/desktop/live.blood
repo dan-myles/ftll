@@ -95,7 +95,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             }
         }
     }
-    if update is .Connected(_) { desk.established = true }
+    if update is .Connected(_) { desk.established = true; desk.catalog_revision = .None }
     match move update {
         .Shell(snapshot) => {
             desk.store.reset(snapshot.clone())
@@ -124,6 +124,12 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             finish_suggestion(mut desk, origin.serial, text)
         }
         .Failed(origin, _) if origin.window == SUGGESTION_WINDOW => finish_suggestion(mut desk, origin.serial, .None)
+        .Feed(id, .Plain(.Fleet { value })) if id == ftll.client.FLEET => {
+            if value.catalog_revision != desk.catalog_revision {
+                desk.catalog_revision = value.catalog_revision
+                for i in 0..desk.pages.len() { ftll.ui.refresh_models(mut desk.pages[i].state) }
+            }
+        }
         .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
         .FeedStopped(id, reason) => area_feed(mut desk, id, .FeedStopped(id, move reason))
         .Git(thread, status) => broadcast(mut desk, .Git(move thread, move status))

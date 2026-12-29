@@ -502,6 +502,7 @@ pub fn label_of(name: str) -> Option<str> fails { InvalidName } {
 
 @derive(std.Json)
 pub struct Fleet {
+    @std.Json(omit_empty) pub catalog_revision: Option<u64> = .None,
     pub commander: str,
     @std.Json(omit_empty) pub home: Option<ftll.protocol.MachineId> = .None,
     pub machines: Vec<FleetMachine>,

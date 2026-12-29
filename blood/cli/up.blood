@@ -113,8 +113,9 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
             }
         }
         defer std.tasks.Task.cancel(move telemetry)
-        provide { Diagnostics(environment,move exporter), Startup(listeners.sink()), Fleet(environment,ssh.share()), Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
-            Routes(config,environment,routes,ftll.provision.controller(),ssh.share(),ftll.construct.updates(),ftll.loadouts.delivery(),ftll.repos.session(),ftll.accounts.session(),gateway.share(),tools.share()),
+        let accounts = ftll.accounts.session()
+        provide { Diagnostics(environment,move exporter), Startup(listeners.sink()), Fleet(environment,ssh.share(),accounts.share()), Bound(ports.sink(),move role), Queue(config.data_dir), ftll.swarm.WithQueue, ftll.chief.DreamChief, ftll.scheduler.DreamCalendar,
+            Routes(config,environment,routes,ftll.provision.controller(),ssh.share(),ftll.construct.updates(),ftll.loadouts.delivery(),ftll.repos.session(),move accounts,gateway.share(),tools.share()),
             Pages(config.data_dir,routes,environment,tools.share()) } {
             ftll.construct.run_with_fleet(config,move registry) catch {
                 ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }

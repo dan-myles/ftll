@@ -98,9 +98,13 @@ priv fn fleet(args: Args, device: bool) -> u8 needs { Client } fails { Usage, ft
     if device { devices(args)? } else { machines(args)? }
 }
 
-priv layer Fleet(environment: std.sys.EnvMap, move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>): ftll.construct.FleetExtras needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random } {
+priv layer Fleet(environment: std.sys.EnvMap, move hosts: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>>,
+    move session: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>): ftll.construct.FleetExtras needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random } {
+    let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move session
+    defer ftll.accounts.close(move accounts)
     let ssh: std.sync.Shared<std.sync.Mutex<ftll.ssh.Session>> = move hosts
     defer ftll.ssh.close(move ssh)
+    fn catalog_revision() -> u64 { ftll.accounts.catalog_revision(accounts) }
     fn one_password_available() -> bool {
         provide { std.sys.Env.Fixed(environment.clone()) } { ftll.tools.op_available() }
     }

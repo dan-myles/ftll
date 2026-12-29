@@ -102,9 +102,9 @@ priv fn swarm_form(app: App, mut v: ui.View<Msg>) {
         if page.choosing_model {
             ftll.design.row(mut v, t, "default", fallback, ftll.design.Row { selected: page.model.is_empty() })
             v.on_click(.Construct(.Swarm(.Model(""))))
-            if page.models_request != 0 { ftll.design.label(mut v, t, "loading", t.word("Loading models…"), ftll.design.TEXT_UI, t.ink2) }
+            if page.models_request != 0 && !page.models_loaded { ftll.design.label(mut v, t, "loading", t.word("Loading models…"), ftll.design.TEXT_UI, t.ink2) }
             for m in page.models {
-                ftll.design.row(mut v, t, "model-${m.id}", m.name, ftll.design.Row { selected: m.id == page.model })
+                ftll.design.row(mut v, t, "model-${m.id}", m.name, ftll.design.Row { meta: m.provider_name.clone(), selected: m.id == page.model })
                 v.on_click(.Construct(.Swarm(.Model(m.id.clone()))))
             }
         }
