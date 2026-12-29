@@ -1,0 +1,67 @@
+namespace ftll.satellite
+
+priv fn scenes_enabled(settings: Option<ftll.protocol.settings.MachineSettings>) -> bool {
+    let .Some(snapshot) = settings else { return true }
+    snapshot.get(ftll.protocol.fleet.THREE_D,.None).as_bool() ?? true
+}
+
+priv fn scene_space(data: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.command("/bin/df")
+    command.args = ["-Pk",data.clone()]
+    command.timeout_ns = 10000000000
+    let output: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(out) = output else { return false }
+    let rows = out.stdout.split("\n")
+    if rows.len() < 2 { return false }
+    let values = std.text.split_whitespace(rows[1])
+    values.len() >= 4 && (std.num.parse_u64(values[3]) ?? 0) >= (ftll.protocol.fleet.BAKU_MIN_FREE+1023)/1024
+}
+
+priv fn tool_notice(worker: Worker, state: ftll.protocol.fleet.CapState, reason: Option<str>) {
+    let version: Option<str> = if state == .Available { .Some(ftll.devices.BAKU_VERSION) } else { .None }
+    let status = ftll.protocol.fleet.ToolState { tool: .Baku, state, reason: reason.clone(), version }
+    let _ = worker.sender.send(.Done(.Tool(move status)))
+}
+
+priv fn prepare_scene_tool(worker: Worker, automatic: bool) -> ftll.protocol.fleet.Reply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ftll.protocol.RpcError } {
+    let saved = load_loadout("${worker.data}/$OPENCODE_HOME") catch { _ => fail move_conflict("Cannot read 3D settings") }
+    if automatic && !scenes_enabled(saved.settings) {
+        tool_notice(worker,.Off,.None)
+        fail unsupported_feature("3D is off")
+    }
+    if !(std.os.macos() && std.os.host_cpu() == .Aarch64 || std.os.target() == .Linux && std.os.host_cpu() == .X86_64) {
+        let message = "Baku requires Apple silicon on macOS or x86_64 on Linux"
+        tool_notice(worker,.Unavailable,.Some(message.clone()))
+        fail unsupported_feature(message)
+    }
+    if automatic && !ftll.devices.automatic(worker.data,true) { fail unsupported_feature("Automatic installation is off") }
+    let guard = host_lock("${worker.data}/baku.setup.lock") catch { _ => fail move_conflict("Baku setup is already running") }
+    defer std.sys.Fs.close_quiet(move guard)
+    if ftll.devices.installed(worker.data) != .Some(ftll.devices.BAKU_VERSION) {
+        if !scene_space(worker.data) {
+            let message = "Baku needs at least 5 GB of free disk space"
+            tool_notice(worker,.Unavailable,.Some(message.clone()))
+            fail unsupported_feature(message)
+        }
+        tool_notice(worker,.Installing,.Some("Installing Baku"))
+    }
+    let result = install_scene_tool(worker.data) catch { error => {
+        tool_notice(worker,.Failed,.Some(error.message.clone()))
+        fail error
+    } }
+    tool_notice(worker,.Available,.None)
+    move result
+}
+
+priv fn publish_tool(mut run: Scheduler, listener: Listener, queue: std.sync.Channel<Work>, tool: ftll.protocol.fleet.ToolState)
+    needs { std.sys.Clock } fails { ftll.link.LinkError } {
+    let raw = std.json.encode(ftll.protocol.machine.UplinkNotice.Tools { tools: [tool.clone()] })
+    if run.fleet.tools == .Some(raw.clone()) { return }
+    run.fleet.tools = .Some(raw.clone())
+    if tool.state == .Available {
+        run.fleet.next = 0
+        refresh_fleet(mut run.fleet,queue,std.sys.Clock.now())
+    }
+    if run.fleet.commander is .Some(slot) { listener.deliver(.Frames(slot,[.Notify(std.bytes.of_str(raw))],false))? }
+}

@@ -60,7 +60,7 @@ priv fn device_request(data: str, host: ftll.protocol.MachineId, call: MachineCa
     let .Device(command) = call.command else { fail ftll.protocol.RpcError.bad_request("Expected a device command") }
     let reply = match command {
         .Setup { tool: .Simlock } => setup_device(data)?
-        .Setup { tool: .Baku } => install_scene_tool(data)?
+        .Setup { tool: .Baku } => fail unsupported_feature("Use the satellite setup worker")
         _ => {
             let client = simlock_source(data)?
             simlock_request(client,host,command) catch {
@@ -77,8 +77,6 @@ priv fn device_request(data: str, host: ftll.protocol.MachineId, call: MachineCa
 // installer digest is checked again by ftll.devices before execution.
 priv fn install_scene_tool(data: str) -> ftll.protocol.fleet.Reply
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { ftll.protocol.RpcError } {
-    let guard = host_lock("$data/baku.setup.lock") catch { _ => fail move_conflict("Baku setup is already running") }
-    defer std.sys.Fs.close_quiet(move guard)
     let error = ftll.protocol.RpcError.internal("Cannot fetch the verified Baku installer")
     let script: Vec<u8> = []
     if ftll.devices.installed(data) != .Some(ftll.devices.BAKU_VERSION) {

@@ -1,6 +1,7 @@
 namespace ftll.satellite
 
 priv struct FleetCache {
+    tools: Option<str> = .None
     labels: Option<str> = .None
     commander: Option<u64> = .None
     refreshing: bool = false

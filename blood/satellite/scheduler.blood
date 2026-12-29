@@ -172,6 +172,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         .Reloaded(success) => report_restart(mut run,listener,success)?
         .BuildEnded => run.builds -= 1
         .AccountsReported => run.account_scan = std.sys.Clock.now()+30000000000
+        .Tool(tool) => publish_tool(mut run,listener,queue,tool)?
         .Detected(labels) => detected(mut run,listener,labels)?
         .Drained(thread,id,result) => {
             run.active -= 1
@@ -196,6 +197,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             let adjusted: Option<ftll.protocol.Reply> = if result is .Ok(.Machine(machine)) && machine.reply is .Config(.Applied { .. }) {
                 if run.pending.get_view(request) is .Some(applied) && applied.call.command is .Config(.Apply { bundle }) {
                     run.state.limit = thread_limit(bundle.settings)
+                    let _ = queue.try_send(.InstallTools)
                 }
                 .Some(applied_config(mut run,db,machine.reply,now)?)
             } else { .None }

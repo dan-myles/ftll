@@ -11,6 +11,7 @@ priv struct DeliveryJob {
 
 priv enum Work {
     Search(GrepJob)
+    InstallTools
     GitCapture(GitCapture,GitQuery)
     Reload
     Stage(UpdateRequest)
@@ -26,6 +27,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    Tool(ftll.protocol.fleet.ToolState)
     Captured(GitCapture,Option<str>)
     Reloaded(bool)
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
@@ -46,7 +48,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             let tree: Option<str> = try capture_workspace(data,job,query)
             .Some(.Captured(job.clone(),move tree))
         }
-        .Search(_) | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .Search(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
@@ -114,6 +116,18 @@ priv fn work_loop(worker: Worker)
                 }
             }
             if worker.sender.send(.SearchDone(search.slot,search.rpc)).is_err() { return }
+            continue
+        }
+        if job is .InstallTools {
+            let _installed: Option<ftll.protocol.fleet.Reply> = try prepare_scene_tool(worker,true)
+            continue
+        }
+        if job is .Prepare(request,.Machine(call)) && call.command is .Device(.Setup { tool: .Baku }) {
+            let prepared: Result<Prepared,ftll.protocol.RpcError> = try {
+                call.authorize()?
+                Prepared.Machine(MachineResult { reply: .Fleet(prepare_scene_tool(worker,false)?) })
+            }
+            if worker.sender.send(.Done(.Prepared(request.clone(),move prepared))).is_err() { return }
             continue
         }
         if job is .Reload {
