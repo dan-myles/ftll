@@ -1,0 +1,69 @@
+namespace ftll.feedback
+
+priv fn refused(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "conflict", message: message.clone() }
+}
+
+pub service Vault {
+    fn known() -> Vec<str> fails { ftll.construct.Rejected }
+}
+
+priv struct Scrubber {
+    known: Vec<str>
+    shapes: Vec<regex.Matcher>
+}
+
+priv fn scrubber() -> Scrubber needs { Vault } fails { ftll.construct.Rejected } {
+    let known: Vec<str> = []
+    for value in Vault.known()? {
+        if std.text.char_count(value.trim()) >= 6 { known.push(value.clone()) }
+    }
+    let shapes: Vec<regex.Matcher> = []
+    for pattern in [
+        r#"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"#
+        r#"(?i)\b([a-z][a-z0-9+.\-]*://[^\s/:@]+:)[^\s/@]+@"#
+        r#"(?i)\b((?:password|passwd|pwd|secret|client[_-]?secret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|token)"?\s*[:=]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;&]{4,})"#
+        r#"(?i)\b((?:bearer|basic)\s+)[A-Za-z0-9._~+/=\-]{12,}"#
+        r#"\b(?:eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}|(?:sk|pk|rk)-[A-Za-z0-9_\-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{16,}|xox[abprs]-[A-Za-z0-9\-]{10,}|AKIA[0-9A-Z]{16}\b|AIza[0-9A-Za-z_\-]{30,})"#
+    ] {
+        shapes.push(regex.Matcher.compile(pattern,regex.CompileOptions {}) catch { _ => fail refused("Cannot verify report redaction") })
+    }
+    Scrubber { known, shapes }
+}
+
+priv fn clean(s: Scrubber, text: str) -> str {
+    let result = ftll.protocol.secret.scrub(text,s.known)
+    for i in 0..s.shapes.len() {
+        let out = ""
+        let offset: u64 = 0
+        for hit in s.shapes[i].captures_all(result) {
+            let .Some(span) = hit.get(0) else { return "[redacted]" }
+            out.push(result[offset..span.lo])
+            if hit.text(result,1) is .Some(prefix) { out.push(prefix) }
+            out.push("[redacted]")
+            if i == 1 { out.push("@") }
+            offset = span.hi
+        }
+        out.push(result[offset..result.len()])
+        result = move out
+    }
+    result
+}
+
+priv fn clean_option(s: Scrubber, text: Option<str>) -> Option<str> {
+    match text { .Some(t) => .Some(clean(s,t)), .None => .None }
+}
+
+priv layer Fixture: Vault {
+    fn known() -> Vec<str> fails { ftll.construct.Rejected } { ["hidden-value"] }
+}
+
+test "redact report secrets without losing internal locations" {
+    provide { Fixture } {
+        let s = scrubber()?
+        assert clean(s,"hidden-value at https://me:pass@internal/log") == "[redacted] at https://me:[redacted]@internal/log"
+        assert clean(s,"password='not public' Bearer abcd1234567890") == "password=[redacted] Bearer [redacted]"
+        assert clean(s,"-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----") == "[redacted]"
+        assert clean(s,"ghp_01234567890123456789") == "[redacted]"
+    }
+}

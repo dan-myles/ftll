@@ -1,0 +1,118 @@
+namespace ftll.feedback
+
+priv const SELECT: str = "SELECT i.seq,i.title,i.status,i.priority,i.tags,i.created,i.updated,i.owner,i.merged_into,i.task_project,i.task_seq,
+    (SELECT count(*) FROM issue_reports WHERE issue=i.seq),(SELECT count(*) FROM issue_comments WHERE issue=i.seq),
+    (i.workaround IS NOT NULL OR EXISTS(SELECT 1 FROM issue_reports WHERE issue=i.seq AND workaround=1) OR EXISTS(SELECT 1 FROM issue_comments WHERE issue=i.seq AND workaround=1)),
+    coalesce(s.enabled,1),i.route,i.worker,i.fixed_pr,i.generation,a.id,i.intent,i.details,i.workaround,
+    coalesce(r.model,r.backend),r.machine,coalesce(t.status='done',0) FROM issues i
+    LEFT JOIN cleanup_settings s ON s.repo=i.repo LEFT JOIN cleanup_activation a ON a.repo=i.repo AND a.approved=0 AND i.risk IS NULL
+    LEFT JOIN issue_reports r ON r.id=(SELECT id FROM issue_reports WHERE issue=i.seq ORDER BY at,id LIMIT 1)
+    LEFT JOIN board_tasks t ON t.project=i.task_project AND t.seq=i.task_seq"
+
+priv fn model(s: str) -> str {
+    match try std.text.rsplit_once(s,"/") { .Ok(parts) => parts.after, _ => s.clone() }
+}
+
+priv fn summary(row: Vec<ftll.store.Value>) -> ftll.protocol.feedback.Summary fails { ftll.store.Error } {
+    let seq = row[0].integer()?.to_u64()
+    let enabled = row[14].integer()? == 1
+    let reporter = ""
+    if row[23] is .Text(m) { reporter = "${model(m)} on ${row[24].text()?}" }
+    let s = ftll.protocol.feedback.Summary {
+        seq, title: row[1].text()?, status: ftll.protocol.feedback.Status.parse(row[2].text()?) ?? .Triage, priority: row[3].integer()?.to_u8(),
+        tags: std.json.decode<Vec<str>>(row[4].text()?) catch { _ => fail .Invalid }, reporter,
+        reports: row[11].integer()?.to_u32(), comments: row[12].integer()?.to_u32(), has_workaround: row[13].integer()? != 0,
+        created: row[5].integer()?, updated: row[6].integer()?, project: ftll.protocol.ProjectId { value: row[7].text()? }, automatic_cleanup: enabled
+    }
+    if row[8] is .Integer(n) { s.merged_into = .Some(n.to_u64()) }
+    if row[9] is .Text(p) && row[10] is .Integer(n) { s.task = .Some(ftll.protocol.feedback.TaskLink { project: ftll.protocol.ProjectId { value: p.clone() }, seq: n.to_u64(), done: row[25].integer()? == 1 }) }
+    s.cleanup = match text(row[15]) ?? "" {
+        "fixed" => .Some(.Fixed { thread: ftll.protocol.ThreadId { value: row[16].text()? }, pr: row[17].text()? })
+        "active" => .Some(.Fixing { thread: ftll.protocol.ThreadId { value: row[16].text()? } })
+        "waiting" if enabled => .Some(.NeedsYou { entry: "cleanup:$seq:${row[18].integer()?}" })
+        "pending" if enabled && row[19] is .Integer(_) => .Some(.Activation { entry: "cleanup:activate:${row[19].integer()?}" })
+        "pending" | "assigned" | "queued" if enabled => .Some(.Queued)
+        _ => .None
+    }
+    s
+}
+
+pub fn issue(db: ftll.store.Db, seq: u64) -> ftll.protocol.feedback.Issue needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let args: Vec<ftll.store.Value> = [.Integer(seq.to_i64())]
+    let rows = db.query("$SELECT WHERE i.seq=?",args)?
+    if rows.is_empty() { fail ftll.construct.Rejected { code: "not_found", message: "There is no issue #$seq" } }
+    let row = rows[0]
+    let filed: Vec<ftll.protocol.feedback.Report> = []
+    for r in db.query("SELECT thread,project,machine,backend,model,captain,health,checkout,workaround,at FROM issue_reports WHERE issue=? ORDER BY at DESC,id DESC LIMIT 50",args)? {
+        let checkout: Option<ftll.protocol.feedback.Checkout> = .None
+        if r[7] is .Text(raw) { checkout = try std.json.decode<ftll.protocol.feedback.Checkout>(raw) }
+        filed.push(ftll.protocol.feedback.Report { thread: ftll.protocol.ThreadId { value: r[0].text()? }, project: ftll.protocol.ProjectId { value: r[1].text()? }, machine: ftll.protocol.MachineId { value: r[2].text()? },
+            backend: r[3].text()?, model: text(r[4]), captain: text(r[5]), health: r[6].text()?, checkout, workaround: r[8].integer()? != 0, at_: r[9].integer()? })
+    }
+    let discussion: Vec<ftll.protocol.feedback.Comment> = []
+    for c in db.query("SELECT author,thread,body,workaround,at FROM (SELECT * FROM issue_comments WHERE issue=? ORDER BY id DESC LIMIT 50) ORDER BY id",args)? {
+        let thread: Option<ftll.protocol.ThreadId> = .None
+        if c[1] is .Text(t) { thread = .Some(ftll.protocol.ThreadId { value: t.clone() }) }
+        discussion.push(ftll.protocol.feedback.Comment { author: c[0].text()?, thread, body: c[2].text()?, workaround: c[3].integer()? != 0, at_: c[4].integer()? })
+    }
+    ftll.protocol.feedback.Issue { summary: summary(row)?, intent: row[20].text()?, details: row[21].text()?, workaround: text(row[22]), filed, discussion }
+}
+
+priv fn count(mut counts: Map<str,u32>, key: str) {
+    let n = counts.get_cloned(key) ?? 0
+    counts.insert(key.clone(),n+1)
+}
+
+priv fn ranked(counts: Map<str,u32>) -> Vec<ftll.protocol.Pair<str,u32>> {
+    let list: Vec<ftll.protocol.Pair<str,u32>> = []
+    let keys = counts.keys()
+    keys.sort()
+    for k in keys { list.push(ftll.protocol.Pair { first: k.clone(), second: counts.get_cloned(k) ?? 0 }) }
+    list.sort_by_key(|p| 4294967295u32 - p.second)
+    list
+}
+
+pub fn page(db: ftll.store.Db, q: ftll.protocol.feedback.Query) -> ftll.protocol.feedback.Page needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let stats = ftll.protocol.feedback.Stats { open: 0, closed: 0, statuses: Map.new(), by_model: [], by_machine: [], reports: 0, with_workaround: 0, priorities: ftll.protocol.feedback.Priorities { counts: [0,0,0,0] }, tags: [] }
+    let models: Map<str,u32> = Map.new()
+    let machines: Map<str,u32> = Map.new()
+    let tags: Map<str,u32> = Map.new()
+    let wanted = terms(q.text)
+    let issues: Vec<ftll.protocol.feedback.Summary> = []
+    let total: u32 = 0
+    let order = if q.sort == .Newest { "i.seq DESC" } else { "i.priority,i.seq DESC" }
+    for row in db.query("$SELECT WHERE i.merged_into IS NULL ORDER BY $order",[])? {
+        let s = summary(row)?
+        count(mut stats.statuses,s.status.name())
+        if s.status.is_open() {
+            stats.open += 1
+            if s.has_workaround { stats.with_workaround += 1 }
+            let p = std.num.min(s.priority,3).to_u64()
+            stats.priorities.counts[p] += 1
+            for tag in s.tags { count(mut tags,tag) }
+            if q.scope == .Closed { continue }
+        } else {
+            stats.closed += 1
+            if q.scope == .Open { continue }
+        }
+        if !q.statuses.is_empty() && !q.statuses.contains(s.status) { continue }
+        if q.workarounds && !s.has_workaround { continue }
+        if !wanted.is_empty() {
+            let hay = std.text.lower("${s.title} ${row[20].text()?} ${row[21].text()?} ${std.text.join(s.tags," ")}")
+            let keep = true
+            for w in wanted { if !hay.contains(w) { keep = false } }
+            if !keep { continue }
+        }
+        if total >= q.offset && issues.len() < std.num.max(1,std.num.min(q.limit,100)).to_u64() { issues.push(s) }
+        total += 1
+    }
+    for row in db.query("SELECT coalesce(r.model,r.backend),r.machine FROM issue_reports r JOIN issues i ON i.seq=r.issue WHERE i.status!='closed' AND i.merged_into IS NULL",[])? {
+        count(mut models,model(row[0].text()?))
+        count(mut machines,row[1].text()?)
+        stats.reports += 1
+    }
+    stats.by_model = ranked(models)
+    stats.by_machine = ranked(machines)
+    stats.tags = ranked(tags)
+    ftll.protocol.feedback.Page { query: q.clone(), issues, total, stats }
+}
