@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import itertools
 import json
+import re
 import signal
 import secrets
 import shutil
@@ -19,12 +20,31 @@ from catalog_roundtrip import catalog_server, catalog_step
 from rehearse import ASSET, Handler, connect, login_opencode, publish, request, wire
 
 KEY = "RWQI7qLW5Zi+R61gczpq803Cay00EtXpn1ecRTtAjjPrufGSu65uBpoV"
-NEWEST = "v0.3.0-nightly.202612221009.g71cd4f7"
+CONTROL = "v0.3.0-nightly.202612221009.g71cd4f7"
 RELEASES = {
     "v0.3.0-nightly.202612191955.g7d75f56": 156,
-    NEWEST: 156,
+    CONTROL: 156,
     "v0.2.0": 128, "v0.1.1": 105, "v0.1.0": 105,
 }
+
+
+def recent_rust():
+    # A Rust nightly can still ship between the first rehearsal and cutover.
+    # After cutover, never substitute a Blood nightly for the Rust baseline.
+    releases = json.loads(subprocess.check_output([
+        "gh", "release", "list", "-R", "dan-myles/ftll", "--exclude-drafts",
+        "--limit", "50", "--json", "tagName,isPrerelease"]))
+    for release in releases:
+        tag = release["tagName"]
+        if not release["isPrerelease"] or not re.fullmatch(r"v0\.3\.0-nightly\.[0-9]{12}\.g[0-9a-f]{7}", tag):
+            continue
+        if tag == CONTROL:
+            return CONTROL
+        workflow = subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+            "repos/dan-myles/ftll/contents/.github/workflows/release.yml?ref=" + tag], text=True)
+        if "scripts/bundle-macos.sh --check" in workflow:
+            return tag
+    return CONTROL
 
 
 def unpack(folder, dest):
@@ -226,7 +246,7 @@ def run(stack, home, old, args):
 
     verify(args.tag[1:], 156)
     if protocol != 156:
-        tag = NEWEST
+        tag = CONTROL
         check = home / "control"
         check.mkdir()
         published(args.cache / tag, tag, check)
@@ -249,12 +269,18 @@ if __name__ == "__main__":
     parser.add_argument("dist", type=Path)
     parser.add_argument("--tag", default="v99.0.0")
     parser.add_argument("--cache", type=Path, default=Path("target/r1/published"))
-    parser.add_argument("--old", choices=RELEASES, action="append")
+    parser.add_argument("--old", choices=[*RELEASES, "latest-rust"], action="append")
     args = parser.parse_args()
     args.dist = args.dist.resolve()
     args.cache = args.cache.resolve()
     signal.signal(signal.SIGALRM, wire["timeout"])
-    for old in args.old or RELEASES:
+    selected = args.old or [*RELEASES, "latest-rust"]
+    if "latest-rust" in selected:
+        latest = recent_rust()
+        print("Latest published Rust baseline", latest, flush=True)
+        RELEASES[latest] = 156
+        selected = [latest if tag == "latest-rust" else tag for tag in selected]
+    for old in dict.fromkeys(selected):
         signal.alarm(480)
         with ExitStack() as stack:
             home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
