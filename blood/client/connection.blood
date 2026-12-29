@@ -33,6 +33,7 @@ pub enum Op {
     ScreenInput(str, ftll.protocol.fleet.Input)
     StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
+    Sensitive(Origin, ftll.protocol.Command)
     Command(Origin, ftll.protocol.Command)
     Request(Origin, ftll.protocol.RequestId, ftll.protocol.Command, ftll.protocol.placement.Delivery)
     Watch(ftll.protocol.ThreadId)
@@ -105,6 +106,7 @@ priv struct Flight {
 }
 
 priv struct Session {
+    submissions: Map<u64, Submission> = Map.new()
     outgoing: Vec<ftll.link.Frame> = []
     offers: Map<u64, bool> = Map.new()
     uploads: Map<u64, Sender> = Map.new()
@@ -356,6 +358,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             }
             send_command(mut state, mut live, stream, out, move origin, request_id()?, .Core(move command), .Now)?
         }
+        .Sensitive(origin, command) => submit(mut live, stream, out, move origin, move command)?
         .Command(origin, command) => {
             send_command(mut state, mut live, stream, out, move origin, request_id()?, move command, .Now)?
         }
@@ -389,6 +392,17 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
 }
 
 priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, key: u64, data: Vec<u8>, failed: bool, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    if live.submissions.remove(key) is .Some(item) {
+        if !failed && (try std.text.from_utf8(data)) is .Ok(json) {
+            defer json.zeroize()
+            if (try std.json.decode<ftll.protocol.Reply>(json)) is .Ok(reply) {
+                emit(out, .Reply(move item.origin, move reply))?
+                return
+            }
+        }
+        emit(out, .Failed(move item.origin, "Construct did not confirm the request"))?
+        return
+    }
     let .Some(flight) = live.flights.remove(key) else { return }
     let text = std.text.from_utf8(data) catch { _ => fail .InvalidHandshake }
     if failed {
@@ -462,6 +476,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
     defer abort_files(move saves)
     state.generation += 1
     let live = Session { limit: welcome.max_frame }
+    defer finish_submissions(live, out)
     resume(mut state, mut live, stream, welcome, out)?
     let info = LinkInfo { name: welcome.name.clone(), software: welcome.software.clone(), route }
     emit(out, .Link(info.clone()))?
@@ -488,6 +503,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             sent = .Some(now)
             ping = now + ftll.link.KEEPALIVE_NS
         }
+        expire_submissions(mut live, stream, now, out)?
         expire(state, mut live, stream, now)?
         for _ in 0..16 {
             let op = if state.offline.pop_front() is .Some(earlier) { move earlier }
@@ -516,8 +532,14 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             .Goodbye(_) => fail .Closed
             .Handshake(_) => fail .InvalidHandshake
             .Notify(bytes) => notify(mut state, mut live, stream, bytes, out)?
-            .Reply(key, bytes) => answer(mut state, mut live, stream, key, bytes, false, out)?
-            .Error(key, bytes) => answer(mut state, mut live, stream, key, bytes, true, out)?
+            .Reply(key, bytes) => {
+                defer bytes.zeroize()
+                answer(mut state, mut live, stream, key, bytes, false, out)?
+            }
+            .Error(key, bytes) => {
+                defer bytes.zeroize()
+                answer(mut state, mut live, stream, key, bytes, true, out)?
+            }
             .LaneAccept(id, window) => {
                 let ack = live.lanes.confirm(id, window, now / 1000000)?
                 live.outgoing.push(move ack)
@@ -694,6 +716,10 @@ priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Ch
         match ops.recv_timeout(left) {
             .Err(.Closed) => return false
             .Err(.Timeout) => continue
+            .Ok(.Sensitive(origin, command)) => {
+                erase_command(move command)
+                if out.send(.Failed(move origin, "Connect before submitting credentials")).is_err() { return false }
+            }
             .Ok(.Reconnect) => break
             .Ok(.PauseConnecting) => if state.generation == 0 {
                 paused = true

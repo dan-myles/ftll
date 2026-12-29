@@ -1,0 +1,109 @@
+namespace ftll.client
+
+// Keep only routing information until the reply. A session ending never
+// leaves a credential or an instruction to send it in the resume state.
+priv struct Submission { origin: Origin, deadline: u64 }
+
+priv fn erase_command(move command: ftll.protocol.Command) {
+    match move command {
+        .Account(.AddKey { key, .. }) | .Account(.AddEndpoint { key, .. }) |
+        .Provision(.Connect { key, .. }) => key.zeroize()
+        .Account(.SignIn { answers, .. }) => {
+            for name in answers.keys() { if answers.remove(name) is .Some(value) { value.zeroize() } }
+        }
+        .Account(.Import { credentials, .. }) => {
+            for i in 0..credentials.len() { credentials[i].zeroize() }
+        }
+        .Secret(.Create { value, .. }) | .Secret(.Set { value, .. }) => value.zeroize()
+        .Provider(.SignInCode { code, attempt, .. }) => { code.zeroize(); attempt.zeroize() }
+        .Provider(.SignInWait { attempt, .. }) | .Provider(.SignInCancel { attempt, .. }) => attempt.zeroize()
+        _ => ()
+    }
+}
+
+pub fn discard(move op: Op) {
+    match move op {
+        .Sensitive(_, cmd) | .Request(_, _, cmd, _) | .Command(_, cmd) => erase_command(move cmd)
+        _ => ()
+    }
+}
+
+priv fn submit(mut live: Session, stream: ftll.link.Stream, out: std.sync.Channel<Update>, move origin: Origin, move command: ftll.protocol.Command)
+    needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let .Ok(id) = try request_id() else {
+        erase_command(move command)
+        emit(out, .Failed(move origin, "Cannot create a request ID"))?
+        return
+    }
+    let request = ftll.protocol.ClientRequest.new(move id, .Command(move command))
+    let json = std.json.encode(request)
+    defer json.zeroize()
+    if move request.request is .Command(cmd) { erase_command(move cmd) }
+    if json.len() + 13 > live.limit.to_u64() {
+        emit(out, .Failed(move origin, "Command exceeds Construct frame limit"))?
+        return
+    }
+    let key = live.next
+    live.next += 1
+    let deadline = std.sys.Clock.now() + 60000000000
+    live.submissions.insert(key, Submission { origin, deadline })
+    let frame = ftll.link.Frame.Request(key, 60000, std.bytes.of_str(json))
+    let encoded = try frame.encode(live.limit)
+    if move frame is .Request(_, _, body) { body.zeroize() }
+    let .Ok(packet) = move encoded else { fail .Closed }
+    let bytes = packet.into_vec()
+    defer bytes.zeroize()
+    stream.write(bytes, std.sys.Clock.now() + ftll.link.WRITE_NS)?
+}
+
+priv fn finish_submissions(live: Session, out: std.sync.Channel<Update>) {
+    for key in live.submissions.keys_view() {
+        if live.submissions.get_view(key) is .Some(item) {
+            if out.send(.Failed(item.origin.clone(), "Connection lost. Check the result before trying again")).is_err() { return }
+        }
+    }
+}
+
+priv fn expire_submissions(mut live: Session, stream: ftll.link.Stream, now: u64, out: std.sync.Channel<Update>)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    for key in live.submissions.keys() {
+        if live.submissions.get_view(key) is .Some(item) && item.deadline > now { continue }
+        let .Some(expired) = live.submissions.remove(key) else { continue }
+        emit(out, .Failed(move expired.origin, "Request timed out. Check the result before trying again"))?
+        write(stream, live.limit, .Cancel(key))?
+    }
+}
+
+test "sensitive submissions never enter replay and never expose remote errors" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl } {
+        let (a, b) = ftll.link.memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let client = ftll.link.Stream.socket(a)?
+        defer client.close()
+        let server = ftll.link.Stream.socket(b)?
+        defer server.close()
+        let state = State {}
+        let live = Session { limit: ftll.protocol.MAX_FRAME }
+        let out = std.sync.Channel.new<Update>(8)
+        defer out.release()
+        for n in 1..4 {
+            let origin = Origin { window: 1, thread: ftll.protocol.ThreadId { value: "settings" }, serial: n }
+            let command = ftll.protocol.Command.Secret(.Set { name: "sample", value: ftll.protocol.credential.Secret.new("synthetic") })
+            dispatch(mut state, mut live, client, .Sensitive(origin.clone(), move command), out)?
+            let until = std.sys.Clock.now() + 60000000000
+            let .Request(key, _, bytes) = server.read_frame(live.limit, until)? else { fail ftll.link.LinkError.Closed }
+            assert std.text.from_utf8(bytes)?.contains("synthetic")
+            assert state.pending.is_empty() && live.flights.is_empty()
+            if n == 1 {
+                answer(mut state, mut live, client, key, std.bytes.of_str("synthetic"), true, out)?
+            } else if n == 2 {
+                expire_submissions(mut live, client, std.u64.MAX, out)?
+                assert server.read_frame(live.limit, until)? == .Cancel(key)
+                answer(mut state, mut live, client, key, [], false, out)?
+            } else { finish_submissions(live, out) }
+            let .Ok(.Failed(source, reason)) = out.try_recv() else { fail ftll.link.LinkError.Closed }
+            assert source == origin && !reason.contains("synthetic") && out.try_recv().is_err()
+        }
+    }
+}

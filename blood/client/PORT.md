@@ -167,3 +167,8 @@ For onboarding, ask_confirmed takes the same parameters as ask followed
 by a buffered Channel<bool>. Grant only after comparing the phrase. A
 different welcome name, a negative decision or a closed phrase channel
 prevents saving the pairing. Keep both channels open through completion.
+
+Use Sensitive(origin, command) for Account, Provision, Secret and Provider
+credentials. It never enters the retry map. Failure, disconnect and timeout
+return Failed without forwarding remote error text. Call discard(move op)
+on rejected sends and while draining unsent operations at shutdown.
