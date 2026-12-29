@@ -3,6 +3,7 @@ namespace ftll.construct
 priv struct Session {
     slot: u64
     caller: Caller
+    route: Option<ftll.protocol.machine.Route> = .None
     name: str
     satellite: bool
     lanes: ftll.link.Lanes
@@ -61,7 +62,7 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
         Rejected { code, message } => return .Admit(.Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() }))
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Stop
     }
-    state.sessions.insert(slot, Session { slot, caller, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: h.name.clone(), satellite: h.role == .Satellite })
+    state.sessions.insert(slot, Session { slot, caller, route: if !peer.remote { .Some(.Local) } else if peer.endpoint.is_some() { .None } else { .Some(.Direct) }, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW), name: h.name.clone(), satellite: h.role == .Satellite })
     state.revision += 1
     state.fleet = .None
     .Admit(.None)

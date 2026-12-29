@@ -1,0 +1,193 @@
+namespace ftll.construct
+
+priv struct MachineReport {
+    load: ftll.protocol.machine.Load
+    seen: i64
+    history: Vec<(i64, u32)> = []
+    backend: Option<ftll.protocol.machine.BackendHealth> = .None
+    labels: Vec<ftll.protocol.fleet.Label> = []
+    tools: Vec<ftll.protocol.fleet.ToolState> = []
+    route: Option<ftll.protocol.machine.Route> = .None
+}
+
+priv fn history_step(now: i64) -> i64 { std.num.max(0, now) / 1000 / ftll.protocol.machine.HISTORY_STEP_SECS.to_i64() }
+
+priv fn MachineReport.record(mut report: MachineReport, load: ftll.protocol.machine.Load, now: i64) {
+    report.load = load
+    report.seen = now
+    let step = history_step(now)
+    let n = report.history.len()
+    if n > 0 && report.history[n-1].0 == step {
+        report.history[n-1] = (step, std.num.max(report.history[n-1].1, load.running_runs))
+    } else {
+        report.history.push((step, load.running_runs))
+        if report.history.len() > ftll.protocol.machine.HISTORY_LEN { let _ = report.history.remove(0) catch { std.NotFound { .. } => return } }
+    }
+}
+
+priv fn MachineReport.series(report: MachineReport, now: i64) -> Vec<u32> {
+    if report.history.is_empty() { return [] }
+    let end = history_step(now)
+    let start = std.num.max(report.history[0].0, end + 1 - ftll.protocol.machine.HISTORY_LEN.to_i64())
+    if start > end { return [] }
+    let series = Vec.filled<u32>((end - start + 1).to_u64(), 0)
+    for point in report.history {
+        if point.0 >= start && point.0 <= end { series[(point.0 - start).to_u64()] = point.1 }
+    }
+    series
+}
+
+priv fn record_registration(mut listener: Listener, reg: ftll.protocol.machine.Registration, route: Option<ftll.protocol.machine.Route>, now: i64) {
+    let report = listener.reports.remove(reg.machine.value) ?? MachineReport { load: reg.load, seen: now }
+    report.record(reg.load, now)
+    report.route = route
+    report.backend = reg.backend.clone()
+    report.labels = reg.labels.clone()
+    report.labels.truncate(ftll.protocol.fleet.MAX_LABELS)
+    listener.reports.insert(reg.machine.value.clone(), move report)
+}
+
+priv fn machine_notice(mut listener: Listener, machine: str, notice: ftll.protocol.machine.UplinkNotice, now: i64) {
+    let .Some(report) = listener.reports.remove(machine) else { return }
+    match notice {
+        .Load { value } => report.record(value, now)
+        .Backend { value } => report.backend = .Some(value.clone())
+        .Labels { labels } => {
+            report.labels = labels.clone()
+            report.labels.truncate(ftll.protocol.fleet.MAX_LABELS)
+        }
+        .Tools { tools } => report.tools = tools.clone()
+        .ConfigApplied { .. } => ()
+    }
+    listener.reports.insert(machine.clone(), move report)
+}
+
+priv fn fleet_activity(db: ftll.store.Db) -> ftll.protocol.fleet.Activity needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let activity = ftll.protocol.fleet.Activity {}
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='builds'", [])? != 0 {
+        let done = "('succeeded','failed','cancelled','lost')"
+        let sql = "SELECT json FROM builds WHERE state NOT IN $done OR seq IN (SELECT seq FROM builds WHERE state IN $done ORDER BY seq DESC LIMIT 50) ORDER BY queued_at DESC, seq DESC"
+        for json in db.strings(sql, [])? {
+            activity.builds.push(std.json.decode<ftll.protocol.fleet.Build>(json) catch { _ => fail .Invalid })
+        }
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='device_leases'", [])? != 0 {
+        for json in db.strings("SELECT lease FROM device_leases WHERE phase='held' AND lease IS NOT NULL ORDER BY asked_at", [])? {
+            if (try std.json.decode<ftll.protocol.fleet.Lease>(json)) is .Ok(lease) { activity.leases.push(lease.clone()) }
+        }
+    }
+    activity
+}
+
+priv fn recent_moves(db: ftll.store.Db, now: i64) -> Vec<ftll.protocol.TransferMove> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let moves: Vec<ftll.protocol.TransferMove> = []
+    for json in db.strings("SELECT json FROM transfer_moves", [])? {
+        let item = std.json.decode<ftll.protocol.TransferMove>(json) catch { _ => fail .Invalid }
+        if !item.step.is_over() || item.updated_at > now - ftll.protocol.SHOWN_FOR { moves.push(move item) }
+    }
+    moves.sort_by { a, b => if a.updated_at > b.updated_at { .Less } else if a.updated_at < b.updated_at { .Greater } else { .Equal } }
+    moves
+}
+
+priv fn fleet_host(values: ftll.protocol.settings.Values, id: ftll.protocol.MachineId, activity: ftll.protocol.fleet.Activity) -> ftll.protocol.fleet.Host {
+    let roles = ftll.protocol.fleet.roles(values, id)
+    let text = values.resolve(ftll.protocol.fleet.LABELS, .Some(id.clone()), .None).value.as_str() ?? ""
+    let labels = ftll.protocol.fleet.parse_labels(text) catch { ftll.protocol.fleet.InvalidLabel { .. } => [] }
+    let host = ftll.protocol.fleet.Host { roles, labels }
+    for build in activity.builds {
+        if build.host is .Some(machine) && machine == id && (build.state is .Syncing | .Running) { host.builds_running += 1 }
+    }
+    for lease in activity.leases { if lease.host == id { host.devices_leased += 1 } }
+    host
+}
+
+priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) -> ftll.protocol.machine.Fleet needs { std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
+    let admin = match caller { .Owner => true, .Device { scopes, .. } => scopes.contains("admin") }
+    let you: Option<ftll.protocol.machine.DeviceId> = match caller {
+        .Owner => .None
+        .Device { id, .. } => .Some(ftll.protocol.machine.DeviceId { value: id.clone() })
+    }
+    let values = settings(db)?
+    let activity = fleet_activity(db)?
+    let now = now_ms()
+    let list: Vec<ftll.protocol.machine.FleetMachine> = []
+    for machine in machines(db)? {
+        let host = fleet_host(values, machine.id, activity)
+        let item = ftll.protocol.machine.FleetMachine { machine: machine.clone() }
+        if listener.reports.get_view(machine.id.value) is .Some(report) {
+            item.history = report.series(now)
+            if machine.status == .Online {
+                item.machine.load = .Some(report.load)
+                item.machine.last_seen = report.seen
+                item.machine.route = report.route
+                item.backend = report.backend.clone()
+            }
+            detect_host(mut host, report)
+        }
+        item.host = .Some(move host)
+        list.push(move item)
+    }
+    ftll.protocol.machine.Fleet { commander: listener.name.clone(), home: listener.home.clone(), machines: list, admin, you,
+        software: .Some(listener.software.clone()), moves: recent_moves(db, now)?, activity: .Some(move activity),
+        devices: if admin { devices(db, listener)? } else { [] } }
+}
+
+priv fn detect_host(mut host: ftll.protocol.fleet.Host, report: MachineReport) {
+    let found: Map<str, str> = Map.new()
+    for label in report.labels {
+        if !found.contains(label.key) { found.insert(label.key.clone(), label.value.clone() ?? "") }
+        let known = for typed in host.labels { if typed.key == label.key { break true } } else { false }
+        if !known { host.labels.push(ftll.protocol.fleet.Label { key: label.key.clone(), value: label.value.clone(), detected: .Some(true) }) }
+    }
+    host.labels.sort_by { a, b => std.text.cmp(a.key, b.key) }
+    host.labels.truncate(ftll.protocol.fleet.MAX_LABELS)
+    if report.labels.is_empty() { return }
+    if host.roles.devices {
+        if !found.contains("xcode") && !found.contains("android-sdk") { host.problems.push("Needs Xcode or the Android SDK to host devices") }
+        if !found.contains("simlock") { host.problems.push("Simlock isn't installed") }
+    }
+    host.capabilities = capabilities(host.roles, found, report.tools)
+}
+
+priv fn switched(key: str, enabled: bool) -> ftll.protocol.fleet.Capability {
+    ftll.protocol.fleet.Capability { key: key.clone(), state: if enabled { .Available } else { .Off } }
+}
+
+priv fn unavailable(key: str, reason: str) -> ftll.protocol.fleet.Capability {
+    ftll.protocol.fleet.Capability { key: key.clone(), state: .Unavailable, reason: .Some(reason.clone()) }
+}
+
+priv fn capabilities(roles: ftll.protocol.fleet.Roles, found: Map<str, str>, tools: Vec<ftll.protocol.fleet.ToolState>) -> Vec<ftll.protocol.fleet.Capability> {
+    let mac = found.lookup("os") == .Some("macos")
+    let xcode = (found.lookup("xcode") ?? "") != ""
+    let android = found.contains("android-sdk")
+    let platform = (mac && found.lookup("arch") == .Some("arm64")) || (found.lookup("os") == .Some("linux") && found.lookup("arch") == .Some("x86_64"))
+    let baku = if !platform {
+        unavailable("baku", "Baku needs macOS (Apple silicon) or Linux x86_64")
+    } else if found.lookup("baku") is .Some(version) && !version.is_empty() {
+        ftll.protocol.fleet.Capability { key: "baku", state: .Available, version: .Some(version.clone()) }
+    } else {
+        for tool in tools {
+            if tool.tool == .Baku && tool.state != .Available {
+                break ftll.protocol.fleet.Capability { key: "baku", state: tool.state, reason: tool.reason.clone(), version: tool.version.clone() }
+            }
+        } else { if !roles.three_d { switched("baku", false) } else { unavailable("baku", "Baku isn't installed") } }
+    }
+    let scene = if !platform { unavailable("3d", "3D needs macOS (Apple silicon) or Linux x86_64") }
+        else if !roles.three_d { switched("3d", false) }
+        else if baku.state == .Available { switched("3d", true) }
+        else if baku.state == .Installing { unavailable("3d", "Baku is installing") }
+        else { unavailable("3d", baku.reason.clone() ?? "Baku isn't installed") }
+    let simlock = if found.lookup("simlock") is .Some(version) && !version.is_empty() {
+        ftll.protocol.fleet.Capability { key: "simlock", state: .Available, version: .Some(version.clone()) }
+    } else if !roles.devices { switched("simlock", false) } else { unavailable("simlock", "Simlock isn't installed") }
+    [
+        switched("threads", roles.threads && roles.cordon != .Some(true)),
+        switched("builds", roles.build),
+        if !mac { unavailable("xcode", "Xcode builds need macOS") } else if !xcode { unavailable("xcode", "Xcode builds need Xcode") } else { switched("xcode", roles.build) },
+        if (mac && xcode) || android { switched("devices", roles.devices) } else { unavailable("devices", "Devices need Xcode on macOS or the Android SDK") },
+        if !mac { unavailable("ios", "iOS simulators need macOS with Xcode") } else if !xcode { unavailable("ios", "iOS simulators need Xcode") } else { switched("ios", roles.devices) },
+        if android { switched("android", roles.devices) } else { unavailable("android", "Android emulators need the Android SDK") },
+        move scene, move baku, move simlock
+    ]
+}

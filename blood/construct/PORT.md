@@ -18,8 +18,8 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
 | `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout through [broker.blood](broker.blood). |
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
-| `fleet.rs` |  | Missing |
-| `flows.rs` |  | Missing |
+| `fleet.rs` | [fleet.blood](fleet.blood) | Live load, peak history, health, settings, labels and tool capabilities. Config.home identifies a colocated satellite. |
+| `flows.rs` | [flows.blood](flows.blood), [workers.blood](workers.blood) | Live per-link counters, per-viewer 250 ms rates, app visibility and idle suppression. RTT and detailed QUIC and LAN route classification remain. |
 | `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Read](artifact_read.blood), [publish](artifact_publish.blood), [edit and comment](artifact_write.blood), [queue answers](artifact_queue.blood). HTML validation needs the host ArtifactHtml layer. |
 | `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision and [per-artifact reads, limits and atomic changes](artifact_kv.blood). |
 | `hub/artifact/page.rs` |  | Missing |
@@ -58,7 +58,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. [Presence and return briefs](queue_brief.blood), [host contributions](contributions.blood), Board and artifact answers. Other subjects and named time zones remain. |
 | `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | [queue_view.blood](queue_view.blood) covers approval, input and notice decisions. Other sources remain. |
 | `reach.rs` | [reach.blood](reach.blood) | Saved reach and live TCP, QUIC and relay rebind. A Rust client kept its session across both changes in direct and private relay modes. Switching relay providers may require reconnect. |
-| `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay remains. |
+| `registry.rs` | [registry.blood](registry.blood), [mirror.blood](mirror.blood) | Persisted machine events and restart recovery. Live heartbeat overlay in [fleet.blood](fleet.blood). |
 | `relay.rs` | [relay.blood](relay.blood), [relay_host.blood](../link/relay_host.blood) | Authenticated private relay, address discovery, n0 selection and publication. Tested 20 concurrent Rust peers and a 100 MiB upload and download via private relay. WAN failover remains unverified. |
 | `release.rs` |  | Missing |
 | `release/apps.rs` |  | Missing |
@@ -68,7 +68,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `server/agents.rs` |  | Missing |
 | `server/clients.rs` | [server.blood](server.blood), [devices.blood](devices.blood) | Client request loop. Shell, thread and fleet subscriptions. [file_lanes.blood](file_lanes.blood) handles blob uploads, downloads and admin backup downloads. Terminal and screen relays in [relay_lanes.blood](relay_lanes.blood). |
 | `server/files.rs` | [streams.blood](streams.blood) | Search by thread or checkout, cancellation and lost batches. |
-| `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh. Subject contributions remain. |
+| `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility, software, activity, leases, busy counts and recent moves. Rent, SSH jobs, device capacity, scene counts and loadout state remain. |
 | `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Readiness-driven [connection host](../link/host.blood) and concurrent extension handlers. [Worker connections](read_workers.blood) handle search, usage, project and machine lists, settings reads, context, dream history and memory reads. A separate worker serializes backups. Subscriptions still run on the owner. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | [forward.blood](forward.blood) forwards core and file commands by thread, project and home. Includes online replies and offline delivery. [Multi-machine reorder](reorder.blood) and project moves with ownership checks. Repo integration and mirror waits remain. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription, outbox delivery and generation-bound [live worker calls](live.blood). [Authenticated uplinks](uplinks.blood), machine.ready, config.applied and authorized config.blob lanes. Build offers, remaining notices and relays remain. |

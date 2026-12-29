@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 priv struct Transport {
+    totals: Map<u64, FlowTotals> = Map.new()
     paused: Set<u64> = Set.new()
     output: std.VecDeque<ftll.link.BridgeOutput> = std.VecDeque.new()
     endpoints: Map<u64, Vec<u8>> = Map.new()

@@ -76,6 +76,11 @@ priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot
 }
 
 priv fn send_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
+    if !(frame is .LaneData(_, _)) { count_frame(mut transport.totals, slot, frame, true, [], .None) }
+    send_unmetered(mut host, mut transport, slot, frame)
+}
+
+priv fn send_unmetered(mut host: ftll.link.Host, mut transport: Transport, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
     if slot >= ftll.link.BRIDGE_FIRST {
         transport.output.push_back(.Send(slot, frame.clone()))
         return
@@ -106,6 +111,8 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
     let waiting: Vec<Waiting> = []
     defer Vec.drain_with(move waiting) { move waiter => reject_waiter(move waiter) }
     let transport = Transport {}
+    let watchers: Vec<Watcher> = []
+    let sample: u64 = 0
     let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
@@ -116,7 +123,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
     let pending: Map<(u64, u64), (u64, u64)> = Map.new()
     let running: Map<(str, str), u64> = Map.new()
     loop {
-        let events = host.wait(socket, listener.identity, welcome, refresh) { raw => peek_byte(raw) }?
+        let events = host.wait(socket, listener.identity, welcome, if watchers.is_empty() { refresh } else { std.num.min(refresh, sample) }) { raw => peek_byte(raw) }?
         bridge_events(mut transport, bridge, mut events) { key, token, relay =>
             network_allowed(db, listener, key, token, relay)
         }
@@ -133,6 +140,8 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
                 .Drained(_) => .Tick
             }
             defer erase_input(move input)
+            if input is .Frame(frame) { meter(mut transport, state, slot, frame, false) }
+            if input is .Left { let _ = transport.totals.remove(slot) }
             if live_reply(db, mut waiting, state, slot, input) { continue }
             if input is .Left { let _ = transport.endpoints.remove(slot) }
             if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
@@ -181,7 +190,13 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
                     disconnect_peer(mut host, mut transport, slot)
                     continue
                 }
-                if (try std.json.decode_bytes<ftll.protocol.machine.UplinkNotice>(bytes)) is .Ok(notice) && notice is .ConfigApplied { .. } {
+                if (try std.json.decode_bytes<ftll.protocol.machine.UplinkNotice>(bytes)) is .Ok(notice) {
+                    if !(notice is .ConfigApplied { .. }) {
+                        machine_notice(mut listener, feed.machine, notice, now_ms())
+                        state.fleet = .None
+                        state.revision += 1
+                        continue
+                    }
                     if !notify_workers(listener.subjects, session, feed, "config.applied", std.json.encode(notice), jobs, mut charges, mut stamp) {
                         disconnect_peer(mut host, mut transport, slot)
                     }
@@ -190,8 +205,13 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             }
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let result = turn(mut state, slot, input, listener, db)?
+            if input is .Frame(.Request(_, _, _)) | .Left { track_flows(mut watchers, state, slot) }
+            meter_lanes(mut transport, state, slot, result)
             deliver(mut host, mut transport, slot, result, welcome)
             if registering && state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) {
+                if input is .Frame(.Request(_, _, bytes)) && (try std.json.decode_bytes<ftll.protocol.machine.Registration>(bytes)) is .Ok(reg) {
+                    record_registration(mut listener, reg, session.route, now_ms())
+                }
                 if !notify_workers(listener.subjects, session, feed, "machine.ready", "{}", jobs, mut charges, mut stamp) {
                     disconnect_peer(mut host, mut transport, slot)
                 }
@@ -235,6 +255,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             sweep = now + 30000000000
         }
         if now >= refresh {
+            state.fleet = .None
             schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
             let expired: Vec<(u64, u64)> = []
@@ -252,9 +273,14 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
                     if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
                 } else if host.pause(slot) { continue }
                 let result = turn(mut state, slot, .Tick, listener, db)?
+                meter_lanes(mut transport, state, slot, result)
                 deliver(mut host, mut transport, slot, result, welcome)
             }
             if now >= refresh { refresh = now + 1000000000 }
+        }
+        if !watchers.is_empty() && now >= sample {
+            publish_flows(mut watchers, state, listener, mut host, mut transport, now, db)
+            sample = now + ftll.protocol.flows.SAMPLE_MS * 1000000
         }
         dispatch_live(db, live, mut waiting, mut state, mut host, mut transport)
         flush_bridge(mut transport, bridge)
@@ -262,7 +288,7 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
 }
 
 pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os.Fd) needs { Contributions, std.sys.Net, std.sys.Dns, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
-    let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
+    let welcome = ftll.protocol.Welcome { software: .Some(listener.software.clone()), protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let host = ftll.link.Host.open(socket, ftll.link.HostLimits {})?
     defer ftll.link.Host.close(move host)
     let wake = host.waker()?

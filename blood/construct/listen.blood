@@ -6,6 +6,9 @@ pub shareable extern service Socket {
 }
 
 pub struct Listener {
+    priv reports: Map<str, MachineReport> = Map.new()
+    pub software: str
+    pub home: Option<ftll.protocol.MachineId> = .None
     priv status: Option<ftll.protocol.machine.Network> = .None
     priv bound: str = "loopback"
     priv extra: bool = false
@@ -33,7 +36,7 @@ pub fn Listener.open(dir: str, endpoint: ftll.link.Endpoint, name: str) -> Liste
         }
     }
     let machine_key = ftll.link.MachineKey.load_or_create("$dir/iroh.key")?
-    Listener { machine_key, subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
+    Listener { software: "ftll ${ftll.link.VERSION}", machine_key, subjects: Subjects.new(), dir: dir.clone(), identity, endpoint: endpoint.clone(), name: name.clone(), local, fingerprint }
 }
 
 priv fn peek_byte(raw: i32) -> i32 needs { Socket } {

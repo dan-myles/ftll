@@ -53,22 +53,6 @@ pub fn shell_snapshot(db: ftll.store.Db, dir: str) -> ftll.protocol.ShellSnapsho
     snapshot
 }
 
-priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) -> ftll.protocol.machine.Fleet needs { ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error } {
-    let admin = match caller { .Owner => true, .Device { scopes, .. } => scopes.contains("admin") }
-    let you: Option<ftll.protocol.machine.DeviceId> = match caller {
-        .Owner => .None
-        .Device { id, .. } => .Some(ftll.protocol.machine.DeviceId { value: id.clone() })
-    }
-    let values = settings(db)?
-    let list: Vec<ftll.protocol.machine.FleetMachine> = []
-    for machine in machines(db)? {
-        let host = ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.roles(values, machine.id) }
-        list.push(ftll.protocol.machine.FleetMachine { machine: machine.clone(), host: .Some(host) })
-    }
-    ftll.protocol.machine.Fleet { commander: listener.name.clone(), machines: list, admin, you,
-        devices: if admin { devices(db, listener)? } else { [] } }
-}
-
 priv struct Subscription {
     id: ftll.protocol.RequestId
     request: ftll.protocol.PlainRequest
@@ -125,6 +109,7 @@ priv fn read_subscription(mut sub: Subscription, db: ftll.store.Db, listener: Li
                 notices.push(move payload)
             }
         }
+        .SubscribeFlows => ()
         .SubscribeFleet => {
             let payload = notification(sub.id, .Plain(.Fleet { value: fleet_snapshot(db, listener, caller)? }))
             if sub.last != .Some(payload.clone()) {

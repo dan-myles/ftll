@@ -1,0 +1,161 @@
+namespace ftll.construct
+
+priv struct FlowWatch {
+    samples: Map<u64, FlowTotals> = Map.new()
+    time: u64 = 0
+}
+
+priv fn count_frame(mut totals: Map<u64, FlowTotals>, slot: u64, frame: ftll.link.Frame, sending: bool, bridges: Vec<Bridge>, generation: Option<u64>) {
+    let index: u64 = 0
+    let size = match frame {
+        .Request(_, _, data) => 17 + data.len()
+        .Reply(_, data) | .Error(_, data) => 13 + data.len()
+        .Notify(data) => 5 + data.len()
+        .LaneData(id, data) => {
+            index = ftll.link.slot(.Some(.Blob))
+            for bridge in bridges {
+                if (bridge.client == slot && bridge.down == id) || (generation == .Some(bridge.generation) && bridge.up == id) {
+                    index = ftll.link.slot(.Some(bridge.kind))
+                    break
+                }
+            }
+            data.len()
+        }
+        _ => return
+    }
+    let current = totals.remove(slot) ?? FlowTotals {}
+    if sending {
+        current.out_bytes[index] += size
+        current.out_messages[index] += 1
+    } else {
+        current.in_bytes[index] += size
+        current.in_messages[index] += 1
+    }
+    totals.insert(slot, move current)
+}
+
+priv fn per_second(before: u64, after: u64, elapsed: u64) -> u64 {
+    if after <= before { return 0 }
+    let micros = std.num.max(1000, elapsed / 1000)
+    let delta = after - before
+    delta / micros * 1000000 + (delta % micros * 1000000 + micros / 2) / micros
+}
+
+priv fn accumulate(mut rates: Vec<ftll.protocol.flows.Rate>, before: FlowTotals, after: FlowTotals, elapsed: u64) {
+    let kinds = ftll.protocol.flows.FlowKind.all()
+    for i in 0..kinds.len() {
+        let sent = per_second(before.out_bytes[i], after.out_bytes[i], elapsed)
+        let received = per_second(before.in_bytes[i], after.in_bytes[i], elapsed)
+        if sent == 0 && received == 0 { continue }
+        let pos = for j in 0..rates.len() { if rates[j].kind == kinds[i] { break j } } else { rates.len() }
+        if pos == rates.len() {
+            rates.push(ftll.protocol.flows.Rate { kind: kinds[i], out_bytes: 0, in_bytes: 0, out_messages: 0, in_messages: 0 })
+        }
+        rates[pos].out_bytes += sent
+        rates[pos].in_bytes += received
+        rates[pos].out_messages = std.num.min(4294967295, rates[pos].out_messages.to_u64() + per_second(before.out_messages[i], after.out_messages[i], elapsed)).to_u32()
+        rates[pos].in_messages = std.num.min(4294967295, rates[pos].in_messages.to_u64() + per_second(before.in_messages[i], after.in_messages[i], elapsed)).to_u32()
+    }
+}
+
+priv fn flow_peer(session: Session, viewer: Session, state: Broker, home: Option<ftll.protocol.MachineId>) -> Option<ftll.protocol.flows.Peer> {
+    if session.slot == viewer.slot { return .Some(.Viewer) }
+    if session.satellite {
+        let .Some(feed) = session.feed else { return .None }
+        if home is .Some(id) && id.value == feed.machine { return .None }
+        if state.feeds.links.lookup(feed.machine) != .Some(feed.cursor.generation) { return .None }
+        return .Some(.Machine(ftll.protocol.MachineId { value: feed.machine.clone() }))
+    }
+    let .Device { id, .. } = session.caller else { return .None }
+    if viewer.caller is .Device { id: own, scopes } {
+        if !scopes.contains("admin") { return .None }
+        if own == id { return .Some(.Viewer) }
+    }
+    .Some(.App(ftll.protocol.machine.DeviceId { value: id.clone() }))
+}
+
+priv fn flow_sample(mut watch: FlowWatch, viewer: Session, state: Broker, listener: Listener, totals: Map<u64, FlowTotals>, now: u64) -> Vec<ftll.protocol.flows.LinkFlow> {
+    let links: Vec<ftll.protocol.flows.LinkFlow> = []
+    let next: Map<u64, FlowTotals> = Map.new()
+    let slots: Vec<u64> = []
+    for slot in state.sessions.keys_view() { if slot != viewer.slot { slots.push(slot) } }
+    slots.sort()
+    slots.push(viewer.slot)
+    for slot in slots {
+        let .Some(session) = state.sessions.get_view(slot) else { continue }
+        let .Some(peer) = flow_peer(session, viewer, state, listener.home) else { continue }
+        let pos = for i in 0..links.len() { if links[i].peer == peer { break i } } else { links.len() }
+        if pos == links.len() { links.push(ftll.protocol.flows.LinkFlow { peer }) }
+        links[pos].route = session.route
+        let current = totals.lookup(slot) ?? FlowTotals {}
+        if watch.samples.get_view(slot) is .Some(before) {
+            accumulate(mut links[pos].rates, before, current, now - watch.time)
+        }
+        next.insert(slot, move current)
+    }
+    watch.samples = move next
+    watch.time = now
+    links
+}
+
+priv struct Watcher {
+    slot: u64
+    id: ftll.protocol.RequestId
+    watch: FlowWatch = FlowWatch {}
+    last: Option<str> = .None
+}
+
+priv fn track_flows(mut watchers: Vec<Watcher>, state: Broker, slot: u64) {
+    let .Some(session) = state.sessions.get_view(slot) else {
+        watchers.retain { w => w.slot != slot }
+        return
+    }
+    watchers.retain { w =>
+        w.slot != slot || (for sub in session.subscriptions { if sub.id == w.id && sub.request is .SubscribeFlows { break true } } else { false })
+    }
+    for sub in session.subscriptions {
+        if !(sub.request is .SubscribeFlows) { continue }
+        let known = for w in watchers { if w.slot == slot && w.id == sub.id { break true } } else { false }
+        if !known { watchers.push(Watcher { slot, id: sub.id.clone() }) }
+    }
+}
+
+priv fn publish_flows(mut watchers: Vec<Watcher>, state: Broker, listener: Listener, mut host: ftll.link.Host, mut transport: Transport, now: u64, db: ftll.store.Db) needs { std.sys.Poll, std.sys.Clock, ftll.store.Sqlite } {
+    for i in 0..watchers.len() {
+        let slot = watchers[i].slot
+        if slot >= ftll.link.BRIDGE_FIRST {
+            if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
+        } else if host.pause(slot) { continue }
+        let .Some(viewer) = state.sessions.get_view(slot) else { continue }
+        if viewer.caller is .Device { id, .. } && (db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())]) ?? 0) == 0 {
+            disconnect_peer(mut host, mut transport, slot)
+            continue
+        }
+        let links = flow_sample(mut watchers[i].watch, viewer, state, listener, transport.totals, now)
+        let encoded = std.json.encode(links)
+        if watchers[i].last is .Some(last) && last == encoded { continue }
+        watchers[i].last = .Some(move encoded)
+        let flows = ftll.protocol.flows.Flows { at_: now_ms(), links }
+        let json = notification(watchers[i].id, .Plain(.Flows { value: move flows }))
+        send_unmetered(mut host, mut transport, slot, .Notify(std.bytes.of_str(json)))
+    }
+}
+
+priv fn meter(mut transport: Transport, state: Broker, slot: u64, frame: ftll.link.Frame, sending: bool) {
+    let generation: Option<u64> = .None
+    if state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) { generation = .Some(feed.cursor.generation) }
+    count_frame(mut transport.totals, slot, frame, sending, state.bridges, generation)
+}
+
+priv fn meter_lanes(mut transport: Transport, state: Broker, slot: u64, output: Output) {
+    if output is .Frames(frames) {
+        for frame in frames { if frame is .LaneData(_, _) { meter(mut transport, state, slot, frame, true) } }
+    }
+}
+
+priv struct FlowTotals {
+    out_bytes: [u64; 6] = [0; 6]
+    in_bytes: [u64; 6] = [0; 6]
+    out_messages: [u64; 6] = [0; 6]
+    in_messages: [u64; 6] = [0; 6]
+}
