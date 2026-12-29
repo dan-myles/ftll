@@ -1,7 +1,7 @@
 Package {
     name: "ftll.keychain"
     caps: []
-    test_caps: [.Fs,.Env,.Random]
+    test_caps: [.Fs,.Env,.Random,.Clock,.Process]
     ffi: Ffi {
         symbols: ["ftll_item_*","chmod"]
         macos: Link { c_sources: ["security.c"], frameworks: ["Security","CoreFoundation"] }

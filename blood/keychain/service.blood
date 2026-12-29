@@ -1,0 +1,82 @@
+namespace ftll.keychain
+
+priv fn tool(move args: Vec<str>) -> std.sys.Command {
+    let cmd = std.sys.command("secret-tool")
+    cmd.args = move args
+    cmd.timeout_ns = 30000000000
+    move cmd
+}
+
+priv fn available() -> bool needs { std.sys.Process,std.sys.Env } {
+    if std.sys.Env.var("DBUS_SESSION_BUS_ADDRESS").is_none() { return false }
+    let .Ok(output) = try std.sys.run_bytes(tool(["--version"]),4096) else { return false }
+    !output.timed_out && output.spawn.is_none()
+}
+
+priv fn send_secret(mut child: std.sys.IoChild, value: [u8]) needs { std.sys.Process,std.sys.Clock } fails { std.sys.IoError,Error } {
+    let end = std.sys.Clock.now()+30000000000
+    let at: u64 = 0
+    while at < value.len() {
+        if std.sys.Clock.now() >= end { fail Error.Unavailable }
+        let n = child.write_some(value[at..value.len()]) catch {
+            e => if e.kind == .WouldBlock {
+                std.sys.Clock.sleep(std.time.Duration { ns: 1000000 })
+                continue
+            } else { fail e }
+        }
+        at += n
+    }
+    child.close_stdin()
+    let now = std.sys.Clock.now()
+    if now >= end || child.wait_within(end-now)?.is_none() { fail Error.Unavailable }
+}
+
+priv fn service_set(account: str, value: [u8]) -> bool needs { std.sys.Process,std.sys.Clock } fails { Error } {
+    let cmd = tool(["store","--label","FTLL device token","service","dev.ftll","account",account.clone()])
+    let opts = std.sys.SpawnOptions { stdin: .Pipe,stdout: .Null,stderr: .Null,own_group: true,reset_sigpipe: true }
+    let child = std.sys.spawn_io(cmd,opts) catch { _ => fail .Unavailable }
+    send_secret(mut child,value) catch { _ => { std.sys.IoChild.abort(move child); fail .Unavailable } }
+    let status = std.sys.IoChild.close_exit(move child) catch { _ => fail .Unavailable }
+    status == (.Code { code: 0 })
+}
+
+priv fn run_tool(move args: Vec<str>) -> std.sys.BytesOutput needs { std.sys.Process } fails { Error } {
+    let result = std.sys.run_bytes(tool(move args),1048576) catch { _ => fail .Unavailable }
+    errdefer { result.stdout.zeroize(); result.stderr.zeroize() }
+    if result.truncated || result.timed_out || result.spawn.is_some() { fail .Unavailable }
+    if result.status != (.Code { code: 0 }) && !(result.status == (.Code { code: 1 }) && result.stderr.is_empty() && result.stdout.is_empty()) { fail .Unavailable }
+    move result
+}
+
+priv fn service_get(account: str) -> Option<Vec<u8>> needs { std.sys.Process } fails { Error } {
+    let result = run_tool(["lookup","service","dev.ftll","account",account.clone()])?
+    defer { result.stdout.zeroize(); result.stderr.zeroize() }
+    let bytes = std.bytes.trim_ascii(result.stdout)
+    if bytes.is_empty() { return .None }
+    std.bytes.validate_utf8(bytes) catch { _ => fail .Invalid }
+    let out: Vec<u8> = []
+    out.push_bytes(bytes)
+    .Some(move out)
+}
+
+priv fn collect_accounts(bytes: [u8], mut names: Vec<str>) fails { Error } {
+    let prefix = "attribute.account = "
+    let start: u64 = 0
+    for i in 0..=bytes.len() {
+        if i != bytes.len() && bytes[i] != 10 { continue }
+        let line = std.bytes.trim_ascii(bytes[start..i])
+        if std.bytes.starts_with(line,prefix) {
+            names.push(std.bytes.to_str(line[prefix.len()..line.len()]) catch { _ => fail .Invalid })
+        }
+        start = i+1
+    }
+}
+
+priv fn service_accounts() -> Vec<str> needs { std.sys.Process } fails { Error } {
+    let result = run_tool(["search","--all","service","dev.ftll"])?
+    defer { result.stdout.zeroize(); result.stderr.zeroize() }
+    let names: Vec<str> = []
+    collect_accounts(result.stdout,mut names)?
+    collect_accounts(result.stderr,mut names)?
+    move names
+}

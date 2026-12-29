@@ -11,7 +11,7 @@ test "the file store keeps secrets private and forgets them" {
             assert k.set(account,value)? == .File
             let .Some(bytes) = k.get(account)? else { fail Error.Invalid }
             defer bytes.zeroize()
-            assert bytes.len() == value.len() && bytes[0] == value.byte(0)
+            assert std.bytes.eq(bytes,value)
         }
         let _ = k.set("../../escape","x")?
         assert std.sys.Fs.exists(dir.join("keychain/.._.._escape.secret")?)?
@@ -22,4 +22,10 @@ test "the file store keeps secrets private and forgets them" {
         assert k.get(account)? is .None
         assert k.forget_all()? == 1
     }
+}
+
+test "Secret Service lists account attributes without returning values" {
+    let names: Vec<str> = []
+    collect_accounts("secret = synthetic\n  attribute.account = commander:abc\nattribute.service = dev.ftll\n",mut names)?
+    assert names.len() == 1 && names[0] == "commander:abc"
 }
