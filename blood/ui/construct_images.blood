@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub enum PictureSource {
     Figures(Vec<ftll.figure.Request>)
+    Recover(ftll.protocol.AttachmentBytes)
     Inspect(str)
     Paste(bool, Vec<u8>)
     BoardImage(str, i64, str)
@@ -19,6 +20,7 @@ pub enum PictureSource {
 @derive(Copy)
 pub enum PictureTarget {
     Figures(Point)
+    Recover
     Paste
     Preview
     Sent
@@ -43,6 +45,7 @@ pub struct PictureJob {
 
 pub struct PictureResult {
     pub figures: Vec<ftll.figure.Request> = []
+    name: str = ""
     pub window_id: u64
     pub serial: u64
     pub target: PictureTarget
@@ -58,8 +61,8 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
-        .BoardImage | .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
         .Figures(items) => { result.figures = ftll.figure.typeset(items); .None }
+        .Recover | .BoardImage | .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
         .File(encoded) => {
             if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
                 && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
@@ -121,6 +124,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
                 app.sent.images.insert(move key, move art)
             }
         }
+        .Recover => recovered_file(mut app,result)
         .Preview | .Paste => attachment_result(mut app, result, mut window)
         .Clipboard if app.attached.copying == result.serial => {
             app.attached.copying = 0

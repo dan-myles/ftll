@@ -187,7 +187,7 @@ priv fn composer_context(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     delivery_row(app, mut v)
     if rewinding(app) {
-        ftll.design.label(mut v, t, "rewind", "Rewinding conversation…", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.label(mut v, t, "rewind", if app.side.files.is_some() { t.word("Restoring attachments…") } else { "Rewinding conversation…" }, ftll.design.TEXT_UI, t.ink2)
     } else if app.side.rewound.contains(app.thread) {
         ftll.design.button(mut v, t, "recover-edit", "Restore rewound text", .Side(.RecoverEdit(app.thread.clone())))
     }

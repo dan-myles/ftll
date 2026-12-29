@@ -28,6 +28,11 @@ priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.Pictur
         .BoardImage(board, generation, kind) => {
             read_picture(mut result, root, board, generation, kind)
         }
+        .Recover(file) => {
+            let path: Option<str> = try ftll.client.save_recovered(root,file)
+            if path is .Some(saved) { result.path = move saved; result.size = file.data.bytes.len() }
+            else { result.problem = "Could not save the original attachment" }
+        }
         .Paste(png, bytes) => {
             let path: Option<str> = try ftll.client.save_paste(root, png, bytes)
             if path is .Some(saved) {
@@ -40,7 +45,8 @@ priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.Pictur
             result.path = path.clone()
             let file: Option<ftll.protocol.Attachment> = try ftll.client.read_local(path, ftll.protocol.MAX_ATTACHMENT_BYTES)
             match file {
-                .Some(.Inline { mime, data, .. }) => {
+                .Some(.Inline { name, mime, data }) => {
+                    result.name = name.clone()
                     result.size = data.bytes.len()
                     if mime.starts_with("image/") { attachment_pixels(mut result, data.bytes) }
                 }

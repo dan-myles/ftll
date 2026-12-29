@@ -188,7 +188,10 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
         cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
     }
     if action is .Run { cmds.send(.CloseArea(.Sheet)) }
-    script_request(mut app, move command)
+    if action is .Restore && app.files.scripts.rewind is .Some(target) {
+        let edit = target.clone()
+        prepare_edit(mut app,edit,.Some(move command))
+    } else { script_request(mut app, move command) }
 }
 
 priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {

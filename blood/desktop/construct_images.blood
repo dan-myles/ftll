@@ -3,7 +3,7 @@ namespace ftll.desktop
 priv fn pictures(root: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) needs { PngWriter, std.sys.Fs, std.sys.Random } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
-        if job.target is .FullImage || job.target is .Sent || job.target is .Preview || job.target is .Paste || job.target is .Clipboard {
+        if job.target is .Recover || job.target is .FullImage || job.target is .Sent || job.target is .Preview || job.target is .Paste || job.target is .Clipboard {
             if ready.send(attachment_picture(root, job)).is_err() { break }
         } else if job.source is .Export(path, bytes) {
             let problem = if save_png(path, bytes) { "" } else { "Could not save this PNG." }
@@ -33,7 +33,13 @@ priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.Pic
             match move jobs.try_send(move job) {
                 .Ok(_) => ()
                 .Err(.Full { item }) => app.construct.pictures.push(move item)
-                .Err(.Closed { .. }) => app.problem = "The image worker stopped."
+                .Err(.Closed { item }) => {
+                    app.problem = "The image worker stopped."
+                    if item.target is .Recover {
+                        ftll.ui.picture_result(mut app, ftll.ui.PictureResult { window_id: item.window_id,
+                            serial: item.serial, target: .Recover, pixels: .None, problem: app.problem.clone() }, mut window)
+                    }
+                }
             }
         }
     }

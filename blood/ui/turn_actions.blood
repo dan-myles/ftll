@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv struct EditTarget {
+    paths: Vec<str> = []
     thread: ftll.protocol.ThreadId
     item: ftll.protocol.TurnItemId
     run: Option<ftll.protocol.RunId>
@@ -32,16 +33,12 @@ priv fn fork_reply(mut app: App, item: ftll.protocol.TurnItemId) {
 priv fn edit_choices(app: App, mut v: ui.View<Msg>, i: u64) {
     let row = app.transcript.messages[i]
     let .Some(item) = row.source_item else { return }
-    if app.side.rewind.is_some() || app.side.rewound.contains(app.thread) { return }
-    if row.blocks[0].kind == .Files && row.blocks.len() <= 2 { return }
+    if app.side.files.is_some() || app.side.rewind.is_some() || app.side.rewound.contains(app.thread) { return }
     if app.run.is_some() || !current_item(app, item) || app.construct.active { return }
     for failed in app.composer.undelivered { if failed.item == item { return } }
     let t = app.theme
     let quiet = ftll.design.Button { tone: .Quiet }
     v.row("edit-actions", ui.Box { h: .Fill, justify: .End, align: .Center }) { mut v =>
-        if row.blocks[0].kind == .Files {
-            ftll.design.label(mut v, t, "attachments", t.word("Reattach files after editing"), ftll.design.TEXT_CAPTION, t.ink2)
-        }
         ftll.design.button(mut v, t, "edit", t.word("Edit from here"), .Side(.EditReply(item.clone(), false)), quiet)
         if row.turn.is_some() {
             ftll.design.button(mut v, t, "files", t.word("Edit with files"), .Side(.EditReply(item.clone(), true)), quiet)
@@ -50,7 +47,7 @@ priv fn edit_choices(app: App, mut v: ui.View<Msg>, i: u64) {
 }
 
 priv fn edit_ready(app: App, target: EditTarget) -> bool {
-    if app.side.rewind.is_some() || app.side.rewound.contains(target.thread) || app.delivery.checking || !app.attached.saving.is_empty() { return false }
+    if app.side.files.is_some() || app.side.rewind.is_some() || app.side.rewound.contains(target.thread) || app.delivery.checking || !app.attached.saving.is_empty() { return false }
     if app.thread != target.thread || app.run.is_some() || app.pending_submit.is_some() || app.creating.is_some() ||
         app.editing.is_some() || !app.draft.is_empty() || !app.quote.is_empty() || !app.attachments.is_empty() ||
         has_conversation(app) || has_excerpts(app) || git_review_count(app) != 0 || !current_item(app, target.item) { return false }
@@ -64,27 +61,24 @@ priv fn edit_reply(mut app: App, item: ftll.protocol.TurnItemId, files: bool, mu
     let .Some(ordinal) = app.ordinals.lookup(item) else { return }
     let target = EditTarget { thread: app.thread.clone(), item: item.clone(), run: app.transcript.messages[i].turn.clone(), ordinal }
     if !edit_ready(app, target) { app.problem = "Finish the current turn and put aside your draft before editing."; return }
-    if app.transcript.messages[i].blocks[0].kind == .Files && app.transcript.messages[i].blocks.len() <= 2 {
-        app.problem = "This message has no text to edit. The attachments are still in the conversation."
-        return
-    }
     if files {
         let .Some(run) = target.run else { return }
         let path = "restore-edit/${run.value}"
         app.files.edit_target = .Some(move target)
         cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path }))
-    } else { rewind_reply(mut app, target) }
+    } else { prepare_edit(mut app, target) }
 }
 
 priv struct PendingRewind {
     serial: u64
     thread: ftll.protocol.ThreadId
     text: str
+    paths: Vec<str>
     restored: bool
 }
 
 priv fn rewinding(app: App) -> bool {
-    app.side.rewind is .Some(edit) && edit.thread == app.thread
+    (app.side.files is .Some(job) && job.target.thread == app.thread) || (app.side.rewind is .Some(edit) && edit.thread == app.thread)
 }
 
 priv fn rewind_reply(mut app: App, target: EditTarget, restored: bool = false) {
@@ -92,7 +86,7 @@ priv fn rewind_reply(mut app: App, target: EditTarget, restored: bool = false) {
     let text = for block in app.transcript.messages[i].blocks { if block.kind == .User { break block.text.clone() } } else { "" }
     let cmd = ftll.protocol.CoreCommand.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }
     let serial = area_request(mut app, .Side, .Core(move cmd))
-    app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, restored })
+    app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, paths: target.paths.clone(), restored })
     app.problem = ""
 }
 
@@ -109,21 +103,22 @@ priv fn finish_rewind(mut app: App, serial: u64, accepted: bool, reason: str) ->
         app.problem = move note
         return true
     }
-    app.side.rewound.insert(edit.thread.clone(),move edit.text)
+    app.side.rewound.insert(edit.thread.clone(),ThreadDraft { draft: move edit.text, files: move edit.paths, quote: "" })
     if edit.thread == app.thread { recover_edit(mut app,edit.thread) }
     true
 }
 
 priv fn recover_edit(mut app: App, thread: ftll.protocol.ThreadId) {
     if app.thread != thread || !app.side.rewound.contains(thread) { return }
-    if !app.draft.is_empty() || app.editing.is_some() || app.pending_submit.is_some() || !app.attachments.is_empty() ||
+    if !app.draft.is_empty() || app.editing.is_some() || app.pending_submit.is_some() || !app.attachments.is_empty() || !app.attached.saving.is_empty() ||
         !app.quote.is_empty() || has_conversation(app) || has_excerpts(app) || git_review_count(app) != 0 {
         app.problem = "Put aside your draft to restore the rewound text."
         return
     }
-    let .Some(text) = app.side.rewound.remove(thread) else { return }
+    let .Some(value) = app.side.rewound.remove(thread) else { return }
     app.prompts.revision += 1
     app.prompts.recall = .None
-    app.draft = move text
+    app.draft = move value.draft
+    app.attachments = move value.files
     sync_draft(mut app)
 }

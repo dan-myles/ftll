@@ -211,11 +211,14 @@ edits, stale clears, deletion and expiry.
 
 A draft that fails to decode moves to a private .unreadable sibling under
 the store lock. The next save can proceed. Startup pruning keeps that
-sibling for 90 days. Private pasted images and long text live in 0600
+sibling for 90 days. Recovered message attachments, pasted images and long text live in 0600
 files alongside the draft. Removing a saved reference checks other copies
 and prompts before unlinking a paste. Startup also reclaims unreferenced
 pastes older than a day, including interrupted saves. User files are read
 again on send. Folders remain paths on the destination machine.
+The client restores the original name and MIME type from the private
+copy when preparing a rewound attachment. Each copy has a distinct UUID.
+If the encoded name cannot fit on disk, editing stops before rewind.
 
 A temporary desktop probe used a memory clipboard, separate client and
 server homes, pinned loopback TLS on 48643 and the Rust reference. The

@@ -178,7 +178,7 @@ priv fn prune_prompts(dir: str, now: i64) needs { std.sys.Fs, std.sys.Clock } {
             continue
         }
         let orphan = entry.name.starts_with(".") && (entry.name.contains(".json.blood-tmp-") || entry.name.contains(".send.blood-tmp-") ||
-            (entry.name.starts_with(".pasted-") && entry.name.contains(".blood-tmp-")))
+            ((entry.name.starts_with(".pasted-") || entry.name.starts_with(".rewound-")) && entry.name.contains(".blood-tmp-")))
         if !orphan && !entry.name.ends_with(".unreadable") && (entry.name.len() != 69 || !entry.name.ends_with(".json")) { continue }
         let cutoff = now - (if orphan { 86400000 } else { PROMPT_AGE_MS })
         let .Ok(info) = try std.sys.Fs.lstat(path) else { continue }

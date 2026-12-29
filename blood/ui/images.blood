@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 pub struct SentFile {
+    stored: bool = false
+    size: Option<u64> = .None
+    mime: Option<str> = .None
     item: ftll.protocol.TurnItemId
     name: str
     image: bool
@@ -17,7 +20,7 @@ priv fn user_message(item: ftll.protocol.TurnItemId, text: str, attachments: Vec
         for meta in attachments {
             if !files.text.is_empty() { files.text.push("  ") }
             files.text.push(meta.name)
-            files.files.push(SentFile { item: item.clone(), name: meta.name.clone(), image: meta.kind is .Image })
+            files.files.push(SentFile { stored: meta.kind == .Image || meta.kind == .File, size: meta.size, mime: meta.mime.clone(), item: item.clone(), name: meta.name.clone(), image: meta.kind is .Image })
         }
         message.push(move files)
     }

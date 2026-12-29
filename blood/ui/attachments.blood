@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct FilePreview {
+    name: str = ""
     serial: u64
     size: u64 = 0
     art: Option<ftll.design.Art> = .None
@@ -94,7 +95,7 @@ priv fn attachment_result(mut app: App, result: PictureResult, mut window: ui.Wi
         if !app.attachments.contains(result.path) || app.attached.previews.get_view(result.path) is .None { return }
         if app.attached.previews.get_view(result.path) is .Some(old) && old.serial != result.serial { return }
     }
-    let file = FilePreview { serial: 0, size: result.size, problem: result.problem.clone() }
+    let file = FilePreview { name: result.name.clone(), serial: 0, size: result.size, problem: result.problem.clone() }
     if result.pixels is .Some(pixels) { file.art = ftll.design.upload(mut window, pixels) }
     app.attached.previews.insert(result.path.clone(), move file)
     if attachment_bytes(app) > ftll.protocol.MAX_MESSAGE_BYTES { app.problem = "Attachments can total at most 50 MB" }
@@ -122,6 +123,7 @@ priv fn attachment_rows(app: App, mut v: ui.View<Msg>) {
             v.row_ix(i, ui.Box { h: .Fixed(h), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 let label = std.path.file_name(path) ?? path.clone()
                 if app.attached.previews.get_view(path) is .Some(file) {
+                    if !file.name.is_empty() { label = file.name.clone() }
                     if file.art is .Some(art) {
                         ftll.design.artwork(mut v, "preview", art, std.num.min(112.0, (h - 4.0) / art.aspect))
                         v.describe_image(label)

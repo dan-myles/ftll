@@ -1,0 +1,92 @@
+namespace ftll.ui
+
+// Read and save one item at a time before touching either the checkout
+// or the conversation. Paths and skills have no stored bytes to recover.
+priv struct EditFiles {
+    target: EditTarget
+    files: Vec<SentFile>
+    revision: u64
+    serial: u64 = 0
+    saving: bool = false
+    bytes: u64 = 0
+    restore: Option<ftll.protocol.RepoCommand> = .None
+    review: u64 = 0
+    excluded: Vec<str> = []
+}
+
+priv fn edit_file_error(mut app: App, job: EditFiles) {
+    let name = job.files[job.target.paths.len()].name
+    let t = app.theme
+    app.problem = "${t.word("Couldn’t restore")} $name. ${t.word("Conversation unchanged")}."
+    if job.restore.is_some() && job.review == app.files.scripts.revision { app.files.scripts.note = app.problem.clone() }
+}
+
+priv fn read_edit_file(mut app: App, move job: EditFiles) {
+    let index = job.target.paths.len()
+    if !job.files[index].stored || job.files.len() > ftll.protocol.MAX_ATTACHMENTS {
+        edit_file_error(mut app,job)
+        return
+    }
+    job.serial = area_request(mut app,.Side,.Core(.AttachmentRead {
+        thread: job.target.thread.clone(), item: job.target.item.clone(), position: index.to_u32()
+    }))
+    job.saving = false
+    app.side.files = .Some(move job)
+}
+
+priv fn prepare_edit(mut app: App, target: EditTarget, move restore: Option<ftll.protocol.RepoCommand> = .None) {
+    let .Some(i) = app.items.lookup(target.item) else { return }
+    let files = app.transcript.messages[i].blocks[0].files
+    if files.is_empty() {
+        if restore is .Some(command) { script_request(mut app,move command) }
+        else { rewind_reply(mut app,target) }
+        return
+    }
+    let job = EditFiles { target: target.clone(), files: files.clone(), revision: app.prompts.revision,
+        restore, review: app.files.scripts.revision, excluded: app.files.scripts.excluded.clone() }
+    // A failed checkout restore can be retried. Re-read all positions.
+    job.target.paths.clear()
+    if job.restore.is_some() { app.files.scripts.note = app.theme.word("Restoring attachments…") }
+    app.problem = ""
+    read_edit_file(mut app,move job)
+}
+
+priv fn edit_file_current(app: App, job: EditFiles) -> bool {
+    if app.prompts.revision != job.revision || !edit_ready(app,job.target) { return false }
+    if job.restore.is_none() { return true }
+    app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path.starts_with("restore-edit/") &&
+        app.files.scripts.revision == job.review && app.files.scripts.excluded == job.excluded &&
+        app.files.scripts.pending.is_none() && app.files.scripts.rewind is .Some(target) && target.item == job.target.item
+}
+
+priv fn edit_file_reply(mut app: App, serial: u64, reply: Option<view ftll.protocol.Reply>) -> bool {
+    if !(app.side.files is .Some(current) && !current.saving && current.serial == serial) { return false }
+    let .Some(job) = std.mem.replace(mut app.side.files,.None) else { return false }
+    let file = job.files[job.target.paths.len()]
+    if edit_file_current(app,job) && reply is .Some(.Core(.Attachment { attachment })) &&
+        attachment.name == file.name && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES &&
+        attachment.data.bytes.len() + job.bytes <= ftll.protocol.MAX_MESSAGE_BYTES &&
+        (file.size.is_none() || file.size == .Some(attachment.data.bytes.len())) &&
+        (file.mime.is_none() || file.mime == .Some(attachment.mime.clone())) {
+        job.bytes += attachment.data.bytes.len()
+        job.serial = schedule_picture(mut app,.Recover,.Recover(attachment.clone()))
+        job.saving = true
+        app.side.files = .Some(move job)
+    } else { edit_file_error(mut app,job) }
+    true
+}
+
+priv fn recovered_file(mut app: App, result: PictureResult) {
+    if result.window_id != app.window_id || !(app.side.files is .Some(current) && current.saving && current.serial == result.serial) { return }
+    let .Some(job) = std.mem.replace(mut app.side.files,.None) else { return }
+    if !edit_file_current(app,job) || !result.problem.is_empty() || result.path.is_empty() {
+        edit_file_error(mut app,job)
+        return
+    }
+    job.target.paths.push(result.path.clone())
+    if job.target.paths.len() < job.files.len() { read_edit_file(mut app,move job); return }
+    if job.restore is .Some(command) {
+        app.files.scripts.rewind = .Some(move job.target)
+        script_request(mut app,move command)
+    } else { rewind_reply(mut app,job.target) }
+}

@@ -14,6 +14,10 @@ pub fn read_local(path: str, left: u64) -> ftll.protocol.Attachment needs { std.
     if data.len() > limit { fail .Protocol("Attachment exceeds the message limit") }
     let name = std.path.file_name(path) ?? "attachment"
     let mime = ftll.protocol.mime_for(name, data)
+    if path.ends_with("/client/prompts/$name") && recovered_meta(name) is .Some((original,kind)) {
+        name = move original
+        mime = move kind
+    }
     .Inline { name, mime, data: ftll.protocol.InlineBytes { bytes: std.bytes.Bytes.into_vec(move data) } }
 }
 

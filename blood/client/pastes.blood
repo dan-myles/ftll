@@ -15,10 +15,41 @@ pub fn save_paste(root: str, png: bool, data: [u8]) -> str needs { std.sys.Fs, s
     move path
 }
 
+// Encode metadata as URL-safe text, so neither name nor MIME can choose
+// a path. A UUID keeps identical names in the same message independent.
+pub fn save_recovered(root: str, file: ftll.protocol.AttachmentBytes) -> str needs { std.sys.Fs, std.sys.Random }
+    fails { std.sys.IoError, ftll.link.LinkError } {
+    if root.is_empty() || file.name.is_empty() || file.data.bytes.len() > ftll.protocol.MAX_ATTACHMENT_BYTES {
+        fail .Protocol("Cannot restore this attachment")
+    }
+    prompt_folder(root)?
+    let id = std.Uuid.v4() catch { _ => fail ftll.link.LinkError.Closed }
+    let name = std.enc.base64_str(std.bytes.of_str(file.name),.UrlNoPad)
+    let mime = std.enc.base64_str(std.bytes.of_str(file.mime),.UrlNoPad)
+    let path = "$root/client/prompts/rewound-${id.text()}.$mime.$name"
+    ftll.link.write_private(path, file.data.bytes)?
+    move path
+}
+
+priv fn recovered_meta(name: str) -> Option<(str,str)> {
+    if !name.starts_with("rewound-") || name.len() < 47 || name.byte(44) != '.' { return .None }
+    for i in 8..44 {
+        let c = name.byte(i)
+        if !(c == '-' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None }
+    }
+    let .Ok(parts) = try name[45..].split_once(".") else { return .None }
+    let .Ok(encoded) = try std.enc.base64_decode_vec(parts.after,.UrlNoPad) else { return .None }
+    let .Ok(raw) = try std.enc.base64_decode_vec(parts.before,.UrlNoPad) else { return .None }
+    let .Ok(label) = try std.text.from_utf8(encoded) else { return .None }
+    let .Ok(mime) = try std.text.from_utf8(raw) else { return .None }
+    .Some((move label,move mime))
+}
+
 priv fn owned_paste(dir: str, path: str) -> bool {
     let .Ok(name) = try std.path.file_name(path) else { return false }
     if path != "$dir/$name" { return false }
-    (name.len() == 53 && name.starts_with("pasted-image-") && name.ends_with(".png")) ||
+    recovered_meta(name).is_some() ||
+        (name.len() == 53 && name.starts_with("pasted-image-") && name.ends_with(".png")) ||
         (name.len() == 52 && name.starts_with("pasted-text-") && name.ends_with(".txt"))
 }
 
@@ -57,12 +88,16 @@ test "private paste bytes survive restart and a fork until the last draft clears
         let dir = "$root/client/prompts"
         let key = PromptKey { scope: "peer", thread: "thread" }
         let path = save_paste(root, true, [137, 80, 78, 71])?
+        let original = ftll.protocol.AttachmentBytes { name: "notes (1).log", mime: "text/x-log",
+            data: ftll.protocol.InlineBytes { bytes: [0, 255, 8, 10] } }
+        let recovered = save_recovered(root, original)?
+        assert std.sys.Fs.stat(recovered)?.mode & 0o777 == 0o600
         let other = "$root/pasted-text-00000000-0000-0000-0000-000000000000.txt"
         ftll.link.write_private(other, [65])?
         assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
         let file = prompt_path(dir, key)?
         let now = std.time.wall_ns() / 1000000
-        let value = Prompt { files: [path.clone(), other.clone()] }
+        let value = Prompt { files: [path.clone(), other.clone(), recovered.clone()] }
         let .Saved(_, version) = prompt_job(dir, file, .Save(1, key.clone(), "", value.clone()), now)? else { fail ftll.link.LinkError.Closed }
         let _ = prompt_job(dir, file, .Save(2, key.clone(), "", value), now)?
         let _ = prompt_job(dir, file, .Save(3, key.clone(), version, Prompt {}), now)?
@@ -70,7 +105,9 @@ test "private paste bytes survive restart and a fork until the last draft clears
         let loaded = read_prompts(file)?
         let .Inline { data, .. } = read_local(loaded[0].value.files[0], 4)? else { fail ftll.link.LinkError.Closed }
         assert data.bytes.len() == 4 && data.bytes[0] == 137
+        let .Inline { name, mime, data: bytes } = read_local(loaded[0].value.files[2], 4)? else { fail ftll.link.LinkError.Closed }
+        assert name == original.name && mime == original.mime && bytes.bytes == original.data.bytes
         let _ = prompt_job(dir, file, .Delete(4, key), now)?
-        assert !std.sys.Fs.exists(path)? && std.sys.Fs.exists(other)?
+        assert !std.sys.Fs.exists(path)? && !std.sys.Fs.exists(recovered)? && std.sys.Fs.exists(other)?
     }
 }
