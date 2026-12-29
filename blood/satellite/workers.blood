@@ -218,6 +218,15 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Prepare(request,plan) &&
+            (plan is .Logins(_) || (plan is .Configure(change) && change.login.is_some())) {
+            let managed = std.sync.Shared.with_mutex(worker.equipment) { mut state => state.managed }
+            if !managed || ftll.backend.Backend.capabilities().thread_login.is_none() {
+                let error = unsupported_feature("This machine can't pin a login. Use a managed OpenCode server with thread logins.")
+                if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
+                continue
+            }
+        }
         if job is .Prepare(request,.Edit(plan)) && plan.edit is .Rewind(_,_) {
             let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try check_rewind(worker,plan) }
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
