@@ -24,6 +24,11 @@ and `@std.Json(transparent)` on single-field IDs with a public `value`.
 Declare missing-field defaults explicitly. Use `@std.Json(omit_empty)`
 only where serde skips the empty value. Unknown object fields are ignored by default.
 
+For flags and counts that serde skips when false or zero, use `.None` for
+that default and `.Some(value)` otherwise. Blood writes `.Some(false)` and
+`.Some(0)` literally. Keep an explicit false when the wire distinguishes it
+from an absent value, as in `Project.git`.
+
 ## Commands
 
 Run from the root. Blood 0.0.26 has no format command.

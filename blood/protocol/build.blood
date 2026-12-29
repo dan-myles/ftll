@@ -184,14 +184,10 @@ pub fn BuildSpec.check(spec: BuildSpec) fails { InvalidBuild } {
     }
     if spec.labels.len() > MAX_WANTS { fail InvalidBuild { message: "A build asks for at most $MAX_WANTS labels." } }
     for label in spec.labels {
-        let _ = BuildWant.parse(label)?
+        if (try ftll.protocol.fleet.Want.parse(label)).is_err() {
+            fail InvalidBuild { message: "$label isn't a label requirement: use key, key=value or key>=version" }
+        }
     }
-}
-
-pub enum BuildWant {
-    Has(str),
-    Is(str, str),
-    AtLeast(str, str),
 }
 
 priv fn valid_env_key(name: str) -> bool {
@@ -202,29 +198,10 @@ priv fn valid_env_key(name: str) -> bool {
     true
 }
 
-pub fn BuildWant.parse(text: str) -> BuildWant fails { InvalidBuild } {
-    let bad = InvalidBuild { message: "$text isn't a label requirement: use key, key=value or key>=version" }
-    if text.len() > ftll.protocol.fleet.MAX_LABEL_LEN + 1 { fail bad }
-    let ge = text.contains(">=")
-    let parts = text.split(if ge { ">=" } else { "=" })
-    if parts.len() > 2 || parts[0].is_empty() { fail bad }
-    for i in 0..parts[0].len() {
-        let b = parts[0].byte(i)
-        if !std.text.is_ascii_lower(b) && !std.text.is_ascii_digit(b) && b != '-' { fail bad }
-    }
-    if parts.len() == 1 { return .Has(parts[0].clone()) }
-    if parts[1].is_empty() { fail bad }
-    for c in parts[1].chars() {
-        if c < 33 || c > 126 || c == '=' || c == ',' { fail bad }
-    }
-    if ge { return .AtLeast(parts[0].clone(), parts[1].clone()) }
-    .Is(parts[0].clone(), parts[1].clone())
-}
-
-pub fn BuildSpec.wants(spec: BuildSpec) -> Vec<BuildWant> {
-    let wants: Vec<BuildWant> = []
+pub fn BuildSpec.wants(spec: BuildSpec) -> Vec<ftll.protocol.fleet.Want> {
+    let wants: Vec<ftll.protocol.fleet.Want> = []
     for label in spec.labels {
-        if (try BuildWant.parse(label)) is .Ok(want) { wants.push(move want) }
+        if (try ftll.protocol.fleet.Want.parse(label)) is .Ok(want) { wants.push(move want) }
     }
     wants
 }

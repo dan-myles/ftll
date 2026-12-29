@@ -10,13 +10,21 @@ case "$*" in
     changes=$(git diff --name-only --no-renames "$base" -- blood workspace.blood package.lock
               git ls-files --others --exclude-standard -- blood workspace.blood package.lock)
     [[ -n "$changes" ]] || exit 0
+    # A workspace member can have a nested package, such as design/gallery.
+    packages=$(while IFS= read -r file; do
+      dir=${file%/*}
+      while [[ "$dir" == */* && ! -f "$dir/package.blood" ]]; do
+        dir=${dir%/*}
+      done
+      printf '%s\n' "$dir"
+    done <<< "$changes" | sort -u)
     while IFS= read -r package; do
       if [[ ! -f "$package/package.blood" ]]; then
         set --
         break
       fi
       set -- "$@" "$package"
-    done < <(printf '%s\n' "$changes" | cut -d/ -f1,2 | sort -u)
+    done <<< "$packages"
     ;;
   *) echo "usage: $0 [--full]" >&2; exit 2 ;;
 esac

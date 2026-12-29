@@ -28,6 +28,34 @@ test "Rust Request fixtures round trip" {
         r#"{"kind":"command","command":"canvas.act","conversation":"chief","node":"alt","revision":41}"#,
     ] {
         let message = decode<Request>(line)?
+        let kind = match message {
+            .Command(_) => "command",
+            .Plain(request) => match request {
+                .SubscribeShell { .. } => "subscribe_shell",
+                .SubscribeThread { .. } => "subscribe_thread",
+                .Unsubscribe { .. } => "unsubscribe",
+                .BlobGet { .. } => "blob_get",
+                .BackupGet { .. } => "backup_get",
+                .BlobPut { .. } => "blob_put",
+                .SubscribeLog { .. } => "subscribe_log",
+                .SubscribeLive { .. } => "subscribe_live",
+                .TerminalAttach { .. } => "terminal_attach",
+                .TerminalResize { .. } => "terminal_resize",
+                .TerminalClose { .. } => "terminal_close",
+                .TerminalList { .. } => "terminal_list",
+                .DeviceWatch { .. } => "device_watch",
+                .SceneWatch { .. } => "scene_watch",
+                .SubscribeFleet => "subscribe_fleet",
+                .SubscribeHub => "subscribe_hub",
+                .SubscribeGrep { .. } => "subscribe_grep",
+                .SubscribeAutomations => "subscribe_automations",
+                .SubscribeQueue => "subscribe_queue",
+                .SubscribeBoard { .. } => "subscribe_board",
+                .SubscribeFlows => "subscribe_flows",
+                .SubscribeCanvas { .. } => "subscribe_canvas",
+            },
+        }
+        assert(kind == decode<RequestTag>(line)?.kind)
         assert(std.json.encode(message) == line)
     }
 }
