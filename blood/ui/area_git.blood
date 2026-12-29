@@ -96,6 +96,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             cmds.send(.Navigate(Route { area: .Git, place: if page { .Page } else { .Panel }, path: if n == 2 { "pulls" } else if n == 3 { "issues" } else { "changes" } }))
         }
         .Close(.Sheet) => {
+            app.git.reviews.working = false
             app.git.proposal = .None
             if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
@@ -107,7 +108,11 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
         _ if app.git.pending.is_some() => ()
-        .Cancel => { app.git.proposal = .None; app.git.replacement = .None }
+        .Cancel => {
+            if app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "remove" || s.path == "verdict") { git_dismiss(mut app) }
+            app.git.proposal = .None
+            app.git.replacement = .None
+        }
         .Confirm => {
             let .Some(proposal) = std.mem.replace(mut app.git.proposal, .None) else { return }
             if app.git.screen == .Worktrees && app.git.replacement is .Some(change) && !git_replacement_current(app, change) {
@@ -117,6 +122,10 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             }
             if proposal.command is .Core(.GitAction { .. }) && app.nav.panel.is_none() && app.nav.page.is_none() {
                 app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "changes" })
+            }
+            if app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "remove" || s.path == "verdict" || s.path == "work") {
+                git_dismiss(mut app)
+                app.git.reviews.working = false
             }
             review_confirm(mut app, move proposal.command)
         }

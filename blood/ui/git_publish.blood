@@ -17,6 +17,12 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let matches = branch_matches(w)
     git_input(mut v, t, "query", "Find a branch", w.branch, .Branch)
+    if !app.git.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.git.error, t.failure) }
+    if !app.git.error.is_empty() && w.refs.is_empty() {
+        v.key(.Enter, ui.Mods {}, .Git(.Edit(.FindRefs)))
+        git_button(mut v, t, "retry", "Try again", .Edit(.FindRefs))
+        return
+    }
     v.key(.Up, ui.Mods {}, .Git(.Edit(.MoveRef(true))))
     v.key(.Down, ui.Mods {}, .Git(.Edit(.MoveRef(false))))
     if w.cursor >= matches.len() { v.key(.Enter, ui.Mods {}, .Git(.Edit(.NewBranch))) }
@@ -25,7 +31,6 @@ priv fn branch_picker(app: App, mut v: ui.View<Msg>) {
         if b.current { v.key(.Enter, ui.Mods {}, .CloseArea(.Sheet)) }
         else if b.worktree.is_none() { v.key(.Enter, ui.Mods {}, .Git(.Edit(.Switch(b.name.clone())))) }
     }
-    if !app.git.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.git.error, t.failure) }
     let start = if w.cursor >= 6 { w.cursor - 5 } else { 0 }
     v.scroll("branches-$start", ui.Box { h: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
         for j in start..matches.len() {

@@ -33,6 +33,7 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
     let source = match name {
+        "composer-mention" => "composer-idle",
         "keybindings" => "settings-keybindings",
         "es-demo" => "demo",
         "es-approval" => "approval-command",
@@ -76,6 +77,15 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
                 created_at: 0, updated_at: app.now_ms - 14400000 - i.to_i64() })
         }
         side_area_receive(mut app, .Shell(move shell))
+    }
+    if name == "composer-mention" {
+        app.draft = "Compare the projections with @proj"
+        sync_draft(mut app)
+        app.mentions = .Some(Mentions { start: 29, caret: app.draft.len(), query: "proj",
+            revision: app.prompts.revision, project: app.project_id.clone(), local: [],
+            files: [ftll.protocol.FileMatch { path: "apps/daemon/src/store/projections.rs" },
+                ftll.protocol.FileMatch { path: "apps/daemon/src/projects.rs" },
+                ftll.protocol.FileMatch { path: "crates/ftll-protocol/src/model.rs" }] })
     }
     if name == "composer-mentions" {
         app.draft = "Check @op"

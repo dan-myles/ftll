@@ -1,10 +1,10 @@
 namespace ftll.ui
 
 fn git_scene(name: str, dark: bool) -> Option<App> {
-    let names: Vec<str> = ["git-committed", "git-forge", "git-plan", "git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-50k", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
+    let names: Vec<str> = ["git-actions-no-gh", "git-branch-failed", "git-diff-commits", "git-draft-unavailable", "git-worktree-question", "git-committed", "git-forge", "git-plan", "git-diff-uncommitted", "git-diff-split", "git-diff-find", "git-diff-large", "git-diff-50k", "git-diff-empty", "git-diff-branch", "git-diff-turn", "git-diff-commit", "git-review-comments", "diff", "git-actions-menu", "git-branch-picker", "git-branch-create", "git-branch-conflict", "git-commit-changes", "git-actions-sheet", "git-pr-create", "git-worktree-bar", "git-worktree-dirty", "git-push-preview", "git-push-hooks", "git-hook-preview", "git-restore"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
-    if name != "git-actions-sheet" { app.nav.panel = .Some(Route { area: .Git, place: .Panel }) }
+    if name != "git-actions-sheet" && name != "git-draft-unavailable" { app.nav.panel = .Some(Route { area: .Git, place: .Panel }) }
     git_bind(mut app)
     let patch = "@@ -39,10 +39,16 @@ use crate::decision::{Answer, DecisionId};\n \n impl Outbox {\n-    pub fn answer(&mut self, id: DecisionId, a: Answer) {\n-        self.pending.remove(&id);\n+    pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {\n+        let Some(asked) = self.pending.remove(&id) else {\n+            return Effects::none();\n+        };\n+        Effects::one(Effect::Deliver {\n+            to: asked.from,\n+            answer: a,\n+        })\n     }\n \n     pub fn pending(&self) -> impl Iterator<Item = &Decision> {\n         self.pending.values()\n     }\n }\n"
     if name == "git-diff-50k" {
@@ -57,7 +57,7 @@ priv fn git_action_scene(mut app: App, name: str) {
     let w = GitWorkspace { current: "feat/outbox-delivery", checkout: .Some(ftll.protocol.Workspace { path: "ftll/feature", worktree: true }) }
     if name == "git-actions-menu" || name == "git-push-hooks" || name == "git-hook-preview" || name == "git-push-preview" || name == "git-review-comments" || name == "git-commit-changes" { w.current = "ftll/diff-view" }
     if name == "git-actions-sheet" { w.current = "ftll/outbox-answers" }
-    let tree = name == "git-worktree-dirty" || name == "git-worktree-bar" || name == "git-actions-sheet"
+    let tree = name == "git-worktree-question" || name == "git-worktree-dirty" || name == "git-worktree-bar" || name == "git-actions-sheet"
     w.status = .Some(ftll.protocol.GitStatus {
         workspace: "ftll/feature", worktree: tree, repo: true, branch: .Some(w.current.clone()), upstream: .Some("origin/${w.current}"),
         remote: if name == "git-committed" { .Some("origin") } else { .None }, ahead: 2, behind: 0, staged: 0, unstaged: app.git.reader.files.len().to_u32(), untracked: 0, conflicted: 0, at: app.now_ms
@@ -73,6 +73,30 @@ priv fn git_action_scene(mut app: App, name: str) {
     app.git.workspace = move w
     app.git.form.message = git_document("Deliver answers through the outbox\n\n- The outbox returns an answer to deliver\n- The captain resumes when it arrives")
     match name {
+        "git-actions-no-gh" => {
+            app.git.workspace.forge = .Missing
+            app.git.actions_open = true
+        }
+        "git-worktree-question" => git_edit(mut app, .Remove(false))
+        "git-diff-commits" => {
+            app.git.screen = .History
+            app.git.commits = [
+                ftll.protocol.Commit { sha: "1f2e3d7", short: "1f2e3d7", author: "Ada", subject: "Answers in the outbox reach the captain that asked", at: 0 },
+                ftll.protocol.Commit { sha: "1f2e3d6", short: "1f2e3d6", author: "Ada", subject: "Record who asked each decision", at: 0 },
+                ftll.protocol.Commit { sha: "1f2e3d5", short: "1f2e3d5", author: "Bob", subject: "Outbox: a queue of decisions waiting on you", at: 0 }
+            ]
+        }
+        "git-branch-failed" => {
+            app.git.workspace.refs.clear()
+            git_present(mut app, "branches")
+            app.git.error = "Couldn’t load branches."
+        }
+        "git-draft-unavailable" => {
+            app.git.form.action = .CommitPushPr
+            app.git.form.message = git_document("Deliver answers through the outbox")
+            git_present(mut app, "pr")
+            app.git.error = "No text model is available."
+        }
         "git-plan" => {
             app.git.screen = .Plan
             app.git.todos = [

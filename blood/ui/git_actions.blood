@@ -251,6 +251,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             let .Some(w) = app.git.workspace.checkout else { return }
             if !w.worktree || w.parked.is_some() { return }
             let detail = if force { "Delete ${w.path} including uncommitted changes. This cannot be undone." } else { "Remove ${w.path} if clean. Keep its branch." }
+            if !force { git_overlay(mut app, "remove") }
             git_propose(mut app.git, if force { "Delete changes and remove" } else { "Remove worktree" }, detail, .Core(.GitWorktreeRemove { thread, force }))
         }
         .Restore(run) => {

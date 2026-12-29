@@ -1,6 +1,37 @@
 namespace ftll.ui
 
 priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "state-files-loading" || name == "state-files-error" || name == "state-files-unavailable" {
+        let app = workspace_scene(name, dark)?
+        app.files.browser.request = .Some(1)
+        app.files.browser.status = "Loading…"
+        if name != "state-files-loading" {
+            let reason = if name == "state-files-error" { "Workspace folder not found." }
+                else { "studio went offline before the folder finished loading." }
+            file_result(mut app, 1, .None, reason)
+        }
+        return .Some(move app)
+    }
+    if name == "state-files-empty" {
+        let app = workspace_scene("files-tree", dark)?
+        browser_reply(mut app.files.browser, 2, .Workspace(.Entries { dir: "docs", entries: [] }))
+        return .Some(move app)
+    }
+    if name == "state-inbox-clear" || name == "secret-manual" || name == "secret-request" || name == "secret-reference" {
+        let app = scripted_scene("demo", dark)?
+        app.nav.page = .Some(Route { area: .Files, path: "inbox" })
+        app.files.loaded = true
+        if name == "state-inbox-clear" { return .Some(move app) }
+        app.files.one_password = name != "secret-manual"
+        let ask = ftll.protocol.QueueEntry { key: "ask:secret:test", at: 1, kind: .Question,
+            thread: .Some(app.thread.clone()), machine: .Some(ftll.protocol.MachineId { value: "forge" }),
+            title: "The release build needs a token to download private packages.", secret_name: .Some("REGISTRY_TOKEN") }
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [ask])
+        let revision = app.files.revision
+        if name == "secret-reference" { request_review(mut app, revision, .Reference) }
+        else { request_review(mut app, revision, .Private("fictional-demo-value")) }
+        return .Some(move app)
+    }
     if name == "files-recovery" {
         let .Some(previous) = workspace_scene("files-conflict", dark) else { return .None }
         let app = App { theme: ftll.design.theme(dark), connection: "Connected" }
@@ -180,7 +211,7 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
     app.connection = "Connected"
     app.nav.panel = .Some(Route { area: .Files, place: .Panel, path: "files" })
     app.files.browser.scope = .Some(browser_scope(app))
-    if name == "files-image" { return .Some(move app) }
+    if name == "files-image" || name.starts_with("state-files-") { return .Some(move app) }
     if name == "files-markdown" {
         let text = "# Event log\n\nStream replies into the transcript.\n\n## Storage\n\nUse a write-ahead log to keep readers moving while a turn is saved.\n\n> Back up the database before migrating."
         app.files.browser.pending_path = "README.md"

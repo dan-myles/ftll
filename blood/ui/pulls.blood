@@ -385,7 +385,10 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
         .Work => {
             app.git.reviews.working = !app.git.reviews.working
             app.git.reviews.choices.clear()
-            if app.git.reviews.working { git_send(mut app, .Core(.GitWorktrees { project, thread: .Some(thread) })) }
+            if app.git.reviews.working {
+                git_overlay(mut app, "work")
+                git_send(mut app, .Core(.GitWorktrees { project, thread: .Some(thread) }))
+            } else { git_dismiss(mut app) }
         }
         .Brief(text) => app.git.reviews.brief = move text
         .Checkout(choice) => review_checkout(mut app, choice)
@@ -419,6 +422,7 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
                     }
                     let label = match verdict { .Approve => "Approve", .RequestChanges => "Request changes", .Comment => "Post review" }
                     review_act(mut app, label, body, .Review { verdict, body: body.clone() })
+                    if app.git.proposal.is_some() { git_overlay(mut app, "verdict") }
                 }
                 .Merge(method) => {
                     if !review_ready(page) { app.git.error = "Refresh and check merge readiness"; return }

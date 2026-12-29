@@ -9,14 +9,30 @@ priv fn sample_pull(now: i64, i: u64, title: str, author: str) -> ftll.protocol.
     }
 }
 
-fn review_scene(name: str, dark: bool) -> Option<App> {
+fn review_scene(scene_name: str, dark: bool) -> Option<App> {
+    let name = match scene_name {
+        "github-changes" | "github-browser" | "github-work" | "pulls-swarm" | "pulls-swarm-menu" => "pulls",
+        "github-approved" => "pulls-approved",
+        "github-files" | "github-review" => "pulls-files",
+        "github-tour" => "pulls-tour",
+        "github-guide" => "pulls-guide",
+        "github-stack" => "pulls-stack",
+        "autopilot-ready" | "autopilot-paused" | "autopilot-off" | "autopilot-needs-you" | "autopilot-waiting" => "autopilot-working",
+        "issues-close" => "issues",
+        "state-issues-filtered" | "state-issues-empty" | "state-pulls-filtered" => "state-pulls-empty",
+        _ => scene_name.clone()
+    }
     let names: Vec<str> = ["pulls", "pulls-tour", "pulls-files", "pulls-checks", "pulls-guide", "pulls-stack", "pulls-merge", "pulls-inline", "pulls-review", "pulls-approved", "pulls-saved", "issues", "autopilot-working", "state-pulls-empty", "state-pulls-loading", "pulls-no-gh"]
     if !names.contains(name) { return .None }
     let .Some(app) = scene("demo", dark) else { return .None }
     app.nav.page = .Some(Route { area: .Git, path: "pulls" })
     git_bind(mut app)
     app.git.screen = .Pulls
-    if name == "state-pulls-empty" { return .Some(move app) }
+    if name == "state-pulls-empty" {
+        app.git.reviews.issues = scene_name.starts_with("state-issues-")
+        if scene_name.ends_with("-filtered") { app.git.reviews.query = "author:lee label:desktop" }
+        return .Some(move app)
+    }
     if name == "state-pulls-loading" { app.git.pending = .Some(1); return .Some(move app) }
     if name == "pulls-no-gh" { app.git.error = ftll.protocol.Forge.Missing.why() ?? ""; return .Some(move app) }
     if name == "issues" {
@@ -27,6 +43,7 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         let issue = ftll.protocol.IssuesView { row, url: "", body: "The **selected line** moves when the next patch loads." }
         app.git.reviews.description = markdown(issue.body)
         app.git.reviews.issue = .Some(move issue)
+        if scene_name == "issues-close" { review_update(mut app, .IssueClose(.Completed)) }
         return .Some(move app)
     }
     let row = sample_pull(app.now_ms, 96, "Hub overview counts come from totals and indexes", "ana")
@@ -44,8 +61,37 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
         files: [ftll.protocol.PullsFile { path: "src/hub.rs", change: .Modified, additions: 2, deletions: 1 }],
         inline: [ftll.protocol.LineComment { id: 1, author: .Some("cy"), path: "src/hub.rs", line: .Some(42), side: .Right, body: "Does this include archived threads?", at: app.now_ms - 1800000 }]
     }
+    if scene_name.starts_with("github-") {
+        row.title = "Keep running totals for each swarm"
+        row.additions += 3
+        page.row = row.clone()
+        page.url = "https://github.com/dan/ftll/pull/96"
+        page.body = "The overview reads one row per swarm. Each write updates the totals in the same transaction."
+        page.remarks[0].body = "The 50k simulation passed locally."
+        page.remarks[1].body = "Add a new migration for the totals table. Keep step 4 unchanged."
+        page.files.push(ftll.protocol.PullsFile { path: "crates/ftll-store/src/hub.rs", change: .Added, additions: 3, deletions: 0 })
+        if scene_name == "github-approved" {
+            page.remarks = [ftll.protocol.Remark { id: "2", author: .Some("cy"), body: "The migration is separate now.", verdict: .Some(.Approve), at: app.now_ms - 3600000 }]
+        }
+    }
     app.git.reviews.number = 96
     app.git.reviews.rows = [row, sample_pull(app.now_ms, 95, "Clients watching hubs share one read per change", "bo"), sample_pull(app.now_ms, 94, "Composer gaps to parity", "you"), sample_pull(app.now_ms, 93, "Many strays during a held write make one more", "cy"), sample_pull(app.now_ms, 91, "The swarm page finished", "ana")]
+    if scene_name.starts_with("pulls-swarm") || scene_name == "github-browser" {
+        let id = ftll.protocol.captain.CaptainId { value: "parity" }
+        app.hub.snapshot.captains.push(ftll.protocol.captain.Captain {
+            id: id.clone(), name: "Parity", settings: ftll.protocol.hub.project.Settings {},
+            project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
+            issues: 4, turns: 4, session_started_at: 0, created_at: 0, crew: [] })
+        if scene_name == "github-browser" {
+            app.git.reviews.rows = [page.row.clone(), sample_pull(app.now_ms, 95, "Speed up Inbox counts", "bo"),
+                sample_pull(app.now_ms, 93, "Add the totals table", "cy"), sample_pull(app.now_ms, 92, "Preserve the diff cursor", "dan")]
+            app.git.reviews.number = 0
+            return .Some(move app)
+        }
+        app.git.reviews.captain = .Some(id)
+        app.git.reviews.rows.truncate(2)
+        app.git.reviews.swarms = scene_name == "pulls-swarm-menu"
+    }
     app.git.pending = .Some(1)
     git_area_receive(mut app, .Reply(1, .Pulls(.View { view_: move page })))
     match name {
@@ -96,13 +142,34 @@ fn review_scene(name: str, dark: bool) -> Option<App> {
             app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 96, url: "", state: .Open, checks: .Passing, review: .Approved, title: "Hub overview counts" })
             app.git.admin = true
             app.git.reviews.tab = .Autopilot
+            let state: ftll.protocol.autopilot.State = match scene_name {
+                "autopilot-off" => .Off, "autopilot-ready" => .Ready, "autopilot-paused" => .Paused,
+                "autopilot-waiting" => .Waiting, "autopilot-needs-you" => .NeedsYou, _ => .Working
+            }
+            let summary = match state {
+                .Off => "Autopilot is off.", .Ready => "Auto-merge is off.",
+                .Paused => "The branch stays as it is until you resume.", .Waiting => "Running checks again",
+                .NeedsYou => "Review the open decisions in Construct", .Working => "Reviewing feedback on the totals migration"
+            }
             app.git.reviews.pilot = .Some(ftll.protocol.autopilot.Status {
-                thread: app.thread.clone(), number: 96, state: .Working, summary: "Reviewing feedback on the totals migration",
+                thread: app.thread.clone(), number: 96, state, summary,
                 limits: ftll.protocol.autopilot.Limits { attempts: 3, tokens: 200000 }, spent: 54000, turns: 1, merge_when_ready: false,
-                globally_paused: false, chief_paused: false, paused: false, conflicts: false, risky: false, passed: 2, checks: 2
+                globally_paused: false, chief_paused: false, paused: state == .Paused, conflicts: false, risky: false, passed: 2, checks: 2
             })
         }
         _ => ()
+    }
+    if scene_name == "github-review" {
+        app.git.reviews.body = "The migration is separate now."
+        review_update(mut app, .Verdict(.Approve))
+    }
+    if scene_name == "github-work" {
+        review_update(mut app, .Work)
+        if app.git.pending is .Some(serial) {
+            app.area_ops.clear()
+            git_area_receive(mut app, .Reply(serial, .Core(.Worktrees { worktrees: [] })))
+        }
+        app.git.reviews.brief = "Check how the totals handle rollbacks."
     }
     .Some(move app)
 }

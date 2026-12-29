@@ -299,16 +299,23 @@ priv fn review_conversation(app: App, mut v: ui.View<Msg>, p: ftll.protocol.Pull
     }
     review_composer(app, mut v, p.row.state.is_open())
     if p.row.state.is_open() {
-        let r = app.git.reviews
-        git_button(mut v, t, "work", if r.working { "Cancel checkout" } else { "Work on this pull request…" }, .Review(.Work))
-        if r.working {
-            ftll.design.field(mut v, t, "brief", "First message", r.brief, |move text| .Git(.Review(.Brief(move text))))
-            git_button(mut v, t, "new", "New worktree for ${p.row.head}…", .Review(.Checkout(.None)))
-            for i in 0..r.choices.len() { git_button(mut v, t, "existing-$i", "Use ${r.choices[i]}…", .Review(.Checkout(.Some(i)))) }
-        }
+        git_button(mut v, t, "work", "Work on this pull request…", .Review(.Work))
     }
     if p.stack.is_some() { git_button(mut v, t, "stack", "View stack", .Review(.Tab(.Stack))) }
     git_button(mut v, t, "pilot", "Autopilot", .Review(.Tab(.Autopilot)))
+}
+
+fn review_work(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let r = app.git.reviews
+    let .Some(p) = r.page else { return }
+    git_copy(mut v, t, "title", "#${p.row.number} · ${p.row.title}")
+    ftll.design.label(mut v, t, "workspace", "Workspace", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.row(mut v, t, "new", "New worktree from ${p.row.head}", ftll.design.Row { selected: true })
+    ftll.design.label(mut v, t, "message", "First message", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.field(mut v, t, "brief", "First message", r.brief, |move text| .Git(.Review(.Brief(move text))))
+    if !r.choices.is_empty() { git_copy(mut v, t, "alternate", "Or review an existing checkout") }
+    for i in 0..r.choices.len() { git_button(mut v, t, "existing-$i", "Use ${r.choices[i]}…", .Review(.Checkout(.Some(i)))) }
 }
 
 priv fn review_content(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView) {
@@ -440,7 +447,7 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
                 if !g.result.is_empty() { git_copy(mut v, t, "result", g.result) }
                 if g.pending.is_none() && g.created is .Some(id) { ftll.design.button(mut v, t, "thread", "Open new thread", .WatchThread(id.clone())) }
                 if g.pending.is_some() { git_copy(mut v, t, "loading", "Waiting for the machine…") }
-                else if g.proposal is .Some(proposal) { git_confirmation(app, mut v, proposal) }
+                else if !git_modal(app) && g.proposal is .Some(proposal) { git_confirmation(app, mut v, proposal) }
                 else if r.issues && r.issue is .Some(issue) { git_issue_view(app, mut v, issue) }
                 else if r.page is .Some(p) { review_detail(app, mut v, p) }
                 else if g.error.is_empty() { git_copy(mut v, t, "empty", "No matching results") }
