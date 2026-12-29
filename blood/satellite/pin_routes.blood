@@ -1,7 +1,7 @@
 namespace ftll.satellite
 
 // Only the public alias and model identifiers go into opencode.json. The
-// credential API gets a fresh loopback token, never the upstream key.
+// alias gets a fresh loopback token. Native providers keep their normal credentials.
 pub struct PinRoute {
     choice: ftll.protocol.credential.LoginChoice
     endpoint: ftll.protocol.credential.Endpoint
@@ -194,13 +194,13 @@ priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.pro
     let failure = ftll.protocol.credential.Applied.Failed { reason: "The login relay could not install this endpoint" }
     let .Some(route) = route_for(wanted,endpoints) else { return failure.clone() }
     if previous is .Some(old) && old.version == wanted.version && old.relay is .Some(token) &&
-        same_value(old.value,wanted.value) && ((wanted.kind == .Key && old.endpoint.is_none()) || std.json.encode(old.endpoint) == std.json.encode(route.endpoint)) {
+        same_value(old.value,wanted.value) && std.json.encode(old.endpoint) == std.json.encode(route.endpoint) {
         for row in rows {
             if row.id == old.local && row.integration == wanted.integration &&
                 matches_token(row.value,token) {
                 let _ = keep.insert(old.local.clone())
                 copies.insert(wanted.id.value.clone(),AccountCopy { local: old.local.clone(), version: wanted.version, value: wanted.value.clone(),
-                    integration: wanted.integration.clone(), endpoint: if wanted.kind == .Endpoint { .Some(route.endpoint.clone()) } else { .None }, usage_allowed: true, relay: .Some(token.clone()) })
+                    integration: wanted.integration.clone(), endpoint: .Some(route.endpoint.clone()), usage_allowed: true, relay: .Some(token.clone()) })
                 return .Applied
             }
         }
@@ -223,6 +223,6 @@ priv fn relay_account(rows: Vec<ftll.backend.StoredCredential>, wanted: ftll.pro
     }
     let _ = keep.insert(local.clone())
     copies.insert(wanted.id.value.clone(),AccountCopy { local, version: wanted.version, value: wanted.value.clone(), integration: wanted.integration.clone(),
-        endpoint: if wanted.kind == .Endpoint { .Some(route.endpoint.clone()) } else { .None }, usage_allowed: true, relay: .Some(ftll.protocol.credential.Secret.new(move token)) })
+        endpoint: .Some(route.endpoint.clone()), usage_allowed: true, relay: .Some(ftll.protocol.credential.Secret.new(move token)) })
     .Applied
 }
