@@ -41,10 +41,10 @@ priv fn hub_threads(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let rows = app.hub.groups.rows
     if rows.is_empty() {
-        ftll.design.paragraph(mut v, t, "empty", "This project has no other threads.", t.ink2)
+        ftll.design.paragraph(mut v, t, "empty", t.word("This project has no other threads."), t.ink2)
         return
     }
-    let names = ["Waiting on you", "Working", "Idle", "Reminder set", "Settled", "Archived"]
+    let names = [t.word("Waiting on you"), t.word("Working"), t.word("Idle"), t.word("Reminder set"), t.word("Settled"), t.word("Archived")]
     let start: u64 = 0
     while start < rows.len() {
         let group = rows[start].group

@@ -565,15 +565,15 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         return
     }
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
-        if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
-        let title = if home { "Home" } else { app.hub.name.clone() }
+        if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
+        let title = if home { t.word("Home") } else { app.hub.name.clone() }
         ftll.design.label(mut v, t, "name", title, ftll.design.TEXT_BAR_TITLE, t.ink)
         if !home && app.side.list.project_index.lookup(app.hub.project) is .Some(p) {
             v.on_click(.Side(.Show(.EditProject(p))))
-            v.describe_click_label("Edit project identity")
+            v.describe_click_label(t.word("Edit project identity"))
         }
         if !home && app.side.list.projects.len() > 1 {
-            icon_button(mut v, t, "projects", ftll.design.GLYPH_CHEVRON_DOWN, "Choose project", .Hub(.Choose))
+            icon_button(mut v, t, "projects", ftll.design.GLYPH_CHEVRON_DOWN, t.word("Choose project"), .Hub(.Choose))
         }
         if !home && app.hub.width >= 490.0 {
             for hub in app.hub.snapshot.hubs {
@@ -587,7 +587,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         }
         v.spacer("space", .Fill, .Hug)
         if !home {
-            ftll.design.button(mut v, t, "swarm", "Open swarm", .Navigate(Route { area: .Construct, path: "swarms/project/${app.hub.project.value}" }))
+            ftll.design.button(mut v, t, "swarm", t.word("Open swarm"), .Navigate(Route { area: .Construct, path: "swarms/project/${app.hub.project.value}" }))
         }
     }
     ftll.design.rule(mut v, t, "bar-rule")
@@ -609,7 +609,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     if !home {
         let paths = ["overview", "threads", "memory", "board", "artifacts", "automations", "chat"]
-        let labels = ["Overview", "Threads", "Memory", "Board", "Artifacts", "Automations", "Chat"]
+        let labels = [t.word("Overview"), t.word("Threads"), t.word("Memory"), t.word("Board"), t.word("Artifacts"), t.word("Automations"), "Chat"]
         let current: u64 = if route.path == "dreams" { 2 } else { 0 }
         for i in 0..paths.len() { if route.path == paths[i] { current = i } }
         let per_row: u64 = if app.hub.width >= 585.0 { 7 } else if app.hub.width >= 430.0 { 5 } else { 3 }
@@ -630,7 +630,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             v.row("title", ui.Box { align: .Center }) { mut v =>
                 ftll.design.label(mut v, t, "name", app.hub.reader.title, ftll.design.TEXT_TITLE, t.ink)
                 v.spacer("space", .Fill, .Hug)
-                ftll.design.button(mut v, t, "close", "Close Studio", .Hub(.Studio(false)))
+                ftll.design.button(mut v, t, "close", t.word("Close Studio"), .Hub(.Studio(false)))
             }
             ftll.design.label(mut v, t, "revision", "Revision ${app.hub.reader.version}", ftll.design.TEXT_UI, t.ink2)
             ftll.design.rule(mut v, t, "line")
@@ -645,15 +645,15 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
         v.col("permissions", ui.Box { pad: ui.Insets.all(pad), gap: ftll.design.SPACE_X3 }) { mut v =>
             if !app.hub.studio.missing.is_empty() {
                 let names = std.text.join(app.hub.studio.missing, ", ")
-                ftll.design.label(mut v, t, "libraries", "Allow external libraries?", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "libraries", t.word("Allow external libraries?"), ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.paragraph(mut v, t, "consent", "Artifacts on this Mac will be able to load scripts from $names. These scripts can read data shared with each artifact.", t.ink2)
-                if app.hub.library_error { ftll.design.paragraph(mut v, t, "failed", "Couldn’t save this permission. Libraries are still blocked.", t.failure) }
-                if !app.hub.library_request.is_empty() { ftll.design.label(mut v, t, "saving", "Saving permission…", ftll.design.TEXT_UI, t.ink2) }
-                else if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", "Allow on this Mac", .Hub(.Libraries(app.hub.generation))) }
+                if app.hub.library_error { ftll.design.paragraph(mut v, t, "failed", t.word("Couldn’t save this permission. Libraries are still blocked."), t.failure) }
+                if !app.hub.library_request.is_empty() { ftll.design.label(mut v, t, "saving", t.word("Saving permission…"), ftll.design.TEXT_UI, t.ink2) }
+                else if !app.hub.studio.monitor { ftll.design.button(mut v, t, "allow", t.word("Allow on this Mac"), .Hub(.Libraries(app.hub.generation))) }
             }
             if !app.hub.studio.topics.is_empty() {
                 ftll.design.rule(mut v, t, "line")
-                ftll.design.heading(mut v, t, "topics", "Shared with this page", std.text.join(app.hub.studio.topics, " · "))
+                ftll.design.heading(mut v, t, "topics", t.word("Shared with this page"), std.text.join(app.hub.studio.topics, " · "))
             }
         }
         return
@@ -686,12 +686,12 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         if hub.project != app.hub.project { continue }
         if path == "threads" { hub_threads(app, mut v); return }
         if path == "chat" {
-            if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open swarm chat", .WatchThread(id.clone())) }
-            else { ftll.design.label(mut v, t, "empty", "The swarm has no active chat.", ftll.design.TEXT_UI, t.ink2) }
+            if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", t.word("Open swarm chat"), .WatchThread(id.clone())) }
+            else { ftll.design.label(mut v, t, "empty", t.word("The swarm has no active chat."), ftll.design.TEXT_UI, t.ink2) }
             return
         }
         if path == "history" || path == "usage" || path == "dreams" { hub_activity(app, mut v, hub, path); return }
-        let goal = hub.settings.goal.clone() ?? (if app.hub.name.is_empty() { "Overview" } else { app.hub.name.clone() })
+        let goal = hub.settings.goal.clone() ?? (if app.hub.name.is_empty() { t.word("Overview") } else { app.hub.name.clone() })
         let agents = if hub.workers.len() == 1 { "1 agent" } else { "${hub.workers.len()} agents" }
         let facts = "${app.hub.name} · $agents"
         if hub.session_started_at > 0 { facts.push(" · Started ${turn_time(hub.session_started_at, app.zone_seconds)}") }
@@ -704,14 +704,14 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                     ftll.design.label(mut v, t, "count", facts, ftll.design.TEXT_UI, t.ink2)
                 }
                 if wide && hub.enabled {
-                    ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
-                    ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                    ftll.design.button(mut v, t, "batch", t.word("Start a batch"), .Hub(.Command(11)), ftll.design.Button { tone: .Primary })
                 }
             }
             if !wide && hub.enabled {
                 v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                    ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
-                    ftll.design.button(mut v, t, "batch", "Start a batch", .Hub(.Command(11)))
+                    ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                    ftll.design.button(mut v, t, "batch", t.word("Start a batch"), .Hub(.Command(11)))
                 }
             }
             hub_alert(mut v, t, hub)
@@ -725,11 +725,11 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
                         if !ticket.detail.is_empty() { ftll.design.paragraph(mut v, t, "context", ticket.detail, t.ink2) }
                     }
                     if wide {
-                        ftll.design.button(mut v, t, "answer", "Answer", .Hub(.Ticket(ticket.revision)))
-                        ftll.design.button(mut v, t, "inbox", "Open Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+                        ftll.design.button(mut v, t, "answer", t.word("Answer"), .Hub(.Ticket(ticket.revision)))
+                        ftll.design.button(mut v, t, "inbox", t.word("Open Inbox"), .Navigate(Route { area: .Hub, path: "inbox" }))
                     }
                 }
-                if !wide { ftll.design.button(mut v, t, "answer", "Review request", .Hub(.Ticket(ticket.revision))) }
+                if !wide { ftll.design.button(mut v, t, "answer", t.word("Review request"), .Hub(.Ticket(ticket.revision))) }
                 ftll.design.rule(mut v, t, "end-request")
                 break
             }
@@ -737,25 +737,25 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
         if !hub.workers.is_empty() { activity_chart(app, mut v, hub, wide) }
         if !wide || hub.workers.is_empty() {
             v.row("links", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }))
-                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
-                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
+                ftll.design.button(mut v, t, "activity", t.word("All activity"), .Navigate(Route { area: .Hub, path: "history" }))
+                ftll.design.button(mut v, t, "usage", t.word("Usage"), .Navigate(Route { area: .Hub, path: "usage" }))
+                ftll.design.button(mut v, t, "inbox", t.word("Inbox"), .Navigate(Route { area: .Hub, path: "inbox" }))
             }
         }
         hub_workers(app, mut v, hub, wide)
         v.row("settings", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             if wide && !hub.workers.is_empty() {
-                ftll.design.button(mut v, t, "inbox", "Inbox", .Navigate(Route { area: .Hub, path: "inbox" }))
-                ftll.design.button(mut v, t, "usage", "Usage", .Navigate(Route { area: .Hub, path: "usage" }))
+                ftll.design.button(mut v, t, "inbox", t.word("Inbox"), .Navigate(Route { area: .Hub, path: "inbox" }))
+                ftll.design.button(mut v, t, "usage", t.word("Usage"), .Navigate(Route { area: .Hub, path: "usage" }))
             }
-            ftll.design.button(mut v, t, "settings", if hub.enabled { "Swarm settings" } else { "Start swarm" }, .Hub(.Manage))
-            if hub.enabled && !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
+            ftll.design.button(mut v, t, "settings", if hub.enabled { t.word("Swarm settings") } else { t.word("Start swarm") }, .Hub(.Manage))
+            if hub.enabled && !hub.paused { ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Hub(.Wake)) }
             if hub.enabled && hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Chat", .WatchThread(id.clone())) }
         }
         return
     }
-    ftll.design.label(mut v, t, "empty", "No swarm for this project", ftll.design.FONT_HEADING, t.ink2)
-    if !app.hub.project.value.is_empty() { ftll.design.button(mut v, t, "start", "Start swarm", .Hub(.Manage)) }
+    ftll.design.label(mut v, t, "empty", t.word("No swarm for this project"), ftll.design.FONT_HEADING, t.ink2)
+    if !app.hub.project.value.is_empty() { ftll.design.button(mut v, t, "start", t.word("Start swarm"), .Hub(.Manage)) }
 }
 
 priv fn hub_manage(app: App, mut v: ui.View<Msg>) {
@@ -768,19 +768,19 @@ priv fn hub_manage(app: App, mut v: ui.View<Msg>) {
         accept = hub.settings.accepts_messages()
     }
     v.key(.Escape, ui.Mods {}, .Hub(.Manage))
-    ftll.design.heading(mut v, t, "title", if enabled { "Swarm settings" } else { "Start swarm" }, app.hub.name)
-    ftll.design.field(mut v, t, "goal", "What should this swarm work on?", app.hub.goal, |move text| .Hub(.Goal(move text)))
+    ftll.design.heading(mut v, t, "title", if enabled { t.word("Swarm settings") } else { t.word("Start swarm") }, app.hub.name)
+    ftll.design.field(mut v, t, "goal", t.word("What should this swarm work on?"), app.hub.goal, |move text| .Hub(.Goal(move text)))
     if enabled {
         v.row("sharing", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-            ftll.design.switch(mut v, t, "messages", "Allow messages", accept, .Hub(.Messages(!accept)))
-            ftll.design.label(mut v, t, "label", "Allow messages from other swarms", ftll.design.TEXT_UI, t.ink)
+            ftll.design.switch(mut v, t, "messages", t.word("Allow messages"), accept, .Hub(.Messages(!accept)))
+            ftll.design.label(mut v, t, "label", t.word("Allow messages from other swarms"), ftll.design.TEXT_UI, t.ink)
         }
     }
     v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.button(mut v, t, "save", if enabled { "Save goal" } else { "Start swarm" }, .Hub(.SaveGoal), ftll.design.Button { tone: .Primary })
-        ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Manage))
+        ftll.design.button(mut v, t, "save", if enabled { t.word("Save goal") } else { t.word("Start swarm") }, .Hub(.SaveGoal), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.Manage))
         if enabled {
-            ftll.design.button(mut v, t, "stop", if app.hub.confirm_stop { "Confirm stop" } else { "Stop swarm" },
+            ftll.design.button(mut v, t, "stop", if app.hub.confirm_stop { t.word("Confirm stop") } else { t.word("Stop swarm") },
                 .Hub(.Stop(app.hub.confirm_stop)), ftll.design.Button { tone: .Destructive })
         }
     }

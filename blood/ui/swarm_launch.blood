@@ -153,9 +153,9 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             v.col("form", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(24.0), gap: 14.0,
                 style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane, 3.0) }) }) { mut v =>
                 v.row("header", ui.Box { align: .Center }) { mut v =>
-                    ftll.design.label(mut v, t, "title", "Start a batch", ftll.design.TEXT_TITLE, t.ink)
+                    ftll.design.label(mut v, t, "title", t.word("Start a batch"), ftll.design.TEXT_TITLE, t.ink)
                     v.spacer("space", .Fill, .Hug)
-                    if form.serial == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Cancel", .Construct(.Launch(.Cancel))) }
+                    if form.serial == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Cancel"), .Construct(.Launch(.Cancel))) }
                 }
                 v.scroll("settings", ui.Box { h: .Fill, gap: 10.0 }) { mut v => launch_fields(app, mut v, form) }
                 if !form.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", form.problem, t.failure) }
@@ -163,11 +163,11 @@ priv fn launch_view(app: App, mut v: ui.View<Msg>, form: BatchForm) {
                 if form.serial == 0 {
                     v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
                         v.spacer("space", .Fill, .Hug)
-                        ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Launch(.Cancel)), ftll.design.Button { tone: .Quiet })
-                        let title = if (try batch_tasks(app, form)) is .Ok(tasks) && !tasks.is_empty() { "Start ${tasks.len()} threads" } else { "Start batch" }
+                        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Construct(.Launch(.Cancel)), ftll.design.Button { tone: .Quiet })
+                        let title = if (try batch_tasks(app, form)) is .Ok(tasks) && !tasks.is_empty() { "Start ${tasks.len()} threads" } else { t.word("Start batch") }
                         ftll.design.button(mut v, t, "start", title, .Construct(.Launch(.Submit)), ftll.design.Button { tone: .Primary })
                     }
-                } else { ftll.design.label(mut v, t, "busy", "Starting batch…", ftll.design.TEXT_UI, t.ink2) }
+                } else { ftll.design.label(mut v, t, "busy", t.word("Starting batch…"), ftll.design.TEXT_UI, t.ink2) }
             }
         }
     }
@@ -179,37 +179,37 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
         for cap in app.construct.hubs.captains { if cap.id == captain { break cap.name.clone() } } else { captain.value.clone() }
     } else { repo_label(app, form.project) }
     ftll.design.row(mut v, t, "owner", owner, ftll.design.Row { selected: true })
-    ftll.design.label(mut v, t, "title", "Title", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "name", "Batch title", form.title, |move text| .Construct(.Launch(.Title(move text))))
-    ftll.design.label(mut v, t, "items-label", "Tasks per repo (optional)", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "items", "Item name: input, next item: input", form.items, |move text| .Construct(.Launch(.Items(move text))))
-    ftll.design.paragraph(mut v, t, "help", "Separate tasks with commas. Leave this empty to run once per repository.", t.ink2)
-    ftll.design.label(mut v, t, "brief-label", "Instructions for each repo", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "brief", "Use {key} and {input} for each task", form.brief, |move text| .Construct(.Launch(.Brief(move text))))
-    ftll.design.label(mut v, t, "tries", "Tries each", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.label(mut v, t, "title", t.word("Title"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.field(mut v, t, "name", t.word("Batch title"), form.title, |move text| .Construct(.Launch(.Title(move text))))
+    ftll.design.label(mut v, t, "items-label", t.word("Tasks per repo (optional)"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.field(mut v, t, "items", t.word("Item name: input, next item: input"), form.items, |move text| .Construct(.Launch(.Items(move text))))
+    ftll.design.paragraph(mut v, t, "help", t.word("Separate tasks with commas. Leave this empty to run once per repository."), t.ink2)
+    ftll.design.label(mut v, t, "brief-label", t.word("Instructions for each repo"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.field(mut v, t, "brief", t.word("Use {key} and {input} for each task"), form.brief, |move text| .Construct(.Launch(.Brief(move text))))
+    ftll.design.label(mut v, t, "tries", t.word("Tries each"), ftll.design.TEXT_UI_STRONG, t.ink)
     ftll.design.segmented(mut v, t, "attempts", ["1", "2", "3"], form.tries, 200.0, |i| .Construct(.Launch(.Tries(i))))
-    ftll.design.label(mut v, t, "collection", "When the batch finishes", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.segmented(mut v, t, "collect", ["None", "Report", "Review"], form.collect, 280.0, |i| .Construct(.Launch(.Collect(i))))
+    ftll.design.label(mut v, t, "collection", t.word("When the batch finishes"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.segmented(mut v, t, "collect", [t.word("None"), t.word("Report"), t.word("Review")], form.collect, 280.0, |i| .Construct(.Launch(.Collect(i))))
     let attached = batch_repositories(app, form)
     if attached.len() > 1 {
-        ftll.design.label(mut v, t, "repos", "Repositories", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.label(mut v, t, "repos", t.word("Repositories"), ftll.design.TEXT_UI_STRONG, t.ink)
         for id in attached {
             side_toggle(mut v, t, "repo-${id.value}", repo_label(app, id), form.repositories.contains(id), .Construct(.Launch(.Repo(id.clone()))))
         }
     }
     let machines = batch_machines(app, form)
     if !machines.is_empty() {
-        ftll.design.label(mut v, t, "machine", "Run on", ftll.design.TEXT_UI_STRONG, t.ink)
-        ftll.design.row(mut v, t, "any", "Any eligible machine", ftll.design.Row { selected: form.machine.is_none() })
+        ftll.design.label(mut v, t, "machine", t.word("Run on"), ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.row(mut v, t, "any", t.word("Any eligible machine"), ftll.design.Row { selected: form.machine.is_none() })
         v.on_click(.Construct(.Launch(.Machine(.None))))
         for id in machines {
             ftll.design.row(mut v, t, "host-${id.value}", id.value, ftll.design.Row { selected: form.machine == .Some(id.clone()) })
             v.on_click(.Construct(.Launch(.Machine(.Some(id.clone())))))
         }
     }
-    ftll.design.button(mut v, t, "custom", if form.custom { "Hide task settings" } else { "Task settings" }, .Construct(.Launch(.Custom)))
+    ftll.design.button(mut v, t, "custom", if form.custom { t.word("Hide task settings") } else { t.word("Task settings") }, .Construct(.Launch(.Custom)))
     if form.custom {
-        ftll.design.field(mut v, t, "models", "Models, separated by commas", form.models, |move text| .Construct(.Launch(.Models(move text))))
+        ftll.design.field(mut v, t, "models", t.word("Models, separated by commas"), form.models, |move text| .Construct(.Launch(.Models(move text))))
         ftll.design.field(mut v, t, "stages", "Follow-up stages, separated by |", form.stages, |move text| .Construct(.Launch(.Stages(move text))))
         if (try batch_tasks(app, form)) is .Ok(tasks) {
             for i in 0..tasks.len() {
@@ -219,7 +219,7 @@ priv fn launch_fields(app: App, mut v: ui.View<Msg>, form: BatchForm) {
             }
         }
     }
-    ftll.design.label(mut v, t, "parallel", "Agents at once", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.label(mut v, t, "parallel", t.word("Agents at once"), ftll.design.TEXT_UI_STRONG, t.ink)
     ftll.design.segmented(mut v, t, "workers", ["1", "2", "4", "6", "8"], form.parallel, 280.0, |i| .Construct(.Launch(.Parallel(i))))
 }
 

@@ -46,12 +46,12 @@ priv fn json_artifact(mut v: ui.View<Msg>, t: ftll.design.Theme, tree: JsonTree)
         i = if open { i + 1 } else { row.next }
         count += 1
     }
-    if !tree.back.is_empty() { ftll.design.button(mut v, t, "earlier", "Previous values", .Hub(.Reader(.JsonPage(0)))) }
-    if i < tree.lines.len() { ftll.design.button(mut v, t, "later", "More values", .Hub(.Reader(.JsonPage(i)))) }
+    if !tree.back.is_empty() { ftll.design.button(mut v, t, "earlier", t.word("Previous values"), .Hub(.Reader(.JsonPage(0)))) }
+    if i < tree.lines.len() { ftll.design.button(mut v, t, "later", t.word("More values"), .Hub(.Reader(.JsonPage(i)))) }
 }
 
 priv fn artifact_markdown(mut v: ui.View<Msg>, t: ftll.design.Theme, message: Message, width: f32, start: u64) {
-    if start >= 80 { ftll.design.button(mut v, t, "earlier", "Previous blocks", .Hub(.Reader(.Blocks(start - 80)))) }
+    if start >= 80 { ftll.design.button(mut v, t, "earlier", t.word("Previous blocks"), .Hub(.Reader(.Blocks(start - 80)))) }
     let end = std.num.min(message.blocks.len(), start + 80)
     for i in start..end {
         let block = message.blocks[i]
@@ -71,7 +71,7 @@ priv fn artifact_markdown(mut v: ui.View<Msg>, t: ftll.design.Theme, message: Me
         }
         ftll.design.paragraph(mut v, t, "block-$i", block.text, if block.kind == .Quote { t.ink2 } else { t.ink }, font)
     }
-    if end < message.blocks.len() { ftll.design.button(mut v, t, "later", "More blocks", .Hub(.Reader(.Blocks(end)))) }
+    if end < message.blocks.len() { ftll.design.button(mut v, t, "later", t.word("More blocks"), .Hub(.Reader(.Blocks(end)))) }
 }
 
 priv fn artifact_checkout(mut app: App, reference: ftll.protocol.hub.artifact.Reference) {

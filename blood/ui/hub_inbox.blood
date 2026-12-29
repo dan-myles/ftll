@@ -11,13 +11,13 @@ priv fn hub_inbox(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let inbox = app.files.inbox
     v.row("header", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "title", "Inbox", ftll.design.BRAND_PAGE_TITLE, t.ink)
+        ftll.design.label(mut v, t, "title", t.word("Inbox"), ftll.design.BRAND_PAGE_TITLE, t.ink)
         v.spacer("fill", .Fill, .Hug)
-        ftll.design.button(mut v, t, "all", "All projects", .Navigate(Route { area: .Files, path: "inbox" }))
+        ftll.design.button(mut v, t, "all", t.word("All projects"), .Navigate(Route { area: .Files, path: "inbox" }))
     }
     if !inbox.notice.is_empty() { decision_notice(mut v, t, inbox, true) }
     if app.hub.ticket is .Some(revision) && decision_index(inbox, revision) is .Some(i) && project_ticket(app, inbox.rows[i]) {
-        ftll.design.button(mut v, t, "back", "Back to project inbox", .Hub(.SelectTicket(.None)))
+        ftll.design.button(mut v, t, "back", t.word("Back to project inbox"), .Hub(.SelectTicket(.None)))
         v.key(.Escape, ui.Mods {}, .Hub(.SelectTicket(.None)))
         ticket_view(app, mut v, inbox.rows[i], true)
         return
@@ -35,7 +35,7 @@ priv fn hub_inbox(app: App, mut v: ui.View<Msg>) {
             v.describe_click_label("Answer ${row.title}")
         }
         if count == 0 {
-            ftll.design.label(mut v, t, "quiet", if app.files.loaded { "All caught up" } else { "Loading inbox…" }, ftll.design.FONT_BODY, t.ink2)
+            ftll.design.label(mut v, t, "quiet", if app.files.loaded { t.word("All caught up") } else { t.word("Loading inbox…") }, ftll.design.FONT_BODY, t.ink2)
         }
     }
 }

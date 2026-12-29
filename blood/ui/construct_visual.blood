@@ -193,13 +193,13 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
         v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "title", entry.source.title(), ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("fill", .Fill, .Hug)
-            ftll.design.button(mut v, t, "source", if entry.source_open { "Preview" } else { "Source" }, .Construct(.Visual(.Source(row))))
-            if entry.source_open { ftll.design.button(mut v, t, "copy", "Copy", .Construct(.Visual(.Copy(row)))) }
-            else if entry.art.is_some() || entry.plot.is_some() || entry.counts.is_some() { ftll.design.button(mut v, t, "expand", "Expand", .Construct(.Visual(.Expand(row)))) }
+            ftll.design.button(mut v, t, "source", if entry.source_open { t.word("Preview") } else { t.word("Source") }, .Construct(.Visual(.Source(row))))
+            if entry.source_open { ftll.design.button(mut v, t, "copy", t.word("Copy"), .Construct(.Visual(.Copy(row)))) }
+            else if entry.art.is_some() || entry.plot.is_some() || entry.counts.is_some() { ftll.design.button(mut v, t, "expand", t.word("Expand"), .Construct(.Visual(.Expand(row)))) }
             if app.construct.visuals.saving == 0 {
-                icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, "Save PNG", .Construct(.Visual(.Save(row))))
+                icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, t.word("Save PNG"), .Construct(.Visual(.Save(row))))
             }
-            ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
+            ftll.design.button(mut v, t, "open", t.word("Open"), .Construct(.Visual(.Open(row))))
         }
         if entry.source_open {
             let source = visual_source(entry.source)
@@ -211,8 +211,8 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
         else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
         else if !entry.problem.is_empty() {
             ftll.design.paragraph(mut v, t, "problem", entry.problem, t.failure)
-            if entry.source is .Html { .. } { ftll.design.button(mut v, t, "retry", "Try again", .Construct(.Visual(.Retry(row)))) }
-        } else { ftll.design.label(mut v, t, "loading", "Rendering…", ftll.design.TEXT_UI, t.ink2) }
+            if entry.source is .Html { .. } { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Construct(.Visual(.Retry(row)))) }
+        } else { ftll.design.label(mut v, t, "loading", t.word("Rendering…"), ftll.design.TEXT_UI, t.ink2) }
     }
 }
 
@@ -268,19 +268,19 @@ priv fn visual_overlay(app: App, mut v: ui.View<Msg>) {
                 v.row("title", ui.Box { align: .Center }) { mut v =>
                     ftll.design.label(mut v, t, "title", entry.source.title(), ftll.design.TEXT_TITLE, t.ink)
                     v.spacer("gap", .Fill, .Hug)
-                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close preview", .Construct(.Visual(.Expand(row))))
+                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close preview"), .Construct(.Visual(.Expand(row))))
                 }
                 v.scroll("content", ui.Box { h: .Fixed(body) }) { mut v =>
                     if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, inner) }
                     else if state.zoom_plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
                     else if !state.zoom_problem.is_empty() { ftll.design.paragraph(mut v, t, "error", state.zoom_problem, t.failure) }
-                    else { ftll.design.label(mut v, t, "wait", "Rendering…", ftll.design.TEXT_UI, t.ink2) }
+                    else { ftll.design.label(mut v, t, "wait", t.word("Rendering…"), ftll.design.TEXT_UI, t.ink2) }
                 }
                 v.row("commands", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                    ftll.design.button(mut v, t, "copy", "Copy source", .Construct(.Visual(.Copy(row))))
+                    ftll.design.button(mut v, t, "copy", t.word("Copy source"), .Construct(.Visual(.Copy(row))))
                     v.spacer("gap", .Fill, .Hug)
-                    if state.saving == 0 { ftll.design.button(mut v, t, "save", "Save PNG", .Construct(.Visual(.Save(row)))) }
-                    ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
+                    if state.saving == 0 { ftll.design.button(mut v, t, "save", t.word("Save PNG"), .Construct(.Visual(.Save(row)))) }
+                    ftll.design.button(mut v, t, "open", t.word("Open"), .Construct(.Visual(.Open(row))))
                 }
             }
         }

@@ -168,44 +168,44 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let rules = app.hub.rules
     if rules.credential is .Some(hook) {
-        ftll.design.heading(mut v, t, "title", "Webhook created")
-        ftll.design.paragraph(mut v, t, "help", "Send a POST request with the secret as a bearer token. Copy the secret before closing this page. You won’t be able to retrieve it later.", t.ink2)
+        ftll.design.heading(mut v, t, "title", t.word("Webhook created"))
+        ftll.design.paragraph(mut v, t, "help", t.word("Send a POST request with the secret as a bearer token. Copy the secret before closing this page. You won’t be able to retrieve it later."), t.ink2)
         if rules.hook_base is .Some(base) {
             ftll.design.paragraph(mut v, t, "url", "$base${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}", t.ink)
-            ftll.design.button(mut v, t, "address", "Copy address", .Hub(.Rule(.CopyHook(false))))
+            ftll.design.button(mut v, t, "address", t.word("Copy address"), .Hub(.Rule(.CopyHook(false))))
         } else {
             ftll.design.paragraph(mut v, t, "path", "On the Construct, use ${ftll.protocol.automation.HOOK_PREFIX}${hook.id.value}", t.ink)
         }
-        ftll.design.button(mut v, t, "token", "Copy secret", .Hub(.Rule(.CopyHook(true))))
-        ftll.design.button(mut v, t, "done", "Done", .Hub(.Rule(.Dismiss)))
+        ftll.design.button(mut v, t, "token", t.word("Copy secret"), .Hub(.Rule(.CopyHook(true))))
+        ftll.design.button(mut v, t, "done", t.word("Done"), .Hub(.Rule(.Dismiss)))
         return
     }
     v.row("head", ui.Box { align: .Center }) { mut v =>
-        ftll.design.heading(mut v, t, "heading", "Automations", app.hub.name)
-        ftll.design.button(mut v, t, "create", if rules.creating { "Cancel" } else { "New automation" }, .Hub(.Rule(.Create)))
+        ftll.design.heading(mut v, t, "heading", t.word("Automations"), app.hub.name)
+        ftll.design.button(mut v, t, "create", if rules.creating { t.word("Cancel") } else { t.word("New automation") }, .Hub(.Rule(.Create)))
     }
     if rules.creating {
-        ftll.design.field(mut v, t, "name", "Automation name", rules.name, |move s| .Hub(.Rule(.Name(move s))))
+        ftll.design.field(mut v, t, "name", t.word("Automation name"), rules.name, |move s| .Hub(.Rule(.Name(move s))))
         v.key(.Escape, ui.Mods {}, .Hub(.Rule(.Create)))
         if rules.editing is .Some(old) {
             ftll.design.paragraph(mut v, t, "details", old.words, t.ink2)
         }
-        ftll.design.segmented(mut v, t, "target", ["Wake", "Start", "Batch", "Continue"], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
+        ftll.design.segmented(mut v, t, "target", [t.word("Wake"), t.word("Start"), t.word("Batch"), t.word("Continue")], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
         if rules.form.target == 2 {
             if rules.trigger == 5 {
-                ftll.design.segmented(mut v, t, "source", ["Fixed items", "Webhook data"], if rules.form.payload { 1 } else { 0 }, 260.0, |i| .Hub(.Rule(.Payload(i == 1))))
+                ftll.design.segmented(mut v, t, "source", [t.word("Fixed items"), t.word("Webhook data")], if rules.form.payload { 1 } else { 0 }, 260.0, |i| .Hub(.Rule(.Payload(i == 1))))
             }
             if rules.trigger == 5 && rules.form.payload {
-                ftll.design.field(mut v, t, "pointer", "JSON pointer to items", rules.form.pointer, |move s| .Hub(.Rule(.Pointer(move s))))
-                ftll.design.label(mut v, t, "root", "Leave empty to use the whole request body.", ftll.design.TEXT_UI, t.ink2)
+                ftll.design.field(mut v, t, "pointer", t.word("JSON pointer to items"), rules.form.pointer, |move s| .Hub(.Rule(.Pointer(move s))))
+                ftll.design.label(mut v, t, "root", t.word("Leave empty to use the whole request body."), ftll.design.TEXT_UI, t.ink2)
             } else {
                 rule_item_view(mut v, t, rules.form)
             }
         }
         if rules.form.target == 3 {
-            ftll.design.field(mut v, t, "thread", "Thread ID", rules.form.thread, |move s| .Hub(.Rule(.Thread(move s))))
+            ftll.design.field(mut v, t, "thread", t.word("Thread ID"), rules.form.thread, |move s| .Hub(.Rule(.Thread(move s))))
         }
-        let triggers = ["Task", "Issue", "PR", "Thread", "Schedule", "Webhook"]
+        let triggers = [t.word("Task"), t.word("Issue"), "PR", t.word("Thread"), t.word("Schedule"), "Webhook"]
         let columns: u64 = if app.hub.width < 545.0 { 3 } else { 6 }
         v.col("triggers", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             for row in 0..(6 / columns) {
@@ -216,22 +216,22 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
         }
         if rules.trigger == 4 { rule_schedule_view(app, mut v) }
         else if rules.trigger == 5 && rules.editing is .Some(old) && old.trigger is .Webhook {
-            ftll.design.label(mut v, t, "hook", "The current webhook secret will still work.", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "hook", t.word("The current webhook secret will still work."), ftll.design.TEXT_UI, t.ink2)
         }
-        else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", "The Construct creates a secret when you save. Copy it on the next page.", t.ink2) }
+        else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", t.word("The Construct creates a secret when you save. Copy it on the next page."), t.ink2) }
         else {
-            let events = ["When a task changes", "When an issue is filed", "When a pull request changes", "When a thread finishes"]
+            let events = [t.word("When a task changes"), t.word("When an issue is filed"), t.word("When a pull request changes"), t.word("When a thread finishes")]
             ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
             rule_filter(mut v, t, rules)
         }
-        ftll.design.field(mut v, t, "message", "Instructions", rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
-        ftll.design.button(mut v, t, "save", if rules.editing.is_some() { "Save changes" } else { "Create automation" }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
+        ftll.design.field(mut v, t, "message", t.word("Instructions"), rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
+        ftll.design.button(mut v, t, "save", if rules.editing.is_some() { t.word("Save changes") } else { t.word("Create automation") }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
         return
     }
     for rule in rules.entries {
         if rule.project != app.hub.project { continue }
         v.col(rule.id.value, ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.heading(mut v, t, "title", rule.name, if rule.paused { "Paused" } else { "Active" })
+            ftll.design.heading(mut v, t, "title", rule.name, if rule.paused { t.word("Paused") } else { t.word("Active") })
             ftll.design.paragraph(mut v, t, "when", rule.words, t.ink2)
             if rule.next is .Some(next) { ftll.design.label(mut v, t, "next", next, ftll.design.TEXT_UI, t.ink2) }
             for fire in rule.fires {
@@ -239,13 +239,13 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
                 if fire.thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
             }
             if rule.trigger is .Webhook {
-                ftll.design.button(mut v, t, "rotate", if rules.rotate == rule.id.value { "Replace current secret" } else { "New secret" }, .Hub(.Rule(.Rotate(rule.id.clone()))))
+                ftll.design.button(mut v, t, "rotate", if rules.rotate == rule.id.value { t.word("Replace current secret") } else { t.word("New secret") }, .Hub(.Rule(.Rotate(rule.id.clone()))))
             }
             v.row("controls", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Rule(.Edit(rule.id.clone()))))
-                ftll.design.button(mut v, t, "pause", if rule.paused { "Resume" } else { "Pause" }, .Hub(.Rule(.Pause(rule.id.clone(), !rule.paused))))
-                ftll.design.button(mut v, t, "run", "Run now", .Hub(.Rule(.Run(rule.id.clone()))))
-                ftll.design.button(mut v, t, "delete", if rules.delete == rule.id.value { "Confirm delete" } else { "Delete" }, .Hub(.Rule(.Delete(rule.id.clone()))))
+                ftll.design.button(mut v, t, "edit", t.word("Edit"), .Hub(.Rule(.Edit(rule.id.clone()))))
+                ftll.design.button(mut v, t, "pause", if rule.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Rule(.Pause(rule.id.clone(), !rule.paused))))
+                ftll.design.button(mut v, t, "run", t.word("Run now"), .Hub(.Rule(.Run(rule.id.clone()))))
+                ftll.design.button(mut v, t, "delete", if rules.delete == rule.id.value { t.word("Confirm delete") } else { t.word("Delete") }, .Hub(.Rule(.Delete(rule.id.clone()))))
             }
         }
     }
@@ -371,13 +371,13 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let form = app.hub.rules.form
     v.col("schedule", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.segmented(mut v, t, "type", ["Interval", "Weekly", "Once"], form.schedule, 285.0) { i => .Hub(.Rule(.Schedule(i))) }
+        ftll.design.segmented(mut v, t, "type", [t.word("Interval"), t.word("Weekly"), t.word("Once")], form.schedule, 285.0) { i => .Hub(.Rule(.Schedule(i))) }
         if form.schedule == 0 {
-            ftll.design.label(mut v, t, "minutes", "Repeat every (minutes)", ftll.design.TEXT_UI, t.ink)
-            ftll.design.field(mut v, t, "every", "Minutes", form.minutes, |move s| .Hub(.Rule(.Minutes(move s))))
+            ftll.design.label(mut v, t, "minutes", t.word("Repeat every (minutes)"), ftll.design.TEXT_UI, t.ink)
+            ftll.design.field(mut v, t, "every", t.word("Minutes"), form.minutes, |move s| .Hub(.Rule(.Minutes(move s))))
         } else {
             if form.schedule == 2 {
-                ftll.design.field(mut v, t, "date", "YYYY-MM-DD", form.date, |move s| .Hub(.Rule(.Date(move s))))
+                ftll.design.field(mut v, t, "date", t.word("YYYY-MM-DD"), form.date, |move s| .Hub(.Rule(.Date(move s))))
             } else {
                 v.row("days", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                     for day in ftll.protocol.automation.Weekday.all() {
@@ -387,12 +387,12 @@ priv fn rule_schedule_view(app: App, mut v: ui.View<Msg>) {
                         v.describe_click_label("${day.short()} selected $selected")
                     }
                 }
-                if form.weekdays.is_empty() { ftll.design.label(mut v, t, "daily", "Every day", ftll.design.TEXT_UI, t.ink2) }
+                if form.weekdays.is_empty() { ftll.design.label(mut v, t, "daily", t.word("Every day"), ftll.design.TEXT_UI, t.ink2) }
             }
             ftll.design.field(mut v, t, "time", "HH:MM", form.time, |move s| .Hub(.Rule(.Time(move s))))
-            ftll.design.field(mut v, t, "zone", "Time zone", form.zone, |move s| .Hub(.Rule(.Zone(move s))))
+            ftll.design.field(mut v, t, "zone", t.word("Time zone"), form.zone, |move s| .Hub(.Rule(.Zone(move s))))
         }
-        ftll.design.button(mut v, t, "preview", "Preview schedule", .Hub(.Rule(.Preview)))
+        ftll.design.button(mut v, t, "preview", t.word("Preview schedule"), .Hub(.Rule(.Preview)))
         if app.hub.rules.preview is .Some(preview) {
             ftll.design.paragraph(mut v, t, "words", preview.words, t.ink)
             for i in 0..preview.next.len() { ftll.design.label(mut v, t, "run-$i", preview.next[i], ftll.design.TEXT_UI, t.ink2) }

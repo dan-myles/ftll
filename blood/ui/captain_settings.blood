@@ -158,12 +158,12 @@ priv fn captain_saved(mut app: App, serial: u64, success: bool) {
 priv fn captain_editor(app: App, mut v: ui.View<Msg>, edit: CaptainEdit) {
     let t = app.theme
     v.scroll("settings", ui.Box { h: .Fill, pad: ui.Insets.all(32.0), gap: 14.0 }) { mut v =>
-        ftll.design.label(mut v, t, "title", if edit.access { "Repositories" } else { "Swarm settings" }, ftll.design.TEXT_TITLE, t.ink)
-        if edit.serial != 0 { ftll.design.paragraph(mut v, t, "busy", "Saving…", t.ink2); return }
+        ftll.design.label(mut v, t, "title", if edit.access { t.word("Repositories") } else { t.word("Swarm settings") }, ftll.design.TEXT_TITLE, t.ink)
+        if edit.serial != 0 { ftll.design.paragraph(mut v, t, "busy", t.word("Saving…"), t.ink2); return }
         if edit.access {
-            ftll.design.paragraph(mut v, t, "summary", "Choose additional repositories this swarm can work in. Its home repository stays available.", t.ink2)
+            ftll.design.paragraph(mut v, t, "summary", t.word("Choose additional repositories this swarm can work in. Its home repository stays available."), t.ink2)
             for p in app.construct.swarm.projects {
-                if p.id == edit.project { ftll.design.row(mut v, t, p.id.value, p.name, ftll.design.Row { meta: "Home" }); continue }
+                if p.id == edit.project { ftll.design.row(mut v, t, p.id.value, p.name, ftll.design.Row { meta: t.word("Home") }); continue }
                 v.row(p.id.value, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                     ftll.design.label(mut v, t, "name", p.name, ftll.design.TEXT_UI, t.ink)
                     v.spacer("fill", .Fill, .Hug)
@@ -172,30 +172,30 @@ priv fn captain_editor(app: App, mut v: ui.View<Msg>, edit: CaptainEdit) {
             }
         } else if edit.confirm_delete {
             ftll.design.paragraph(mut v, t, "warning", "Delete ${edit.name}, its Drive and its chat? The agents’ threads will remain. You can’t undo this.", t.ink)
-            ftll.design.button(mut v, t, "delete", "Delete swarm and chat", .Construct(.Captain(.Confirm(edit.captain.clone()))))
+            ftll.design.button(mut v, t, "delete", t.word("Delete swarm and chat"), .Construct(.Captain(.Confirm(edit.captain.clone()))))
         } else {
-            ftll.design.field(mut v, t, "name", "Name", edit.name, |move text| .Construct(.Captain(.Name(move text))))
-            ftll.design.field(mut v, t, "goal", "Goal", edit.goal, |move text| .Construct(.Captain(.Goal(move text))))
-            ftll.design.field(mut v, t, "model", "Model", edit.model, |move text| .Construct(.Captain(.Model(move text))))
-            ftll.design.field(mut v, t, "wakes", "Wakes per hour", edit.wakes, |move text| .Construct(.Captain(.Wakes(move text))))
-            ftll.design.paragraph(mut v, t, "hint", "Empty settings keep their current values.", t.ink2)
-            ftll.design.button(mut v, t, "advanced", if edit.advanced { "Hide advanced settings" } else { "Advanced settings" }, .Construct(.Captain(.Advanced)))
+            ftll.design.field(mut v, t, "name", t.word("Name"), edit.name, |move text| .Construct(.Captain(.Name(move text))))
+            ftll.design.field(mut v, t, "goal", t.word("Goal"), edit.goal, |move text| .Construct(.Captain(.Goal(move text))))
+            ftll.design.field(mut v, t, "model", t.word("Model"), edit.model, |move text| .Construct(.Captain(.Model(move text))))
+            ftll.design.field(mut v, t, "wakes", t.word("Wakes per hour"), edit.wakes, |move text| .Construct(.Captain(.Wakes(move text))))
+            ftll.design.paragraph(mut v, t, "hint", t.word("Empty settings keep their current values."), t.ink2)
+            ftll.design.button(mut v, t, "advanced", if edit.advanced { t.word("Hide advanced settings") } else { t.word("Advanced settings") }, .Construct(.Captain(.Advanced)))
             if edit.advanced {
-                ftll.design.field(mut v, t, "fallback", "Fallback model", edit.fallback, |move text| .Construct(.Captain(.Fallback(move text))))
-                ftll.design.field(mut v, t, "workers", "Worker models, separated by commas", edit.workers, |move text| .Construct(.Captain(.Workers(move text))))
-                ftll.design.field(mut v, t, "hours", "Hours per session", edit.hours, |move text| .Construct(.Captain(.Hours(move text))))
-                ftll.design.field(mut v, t, "turns", "Turns per session", edit.turns, |move text| .Construct(.Captain(.Turns(move text))))
+                ftll.design.field(mut v, t, "fallback", t.word("Fallback model"), edit.fallback, |move text| .Construct(.Captain(.Fallback(move text))))
+                ftll.design.field(mut v, t, "workers", t.word("Worker models, separated by commas"), edit.workers, |move text| .Construct(.Captain(.Workers(move text))))
+                ftll.design.field(mut v, t, "hours", t.word("Hours per session"), edit.hours, |move text| .Construct(.Captain(.Hours(move text))))
+                ftll.design.field(mut v, t, "turns", t.word("Turns per session"), edit.turns, |move text| .Construct(.Captain(.Turns(move text))))
                 captain_hosts(app, mut v, edit.project, edit.machines)
             }
         }
         v.row("actions", ui.Box { gap: 10.0 }) { mut v =>
-            if !edit.confirm_delete { ftll.design.button(mut v, t, "save", "Save", .Construct(.Captain(.Save)), ftll.design.Button { tone: .Primary }) }
-            ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Captain(.Cancel)))
+            if !edit.confirm_delete { ftll.design.button(mut v, t, "save", t.word("Save"), .Construct(.Captain(.Save)), ftll.design.Button { tone: .Primary }) }
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Construct(.Captain(.Cancel)))
         }
         if !edit.access && !edit.confirm_delete {
             ftll.design.rule(mut v, t, "line")
-            ftll.design.button(mut v, t, "demote", "Make it a thread", .Construct(.Captain(.Demote)))
-            ftll.design.button(mut v, t, "remove", "Delete swarm…", .Construct(.Captain(.Delete)))
+            ftll.design.button(mut v, t, "demote", t.word("Make it a thread"), .Construct(.Captain(.Demote)))
+            ftll.design.button(mut v, t, "remove", t.word("Delete swarm…"), .Construct(.Captain(.Delete)))
         }
     }
 }
@@ -225,8 +225,8 @@ priv fn captain_hosts(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Proj
     }
     if hosts.is_empty() { return }
     let t = app.theme
-    ftll.design.label(mut v, t, "hosts", "Run on", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.paragraph(mut v, t, "scope", if selected.is_empty() { "Any eligible machine can run this swarm." } else { "Only the selected machines can run this swarm." }, t.ink2)
+    ftll.design.label(mut v, t, "hosts", t.word("Run on"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.paragraph(mut v, t, "scope", if selected.is_empty() { t.word("Any eligible machine can run this swarm.") } else { t.word("Only the selected machines can run this swarm.") }, t.ink2)
     for id in hosts {
         let action: Msg = .Construct(.Captain(.Machine(id.clone())))
         side_toggle(mut v, t, "host-${id.value}", id.value, selected.contains(id), move action)

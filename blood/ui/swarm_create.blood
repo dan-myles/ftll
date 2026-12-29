@@ -8,7 +8,7 @@ priv fn swarm_goal(mut v: ui.View<Msg>, t: ftll.design.Theme, e: PromptEditor) {
     let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CONTROL,
         border: .Some(t.line), border_w: 1.0 })
     v.col("goal", ui.Box { h: .Fixed(100.0), style }) { mut v =>
-        let hint = "What should this swarm do?"
+        let hint = t.word("What should this swarm do?")
         draft_paint(e, mut v, t, hint)
         let clear = ui.Color.clear()
         let input = v.style(ui.Style { bg: .Some(clear), pressed_bg: .Some(clear), hover_bg: .Some(clear),
@@ -21,8 +21,8 @@ priv fn swarm_goal(mut v: ui.View<Msg>, t: ftll.design.Theme, e: PromptEditor) {
 
 priv fn swarm_hosts(mut v: ui.View<Msg>, t: ftll.design.Theme, page: SwarmPage, lead: bool) {
     let key = if lead { "chat" } else { "agents" }
-    ftll.design.label(mut v, t, "$key-label", if lead { "Its chat runs on" } else { "Its agents run on" }, ftll.design.TEXT_UI_STRONG, t.ink)
-    let hosts: Vec<str> = ["Any machine"]
+    ftll.design.label(mut v, t, "$key-label", if lead { t.word("Its chat runs on") } else { t.word("Its agents run on") }, ftll.design.TEXT_UI_STRONG, t.ink)
+    let hosts: Vec<str> = [t.word("Any machine")]
     for p in page.projects {
         if p.id.value == page.project {
             for copy in p.checkouts { hosts.push(copy.machine.value.clone()) }
@@ -59,11 +59,11 @@ priv fn swarm_form(app: App, mut v: ui.View<Msg>) {
     let page = app.construct.swarm
     let t = app.theme
     let promoting = page.promote.is_some()
-    ftll.design.label(mut v, t, "name-label", "Name", ftll.design.TEXT_UI_STRONG, t.ink)
-    ftll.design.field(mut v, t, "name", "Swarm name", page.name, |move name| .Construct(.Swarm(.Name(move name))))
+    ftll.design.label(mut v, t, "name-label", t.word("Name"), ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.field(mut v, t, "name", t.word("Swarm name"), page.name, |move name| .Construct(.Swarm(.Name(move name))))
     if !promoting && page.selected.is_empty() {
-        ftll.design.label(mut v, t, "home", "Home repo", ftll.design.TEXT_UI_STRONG, t.ink)
-        let label = for p in page.projects { if p.id.value == page.project { break p.name.clone() } } else { "Choose a repository" }
+        ftll.design.label(mut v, t, "home", t.word("Home repo"), ftll.design.TEXT_UI_STRONG, t.ink)
+        let label = for p in page.projects { if p.id.value == page.project { break p.name.clone() } } else { t.word("Choose a repository") }
         swarm_choice(mut v, t, "repo", label, .PickRepo)
         if page.picking {
             for p in page.projects {
@@ -73,32 +73,32 @@ priv fn swarm_form(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    ftll.design.label(mut v, t, "goal-label", "Goal", ftll.design.TEXT_UI_STRONG, t.ink)
+    ftll.design.label(mut v, t, "goal-label", t.word("Goal"), ftll.design.TEXT_UI_STRONG, t.ink)
     swarm_goal(mut v, t, page.goal)
-    let fallback = if app.prompts.model is .Some(model) { "$model (default)" } else { "The machine’s default" }
+    let fallback = if app.prompts.model is .Some(model) { "$model (default)" } else { t.word("The machine’s default") }
     if promoting {
-        ftll.design.paragraph(mut v, t, "keep", "The lead keeps this thread’s history, machine and model.", t.ink2)
+        ftll.design.paragraph(mut v, t, "keep", t.word("The lead keeps this thread’s history, machine and model."), t.ink2)
     } else if page.selected.is_empty() {
-        ftll.design.label(mut v, t, "lead-label", "Lead agent", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.label(mut v, t, "lead-label", t.word("Lead agent"), ftll.design.TEXT_UI_STRONG, t.ink)
         let name = for m in page.models { if m.id == page.model { break m.name.clone() } }
             else { if page.model.is_empty() { fallback.clone() } else { page.model.clone() } }
         swarm_choice(mut v, t, "choose-model", name, .PickModel)
         if page.choosing_model {
             ftll.design.row(mut v, t, "default", fallback, ftll.design.Row { selected: page.model.is_empty() })
             v.on_click(.Construct(.Swarm(.Model(""))))
-            if page.models_request != 0 { ftll.design.label(mut v, t, "loading", "Loading models…", ftll.design.TEXT_UI, t.ink2) }
+            if page.models_request != 0 { ftll.design.label(mut v, t, "loading", t.word("Loading models…"), ftll.design.TEXT_UI, t.ink2) }
             for m in page.models {
                 ftll.design.row(mut v, t, "model-${m.id}", m.name, ftll.design.Row { selected: m.id == page.model })
                 v.on_click(.Construct(.Swarm(.Model(m.id.clone()))))
             }
         }
-        ftll.design.button(mut v, t, "machines", if page.placement { "Hide machines" } else { "Machines" },
+        ftll.design.button(mut v, t, "machines", if page.placement { t.word("Hide machines") } else { t.word("Machines") },
             .Construct(.Swarm(.Placement)), ftll.design.Button { tone: .Quiet })
     }
     if !page.placement { return }
     if !promoting {
         swarm_hosts(mut v, t, page, true)
-        ftll.design.label(mut v, t, "model-label", "Model", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.label(mut v, t, "model-label", t.word("Model"), ftll.design.TEXT_UI_STRONG, t.ink)
         ftll.design.field(mut v, t, "model", fallback, page.model, |move model| .Construct(.Swarm(.Model(move model))))
     }
     swarm_hosts(mut v, t, page, false)
@@ -127,18 +127,18 @@ priv fn swarm_create_sheet(app: App, mut v: ui.View<Msg>) {
                 style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane, 3.0) }) }) { mut v =>
                 let promoting = page.promote.is_some()
                 v.row("header", ui.Box { align: .Center }) { mut v =>
-                    ftll.design.label(mut v, t, "title", if promoting { "Make this thread a swarm" } else { "New swarm" }, ftll.design.TEXT_TITLE, t.ink)
+                    ftll.design.label(mut v, t, "title", if promoting { t.word("Make this thread a swarm") } else { t.word("New swarm") }, ftll.design.TEXT_TITLE, t.ink)
                     v.spacer("gap", .Fill, .Hug)
-                    if !busy { icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .Construct(.Swarm(.Dismiss))) }
+                    if !busy { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Construct(.Swarm(.Dismiss))) }
                 }
-                if busy { ftll.design.paragraph(mut v, t, "busy", "Creating swarm…", t.ink2); return }
+                if busy { ftll.design.paragraph(mut v, t, "busy", t.word("Creating swarm…"), t.ink2); return }
                 v.scroll("fields", ui.Box { max_h: height, gap: if page.placement { 10.0 } else { 16.0 } }) { mut v => swarm_form(app, mut v) }
                 if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
                 ftll.design.rule(mut v, t, "edge")
                 v.row("actions", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
                     v.spacer("gap", .Fill, .Hug)
-                    ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Swarm(.Dismiss)), ftll.design.Button { tone: .Quiet, hint: "esc" })
-                    ftll.design.button(mut v, t, "save", if promoting { "Make a swarm" } else { "Create swarm" }, .Construct(.Swarm(.Save)), ftll.design.Button { tone: .Primary })
+                    ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Construct(.Swarm(.Dismiss)), ftll.design.Button { tone: .Quiet, hint: "esc" })
+                    ftll.design.button(mut v, t, "save", if promoting { t.word("Make a swarm") } else { t.word("Create swarm") }, .Construct(.Swarm(.Save)), ftll.design.Button { tone: .Primary })
                 }
             }
         }

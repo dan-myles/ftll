@@ -11,9 +11,9 @@ priv fn brief_group(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, lines
                 ftll.design.paragraph(mut v, t, "line", lines[i].text, t.ink)
             }
             if decision {
-                ftll.design.button(mut v, t, "review", "Review request", .Navigate(Route { area: .Files, path: "inbox" }))
+                ftll.design.button(mut v, t, "review", t.word("Review request"), .Navigate(Route { area: .Files, path: "inbox" }))
             } else if lines[i].thread is .Some(thread) {
-                ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(thread.clone()))
+                ftll.design.button(mut v, t, "thread", t.word("Open thread"), .WatchThread(thread.clone()))
             }
         }
     }
@@ -26,11 +26,11 @@ priv fn construct_brief(app: App, mut v: ui.View<Msg>, brief: ftll.protocol.Queu
     let duration = if minutes < 60 { "$minutes min" } else if minutes == 60 { "1 hour" }
         else if minutes % 60 == 0 { "${minutes / 60} hours" } else { "${minutes / 60} h ${minutes % 60} min" }
     v.scroll("brief", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets { right: 52.0, bottom: 24.0 } }) { mut v =>
-        ftll.design.label(mut v, t, "title", if brief.dnd ?? false { "While you were away" } else { "Since you left" }, ftll.design.FONT_DISPLAY, t.ink)
+        ftll.design.label(mut v, t, "title", if brief.dnd ?? false { t.word("While you were away") } else { t.word("Since you left") }, ftll.design.FONT_DISPLAY, t.ink)
         ftll.design.label(mut v, t, "time", "Away for $duration", ftll.design.TEXT_UI, t.ink2)
         v.row("author", ui.Box { gap: 8.0, align: .Center, pad: ui.Insets.xy(0.0, 10.0) }) { mut v =>
             if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "mark", mark, 32.0) }
-            ftll.design.label(mut v, t, "name", "Construct", ftll.design.TEXT_READ_STRONG, t.ink)
+            ftll.design.label(mut v, t, "name", t.word("Construct"), ftll.design.TEXT_READ_STRONG, t.ink)
         }
         let counts: Vec<str> = []
         if !brief.completed.is_empty() { counts.push("${brief.completed.len()} finished") }
@@ -40,18 +40,18 @@ priv fn construct_brief(app: App, mut v: ui.View<Msg>, brief: ftll.protocol.Queu
         if !brief.merged.is_empty() { counts.push("${brief.merged.len()} merged") }
         if !brief.unread.is_empty() { counts.push("${brief.unread.len()} unread") }
         ftll.design.paragraph(mut v, t, "summary", std.text.join(counts, " · "), t.ink, ftll.design.TEXT_UI)
-        brief_group(mut v, t, "Needs you", brief.decisions, full)
-        brief_group(mut v, t, "Finished", brief.completed, full)
-        brief_group(mut v, t, "Reported", brief.failed, full)
-        brief_group(mut v, t, "Blocked", brief.blocked, full)
+        brief_group(mut v, t, t.word("Needs you"), brief.decisions, full)
+        brief_group(mut v, t, t.word("Finished"), brief.completed, full)
+        brief_group(mut v, t, t.word("Reported"), brief.failed, full)
+        brief_group(mut v, t, t.word("Blocked"), brief.blocked, full)
         if full || (brief.failed.is_empty() && brief.blocked.is_empty()) {
-            brief_group(mut v, t, "Merged", brief.merged, full)
-            brief_group(mut v, t, "Unread", brief.unread, full)
+            brief_group(mut v, t, t.word("Merged"), brief.merged, full)
+            brief_group(mut v, t, t.word("Unread"), brief.unread, full)
         }
         v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-            ftll.design.button(mut v, t, "brief", if full { "Summary" } else { "Read full brief" }, .Construct(.FullBrief))
-            ftll.design.button(mut v, t, "chat", "Open the chat", .Construct(.ReadBrief(false)), ftll.design.Button { tone: .Quiet })
-            ftll.design.button(mut v, t, "dismiss", "Dismiss", .Construct(.ReadBrief(true)), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "brief", if full { t.word("Summary") } else { t.word("Read full brief") }, .Construct(.FullBrief))
+            ftll.design.button(mut v, t, "chat", t.word("Open the chat"), .Construct(.ReadBrief(false)), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), .Construct(.ReadBrief(true)), ftll.design.Button { tone: .Quiet })
         }
     }
 }

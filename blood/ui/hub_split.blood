@@ -5,10 +5,10 @@ namespace ftll.ui
 priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     v.row("head", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
-        ftll.design.label(mut v, t, "title", "Overview", ftll.design.TEXT_UI_STRONG, t.ink)
+        ftll.design.label(mut v, t, "title", t.word("Overview"), ftll.design.TEXT_UI_STRONG, t.ink)
         v.spacer("fill", .Fill, .Hug)
-        ftll.design.button(mut v, t, "open", "Open overview", .Navigate(Route { area: .Hub, path: "overview" }))
-        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close overview", .CloseArea(.Panel))
+        ftll.design.button(mut v, t, "open", t.word("Open overview"), .Navigate(Route { area: .Hub, path: "overview" }))
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close overview"), .CloseArea(.Panel))
     }
     ftll.design.rule(mut v, t, "line")
     v.scroll("summary", ui.Box { h: .Fill, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
@@ -17,8 +17,8 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
             let count: u64 = 0
             for ticket in app.files.inbox.rows {
                 if !project_ticket(app, ticket) { continue }
-                if count == 0 { ftll.design.heading(mut v, t, "outbox", "Outbox") }
-                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: "Answer" })
+                if count == 0 { ftll.design.heading(mut v, t, "outbox", t.word("Outbox")) }
+                ftll.design.row(mut v, t, "ticket-${ticket.revision}", ticket.title, ftll.design.Row { status: .Some(.Waiting), meta: t.word("Answer") })
                 v.on_click(.Hub(.Ticket(ticket.revision)))
                 count += 1
                 if count == 3 { break }
@@ -27,15 +27,15 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
             hub_activity(app, mut v, hub, "usage")
             project_batch_cards(app, mut v, hub.project)
             hub_workers(app, mut v, hub)
-            ftll.design.button(mut v, t, "automations", "Automations", .Navigate(Route { area: .Hub, path: "automations" }))
+            ftll.design.button(mut v, t, "automations", t.word("Automations"), .Navigate(Route { area: .Hub, path: "automations" }))
             if hub.pm is .Some(pm) && pm == app.thread {
-                ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.models.id.clone() })
+                ftll.design.row(mut v, t, "model", t.word("Model"), ftll.design.Row { meta: app.models.id.clone() })
                 v.on_click(.Picker(.Model))
             }
             let rows = app.hub.activity.rows
             if !rows.is_empty() {
                 v.col("recent", ui.Box {}) { mut v =>
-                    ftll.design.heading(mut v, t, "heading", "Recent activity")
+                    ftll.design.heading(mut v, t, "heading", t.word("Recent activity"))
                     for i in 0..std.num.min(rows.len(), 4) {
                         let event = rows[i]
                         ftll.design.rule(mut v, t, "line-$i")
@@ -46,12 +46,12 @@ priv fn hub_chat_summary(app: App, mut v: ui.View<Msg>) {
             }
             if hub.settings.goal is .Some(goal) { ftll.design.paragraph(mut v, t, "goal", goal, t.ink2) }
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                if !hub.paused { ftll.design.button(mut v, t, "wake", "Wake now", .Hub(.Wake)) }
-                ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
+                if !hub.paused { ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Hub(.Wake)) }
+                ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))
             }
             return
         }
-        ftll.design.paragraph(mut v, t, "unavailable", "This thread no longer belongs to the swarm.", t.ink2)
+        ftll.design.paragraph(mut v, t, "unavailable", t.word("This thread no longer belongs to the swarm."), t.ink2)
     }
 }
 
@@ -59,9 +59,9 @@ priv fn hub_alert(mut v: ui.View<Msg>, t: ftll.design.Theme, hub: ftll.protocol.
     let .Some(alert) = hub.alert else { return }
     let stopped = alert.kind.stops()
     ftll.design.card(mut v, t, "alert") { mut v =>
-        if stopped { ftll.design.label(mut v, t, "state", "Waiting on you", ftll.design.TEXT_UI_STRONG, t.signal) }
+        if stopped { ftll.design.label(mut v, t, "state", t.word("Waiting on you"), ftll.design.TEXT_UI_STRONG, t.signal) }
         ftll.design.paragraph(mut v, t, "reason", alert.message, t.ink)
-        ftll.design.button(mut v, t, "reset", if stopped { "Resume" } else { "Dismiss" },
+        ftll.design.button(mut v, t, "reset", if stopped { t.word("Resume") } else { t.word("Dismiss") },
             .Hub(.ResetAlert(hub.project.clone(), alert.at_)), ftll.design.Button { tone: if stopped { .Primary } else { .Quiet } })
     }
 }
@@ -73,7 +73,7 @@ priv fn hub_limit(spare: f32) -> f32 {
 
 priv fn hub_chat_tabs(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let labels = ["Overview", "Threads", "Memory", "Board", "Artifacts", "Automations", "Chat"]
+    let labels = [t.word("Overview"), t.word("Threads"), t.word("Memory"), t.word("Board"), t.word("Artifacts"), t.word("Automations"), "Chat"]
     let paths = ["overview", "threads", "memory", "board", "artifacts", "automations", "chat"]
     let width = thread_width(app, v.width())
     v.row("hub-tabs", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X1, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>

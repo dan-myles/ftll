@@ -250,7 +250,7 @@ priv fn board_drop(ev: ui.DragEvent, lane: u64, index: u64, columns: u64, height
 
 priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board.BoardPage) {
     let t = app.theme
-    let names = ["Ready", "Running", "Review", "Blocked", "Done", "Cancelled"]
+    let names = [t.word("Ready"), t.word("Running"), t.word("Review"), t.word("Blocked"), t.word("Done"), t.word("Cancelled")]
     let targets: Vec<Option<ftll.protocol.hub.board.TaskStatus>> = [.Some(.Todo), .None, .None, .None, .Some(.Done), .Some(.Cancelled)]
     let lanes: Vec<Vec<u64>> = [[], [], [], [], [], []]
     for i in 0..page.tasks.len() { lanes[board_lane(page.tasks[i])].push(i) }
@@ -286,8 +286,8 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                         for index in 0..lanes[lane].len() {
                             let task = page.tasks[lanes[lane][index]]
                             let meta = if task.lease is .Some(lease) { "${lease.title} · ${lease.machine.value}" }
-                                else if task.review is .Some(review) { if review.waiting == .Some(true) { "Waiting for your grant" } else { "Round ${review.round} of ${review.cap}" } }
-                                else if lane == 3 { "Waiting for dependencies" } else if task.status.settled() { task.status.words() } else { "Unassigned" }
+                                else if task.review is .Some(review) { if review.waiting == .Some(true) { t.word("Waiting for your grant") } else { "Round ${review.round} of ${review.cap}" } }
+                                else if lane == 3 { t.word("Waiting for dependencies") } else if task.status.settled() { task.status.words() } else { t.word("Unassigned") }
                             v.col("card-${task.seq}", ui.Box { h: .Fixed(108.0), gap: ftll.design.SPACE_X2, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                                 ftll.design.rule(mut v, t, "rule")
                                 ftll.design.label(mut v, t, "id", "#${task.seq}", ftll.design.TEXT_CAPTION, t.ink3)
@@ -346,16 +346,16 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
     if b.pending == 0 { v.key(.Escape, ui.Mods {}, .Hub(.Board(.Cancel))) }
     let task = b.query.tab == .Tasks && b.query.open.is_none()
     v.row("header", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "heading", if task { "New task" } else if b.answer.is_some() { "Reply" } else { "New post" }, ftll.design.TEXT_TITLE, t.ink)
+        ftll.design.label(mut v, t, "heading", if task { t.word("New task") } else if b.answer.is_some() { t.word("Reply") } else { t.word("New post") }, ftll.design.TEXT_TITLE, t.ink)
         v.spacer("gap", .Fill, .Hug)
-        if b.pending == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .Hub(.Board(.Cancel))) }
+        if b.pending == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .Hub(.Board(.Cancel))) }
     }
     if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem, t.failure) }
     if task {
-        ftll.design.field(mut v, t, "title", "Task title", b.title, |move text| .Hub(.Board(.Title(move text))))
+        ftll.design.field(mut v, t, "title", t.word("Task title"), b.title, |move text| .Hub(.Board(.Title(move text))))
     }
     if !task && b.answer.is_none() {
-        ftll.design.field(mut v, t, "channel", "Channel", b.channel, |move text| .Hub(.Board(.Destination(move text))))
+        ftll.design.field(mut v, t, "channel", t.word("Channel"), b.channel, |move text| .Hub(.Board(.Destination(move text))))
     }
     if b.answer is .Some(post) {
         ftll.design.heading(mut v, t, "reply", "Reply to ${post.author}", post.channel)
@@ -364,16 +364,16 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
     hub_editor(mut v, t, b.editor, .Board)
     v.key(.Enter, ui.Mods { cmd: true }, .Hub(.Board(.Send)))
     if task {
-        ftll.design.segmented(mut v, t, "priority", ["Urgent", "High", "Normal", "Low"], b.priority, 300.0) { i => .Hub(.Board(.Priority(i))) }
-        ftll.design.field(mut v, t, "labels", "Labels separated by commas", b.labels, |move text| .Hub(.Board(.Labels(move text))))
-        ftll.design.field(mut v, t, "deps", "Depends on task numbers", b.depends, |move text| .Hub(.Board(.Depends(move text))))
-        ftll.design.field(mut v, t, "links", "Artifact slugs separated by commas", b.artifacts, |move text| .Hub(.Board(.Artifacts(move text))))
+        ftll.design.segmented(mut v, t, "priority", [t.word("Urgent"), t.word("High"), "Normal", t.word("Low")], b.priority, 300.0) { i => .Hub(.Board(.Priority(i))) }
+        ftll.design.field(mut v, t, "labels", t.word("Labels separated by commas"), b.labels, |move text| .Hub(.Board(.Labels(move text))))
+        ftll.design.field(mut v, t, "deps", t.word("Depends on task numbers"), b.depends, |move text| .Hub(.Board(.Depends(move text))))
+        ftll.design.field(mut v, t, "links", t.word("Artifact slugs separated by commas"), b.artifacts, |move text| .Hub(.Board(.Artifacts(move text))))
     }
     ftll.design.rule(mut v, t, "divider")
     v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
         if b.pending == 0 {
-            ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Board(.Cancel)))
-            ftll.design.button(mut v, t, "send", if task { "Create task" } else if b.answer.is_some() { "Reply" } else { "Post" }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.Board(.Cancel)))
+            ftll.design.button(mut v, t, "send", if task { t.word("Create task") } else if b.answer.is_some() { t.word("Reply") } else { t.word("Post") }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
         }
     }
 }
@@ -385,7 +385,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
     let tasks = q.tab == .Tasks
     if q.open.is_some() {
         if !b.compose { v.key(.Escape, ui.Mods {}, .Hub(.Board(.Open(.None)))) }
-        ftll.design.button(mut v, t, "back", "Back to board", .Hub(.Board(.Open(.None))))
+        ftll.design.button(mut v, t, "back", t.word("Back to board"), .Hub(.Board(.Open(.None))))
         if b.page is .Some(page) && page.detail is .Some(detail) {
             let task = detail.task
             ftll.design.heading(mut v, t, "task", task.title, "#${task.seq}")
@@ -405,7 +405,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                 v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
             }
             for art in detail.artifacts {
-                ftll.design.row(mut v, t, "artifact-${art.slug}", art.title.clone() ?? art.slug.clone(), ftll.design.Row { detail: "Linked artifact" })
+                ftll.design.row(mut v, t, "artifact-${art.slug}", art.title.clone() ?? art.slug.clone(), ftll.design.Row { detail: t.word("Linked artifact") })
                 v.on_click(.Navigate(Route { area: .Hub, path: "artifacts/${art.slug}" }))
             }
             v.row("move", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -414,18 +414,18 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                 }
             }
             if task.review is .Some(review) && review.waiting == .Some(true) {
-                ftll.design.button(mut v, t, "grant", "Grant review", .Hub(.Board(.Grant(task.seq, review.ask))))
+                ftll.design.button(mut v, t, "grant", t.word("Grant review"), .Hub(.Board(.Grant(task.seq, review.ask))))
                 let ask = (task.seq, review.round, review.ask, task.updated_at)
-                ftll.design.field(mut v, t, "feedback", "Changes needed", b.body, |move text| .Hub(.Board(.Body(ask, move text))))
+                ftll.design.field(mut v, t, "feedback", t.word("Changes needed"), b.body, |move text| .Hub(.Board(.Body(ask, move text))))
                 if !b.body.is_empty() {
                     if b.feedback_for != .Some(ask) {
-                        ftll.design.paragraph(mut v, t, "stale", "The review changed while you were writing. Clear your draft before responding to the new request.", t.failure)
-                    } else { ftll.design.button(mut v, t, "changes", "Request changes", .Hub(.Board(.Changes))) }
+                        ftll.design.paragraph(mut v, t, "stale", t.word("The review changed while you were writing. Clear your draft before responding to the new request."), t.failure)
+                    } else { ftll.design.button(mut v, t, "changes", t.word("Request changes"), .Hub(.Board(.Changes))) }
                 }
             }
-            ftll.design.button(mut v, t, "post", "Add post", .Hub(.Board(.Compose(.None))))
+            ftll.design.button(mut v, t, "post", t.word("Add post"), .Hub(.Board(.Compose(.None))))
         } else if b.page.is_some() {
-            ftll.design.paragraph(mut v, t, "gone", "This task is no longer available.", t.ink2)
+            ftll.design.paragraph(mut v, t, "gone", t.word("This task is no longer available."), t.ink2)
         }
         return
     }
@@ -436,27 +436,27 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
     }
     v.row("heading", ui.Box { align: .Center }) { mut v =>
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.label(mut v, t, "title", "Board", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            ftll.design.label(mut v, t, "title", t.word("Board"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
             ftll.design.label(mut v, t, "project", app.hub.name, ftll.design.FONT_BODY, t.ink2)
         }
-        ftll.design.button(mut v, t, "new", if tasks { "New task" } else { "New post" }, .Hub(.Board(.Compose(.None))), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "new", if tasks { t.word("New task") } else { t.word("New post") }, .Hub(.Board(.Compose(.None))), ftll.design.Button { tone: .Primary })
     }
     let stacked = app.hub.width < 390.0
     v.row("filters", ui.Box {}) { mut v =>
-        ftll.design.segmented(mut v, t, "tab", ["Tasks", "Posts"], if tasks { 0 } else { 1 }, 126.0) { i => .Hub(.Board(.Tab(i))) }
+        ftll.design.segmented(mut v, t, "tab", [t.word("Tasks"), t.word("Posts")], if tasks { 0 } else { 1 }, 126.0) { i => .Hub(.Board(.Tab(i))) }
         v.spacer("space", .Fill, .Hug)
         if tasks && !stacked {
             let sort: u64 = match q.sort { .Priority => 0, .Newest => 1, .Updated => 2 }
-            ftll.design.segmented(mut v, t, "sort", ["Priority", "Newest", "Updated"], sort, 228.0) { i => .Hub(.Board(.Sort(i))) }
+            ftll.design.segmented(mut v, t, "sort", [t.word("Priority"), t.word("Newest"), t.word("Updated")], sort, 228.0) { i => .Hub(.Board(.Sort(i))) }
         }
     }
     if tasks && stacked {
         let sort: u64 = match q.sort { .Priority => 0, .Newest => 1, .Updated => 2 }
-        ftll.design.segmented(mut v, t, "sort", ["Priority", "Newest", "Updated"], sort, 228.0) { i => .Hub(.Board(.Sort(i))) }
+        ftll.design.segmented(mut v, t, "sort", [t.word("Priority"), t.word("Newest"), t.word("Updated")], sort, 228.0) { i => .Hub(.Board(.Sort(i))) }
     }
     let .Some(page) = b.page else {
-        if app.hub.problem.is_empty() { ftll.design.label(mut v, t, "loading", "Loading board…", ftll.design.TEXT_UI, t.ink2) }
+        if app.hub.problem.is_empty() { ftll.design.label(mut v, t, "loading", t.word("Loading board…"), ftll.design.TEXT_UI, t.ink2) }
         return
     }
     if tasks {
@@ -472,10 +472,10 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             }
             board_facets(app, mut v, "labels", labels)
         }
-        if page.tasks.is_empty() { ftll.design.label(mut v, t, "empty", "No tasks match these filters.", ftll.design.TEXT_UI, t.ink2) }
+        if page.tasks.is_empty() { ftll.design.label(mut v, t, "empty", t.word("No tasks match these filters."), ftll.design.TEXT_UI, t.ink2) }
         else { board_cards(app, mut v, page) }
     } else {
-        let channels: Vec<BoardFacet> = [BoardFacet { text: "All", on: q.channel.is_none(), action: .Channel("") }]
+        let channels: Vec<BoardFacet> = [BoardFacet { text: t.word("All"), on: q.channel.is_none(), action: .Channel("") }]
         for channel in page.channels {
             channels.push(BoardFacet { text: channel.clone(), on: q.channel == .Some(channel.clone()), action: .Channel(channel.clone()) })
         }
@@ -490,7 +490,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             v.col("post-${post.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.heading(mut v, t, "author", post.author, post.channel)
                 ftll.design.paragraph(mut v, t, "body", post.body, t.ink)
-                ftll.design.button(mut v, t, "reply", "Reply", .Hub(.Board(.Compose(.Some(post.id)))))
+                ftll.design.button(mut v, t, "reply", t.word("Reply"), .Hub(.Board(.Compose(.Some(post.id)))))
                 if keys {
                     v.on_key(.Enter, ui.Mods {}, .Hub(.Board(.Compose(.Some(post.id)))))
                     if i > 0 { v.on_key(.Up, ui.Mods {}, .Hub(.BoardFocus(board_post_id(root, page.posts[i-1].id)))) }
@@ -504,8 +504,8 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
         if q.offset + q.limit < page.total { v.key(.Right, ui.Mods { opt: true }, .Hub(.Board(.Page(q.offset + q.limit)))) }
     }
     v.row("pager", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        if q.offset >= q.limit { ftll.design.button(mut v, t, "prev", "Previous", .Hub(.Board(.Page(q.offset - q.limit)))) }
-        if q.offset + q.limit < page.total { ftll.design.button(mut v, t, "next", "Next", .Hub(.Board(.Page(q.offset + q.limit)))) }
+        if q.offset >= q.limit { ftll.design.button(mut v, t, "prev", t.word("Previous"), .Hub(.Board(.Page(q.offset - q.limit)))) }
+        if q.offset + q.limit < page.total { ftll.design.button(mut v, t, "next", t.word("Next"), .Hub(.Board(.Page(q.offset + q.limit)))) }
     }
 }
 
@@ -533,7 +533,7 @@ priv fn board_facets(app: App, mut v: ui.View<Msg>, key: str, items: [BoardFacet
     let start: u64 = 0
     while start < items.len() {
         let end = start
-        let used: f32 = if start == 0 && key == "labels" { v.measure_text("Labels", t.font(ftll.design.TEXT_CAPTION)) + ftll.design.SPACE_X2 } else { 0.0 }
+        let used: f32 = if start == 0 && key == "labels" { v.measure_text(t.word("Labels"), t.font(ftll.design.TEXT_CAPTION)) + ftll.design.SPACE_X2 } else { 0.0 }
         while end < items.len() {
             let width = v.measure_text(items[end].text, t.font(ftll.design.TEXT_UI)) + 3.0 * ftll.design.SPACE_X2
             if end > start && used + width > maximum { break }
@@ -541,7 +541,7 @@ priv fn board_facets(app: App, mut v: ui.View<Msg>, key: str, items: [BoardFacet
             end += 1
         }
         v.row("$key-$start", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            if start == 0 && key == "labels" { ftll.design.label(mut v, t, "title", "Labels", ftll.design.TEXT_CAPTION, t.ink3) }
+            if start == 0 && key == "labels" { ftll.design.label(mut v, t, "title", t.word("Labels"), ftll.design.TEXT_CAPTION, t.ink3) }
             for i in start..end {
                 let facet = items[i]
                 let style = ui.Style { radius: ftll.design.RADIUS_CHIP, border_w: 1.0, border: .Some(if facet.on { t.ink3 } else { t.line }), ..t.interactive(if facet.on { t.hover } else { ui.Color.clear() }, .Rest) }

@@ -4,20 +4,20 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
     let t = app.theme
     if path == "usage" {
         let m = hub.metrics
-        ftll.design.heading(mut v, t, "usage-title", "Last 24 hours")
+        ftll.design.heading(mut v, t, "usage-title", t.word("Last 24 hours"))
         let wakes = if m.wakes_day == 1 { "1 wake" } else { "${m.wakes_day} wakes" }
         ftll.design.paragraph(mut v, t, "counts", "$wakes · ${m.finished_day} finished · ${m.failed_day} failed", t.ink)
         ftll.design.paragraph(mut v, t, "tasks", "Board · ${m.tasks_open} open · ${m.tasks_done} done", t.ink2)
-        ftll.design.label(mut v, t, "spend", "Spend by role", ftll.design.TEXT_UI_STRONG, t.ink)
-        if m.usage.is_empty() { ftll.design.paragraph(mut v, t, "none", "No recorded spend.", t.ink2) }
+        ftll.design.label(mut v, t, "spend", t.word("Spend by role"), ftll.design.TEXT_UI_STRONG, t.ink)
+        if m.usage.is_empty() { ftll.design.paragraph(mut v, t, "none", t.word("No recorded spend."), t.ink2) }
         for i in 0..m.usage.len() {
             let usage = m.usage[i]
             let title = match usage.role {
-                .Some(.Orchestrator) => "Orchestrator"
-                .Some(.Worker) => "Worker"
-                .Some(.Delegate) => "Delegate"
-                .Some(.Dream) => "Dream"
-                .None => "Other"
+                .Some(.Orchestrator) => t.word("Orchestrator")
+                .Some(.Worker) => t.word("Worker")
+                .Some(.Delegate) => t.word("Delegate")
+                .Some(.Dream) => t.word("Dream")
+                .None => t.word("Other")
             }
             let runs = if usage.runs == 1 { "1 run" } else { "${usage.runs} runs" }
             ftll.design.row(mut v, t, "usage-$i", title, ftll.design.Row {
@@ -34,8 +34,8 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
     let t = app.theme
     let stop = std.num.min(hub.workers.len(), if wide { 8u64 } else { 5u64 })
     v.col("workers", ui.Box {}) { mut v =>
-        if wide { ftll.design.label(mut v, t, "heading", "Agents", ftll.design.BRAND_SECTION, t.ink) }
-        else { ftll.design.heading(mut v, t, "heading", "Agents", "${hub.workers.len()}") }
+        if wide { ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.BRAND_SECTION, t.ink) }
+        else { ftll.design.heading(mut v, t, "heading", t.word("Agents"), "${hub.workers.len()}") }
         for i in 0..stop {
             let worker = hub.workers[i]
             let machine = if worker.machine is .Some(id) { id.value.clone() } else { "" }
@@ -58,8 +58,8 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
                 if worker.status == .Idle && app.hub.activity.threads.lookup(worker.thread) is .Some(recent) &&
                    !recent.runs.is_empty() && recent.runs[recent.runs.len()-1].status == .Completed { status = .Done }
                 let word = match status {
-                    .Running => "Running", .Done => "Finished", .Waiting => "Answer", .Failed => "Failed"
-                    _ => if worker.status == .Interrupted { "Stopped" } else { "Idle" }
+                    .Running => t.word("Running"), .Done => t.word("Finished"), .Waiting => t.word("Answer"), .Failed => t.word("Failed")
+                    _ => if worker.status == .Interrupted { t.word("Stopped") } else { t.word("Idle") }
                 }
                 v.row(worker.thread.value, ui.Box { h: .Fixed(ftll.design.SIZE_SWARM_AGENT), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     v.col("agent", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
@@ -77,6 +77,6 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
         }
     }
     if stop < hub.workers.len() {
-        ftll.design.button(mut v, t, "more", "All threads", .Navigate(Route { area: .Hub, path: "threads" }))
+        ftll.design.button(mut v, t, "more", t.word("All threads"), .Navigate(Route { area: .Hub, path: "threads" }))
     }
 }

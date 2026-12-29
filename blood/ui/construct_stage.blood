@@ -167,21 +167,21 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.icon(mut v, "cube", ftll.design.GLYPH_BOX, t.ink2)
             ftll.design.label(mut v, t, "name", s.stage.name.clone() ?? "3D scene", ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
-            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close scene", .CloseArea(.Panel))
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close scene"), .CloseArea(.Panel))
         }
         if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
         if n == 0 {
-            let text = if s.closed { "The scene is closed." } else { s.stage.busy.clone() ?? "Ask the agent to build a 3D scene in this thread." }
+            let text = if s.closed { t.word("The scene is closed.") } else { s.stage.busy.clone() ?? t.word("Ask the agent to build a 3D scene in this thread.") }
             ftll.design.paragraph(mut v, t, "empty", text, t.ink2)
             return
         }
         let current = s.frames[at].head.take
         v.row("status", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            let status = if s.closed { "Closed" } else if s.stage.busy.is_some() { "Building" } else { "Complete" }
+            let status = if s.closed { t.word("Closed") } else if s.stage.busy.is_some() { t.word("Building") } else { t.word("Complete") }
             ftll.design.label(mut v, t, "state", status, ftll.design.TEXT_UI, t.ink2)
             v.spacer("gap", .Fill, .Hug)
             ftll.design.label(mut v, t, "number", "Take $current of ${s.stage.takes.len()}", ftll.design.TEXT_CAPTION, t.ink2)
-            ftll.design.button(mut v, t, "reset", "Reset view", .Construct(.Scene(.Reset)))
+            ftll.design.button(mut v, t, "reset", t.word("Reset view"), .Construct(.Scene(.Reset)))
         }
         let style = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
         v.col("frame", ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v =>
@@ -195,10 +195,10 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
         }
         v.on_input { move e => stage_input(e, s.drag.is_some()) }
         v.row("hint", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "controls", if s.closed { "Scroll to zoom" } else { "Drag to orbit · Scroll to zoom" }, ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "controls", if s.closed { t.word("Scroll to zoom") } else { t.word("Drag to orbit · Scroll to zoom") }, ftll.design.TEXT_UI, t.ink2)
             if s.selected.is_some() {
                 v.spacer("gap", .Fill, .Hug)
-                ftll.design.button(mut v, t, "live", "Latest", .Construct(.Scene(.Select(.None))))
+                ftll.design.button(mut v, t, "live", t.word("Latest"), .Construct(.Scene(.Select(.None))))
             }
         }
         for take in s.stage.takes {
@@ -208,7 +208,7 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
         let start = std.num.min(n - count, if at > 2 { at - 2 } else { 0 })
         let w = ((side - 108.0) / count.to_f32()).clamp(18.0, 48.0)
         v.row("strip", ui.Box { align: .Center, justify: .Center, gap: 6.0 }) { mut v =>
-            if at > 0 { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, "Previous take", .Construct(.Scene(.Select(.Some(s.frames[at - 1].head.take))))) }
+            if at > 0 { icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous take"), .Construct(.Scene(.Select(.Some(s.frames[at - 1].head.take))))) }
             else { v.spacer("back", .Fixed(28.0), .Hug) }
             for i in start..(start + count) {
                 let f = s.frames[i]
@@ -220,7 +220,7 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
                 }
                 v.on_click(.Construct(.Scene(.Select(.Some(f.head.take)))))
             }
-            if at + 1 < n { icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_RIGHT, "Next take", .Construct(.Scene(.Select(.Some(s.frames[at + 1].head.take))))) }
+            if at + 1 < n { icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next take"), .Construct(.Scene(.Select(.Some(s.frames[at + 1].head.take))))) }
             else { v.spacer("next", .Fixed(28.0), .Hug) }
         }
     }

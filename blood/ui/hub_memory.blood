@@ -168,12 +168,12 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
     if !m.path.is_empty() {
         if !m.history.is_empty() {
             v.key(.Escape, ui.Mods {}, .Hub(.Memory(.Back)))
-            ftll.design.button(mut v, t, "back", "Back to file", .Hub(.Memory(.Back)))
+            ftll.design.button(mut v, t, "back", t.word("Back to file"), .Hub(.Memory(.Back)))
             if m.compare is .Some(revision) {
                 ftll.design.heading(mut v, t, "path", m.path, "Revision $revision")
                 ftll.design.paragraph(mut v, t, "patch", m.patch, t.ink)
                 if revision != m.revision {
-                    ftll.design.button(mut v, t, "revert", if m.confirm { "Confirm restore" } else { "Restore this revision" }, .Hub(.Memory(.Revert)))
+                    ftll.design.button(mut v, t, "revert", if m.confirm { t.word("Confirm restore") } else { t.word("Restore this revision") }, .Hub(.Memory(.Revert)))
                 }
             } else {
                 v.col("history", ui.Box {}) { mut v =>
@@ -189,11 +189,11 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         }
         v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.heading(mut v, t, "path", m.path, "Revision ${m.revision}")
-            if !m.edit { ftll.design.button(mut v, t, "history", "History", .Hub(.Memory(.History))) }
-            if m.edit { ftll.design.button(mut v, t, "compare", "Compare latest", .Hub(.Memory(.CheckLatest))) }
-            if m.edit { ftll.design.button(mut v, t, "save", "Save", .Hub(.Memory(.Save))) }
-            else { ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Edit))) }
-            ftll.design.button(mut v, t, "back", if m.edit { "Cancel" } else { "Back" }, .Hub(.Memory(.List)))
+            if !m.edit { ftll.design.button(mut v, t, "history", t.word("History"), .Hub(.Memory(.History))) }
+            if m.edit { ftll.design.button(mut v, t, "compare", t.word("Compare latest"), .Hub(.Memory(.CheckLatest))) }
+            if m.edit { ftll.design.button(mut v, t, "save", t.word("Save"), .Hub(.Memory(.Save))) }
+            else { ftll.design.button(mut v, t, "edit", t.word("Edit"), .Hub(.Memory(.Edit))) }
+            ftll.design.button(mut v, t, "back", if m.edit { t.word("Cancel") } else { t.word("Back") }, .Hub(.Memory(.List)))
         }
         if !m.edit { ftll.design.paragraph(mut v, t, "text", std.text.join(m.editor.file.lines, "\n"), t.ink); return }
         v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, .Hub(.Memory(.Save)))
@@ -203,14 +203,14 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
     memory_tabs(app, mut v, m.section)
     if m.section == 3 || m.section == 6 {
         let requests = m.section == 6
-        ftll.design.field(mut v, t, "draft", if requests { "What should the swarm remember?" } else { "Describe a habit" }, m.draft, |move text| .Hub(.Memory(.Draft(move text))))
+        ftll.design.field(mut v, t, "draft", if requests { t.word("What should the swarm remember?") } else { t.word("Describe a habit") }, m.draft, |move text| .Hub(.Memory(.Draft(move text))))
         if m.habit.is_some() {
             v.row("edit", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "save", "Save habit", .Hub(.Memory(.Update)))
-                ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Memory(.Section(3))))
+                ftll.design.button(mut v, t, "save", t.word("Save habit"), .Hub(.Memory(.Update)))
+                ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.Memory(.Section(3))))
             }
         } else if !m.draft.trim().is_empty() {
-            ftll.design.button(mut v, t, "add", if requests { "Add request" } else { "Add habit" }, .Hub(.Memory(.Add(!requests))))
+            ftll.design.button(mut v, t, "add", if requests { t.word("Add request") } else { t.word("Add habit") }, .Hub(.Memory(.Add(!requests))))
         }
     } else {
         v.col("files", ui.Box {}) { mut v =>
@@ -225,7 +225,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         if m.section == 5 {
             v.row("new", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.field(mut v, t, "name", "topics/example.md", m.new_path, |move text| .Hub(.Memory(.NewPath(move text))))
-                ftll.design.button(mut v, t, "create", "New file", .Hub(.Memory(.New)))
+                ftll.design.button(mut v, t, "create", t.word("New file"), .Hub(.Memory(.New)))
             }
         }
         return
@@ -234,7 +234,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         for request in m.requests {
             v.row("request-${request.id}", ui.Box { align: .Center }) { mut v =>
                 ftll.design.paragraph(mut v, t, "text", request.text, t.ink)
-                ftll.design.button(mut v, t, "toggle", if request.open { "Close request" } else { "Reopen" }, .Hub(.Memory(.Request(request.id, !request.open))))
+                ftll.design.button(mut v, t, "toggle", if request.open { t.word("Close request") } else { t.word("Reopen") }, .Hub(.Memory(.Request(request.id, !request.open))))
             }
         }
         return
@@ -244,11 +244,11 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         v.col("habit-${habit.id}", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.paragraph(mut v, t, "text", habit.text, t.ink)
             v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "edit", "Edit", .Hub(.Memory(.Revise(habit.id))))
+                ftll.design.button(mut v, t, "edit", t.word("Edit"), .Hub(.Memory(.Revise(habit.id))))
                 if habit.state == .Probation {
-                    ftll.design.button(mut v, t, "keep", "Keep", .Hub(.Memory(.Habit(habit.id, .Keep))))
-                } else { ftll.design.button(mut v, t, "promote", "Promote to rule", .Hub(.Memory(.Habit(habit.id, .Promote)))) }
-                ftll.design.button(mut v, t, "dismiss", "Dismiss", .Hub(.Memory(.Habit(habit.id, .Dismiss))))
+                    ftll.design.button(mut v, t, "keep", t.word("Keep"), .Hub(.Memory(.Habit(habit.id, .Keep))))
+                } else { ftll.design.button(mut v, t, "promote", t.word("Promote to rule"), .Hub(.Memory(.Habit(habit.id, .Promote)))) }
+                ftll.design.button(mut v, t, "dismiss", t.word("Dismiss"), .Hub(.Memory(.Habit(habit.id, .Dismiss))))
             }
         }
     }
@@ -256,7 +256,7 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
 
 priv fn memory_tabs(app: App, mut v: ui.View<Msg>, section: u64) {
     let t = app.theme
-    let labels = ["Rules", "Notes", "History", "Habits", "Dreams", "Files", "Your requests"]
+    let labels = [t.word("Rules"), t.word("Notes"), t.word("History"), t.word("Habits"), t.word("Dreams"), t.word("Files"), t.word("Your requests")]
     ftll.design.label(mut v, t, "heading", labels[section], ftll.design.BRAND_PAGE_TITLE, t.ink)
     let per: u64 = if app.hub.width >= 540.0 { 7 } else { 4 }
     for row in 0..((labels.len() + per - 1) / per) {
@@ -280,19 +280,19 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
         v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
             v.scroll("form", ui.Box { w: .Fixed(std.num.min(576.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
                 style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
-                let title = if app.hub.memory.path == "INSTRUCTIONS.md" { "Rules" } else { app.hub.memory.path.clone() }
+                let title = if app.hub.memory.path == "INSTRUCTIONS.md" { t.word("Rules") } else { app.hub.memory.path.clone() }
                 ftll.design.label(mut v, t, "title", "$title changed while you edited", ftll.design.TEXT_TITLE, t.ink)
-                ftll.design.heading(mut v, t, "revision", "Latest revision $revision", "Review both versions before saving.")
+                ftll.design.heading(mut v, t, "revision", "Latest revision $revision", t.word("Review both versions before saving."))
                 if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "error", app.hub.problem, t.failure) }
-                ftll.design.label(mut v, t, "your-label", "Your changes", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "your-label", t.word("Your changes"), ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.paragraph(mut v, t, "your-copy", std.text.join(app.hub.memory.editor.file.lines, "\n"), t.ink)
-                ftll.design.label(mut v, t, "latest-label", "Latest version", ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "latest-label", t.word("Latest version"), ftll.design.TEXT_UI_STRONG, t.ink)
                 ftll.design.paragraph(mut v, t, "latest-copy", text, t.ink)
                 ftll.design.rule(mut v, t, "divider")
                 if app.hub.memory.request == 0 {
                     v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
-                        ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Memory(.KeepEditing)))
-                        ftll.design.button(mut v, t, "save", "Save my version", .Hub(.Memory(.Replace(revision))), ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Hub(.Memory(.KeepEditing)))
+                        ftll.design.button(mut v, t, "save", t.word("Save my version"), .Hub(.Memory(.Replace(revision))), ftll.design.Button { tone: .Primary })
                     }
                 }
             }

@@ -23,16 +23,16 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
     let status = swarm_state(state, paused, archived)
     if !paused && !archived {
         for worker in crew {
-            if worker.status == .NeedsInput || worker.status == .NeedsApproval { status = "Needs you"; break }
+            if worker.status == .NeedsInput || worker.status == .NeedsApproval { status = t.word("Needs you"); break }
         }
     }
     let panel = swarm_panel(app.construct.size.w)
     let overview = panel > 0.0 && page.tab != 2
     ftll.design.top_bar(mut v, t, "swarm", title) { mut v =>
         swarm_mark(mut v, t, status)
-        ftll.design.label(mut v, t, "status", if status == "Needs you" { "Waiting on you" } else { status.clone() }, ftll.design.TEXT_UI, t.ink)
+        ftll.design.label(mut v, t, "status", if status == "Needs you" { t.word("Waiting on you") } else { status.clone() }, ftll.design.TEXT_UI, t.ink)
         v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "start", "Start a batch", .Construct(.Launch(.Open(project.clone(), owner.clone()))), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "start", t.word("Start a batch"), .Construct(.Launch(.Open(project.clone(), owner.clone()))), ftll.design.Button { tone: .Primary })
     }
     if !page.creating && !app.construct.error.is_empty() && page.tab != 2 { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
     v.row("workspace", ui.Box { h: .Fill }) { mut v =>
@@ -42,12 +42,12 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
                 if owner is .Named { tabs.push(2) }
                 tabs.push(1)
                 if panel == 0.0 || page.tab == 4 { tabs.push(4) }
-                let labels = ["Chat", "Batches", "Drive", if owner is .Named { "Issues" } else { "Board" }, "Overview"]
+                let labels = ["Chat", t.word("Batches"), t.word("Drive"), if owner is .Named { t.word("Issues") } else { t.word("Board") }, t.word("Overview")]
                 let values = [labels[i].clone() for i in tabs]
                 let active = for i in 0..tabs.len() { if tabs[i] == page.tab { break i } } else { 0 }
                 ftll.design.tabs(mut v, t, "pages", values, active, |i| .Construct(.Swarm(.Tab(tabs[i]))))
                 v.spacer("fill", .Fill, .Hug)
-                icon_button(mut v, t, "back", ftll.design.GLYPH_RAIL_SWARMS, "All swarms", .Construct(.Swarm(.Select(""))))
+                icon_button(mut v, t, "back", ftll.design.GLYPH_RAIL_SWARMS, t.word("All swarms"), .Construct(.Swarm(.Select(""))))
             }
             ftll.design.rule(mut v, t, "edge")
             if page.tab == 0 && lead == .Some(app.thread.clone()) {
@@ -63,22 +63,22 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
                     else if page.tab == 3 {
                         if page.board is .Some(board) {
                             crew_tasks(mut v, t, board)
-                            if board.view.offset > 0 { ftll.design.button(mut v, t, "prev", "Previous tasks", .Construct(.Swarm(.Issues(board.view.offset - board.view.limit)))) }
+                            if board.view.offset > 0 { ftll.design.button(mut v, t, "prev", t.word("Previous tasks"), .Construct(.Swarm(.Issues(board.view.offset - board.view.limit)))) }
                             let next = board.view.offset + board.view.limit
-                            if next < board.total { ftll.design.button(mut v, t, "more", "More tasks", .Construct(.Swarm(.Issues(next)))) }
-                            if board.tasks.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No tasks yet.", t.ink2) }
-                        } else { ftll.design.paragraph(mut v, t, "loading", "Loading board…", t.ink2) }
+                            if next < board.total { ftll.design.button(mut v, t, "more", t.word("More tasks"), .Construct(.Swarm(.Issues(next)))) }
+                            if board.tasks.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No tasks yet."), t.ink2) }
+                        } else { ftll.design.paragraph(mut v, t, "loading", t.word("Loading board…"), t.ink2) }
                     } else if page.tab == 1 || lead.is_none() {
-                        ftll.design.heading(mut v, t, "title", "Batches")
+                        ftll.design.heading(mut v, t, "title", t.word("Batches"))
                         swarm_batches(app, mut v)
-                    } else { ftll.design.paragraph(mut v, t, "waiting", "Opening the lead’s thread…", t.ink2) }
+                    } else { ftll.design.paragraph(mut v, t, "waiting", t.word("Opening the lead’s thread…"), t.ink2) }
                 }
             }
         }
         if overview && page.tab != 4 {
             v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
             v.col("overview", ui.Box { w: .Fixed(panel), h: .Fill }) { mut v =>
-                ftll.design.top_bar(mut v, t, "head", "Overview") { mut _v => }
+                ftll.design.top_bar(mut v, t, "head", t.word("Overview")) { mut _v => }
                 v.scroll("details", ui.Box { h: .Fill, pad: ui.Insets.all(22.0), gap: 14.0 }) { mut v =>
                     swarm_overview(app, mut v, project, owner, lead, crew, goal, paused, revision, archived, repos)
                 }
@@ -89,32 +89,32 @@ priv fn swarm_workspace(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pr
 
 priv fn captain_session(mut v: ui.View<Msg>, t: ftll.design.Theme, cap: ftll.protocol.captain.Captain, now: i64) {
     ftll.design.rule(mut v, t, "session-edge")
-    ftll.design.label(mut v, t, "placement", "Runs on", ftll.design.FONT_SUBHEAD, t.ink)
-    let lead = if cap.machine is .Some(machine) { machine.value.clone() } else { "Any machine" }
+    ftll.design.label(mut v, t, "placement", t.word("Runs on"), ftll.design.FONT_SUBHEAD, t.ink)
+    let lead = if cap.machine is .Some(machine) { machine.value.clone() } else { t.word("Any machine") }
     if cap.model is .Some(model) { lead.push(" · $model") }
     ftll.design.paragraph(mut v, t, "lead", "Captain · $lead", t.ink)
     let crew = match cap.runs_on {
-        .Any => "Any machine"
+        .Any => t.word("Any machine")
         .Machines { machines } => std.text.join([id.value.clone() for id in machines], ", ")
     }
     ftll.design.paragraph(mut v, t, "placement-crew", "Crew · $crew", t.ink)
     ftll.design.label(mut v, t, "turns", "${cap.turns} of ${cap.settings.rotate_turns()} turns", ftll.design.TEXT_CAPTION, t.ink2)
-    ftll.design.label(mut v, t, "activity", "Recent activity", ftll.design.FONT_SUBHEAD, t.ink)
+    ftll.design.label(mut v, t, "activity", t.word("Recent activity"), ftll.design.FONT_SUBHEAD, t.ink)
     if !cap.pending.is_empty() {
         let title = if cap.pending.len() == 1 { cap.pending[0].summary.clone() } else { "${cap.pending.len()} events" }
-        ftll.design.row(mut v, t, "pending", title, ftll.design.Row { detail: "Queued for the next wake", status: .Some(.Waiting) })
+        ftll.design.row(mut v, t, "pending", title, ftll.design.Row { detail: t.word("Queued for the next wake"), status: .Some(.Waiting) })
     }
     for i in 0..std.num.min(8, cap.wakes.len()) {
         let wake = cap.wakes[i]
         let title = if wake.events == 1 && !wake.summaries.is_empty() { wake.summaries[0].clone() }
             else if wake.events == 1 { "1 event" } else { "${wake.events} events" }
-        let state = match wake.state { .Sending => "Waking", .Sent => "Sent", .Done => "Handled", .Failed => "Delivery failed" }
+        let state = match wake.state { .Sending => t.word("Waking"), .Sent => t.word("Sent"), .Done => t.word("Handled"), .Failed => t.word("Delivery failed") }
         let mark: ftll.design.Status = match wake.state { .Sending | .Sent => .Running, .Done => .Done, .Failed => .Failed }
         let detail = if now >= wake.at_ { "$state · ${side_age(now, wake.at_)}" } else { state.clone() }
         ftll.design.row(mut v, t, "wake-${wake.id}", title, ftll.design.Row { detail, status: .Some(mark) })
     }
     if cap.pending.is_empty() && cap.wakes.is_empty() {
-        ftll.design.paragraph(mut v, t, "none", "The captain wakes when an agent finishes or needs you.", t.ink2)
+        ftll.design.paragraph(mut v, t, "none", t.word("The captain wakes when an agent finishes or needs you."), t.ink2)
     }
 }
 
@@ -133,13 +133,13 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
     for entry in app.construct.session.state.queue {
         let .Some(id) = entry.thread else { continue }
         if !ids.contains(id) && lead != entry.thread { continue }
-        ftll.design.label(mut v, t, "outbox", "Outbox", ftll.design.FONT_SUBHEAD, t.ink)
+        ftll.design.label(mut v, t, "outbox", t.word("Outbox"), ftll.design.FONT_SUBHEAD, t.ink)
         v.row("request", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
             v.col("copy", ui.Box { gap: 4.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 ftll.design.paragraph(mut v, t, "question", entry.title, t.ink, ftll.design.TEXT_UI_STRONG)
                 if !entry.detail.is_empty() { ftll.design.label(mut v, t, "detail", entry.detail, ftll.design.TEXT_UI, t.ink2) }
             }
-            ftll.design.button(mut v, t, "review", "Open Inbox", .Navigate(Route { area: .Files, path: "inbox" }))
+            ftll.design.button(mut v, t, "review", t.word("Open Inbox"), .Navigate(Route { area: .Files, path: "inbox" }))
         }
         if entry.kind == .Question && entry.secret_name.is_none() && entry.approval.is_none() && entry.push_hooks.is_none() &&
             !(entry.in_thread ?? false) && !app.construct.pending.contains(entry.key) {
@@ -183,7 +183,7 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
     }
     if waiting > 0 { summary.push(" · $waiting waiting on you") }
     ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_UI, t.ink2)
-    ftll.design.label(mut v, t, "agents", "Agents", ftll.design.FONT_SUBHEAD, t.ink)
+    ftll.design.label(mut v, t, "agents", t.word("Agents"), ftll.design.FONT_SUBHEAD, t.ink)
     v.col("crew", ui.Box {}) { mut v =>
         for worker in crew {
             ftll.design.rule(mut v, t, "rule-${worker.thread.value}")
@@ -192,11 +192,11 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
     }
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
         if owner is .Named { captain } {
-            ftll.design.button(mut v, t, "wake", "Wake now", .Construct(.Swarm(.Wake(captain.clone()))))
-            ftll.design.button(mut v, t, "archive", if archived { "Restore" } else { "Archive" }, .Construct(.Swarm(.Archive(captain.clone(), archived))), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "wake", t.word("Wake now"), .Construct(.Swarm(.Wake(captain.clone()))))
+            ftll.design.button(mut v, t, "archive", if archived { t.word("Restore") } else { t.word("Archive") }, .Construct(.Swarm(.Archive(captain.clone(), archived))), ftll.design.Button { tone: .Quiet })
         } else {
-            ftll.design.button(mut v, t, "pause", if paused { "Resume" } else { "Pause" }, .Construct(.Swarm(.Pause(project.clone(), !paused, revision))))
-            ftll.design.button(mut v, t, "overview", "Project overview", .Hub(.Project(project.clone())), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "pause", if paused { t.word("Resume") } else { t.word("Pause") }, .Construct(.Swarm(.Pause(project.clone(), !paused, revision))))
+            ftll.design.button(mut v, t, "overview", t.word("Project overview"), .Hub(.Project(project.clone())), ftll.design.Button { tone: .Quiet })
         }
     }
     if owner is .Named { captain } {
@@ -204,10 +204,10 @@ priv fn swarm_overview(app: App, mut v: ui.View<Msg>, project: ftll.protocol.Pro
             if cap.id == captain { captain_session(mut v, t, cap, app.now_ms); break }
         }
         v.row("leave", ui.Box { gap: 8.0 }) { mut v =>
-            ftll.design.button(mut v, t, "demote", "Make it a thread", .Construct(.Captain(.Leave(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
-            ftll.design.button(mut v, t, "delete", "Delete…", .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "demote", t.word("Make it a thread"), .Construct(.Captain(.Leave(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "delete", t.word("Delete…"), .Construct(.Captain(.Leave(captain.clone(), true))), ftll.design.Button { tone: .Quiet })
         }
-        ftll.design.button(mut v, t, "settings", "Swarm settings", .Construct(.Captain(.Edit(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "settings", t.word("Swarm settings"), .Construct(.Captain(.Edit(captain.clone(), false))), ftll.design.Button { tone: .Quiet })
     }
 }
 

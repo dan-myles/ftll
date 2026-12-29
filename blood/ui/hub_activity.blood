@@ -152,21 +152,21 @@ priv fn activity_chart(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.pro
     let used: Vec<bool> = [false, false, false, false, false]
     v.col("chart", ui.Box { gap: if links { ftll.design.SPACE_X3 } else { ftll.design.SPACE_X1 } }) { mut v =>
         v.row("head", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "time", "Last 15 minutes", ftll.design.BRAND_SECTION, t.ink)
+            ftll.design.label(mut v, t, "time", t.word("Last 15 minutes"), ftll.design.BRAND_SECTION, t.ink)
             if links {
                 v.spacer("fill", .Fill, .Hug)
                 let from = turn_time(app.now_ms - 900000, app.zone_seconds)
                 let until = turn_time(app.now_ms, app.zone_seconds)
                 ftll.design.label(mut v, t, "period", "$from – $until", ftll.design.TEXT_CAPTION, t.ink2)
-                ftll.design.button(mut v, t, "activity", "All activity", .Navigate(Route { area: .Hub, path: "history" }), ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v, t, "activity", t.word("All activity"), .Navigate(Route { area: .Hub, path: "history" }), ftll.design.Button { tone: .Quiet })
             }
         }
         v.col("lanes", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             for i in 0..std.num.min(8, hub.workers.len()) { activity_lane(app, mut v, i, hub.workers[i], mut used) }
         }
         v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-            for (index, word, color) in [(2u64, "Running", t.palette.live), (3u64, "Finished", t.palette.chart_3),
-                (4u64, "Failed", t.failure), (1u64, "Event", t.ink3)] {
+            for (index, word, color) in [(2u64, t.word("Running"), t.palette.live), (3u64, t.word("Finished"), t.palette.chart_3),
+                (4u64, t.word("Failed"), t.failure), (1u64, t.word("Event"), t.ink3)] {
                 if !used[index] { continue }
                 v.row(word, ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
                     v.rect("sample", ui.Box { w: .Fixed(16.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(color), radius: 2.0 }) })
@@ -223,10 +223,10 @@ priv fn activity_rows(cache: ActivityCache, hub: ftll.protocol.hub.project.Hub) 
 priv fn activity_list(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.project.Hub) {
     let t = app.theme
     let a = app.hub.activity
-    ftll.design.label(mut v, t, "history", "All activity", ftll.design.BRAND_PAGE_TITLE, t.ink)
-    ftll.design.segmented(mut v, t, "filter", ["All", "Tools", "Sessions"], a.filter, 265.0) { i => .Hub(.Activity(i, 0)) }
+    ftll.design.label(mut v, t, "history", t.word("All activity"), ftll.design.BRAND_PAGE_TITLE, t.ink)
+    ftll.design.segmented(mut v, t, "filter", [t.word("All"), t.word("Tools"), t.word("Sessions")], a.filter, 265.0) { i => .Hub(.Activity(i, 0)) }
     if a.filter != 2 { activity_chart(app, mut v, hub) }
-    if a.rows.is_empty() { ftll.design.label(mut v, t, "quiet", "No activity yet.", ftll.design.TEXT_UI, t.ink2); return }
+    if a.rows.is_empty() { ftll.design.label(mut v, t, "quiet", t.word("No activity yet."), ftll.design.TEXT_UI, t.ink2); return }
     let start = if a.offset < a.rows.len() { a.offset } else { 0 }
     let stop = std.num.min(start + 40, a.rows.len())
     v.col("events", ui.Box {}) { mut v =>
@@ -238,7 +238,7 @@ priv fn activity_list(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proj
         }
     }
     v.row("pager", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        if start >= 40 { ftll.design.button(mut v, t, "prev", "Newer", .Hub(.Activity(a.filter, start - 40))) }
-        if stop < a.rows.len() { ftll.design.button(mut v, t, "next", "Older", .Hub(.Activity(a.filter, stop))) }
+        if start >= 40 { ftll.design.button(mut v, t, "prev", t.word("Newer"), .Hub(.Activity(a.filter, start - 40))) }
+        if stop < a.rows.len() { ftll.design.button(mut v, t, "next", t.word("Older"), .Hub(.Activity(a.filter, stop))) }
     }
 }

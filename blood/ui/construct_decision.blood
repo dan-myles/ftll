@@ -57,7 +57,7 @@ priv fn decision_comparison(mut v: ui.View<Msg>, t: ftll.design.Theme, card: ftl
 priv fn decision_summary(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, card: ftll.protocol.Decision, preview: bool) {
     v.row("waiting", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets { top: 14.0 } }) { mut v =>
         ftll.design.mark(mut v, t, "mark", .Waiting)
-        ftll.design.label(mut v, t, "label", "Needs your call", ftll.design.TEXT_UI_STRONG, t.signal)
+        ftll.design.label(mut v, t, "label", t.word("Needs your call"), ftll.design.TEXT_UI_STRONG, t.signal)
     }
     if preview { ftll.design.paragraph(mut v, t, "question", row.title, t.ink, ftll.design.TEXT_TITLE) }
     ftll.design.paragraph(mut v, t, "context", card.context, t.ink2)
@@ -75,5 +75,5 @@ priv fn decision_summary(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket,
     ftll.design.rule(mut v, t, "choice")
     if card.recommendation is .Some(why) { ftll.design.paragraph(mut v, t, "recommendation", why, t.ink, ftll.design.TEXT_READ_STRONG) }
     ftll.design.paragraph(mut v, t, "why", card.why_human, t.ink2)
-    if preview { ftll.design.button(mut v, t, "review", "Review decision", .Files(.Overview(.Toggle))) }
+    if preview { ftll.design.button(mut v, t, "review", t.word("Review decision"), .Files(.Overview(.Toggle))) }
 }
