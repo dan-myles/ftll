@@ -70,7 +70,7 @@ priv fn respond(db: ftll.store.Db, caller: Caller, id: u64, bytes: Vec<u8>, list
 }
 
 pub fn serve_client(db: ftll.store.Db, stream: ftll.link.Stream, peer: Peer, listener: Listener) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError, ftll.store.Error } {
-    let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
+    let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: listener.name.clone(), machine: .Some(ftll.protocol.MachineId { value: listener.name.clone() }), max_frame: ftll.protocol.MAX_FRAME_BYTES.to_u32(), log: .Some(ftll.protocol.LogId { value: db.log()? }) }
     let caller: Option<Caller> = .None
     let hello = stream.accept(welcome) { h =>
         if h.role != .Client { return .Some(ftll.protocol.Refusal { code: .Role, reason: "Expected a client" }) }
