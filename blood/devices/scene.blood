@@ -1,0 +1,346 @@
+namespace ftll.devices
+
+pub bundle SceneHost = { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc }
+pub enum SceneError { Missing, Timeout, TooLarge, Invalid, Closed, Refused(str) }
+
+priv fn runtime(data: str) -> str needs { std.os.Libc, std.sys.Fs }
+    fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let base = "$data/tools"
+    let leaf = "run"
+    if base.len() + 4 + 55 >= 100 {
+        let hash: u64 = 14695981039346656037
+        for i in 0..data.len() { hash = (hash ^ data.byte(i).to_u64()).wrapping_mul(1099511628211) }
+        leaf = "ftll-baku-${std.text.fmt_hex_u64(hash & 281474976710655, 12)}"
+        base = "/tmp"
+    } else { std.sys.Fs.make_dir_all(base)? }
+    let dir = std.os.DirFd.open_dir_nofollow(if base == "/tmp" { std.sys.Fs.resolve(base)? } else { base.clone() })?
+    defer dir.close_quiet()
+    dir.mkdir_at_bytes(leaf, 448) catch {
+        std.os.Errno { code } => { if code != std.os.EEXIST { fail std.os.Errno { code } } }
+    }
+    let child = dir.open_dir_at_nofollow(leaf)?
+    defer child.close_quiet()
+    let st = child.fstatat(".", 0)?
+    if std.os.current_euid() != .Some(std.sys.stat_uid(st)) || std.sys.stat_mode(st) & 63 != 0 { fail .Invalid }
+    "$base/$leaf"
+}
+
+priv fn ba_process(data: str, args: [str], input: str, ms: u64) -> std.sys.BytesOutput
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if input.len() > 8388608 { fail .TooLarge }
+    let .Some(bin) = baku_program(data) else { fail .Missing }
+    let temp = std.r#test.TempDir.with_prefix("ftll-ba")?
+    defer temp.close_quiet()
+    let file = temp.join("input")?
+    std.sys.write_text(file, input)?
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", r#"exec "$@" < "$0""#, file, bin.clone()]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let run = runtime(data)?
+    let env: Vec<str> = ["BAKU_RUNTIME_DIR=$run", "BAKU_CACHE_DIR=$data/tools/cache",
+        "XDG_CONFIG_HOME=$data/tools/config", "XDG_STATE_HOME=$data/tools/state"]
+    for (key, value) in std.sys.Env.vars() {
+        match key {
+            "BAKU_RUNTIME_DIR" | "BAKU_CACHE_DIR" | "XDG_CONFIG_HOME" | "XDG_STATE_HOME" => {},
+            _ => env.push("$key=$value"),
+        }
+    }
+    cmd.env = .Some(env)
+    cmd.timeout_ns = ms * 1000000
+    let out = std.sys.run_bytes(cmd, 8388608)?
+    if out.timed_out { fail .Timeout }
+    if out.truncated || out.stderr.len() > 65536 { fail .TooLarge }
+    out
+}
+
+priv fn ba(data: str, session: str, action: str, ms: u64, input: str) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let out = ba_process(data, ["--session", session.clone(), action.clone(), "--json", "-"], input, ms)?
+    let text = std.text.from_utf8_lossy(out.stdout).trim()
+    let answer = if text.is_empty() { std.text.from_utf8_lossy(out.stderr) } else { text.clone() }
+    let value = std.json.Value.parse(answer) catch { _ => fail .Invalid }
+    if field(value, "ok").as_bool() == .Some(false) || out.status != (.Code { code: 0 }) {
+        let err = field(value, "error")
+        let message = string(err, "message")
+        if message.is_empty() { fail .Refused("Baku refused the call") }
+        fail .Refused(message)
+    }
+    value
+}
+
+pub struct Scene {
+    priv data: str,
+    priv session: str,
+    priv open: bool,
+    priv stage: ftll.protocol.SceneStage,
+    priv undo: Vec<str> = [],
+}
+
+pub fn Scene.new(data: str, thread: ftll.protocol.ThreadId, adopted: bool, version: Option<str>) -> Scene {
+    Scene { data: data.clone(), session: session_name(thread), open: adopted,
+        stage: ftll.protocol.SceneStage { baku: version.clone() } }
+}
+
+pub fn Scene.stage(scene: Scene, busy: Option<str>) -> ftll.protocol.SceneStage {
+    let takes = scene.stage.takes
+    let start = takes.len().saturating_sub(ftll.protocol.MAX_TAKES)
+    ftll.protocol.SceneStage { name: scene.stage.name.clone(), busy: busy.clone(), baku: scene.stage.baku.clone(),
+        takes: takes.slice(start, takes.len()) }
+}
+
+priv fn number(scene: Scene) -> u32 {
+    let n = scene.stage.takes.len()
+    if n == 0 { 0 } else { scene.stage.takes[n - 1].n }
+}
+
+priv fn record_take(mut scene: Scene, tool: str, summary: str, at: i64) {
+    let n = number(scene) + 1
+    if scene.stage.takes.len() == 500 { scene.stage.takes = scene.stage.takes.slice(1, 500) }
+    scene.stage.takes.push(ftll.protocol.SceneTake { n, tool: tool.clone(), summary: summary.clone(), at })
+    scene.open = true
+}
+
+priv fn change_summary(changed: std.json.Value) -> str {
+    let words: Vec<str> = []
+    let objects = field(changed, "objects")
+    for verb in ["added", "changed", "removed"] {
+        let names: Vec<str> = []
+        if field(objects, "${verb}_names") is .List { items } {
+            for i in 0..items.len() {
+                if items[i].as_str() is .Some(name) && name.len() <= 256 { names.push(name.clone()) }
+                if names.len() == 4 { break }
+            }
+        }
+        if !names.is_empty() { words.push("$verb ${std.text.join(names, ", ")}") }
+    }
+    if words.is_empty() { "edited the scene" } else { std.text.join(words, "; ") }
+}
+
+pub fn listed_scenes(data: str) -> Vec<str> needs { SceneHost }
+    fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let result = ba(data, "ftll", "session.list", 30000, "{}")?
+    let names: Vec<str> = []
+    for key in ["sessions", "entries"] {
+        if field(result, key) is .List { items } {
+            for i in 0..items.len() {
+                let name = items[i].as_str() ?? ""
+                for k in ["session", "id", "name"] {
+                    if name.is_empty() { name = string(items[i], k) }
+                }
+                if name.starts_with("ftll-") { names.push(name) }
+            }
+        }
+    }
+    names
+}
+
+priv fn named(key: str, value: str) -> str {
+    let obj = std.json.object()
+    obj.push(key, .Str { value: value.clone() })
+    obj.finish().encode()
+}
+
+pub fn Scene.snapshot(scene: Scene, name: str) -> std.json.Value needs { SceneHost }
+    fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if !scene.open { fail .Closed }
+    ba(scene.data, scene.session, "snapshot.save", 600000, named("name", name))?
+}
+
+pub enum Restore { Named(str), Steps(i64) }
+
+pub fn Scene.restore(mut scene: Scene, target: Restore, at: i64) -> std.json.Value needs { SceneHost }
+    fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if !scene.open { fail .Closed }
+    let keep = scene.undo.len()
+    let input = match target {
+        .Named(name) => named("name", name),
+        .Steps(n) => {
+            if n < 0 {
+                if n < -500 || (-n).to_u64() > keep { fail .Invalid }
+                keep -= (-n).to_u64()
+                named("name", scene.undo[keep])
+            } else { "{\"steps\":$n}" }
+        },
+    }
+    let reply = ba(scene.data, scene.session, "snapshot.restore", 600000, input)?
+    scene.undo.truncate(keep)
+    record_take(mut scene, "restore", "restored a snapshot", at)
+    reply
+}
+
+pub fn Scene.start(mut scene: Scene, root: std.os.DirFd, path: Option<str>, fresh: bool,
+    width: Option<u32>, height: Option<u32>, fps: Option<u32>, at: i64) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let reply = std.json.object()
+    reply.push("session", .Str { value: scene.session.clone() })
+    if scene.open && !fresh {
+        let info = ba(scene.data, scene.session, "session.info", 600000, "{}")?
+        reply.push("already_open", .Bool { value: true })
+        reply.push("objects", field(info, "object_count"))
+        reply.push("file", field(info, "filepath"))
+        return reply.finish()
+    }
+    let name: Option<str> = .None
+    let opened = if path is .Some(src) {
+        let names = parts(src)?
+        name = .Some(names[names.len() - 1].clone())
+        let tmp = std.r#test.TempDir.with_prefix("ftll-open")?
+        defer tmp.close_quiet()
+        let file = tmp.join("input.blend")?
+        let (_, bytes) = collect(root, src, false, 0)?
+        std.sys.Fs.write(file, bytes)?
+        ba(scene.data, scene.session, "session.open", 600000, named("path", file))?
+    } else {
+        let params = std.json.object()
+        if width is .Some(w) { params.push("width", std.json.Value.from_u64(w.to_u64())) }
+        if height is .Some(h) { params.push("height", std.json.Value.from_u64(h.to_u64())) }
+        if fps is .Some(f) { params.push("fps", std.json.Value.from_u64(f.to_u64())) }
+        ba(scene.data, scene.session, "session.reset", 600000, params.finish().encode())?
+    }
+    scene.stage.name = name
+    record_take(mut scene, "open", "opened the scene", at)
+    reply.push("opened", opened)
+    reply.finish()
+}
+
+pub fn Scene.inspect(scene: Scene, options: std.json.Value) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if !scene.open { fail .Closed }
+    if !options.is_object() { fail .Invalid }
+    ba(scene.data, scene.session, "scene.inspect", 600000, options.encode())?
+}
+
+priv fn merge_options(mut obj: std.json.ObjectBuilder, extra: std.json.Value, reserved: Vec<str>) {
+    if extra is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if !reserved.contains(keys[i]) { obj.push(keys[i], values[i]) }
+        }
+    }
+}
+
+// Scripts execute with the checkout's trust. The root comes from the held
+// descriptor, never from the agent's options or a subsequent path lookup.
+pub fn Scene.run(mut scene: Scene, root: std.os.DirFd, code: str, options: std.json.Value,
+    timeout_ms: Option<u64>, at: i64) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if !scene.open { fail .Closed }
+    let path = if std.os.target() == .Linux { "/proc/${std.sys.Process.pid()}/fd/${root.raw_fd()}" }
+        else { pinned_path(root)? }
+    let obj = std.json.object()
+    obj.push("root", .Str { value: path.clone() })
+    let paths = std.buf.new<std.json.Value>()
+    paths.push(.Str { value: path.clone() })
+    obj.push("module_paths", .List { items: move paths })
+    obj.push("code", .Str { value: code.clone() })
+    let wait: u64 = 600000
+    if timeout_ms is .Some(ms) {
+        if ms < 1000 || ms > 3600000 { fail .Invalid }
+        obj.push("timeout_ms", std.json.Value.from_u64(ms))
+        wait = ms + 60000
+    }
+    merge_options(mut obj, options, ["root", "module_paths", "code", "timeout_ms"])
+    let input = obj.finish().encode()
+    if input.len() > 8388608 { fail .TooLarge }
+    let before = "ftll-before-${number(scene)}"
+    let saved: Option<std.json.Value> = try ba(scene.data, scene.session, "snapshot.save", wait, named("name", before))
+    let result = ba(scene.data, scene.session, "script.run", wait, input)?
+    if (try result.get("changed")) is .Ok(changed) {
+        if saved.is_some() {
+            if scene.undo.len() == 500 { scene.undo = scene.undo.slice(1, 500) }
+            scene.undo.push(before)
+        }
+        record_take(mut scene, "run", change_summary(changed), at)
+    }
+    result
+}
+
+// Baku holds a path for the whole command. Keep that path private, then
+// publish the regular file via a pinned project directory.
+priv fn output(scene: Scene, root: std.os.DirFd, path: str, save: bool, options: std.json.Value) -> std.json.Value
+    needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    if !scene.open { fail .Closed }
+    let names = parts(path)?
+    let leaf = names[names.len() - 1].clone()
+    let dir = parent(root, names, true)?
+    defer dir.close_quiet()
+    let tmp = std.r#test.TempDir.with_prefix("ftll-render")?
+    defer tmp.close_quiet()
+    let obj = std.json.object()
+    obj.push("path", .Str { value: tmp.join(leaf)? })
+    if !save {
+        obj.push("attach", .Str { value: "none" })
+        merge_options(mut obj, options, ["path", "attach"])
+    }
+    let action = if save { "session.save" } else { "render.frame" }
+    let result = ba(scene.data, scene.session, action, 600000, obj.finish().encode())?
+    let src = pin_cwd(tmp.path())?
+    defer src.close_quiet()
+    let (_, bytes) = collect(src, leaf, false, 0)?
+    let name = ".ftll-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
+    let flags = std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC
+    let fd = dir.open_at_bytes(name, flags, 384)?
+    defer std.os.close_quiet(move fd)
+    errdefer { dir.unlink_at(name, 0) ?? () }
+    std.os.write_all(fd, bytes)?
+    std.os.sync(fd)?
+    dir.rename_at_bytes(name, dir, leaf)?
+    result
+}
+
+pub fn Scene.render(scene: Scene, root: std.os.DirFd, target: Option<str>, options: std.json.Value) -> std.json.Value
+    needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let index = ""
+    std.text.push_u64_pad_start(mut index, number(scene).to_u64(), 3, std.text.Char(48))
+    let path = target ?? ".ftll/3d/render-$index.png"
+    let result = output(scene, root, path, false, options)?
+    let reply = std.json.object()
+    reply.push("read_it", .Str { value: "Read $path to look at it." })
+    reply.push("path", .Str { value: path.clone() })
+    merge_options(mut reply, result, ["path", "read_it"])
+    reply.finish()
+}
+
+pub fn Scene.close(mut scene: Scene, root: std.os.DirFd, path: str) -> std.json.Value
+    needs { SceneHost, std.sys.Random } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let saved = output(scene, root, path, true, .Null)?
+    let end = path.len()
+    while end > 0 && path.byte(end - 1) != 47 && path.byte(end - 1) != 46 { end -= 1 }
+    if end > 1 && path.byte(end - 1) == 46 && path.byte(end - 2) != 47 { end -= 1 } else { end = path.len() }
+    let png = "${path[0..end]}.png"
+    let params = std.json.Value.parse(r#"{"preset":"eevee_fast","width":1280,"height":720}"#) catch { _ => fail .Invalid }
+    let rendered: Option<std.json.Value> = if png == path { .None } else { try output(scene, root, png, false, params) }
+    let _ = ba(scene.data, scene.session, "session.shutdown", 600000, "{}")?
+    scene.open = false
+    let reply = std.json.object()
+    reply.push("saved", .Str { value: path.clone() })
+    if rendered.is_some() { reply.push("render", .Str { value: png }) } else { reply.push("render", .Null) }
+    reply.push("baku", saved)
+    reply.finish()
+}
+
+pub fn describe_scene(data: str, command: Option<str>, topic: Option<str>) -> std.json.Value
+    needs { SceneHost } fails { std.os.Errno, std.sys.IoError, SceneError } {
+    let args: Vec<str> = ["guide"]
+    if command is .Some(name) {
+        if name.starts_with("-") || name.is_empty() || !ftll.protocol.is_plain(name) { fail .Invalid }
+        args = ["describe", name.clone(), "--full"]
+    }
+    let out = ba_process(data, args, "", 30000)?
+    if out.status != (.Code { code: 0 }) { fail .Refused("Baku could not describe this command") }
+    let text = std.text.from_utf8_lossy(out.stdout)
+    if command.is_none() && topic is .Some(section) {
+        let heading = std.text.lower(section)
+        let selected: Vec<str> = []
+        for line in text.lines() {
+            if !line.starts_with(" ") {
+                if !selected.is_empty() && !line.is_empty() { break }
+                if selected.is_empty() && !std.text.lower(line).contains(heading) { continue }
+            } else if selected.is_empty() { continue }
+            selected.push(line.clone())
+        }
+        if !selected.is_empty() { text = std.text.join(selected, "\n") }
+    }
+    let result = std.json.object()
+    result.push("text", .Str { value: text })
+    result.finish()
+}

@@ -17,6 +17,6 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | baku/auto.rs | baku.blood checks automatic installation eligibility. Satellite core: schedule and consent. |
 | baku/mod.rs | fleet.blood and baku.blood locate the binary and detect version and GPU. |
 | baku/setup.rs | baku.blood verifies and runs a supplied installer and checks the installed version. setup_baku downloads with one deadline and a byte cap. Satellite core: supply audited HTTPS. |
-| baku/scene.rs | baku.blood derives session names. Missing scene open, commands and teardown. Satellite core: owner records. |
-| baku/settle.rs | baku.blood evaluates idle and archived threads. Satellite core: enumerate threads and schedule settlement. |
-| baku/stage.rs | baku.blood updates viewport state. Missing take capture, rendering and encoding. Satellite core: stage lanes. |
+| baku/scene.rs | scene.blood lists and adopts sessions, opens, describes, inspects, runs, snapshots, restores, renders and saves before shutdown. Open stages a private copy, so external relative assets are missing. Satellite core: serialize calls per owner, enforce script trust, record use and publish busy state. |
+| baku/settle.rs | baku.blood evaluates idle and archived threads. Scene.close saves to the supplied settlement path. Satellite core: enumerate threads and schedule settlement. |
+| baku/stage.rs | baku.blood updates viewport state. Scene.stage supplies the latest 200 takes, and Scene.render uses the scene camera. Missing orbit camera rendering, preview capture and frame encoding. Satellite core: stage lanes. |

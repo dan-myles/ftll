@@ -1,0 +1,17 @@
+namespace ftll.devices
+
+test "scene options cannot replace protected paths or the command timeout" {
+    let obj = std.json.object()
+    obj.push("path", .Str { value: "private" })
+    let extra = std.json.Value.parse(r#"{"path":"/unexpected","timeout_ms":0,"width":24}"#)?
+    merge_options(mut obj, extra, ["path", "timeout_ms"])
+    assert obj.finish().encode() == r#"{"path":"private","width":24}"#
+}
+
+test "scene wire history contains only the latest takes" {
+    let scene = Scene.new("", ftll.protocol.ThreadId { value: "X" }, false, .None)
+    for _ in 0..502 { record_take(mut scene, "run", "edit", 0) }
+    let stage = scene.stage(.None)
+    assert stage.takes.len() == ftll.protocol.MAX_TAKES && stage.takes[0].n == 303
+    assert scene.stage.takes.len() == 500 && number(scene) == 502
+}
