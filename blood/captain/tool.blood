@@ -1,0 +1,56 @@
+namespace ftll.captain
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+priv enum Action {
+    List
+    Read { path: str, revision: Option<u64> = .None }
+    History { path: str }
+    Write { path: str, text: str, expected_revision: u64 }
+    Append { path: str, text: str, expected_revision: Option<u64> = .None }
+}
+
+@derive(std.Json)
+priv struct Listing { files: Vec<Entry> }
+@derive(std.Json)
+priv struct Entry { path: str, revision: u64, bytes: u64 }
+@derive(std.Json)
+priv struct History { path: str, revisions: Vec<ftll.protocol.captain.DriveRevision> }
+
+priv fn access(db: ftll.store.Db, thread: str, request: str, action: Action, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", [.Text(thread.clone())])?
+    let crew = leader.is_none()
+    let id = if leader is .Some(c) { c.clone() } else { crew_of(db, thread)? ?? "" }
+    if id.is_empty() { fail reject("forbidden", "You are in no named swarm") }
+    if crew {
+        let allowed = match action {
+            .List => true
+            .Read { path, .. } | .History { path } => ftll.protocol.captain.crew_reads(path)
+            _ => false
+        }
+        if !allowed { fail reject("forbidden", "Crew may read CREW.md and skills/ only") }
+    }
+    match action {
+        .List => {
+            let list: Vec<Entry> = []
+            for file in files(db, id)? {
+                if !crew || ftll.protocol.captain.crew_reads(file.path) {
+                    list.push(Entry { path: file.path.clone(), revision: file.revision, bytes: file.bytes })
+                }
+            }
+            ftll.protocol.ToolResult.json(Listing { files: list })
+        }
+        .Read { path, revision } => ftll.protocol.ToolResult.json(read(db, id, path, revision)?)
+        .History { path } => ftll.protocol.ToolResult.json(History { path: path.clone(), revisions: history(db, id, path)? })
+        .Write { path, text, expected_revision } => ftll.protocol.ToolResult.json(write(db, request, Change { id, path: path.clone(), actor: .Captain, thread: .Some(thread.clone()), text: text.clone(), expected: .Some(expected_revision) }, now)?)
+        .Append { path, text, expected_revision } => ftll.protocol.ToolResult.json(write(db, request, Change { id, path: path.clone(), actor: .Captain, thread: .Some(thread.clone()), text: text.clone(), append: true, expected: expected_revision }, now)?)
+    }
+}
+
+pub fn tool(db: ftll.store.Db, thread: str, _project: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Ok(action) = try std.json.decode<Action>(args) else { return ftll.protocol.ToolResult.error("Invalid Drive action") }
+    access(db, thread, request, action, now) catch {
+        ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+}

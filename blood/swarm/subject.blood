@@ -1,0 +1,77 @@
+namespace ftll.swarm
+
+pub fn subject() -> ftll.construct.Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE swarm_batches (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        owner TEXT NOT NULL,
+        captain TEXT,
+        title TEXT NOT NULL,
+        by TEXT NOT NULL,
+        spec TEXT NOT NULL,
+        placement TEXT NOT NULL,
+        max_parallel INTEGER NOT NULL,
+        attempts INTEGER NOT NULL,
+        retry_failed INTEGER NOT NULL,
+        lost_after INTEGER NOT NULL,
+        collect TEXT NOT NULL,
+        models TEXT NOT NULL DEFAULT '[]',
+        worktree INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        ended INTEGER,
+        report TEXT
+    );
+    CREATE INDEX swarm_batches_by_state ON swarm_batches (state, created);
+    CREATE INDEX swarm_batches_by_owner ON swarm_batches (project, captain, created);
+    CREATE TABLE swarm_items (
+        batch TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        key TEXT NOT NULL,
+        model TEXT,
+        brief TEXT NOT NULL,
+        state TEXT NOT NULL,
+        attempt INTEGER NOT NULL DEFAULT 1,
+        machine TEXT,
+        thread TEXT,
+        briefed INTEGER NOT NULL DEFAULT 0,
+        started INTEGER,
+        ended INTEGER,
+        note TEXT,
+        answer TEXT,
+        PRIMARY KEY (batch, idx)
+    );
+    CREATE INDEX swarm_items_at_work ON swarm_items (state) WHERE state IN ('starting', 'running', 'waiting');
+    CREATE TABLE swarm_threads (
+        thread TEXT PRIMARY KEY,
+        batch TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        attempt INTEGER NOT NULL,
+        retired INTEGER,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX swarm_threads_retired ON swarm_threads (retired) WHERE retired IS NOT NULL;
+    "
+        "ALTER TABLE swarm_items ADD COLUMN project TEXT NOT NULL DEFAULT '';
+     UPDATE swarm_items SET project = (SELECT project FROM swarm_batches WHERE id = swarm_items.batch);"
+        "
+    CREATE TABLE swarm_sent (
+        request TEXT PRIMARY KEY,
+        batch TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        attempt INTEGER NOT NULL,
+        machine TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    "
+    ]
+    ftll.construct.Subject {
+        name: "swarm"
+        steps
+        commands: ["swarm.launch", "swarm.cancel", "swarm.report"]
+        events: []
+        jobs: ["swarm"]
+    }
+}

@@ -1,0 +1,100 @@
+namespace ftll.captain
+
+pub fn subject() -> ftll.construct.Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE captains (
+        id TEXT PRIMARY KEY,
+        project TEXT NOT NULL,
+        name TEXT NOT NULL,
+        settings TEXT NOT NULL DEFAULT '{}',
+        runs_on TEXT NOT NULL,
+        archived INTEGER NOT NULL DEFAULT 0,
+        thread TEXT,
+        machine TEXT,
+        model TEXT,
+        session_started INTEGER NOT NULL DEFAULT 0,
+        sessions INTEGER NOT NULL DEFAULT 0,
+        placing TEXT,
+        failures INTEGER NOT NULL DEFAULT 0,
+        pm_failures INTEGER NOT NULL DEFAULT 0,
+        alert TEXT,
+        spec TEXT NOT NULL,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+    );
+    CREATE TABLE captain_sessions (
+        thread TEXT PRIMARY KEY,
+        captain TEXT NOT NULL,
+        machine TEXT,
+        model TEXT,
+        reason TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX captain_sessions_by_captain ON captain_sessions (captain, at);
+    CREATE TABLE captain_crew (
+        thread TEXT PRIMARY KEY,
+        captain TEXT NOT NULL,
+        member INTEGER NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX captain_crew_by_captain ON captain_crew (captain, member, at);
+    CREATE TABLE captain_inbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        captain TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        thread TEXT,
+        machine TEXT,
+        summary TEXT NOT NULL,
+        detail TEXT NOT NULL DEFAULT '',
+        origin TEXT UNIQUE,
+        at INTEGER NOT NULL,
+        wake INTEGER
+    );
+    CREATE INDEX captain_inbox_pending ON captain_inbox (captain, wake, id);
+    CREATE TABLE captain_wakes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        captain TEXT NOT NULL,
+        pm TEXT,
+        at INTEGER NOT NULL,
+        sources TEXT NOT NULL,
+        events INTEGER NOT NULL,
+        churn INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        rotation INTEGER NOT NULL DEFAULT 0,
+        attempt INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        run TEXT
+    );
+    CREATE INDEX captain_wakes_by_captain ON captain_wakes (captain, id);
+    CREATE TABLE captain_feeds (log TEXT PRIMARY KEY, fed INTEGER NOT NULL);
+    CREATE TABLE captain_drive (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        captain TEXT NOT NULL,
+        path TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        thread TEXT,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        UNIQUE (captain, path, revision)
+    );
+    CREATE TABLE captain_receipts (request TEXT PRIMARY KEY, outcome TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX captain_receipts_by_age ON captain_receipts (at);
+    CREATE TABLE captain_deleting (
+        thread TEXT PRIMARY KEY,
+        captain TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    "
+        "ALTER TABLE captains ADD COLUMN repositories TEXT NOT NULL DEFAULT '[]';
+     ALTER TABLE captains ADD COLUMN repository_revision INTEGER NOT NULL DEFAULT 0;"
+    ]
+    ftll.construct.Subject {
+        name: "captain"
+        steps
+        commands: ["captain.create", "captain.promote", "captain.configure", "captain.repositories", "captain.archive", "captain.restore", "captain.demote", "captain.delete", "captain.crew_add", "captain.crew_release", "captain.wake", "captain.reset", "captain.drive_list", "captain.drive_read", "captain.drive_history", "captain.drive_write"]
+        events: []
+        jobs: ["captain"]
+    }
+}

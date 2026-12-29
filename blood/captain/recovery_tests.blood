@@ -1,0 +1,21 @@
+namespace ftll.captain
+
+test "Drive retries survive rotation and crew cannot read or overwrite the plan" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO captains(id,project,name,runs_on,spec,created,updated) VALUES('c','p','lead','{}','{}',1,1);
+            INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('first','c','new',1);
+            INSERT INTO captain_crew VALUES('worker','c',1,1)")?
+        let append = r#"{"action":"append","path":"NOTES.md","text":"plan"}"#
+        assert tool(db, "first", "p", "a", append, 2)?.error.is_none()
+        db.batch("INSERT INTO captain_sessions(thread,captain,reason,at) VALUES('second','c','rotation',3)")?
+        assert tool(db, "second", "p", "a", append, 3)?.error.is_none()
+        assert tool(db, "worker", "p", "b", append, 4)?.error == .Some(true)
+        assert tool(db, "worker", "p", "c", r#"{"action":"read","path":"NOTES.md"}"#, 4)?.error == .Some(true)
+        assert read(db, "c", "NOTES.md", .None)?.text == "plan\n"
+        assert db.last_seq()? == 1
+    }
+}

@@ -1,0 +1,131 @@
+namespace ftll.captain
+
+pub fn reject(code: str, message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: code.clone(), message: message.clone() }
+}
+
+pub fn emit(db: ftll.store.Db, now: i64, json: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)", [.Integer(now), .Text(json.clone())])?
+}
+
+pub fn crew_of(db: ftll.store.Db, thread: str) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(thread.clone())]
+    for row in db.query("SELECT captain,member FROM captain_crew WHERE thread=?1", args)? {
+        if row[1].integer()? == 0 { return .None }
+        return .Some(row[0].text()?)
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? == 0 { return .None }
+    db.optional("SELECT s.captain FROM tool_children c JOIN captain_sessions s ON s.thread=c.parent WHERE c.thread=?1", args)?
+}
+
+@derive(std.Json)
+pub struct File {
+    pub path: str
+    pub revision: u64
+    pub text: str
+}
+
+pub fn read(db: ftll.store.Db, id: str, path: str, revision: Option<u64>) -> File needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    ftll.protocol.captain.check_path(path) catch { e => fail reject("bad_request", e.message) }
+    let wanted: ftll.store.Value = if revision is .Some(r) { .Integer(r.to_i64()) } else { .Null }
+    for row in db.query("SELECT revision,text FROM captain_drive WHERE captain=?1 AND path=?2 AND (?3 IS NULL OR revision=?3) ORDER BY revision DESC LIMIT 1", [.Text(id.clone()), .Text(path.clone()), wanted])? {
+        return File { path: path.clone(), revision: row[0].integer()?.to_u64(), text: row[1].text()? }
+    }
+    if revision.is_some() { fail reject("not_found", "No such revision of $path") }
+    File { path: path.clone(), revision: 0, text: "" }
+}
+
+pub fn files(db: ftll.store.Db, id: str) -> Vec<ftll.protocol.captain.DriveFile> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let list: Vec<ftll.protocol.captain.DriveFile> = []
+    for row in db.query("SELECT path,max(revision),actor,at,length(CAST(text AS BLOB)) FROM captain_drive WHERE captain=?1 GROUP BY path ORDER BY path", [.Text(id.clone())])? {
+        list.push(ftll.protocol.captain.DriveFile { path: row[0].text()?, revision: row[1].integer()?.to_u64(), actor: ftll.protocol.hub.memory.Actor.parse(row[2].text()?) ?? .System, at_: row[3].integer()?, bytes: row[4].integer()?.to_u64() })
+    }
+    list
+}
+
+pub fn history(db: ftll.store.Db, id: str, path: str) -> Vec<ftll.protocol.captain.DriveRevision> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    ftll.protocol.captain.check_path(path) catch { e => fail reject("bad_request", e.message) }
+    let list: Vec<ftll.protocol.captain.DriveRevision> = []
+    for row in db.query("SELECT revision,actor,thread,at,length(CAST(text AS BLOB)) FROM captain_drive WHERE captain=?1 AND path=?2 ORDER BY revision DESC LIMIT ?3", [.Text(id.clone()), .Text(path.clone()), .Integer(ftll.protocol.captain.HISTORY.to_i64())])? {
+        let thread: Option<ftll.protocol.ThreadId> = if row[2] is .Text(t) { .Some(ftll.protocol.ThreadId { value: t.clone() }) } else { .None }
+        list.push(ftll.protocol.captain.DriveRevision { revision: row[0].integer()?.to_u64(), actor: ftll.protocol.hub.memory.Actor.parse(row[1].text()?) ?? .System, thread, at_: row[3].integer()?, bytes: row[4].integer()?.to_u64() })
+    }
+    list
+}
+
+pub struct Change {
+    pub id: str
+    pub path: str
+    pub actor: ftll.protocol.hub.memory.Actor
+    pub thread: Option<str> = .None
+    pub text: str
+    pub append: bool = false
+    pub expected: Option<u64> = .None
+}
+
+pub fn revise(db: ftll.store.Db, change: Change, now: i64) -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = change.id
+    let path = change.path
+    let actor = change.actor
+    if (path == ftll.protocol.chief.PROFILE && (id != "chief" || actor != .User)) ||
+        (id == "chief" && path == ftll.protocol.captain.AGENTS && actor != .System && actor != .User) {
+        fail reject("forbidden", "Only you can edit Construct’s profile and standing orders.")
+    }
+    if path.starts_with("errands/") && (actor != .Errand || id != "chief") {
+        fail reject("bad_request", "Only Construct can record an errand result.")
+    }
+    if db.integer("SELECT count(*) FROM captains WHERE id=?1", [.Text(id.clone())])? == 0 { fail reject("not_found", "No such swarm") }
+    let current = read(db, id, path, .None)?
+    if change.expected is .Some(expected) {
+        if expected != current.revision { fail reject("conflict", "Read $path again before changing it") }
+    }
+    if current.revision == 0 && files(db, id)?.len() >= ftll.protocol.captain.MAX_FILES { fail reject("bad_request", "The Drive is full") }
+    let text = if change.append { current.text.clone() } else { "" }
+    if !text.is_empty() && !text.ends_with("\n") { text.push("\n") }
+    text.push(change.text)
+    if change.append && !text.ends_with("\n") { text.push("\n") }
+    if text.len() > ftll.protocol.captain.MAX_FILE { fail reject("bad_request", "Drive file too large") }
+    let revision = current.revision + 1
+    let thread: ftll.store.Value = if change.thread is .Some(t) { .Text(t.clone()) } else { .Null }
+    let _ = db.execute("INSERT INTO captain_drive(captain,path,revision,actor,thread,text,at) VALUES(?1,?2,?3,?4,?5,?6,?7)", [.Text(id.clone()), .Text(path.clone()), .Integer(revision.to_i64()), .Text(actor.as_str()), thread, .Text(text), .Integer(now)])?
+    let _ = db.execute("DELETE FROM captain_drive WHERE captain=?1 AND path=?2 AND revision<=?3", [.Text(id.clone()), .Text(path.clone()), .Integer(revision.to_i64() - 200)])?
+    emit(db, now, std.json.encode(ftll.protocol.captain.Event.DriveWritten { captain: ftll.protocol.captain.CaptainId { value: id.clone() }, path: path.clone(), revision, actor }))?
+    revision
+}
+
+@derive(std.Json)
+pub struct Written { pub path: str, pub revision: u64 }
+
+@derive(std.Json)
+priv struct Receipt {
+    @std.Json(rename: "Written", omit_empty) written: Option<Written> = .None
+    @std.Json(rename: "Refused", omit_empty) refused: Option<ftll.construct.Rejected> = .None
+}
+
+priv fn save(db: ftll.store.Db, request: str, change: Change, now: i64) -> Receipt needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.optional("SELECT outcome FROM captain_receipts WHERE request=?1", [.Text(request.clone())])? is .Some(raw) {
+        return std.json.decode<Receipt>(raw) catch { _ => fail .Invalid }
+    }
+    let receipt = Receipt {}
+    let revision = revise(db, change, now) catch {
+        ftll.construct.Rejected { code, message } => {
+            receipt.refused = .Some(reject(code, message))
+            0
+        }
+        _ => ?
+    }
+    if revision > 0 { receipt.written = .Some(Written { path: change.path.clone(), revision }) }
+    let _ = db.execute("INSERT INTO captain_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(request.clone()), .Text(std.json.encode(receipt)), .Integer(now)])?
+    let _ = db.execute("DELETE FROM captain_receipts WHERE at<?1", [.Integer(now - 604800000)])?
+    receipt
+}
+
+pub fn write(db: ftll.store.Db, request: str, change: Change, now: i64) -> Written needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let receipt = save(db, request, change, now)?
+    db.commit()?
+    if receipt.refused is .Some(e) { fail reject(e.code, e.message) }
+    let .Some(result) = receipt.written else { fail .Invalid }
+    result.clone()
+}

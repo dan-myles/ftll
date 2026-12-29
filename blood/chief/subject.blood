@@ -1,0 +1,151 @@
+namespace ftll.chief
+
+pub fn subject() -> ftll.construct.Subject {
+    let steps: Vec<str> = [
+        "
+    CREATE TABLE chief (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        project TEXT,
+        paused INTEGER NOT NULL DEFAULT 0,
+        created INTEGER NOT NULL,
+        updated INTEGER NOT NULL
+    );
+    CREATE TABLE chief_followups (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        what TEXT NOT NULL,
+        owner TEXT,
+        check_at INTEGER NOT NULL,
+        checks INTEGER NOT NULL DEFAULT 0,
+        state TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX chief_followups_due ON chief_followups (state, check_at);
+    CREATE TABLE chief_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        action TEXT NOT NULL,
+        target TEXT,
+        summary TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        request TEXT,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX chief_audit_by_age ON chief_audit (at);
+    CREATE TABLE chief_errands (
+        id TEXT PRIMARY KEY,
+        project TEXT,
+        thread TEXT,
+        brief TEXT NOT NULL,
+        state TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        settled INTEGER
+    );
+    CREATE TABLE chief_notices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        entry TEXT NOT NULL UNIQUE,
+        at INTEGER NOT NULL
+    );
+    "
+        "
+    CREATE TABLE chief_usage (run TEXT PRIMARY KEY, thread TEXT NOT NULL, tokens INTEGER NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX chief_usage_by_age ON chief_usage (at);
+    CREATE TABLE chief_reservations (
+        request TEXT PRIMARY KEY,
+        thread TEXT,
+        tokens INTEGER NOT NULL,
+        at INTEGER NOT NULL,
+        released INTEGER NOT NULL DEFAULT 0
+    );
+    ALTER TABLE chief ADD COLUMN pause_reason TEXT;
+    ALTER TABLE chief_followups ADD COLUMN every INTEGER NOT NULL DEFAULT 3600000;
+"
+        "
+    CREATE TABLE chief_decisions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        command TEXT NOT NULL,
+        digest TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        state TEXT NOT NULL,
+        result TEXT,
+        at INTEGER NOT NULL,
+        answered INTEGER
+    );
+    CREATE INDEX chief_decisions_by_state ON chief_decisions (state, id);
+"
+        "
+    ALTER TABLE chief_errands ADD COLUMN parent TEXT;
+    ALTER TABLE chief_errands ADD COLUMN machine TEXT;
+    ALTER TABLE chief_errands ADD COLUMN output TEXT;
+    ALTER TABLE chief_errands ADD COLUMN deadline INTEGER;
+    ALTER TABLE chief_errands ADD COLUMN turns INTEGER;
+    ALTER TABLE chief_errands ADD COLUMN result TEXT;
+    CREATE TABLE chief_errand_requests (
+        request TEXT PRIMARY KEY, errand TEXT, refusal TEXT,
+        CHECK ((errand IS NULL) != (refusal IS NULL))
+    );
+    CREATE INDEX chief_errands_active ON chief_errands (settled, at);
+    CREATE INDEX chief_errands_recent ON chief_errands ((settled IS NULL) DESC, at DESC);
+    CREATE UNIQUE INDEX chief_errands_thread ON chief_errands (thread);
+"
+        "
+    ALTER TABLE chief_decisions ADD COLUMN card TEXT;
+    ALTER TABLE chief_decisions ADD COLUMN thread TEXT;
+    CREATE TABLE chief_proposals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run INTEGER NOT NULL,
+        path TEXT NOT NULL,
+        text TEXT NOT NULL,
+        decision TEXT,
+        UNIQUE(run, path, text)
+    );
+    CREATE INDEX chief_proposals_waiting ON chief_proposals(decision, id);
+"
+        "
+    CREATE TABLE chief_ideas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request TEXT NOT NULL UNIQUE,
+        author TEXT NOT NULL,
+        thread TEXT,
+        text TEXT NOT NULL,
+        at INTEGER NOT NULL,
+        options TEXT NOT NULL,
+        state TEXT NOT NULL,
+        lead TEXT,
+        routed INTEGER,
+        audit INTEGER
+    );
+    CREATE INDEX chief_ideas_by_state ON chief_ideas(state, id);
+    CREATE INDEX chief_ideas_by_author ON chief_ideas(author, at);
+    CREATE INDEX chief_ideas_by_audit ON chief_ideas(audit);
+    CREATE INDEX chief_ideas_by_day ON chief_ideas(routed);
+"
+        "ALTER TABLE chief ADD COLUMN resume_at INTEGER;
+         CREATE INDEX chief_audit_control ON chief_audit(request)
+           WHERE action IN ('chief.pause', 'chief.resume');"
+        "ALTER TABLE chief_errands ADD COLUMN model TEXT;"
+        "
+    CREATE TABLE chief_choices (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        request TEXT NOT NULL UNIQUE,
+        thread TEXT,
+        question TEXT NOT NULL,
+        options TEXT NOT NULL,
+        recommended INTEGER,
+        state TEXT NOT NULL,
+        answer TEXT,
+        at INTEGER NOT NULL,
+        answered INTEGER
+    );
+    CREATE INDEX chief_choices_waiting ON chief_choices (state, id);
+"
+    ]
+    ftll.construct.Subject {
+        name: "chief"
+        steps
+        commands: ["chief.snapshot", "chief.activity", "chief.review", "chief.undo_idea", "chief.open", "chief.errand", "chief.pause", "chief.pause_until", "chief.resume"]
+        events: []
+        jobs: ["chief"]
+    }
+}
