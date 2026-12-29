@@ -13,6 +13,9 @@ priv enum Output {
     Stop
 }
 
+priv const HANDLER_LIMIT: u64 = 128
+priv const DEVICE_LIMIT: u64 = 16
+
 priv struct Task {
     slot: u64
     id: u64
@@ -53,29 +56,32 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
     .Some(Task { slot: session.slot, id, stamp, subject, work })
 }
 
-priv fn deliver(mut host: ftll.link.Host, slot: u64, output: Output, welcome: ftll.protocol.Welcome) needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, ftll.link.LinkError } {
+priv fn send_peer(mut host: ftll.link.Host, slot: u64, frame: ftll.link.Frame) needs { std.sys.Poll, std.sys.Clock } {
+    let sent: Option<()> = try host.send(slot, frame)
+    if sent.is_none() { host.disconnect(slot) }
+}
+
+priv fn deliver(mut host: ftll.link.Host, slot: u64, output: Output, welcome: ftll.protocol.Welcome) needs { std.sys.Poll, std.sys.Clock } {
     match output {
         .Stop => host.disconnect(slot)
-        .Admit(reason) => host.admit(slot, welcome, reason) catch {
-            ftll.link.LinkError.InvalidFrame(_) => host.disconnect(slot)
-            _ => ?
+        .Admit(reason) => {
+            let admitted: Option<()> = try host.admit(slot, welcome, reason)
+            if admitted.is_none() { host.disconnect(slot) }
         }
         .Frames(frames) => {
-            for frame in frames {
-                host.send(slot, frame) catch {
-                    ftll.link.LinkError.InvalidFrame(_) => host.disconnect(slot)
-                    _ => ?
-                }
-            }
+            for frame in frames { send_peer(mut host, slot, frame) }
         }
     }
 }
 
-priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protocol.Welcome, listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, std.os.Errno, ftll.link.LinkError } {
+priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protocol.Welcome, listener: Listener, db: ftll.store.Db, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>) needs { std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, ftll.link.LinkError } {
     let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
     let stamp: u64 = 0
+    // Charge a job until the worker returns. A timeout, cancellation or new
+    // connection must not let one device occupy all available handlers.
+    let charges: Map<u64, str> = Map.new()
     let pending: Map<(u64, u64), (u64, u64)> = Map.new()
     loop {
         let events = host.wait(socket, listener.identity, welcome, refresh) { raw => peek_byte(raw) }?
@@ -100,33 +106,44 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
                     }
                     stamp += 1
                     let task = task_for(listener, session, id, stamp, bytes) catch {
-                        Rejected { code, message } => { host.send(slot, error_frame(id, code, message))?; continue }
+                        Rejected { code, message } => { send_peer(mut host, slot, error_frame(id, code, message)); continue }
                     }
                     if task is .Some(job) {
-                        if pending.len() >= 1024 {
-                            host.send(slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))?
+                        let account = match session.caller {
+                            .Owner => "owner"
+                            .Device { id: device, .. } => "device:$device"
+                        }
+                        let used: u64 = 0
+                        for key in charges.keys_view() {
+                            if charges.get_view(key) is .Some(value) && value == account { used += 1 }
+                        }
+                        if used >= DEVICE_LIMIT || charges.len() >= HANDLER_LIMIT {
+                            send_peer(mut host, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
                             continue
                         }
+                        charges.insert(stamp, account)
                         pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
                         if jobs.try_send(job.clone()) is .Err(_) {
+                            let _ = charges.remove(stamp)
                             let _ = pending.remove((slot, id))
-                            host.send(slot, error_frame(id, "internal", "Request queue full. Try again later."))?
+                            send_peer(mut host, slot, error_frame(id, "internal", "Request queue full. Try again later."))
                         }
                         continue
                     }
                 }
             }
             let result = turn(mut state, slot, input, listener, db)?
-            deliver(mut host, slot, result, welcome)?
+            deliver(mut host, slot, result, welcome)
         }
         loop {
             let .Ok(done) = results.try_recv() else { break }
+            let _ = charges.remove(done.stamp)
             let key = (done.slot, done.id)
             let .Some((serial, expires)) = pending.lookup(key) else { continue }
             if serial != done.stamp { continue }
             let _ = pending.remove(key)
             if std.sys.Clock.now() < expires && state.sessions.contains(done.slot) {
-                deliver(mut host, done.slot, .Frames([done.frame.clone()]), welcome)?
+                deliver(mut host, done.slot, .Frames([done.frame.clone()]), welcome)
             }
             state.fleet = .None
             state.revision += 1
@@ -150,7 +167,7 @@ priv fn drive(mut host: ftll.link.Host, socket: std.os.Fd, welcome: ftll.protoco
             for slot in ids {
                 if host.pause(slot) { continue }
                 let result = turn(mut state, slot, .Tick, listener, db)?
-                deliver(mut host, slot, result, welcome)?
+                deliver(mut host, slot, result, welcome)
             }
             if now >= refresh { refresh = now + 1000000000 }
         }
@@ -169,7 +186,7 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, socket: std.os.Fd)
     defer std.sync.Channel.release(move results)
     scope {
         let task = fork {
-            std.tasks.for_n_bounded(8, 8) { _ => handler(jobs, results, wake) }
+            std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(jobs, results, wake) }
         }
         defer std.tasks.Task.cancel(move task)
         defer { jobs.close(); results.close() }

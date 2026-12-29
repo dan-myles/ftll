@@ -38,8 +38,10 @@ event cursors and task lifetime.
 ## Handler concurrency contract
 
 The listener accepts up to 4,096 active connections and 64 simultaneous
-handshakes. A handshake has five seconds. An eight-worker pool runs registered
-commands. Each result wakes the listener through `std.sys.Waker`. Built-in
+handshakes. A handshake has five seconds. Registered commands can occupy up to
+128 workers, with 16 in flight per authenticated device across all its
+connections. Owner links share a single allowance. Cancelled requests hold
+their slot until the handler returns. Each result wakes the listener through `std.sys.Waker`. Built-in
 SQLite reads and backup work still run on the registry owner.
 
 For another role, create an `ftll.link.Host` with `Host.open(socket, limits)`.

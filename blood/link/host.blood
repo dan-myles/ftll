@@ -51,6 +51,7 @@ pub linear struct Host {
     priv peers: Vec<SocketState>
     priv limits: HostLimits
     priv next: u64 = 1
+    priv retry_accept: u64 = 0
     priv ready: Vec<std.sys.PollEvent> = []
 }
 
@@ -316,9 +317,16 @@ priv fn advance(mut peer: SocketState, mut poll: std.sys.Poller, identity: Serve
 
 // Wait for socket readiness, a worker wake, or the earliest real deadline.
 // The peek callback returns the first byte without consuming it, or -1 on EOF.
-pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, welcome: ftll.protocol.Welcome, until: u64, peek: i32 -> i32) -> Vec<HostEvent> needs { std.sys.Poll, std.sys.Clock, std.os.Libc, OpenSsl } fails { std.sys.IoError, std.os.Errno, LinkError } {
+pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, welcome: ftll.protocol.Welcome, until: u64, peek: i32 -> i32) -> Vec<HostEvent> needs { std.sys.Poll, std.sys.Clock, std.os.Libc, OpenSsl } fails { std.sys.IoError, LinkError } {
     let start = std.sys.Clock.now()
     let deadline = until
+    if host.retry_accept != 0 {
+        if start >= host.retry_accept {
+            let registered: Option<()> = try std.sys.Poll.register_fd(mut host.poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))
+            host.retry_accept = if registered.is_some() { 0 } else { start + 250000000 }
+        }
+        if host.retry_accept != 0 { deadline = std.num.min(deadline, host.retry_accept) }
+    }
     for peer in host.peers {
         deadline = std.num.min(deadline, std.num.min(peer.until, peer.write_end))
         if peer.live { deadline = std.num.min(deadline, peer.ping) }
@@ -349,12 +357,22 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
             if peer.announced { events.push(.Left(id)) }
         } else { i += 1 }
     }
-    if accept {
+    if accept && host.retry_accept == 0 {
         for _ in 0..64 {
             let fd = std.os.accept_nonblocking(listener) catch {
-                std.os.Errno { code } => { if code == std.os.EAGAIN { break }; fail std.os.Errno { code } }
+                std.os.Errno { code } => {
+                    if code == std.os.EAGAIN { break }
+                    if code != std.os.EMFILE && code != std.os.ENFILE && code != std.os.ENOBUFS && code != std.os.ENOMEM { continue }
+                    // A queued connection keeps a level-triggered listener readable
+                    // even at the descriptor limit. Let existing links drain first.
+                    std.sys.Poll.deregister_fd(mut host.poll, listener.borrow()) ?? ()
+                    host.retry_accept = now + 250000000
+                    break
+                }
             }
-            attach(mut host, move fd, now)?
+            // attach owns and closes the descriptor on every failure path.
+            let attached: Option<()> = try attach(mut host, move fd, now)
+            if attached.is_none() { break }
         }
     }
     events
