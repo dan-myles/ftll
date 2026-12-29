@@ -56,7 +56,12 @@ priv fn saved_preferences(mut desk: Desktop, origin: ftll.client.Origin, saved: 
 priv fn save_preferences(mut desk: Desktop, requests: std.sync.Channel<ftll.client.DeviceRequest>) -> bool {
     if !desk.remembered.loaded || desk.remembered.writing.is_some() { return false }
     for i in 0..desk.pages.len() {
-        if desk.pages[i].state.prompts.pending.is_none() { continue }
+        if desk.pages[i].state.prompts.pending.is_none() && !desk.pages[i].state.prompts.defaults { continue }
+        if !desk.remembered.valid && desk.pages[i].state.prompts.defaults {
+            desk.pages[i].state.prompts.defaults = false
+            desk.pages[i].state.problem = "Could not read composer preferences."
+            return true
+        }
         if !desk.remembered.valid { ftll.ui.stash_result(mut desk.pages[i].state,false); return true }
         let value = desk.remembered.root.clone()
         if !ftll.ui.take_stash(mut desk.pages[i].state,mut value) { continue }

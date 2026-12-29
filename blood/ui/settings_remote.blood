@@ -146,7 +146,10 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
             let preferred = app.preferences.services.limits.project.clone() ?? app.project_id.clone()
             request_project_limits(mut app.preferences, snapshot.projects, preferred)
         }
-        if app.preferences.open { reload_settings(mut app.preferences); send_settings(mut app) }
+        // The composer needs custom models and disabled providers before Settings opens.
+        if app.preferences.open { reload_settings(mut app.preferences) }
+        else { app.preferences.remote.queue(.Settings(.Get), .Read) }
+        send_settings(mut app)
         return
     }
     match input {
@@ -237,7 +240,13 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         }
     } else if input is .Reply(_, reply) {
         let finishing = app.preferences.setup.open && app.preferences.setup.step == .Done && asked is .Setup(.Save(.Done, true))
+        let revision = app.preferences.synced.rev
         settings_result(mut app.preferences, asked, reply)
+        if app.preferences.synced.rev != revision {
+            picker_catalog(mut app)
+            update_model(mut app)
+            filter_models(mut app.models)
+        }
         if asked is .Setup(.Resume) || asked is .Setup(.Started) { resume_project(mut app.preferences.setup, app.side.list.projects) }
         if finishing && !app.preferences.setup.open {
             first_project_thread(mut app)

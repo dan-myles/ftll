@@ -494,7 +494,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
             let project = app.side.list.projects[p].id.clone()
             let workspace: ftll.protocol.WorkspaceChoice = if worktree { .NewWorktree {} } else { side_default_workspace(app, project) }
-            let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.clone(), workspace: move workspace }))
+            let serial = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.clone(), model: app.prompts.model.clone(), workspace: move workspace }))
             if worktree { app.side.workspace_request = .Some((serial, move project, true)) }
             app.side.opening = .Some(serial)
             app.side.menu = .None

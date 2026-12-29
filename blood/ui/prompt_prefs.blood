@@ -4,6 +4,9 @@ pub struct PromptPrefs {
     mod_enter: bool = false
     steer: bool = false
     model: Option<str> = .None
+    variant: Option<str> = .None
+    defaults: bool = false
+    writing_defaults: bool = false
     stash: Vec<str> = []
     valid: bool = true
     pending: Option<StashChange> = .None
@@ -23,7 +26,11 @@ pub fn load_prompt_prefs(mut app: App, root: std.json.Value) {
     let send = prefs.get("send_key") ?? .Null
     let follow = prefs.get("follow_up") ?? .Null
     let model = prefs.get("default_model") ?? .Null
-    app.prompts.model = model.as_str()
+    if !app.prompts.defaults {
+        app.prompts.model = model.as_str()
+        let variant = prefs.get("default_variant") ?? .Null
+        app.prompts.variant = variant.as_str()
+    }
     app.prompts.mod_enter = send.as_str() == .Some("mod_enter")
     app.prompts.steer = follow.as_str() == .Some("steer")
     app.prompts.valid = prefs.is_object() || prefs is .Null
@@ -71,6 +78,17 @@ priv fn unchanged_prompt(app: App, change: StashChange) -> bool {
 // the prompt in the field before removing it on disk. A failed write can
 // leave a duplicate but cannot lose the only copy or overwrite later edits.
 pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
+    if app.prompts.defaults {
+        app.prompts.defaults = false
+        if !app.prompts.valid { app.problem = "Could not read composer preferences."; return false }
+        let prefs = root.get("composer") ?? .Null
+        let model: std.json.Value = if app.prompts.model is .Some(id) { .Str { value: id.clone() } } else { .Null }
+        let effort: std.json.Value = if app.prompts.variant is .Some(id) { .Str { value: id.clone() } } else { .Null }
+        let next = replacing(prefs,"default_model",move model)
+        root = replacing(root,"composer",replacing(next,"default_variant",move effort))
+        app.prompts.writing_defaults = true
+        return true
+    }
     let .Some(change) = std.mem.replace(mut app.prompts.pending, .None) else { return false }
     if !app.prompts.valid || !unchanged_prompt(app, change) { return false }
     let stack = app.prompts.stash.clone()
@@ -94,6 +112,11 @@ pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
 }
 
 pub fn stash_result(mut app: App, saved: bool) {
+    if app.prompts.writing_defaults {
+        app.prompts.writing_defaults = false
+        if !saved { app.problem = "Could not save the model for new threads on this Mac." }
+        return
+    }
     let .Some(change) = std.mem.replace(mut app.prompts.pending, .None) else { return }
     if !saved { app.problem = "Could not save stashed prompts on this Mac."; return }
     if change.sent && unchanged_prompt(app, change) {

@@ -304,6 +304,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
             if app.side.opening == .Some(serial) {
                 app.side.opening = .None
                 if reply is .Core(.Thread { thread }) {
+                    new_thread_effort(mut app,thread)
                     leave_areas(mut app)
                     app.watch = .Some(thread.id.clone())
                 } else { app.problem = "Expected a new thread" }

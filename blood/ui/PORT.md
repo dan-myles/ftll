@@ -18,9 +18,9 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/logins.rs | logins.blood, pickers.blood, client.blood | Partial |
 | composer/mentions.rs | mentions.blood, composer.blood | Thread, project, model and file choices. Only picked paths become workspace attachments. |
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
-| composer/pickers.rs | pickers.blood, chrome.blood | Partial |
+| composer/pickers.rs | pickers.blood, model_defaults.blood, chrome.blood | Model and effort shortcuts, provider search, custom models, disabled providers and thread configuration. |
 | composer/popovers.rs | mentions.blood, command_menu.blood, slash.blood | Partial. Project commands, /model, /clear, /compact, /goal and named skill attachments. /side and /btw accept questions. Menu icons and group headings differ. |
-| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model for new threads. Variant and suggestions missing. |
+| composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. New threads inherit the chosen model and effort. Suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs | references.blood, mentions.blood | Linked and open pull requests, past requests and local filtering by number, branch, author or title. |
 | composer/scenes.rs | scenes.blood | Partial |

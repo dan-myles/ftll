@@ -141,6 +141,7 @@ priv fn mention_refresh(mut app: App) needs { Client } {
         if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries, can_branch(app)) }
         else { command_rows(mut m, [], can_branch(app)) }
     } else if !query.is_empty() {
+        picker_catalog(mut app)
         m.local = local_mentions(app, std.text.lower(query))
         let command = ftll.protocol.CoreCommand.FileSearch { project: app.project_id.clone(), query, limit: 8 }
         app.serial += 1

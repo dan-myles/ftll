@@ -4,6 +4,9 @@ namespace ftll.ui
 pub enum Picker { Closed, Model, Effort, Login }
 
 pub struct Models {
+    catalog: Option<Vec<ftll.protocol.ModelInfo>> = .None
+    revision: Option<u64> = .None
+    machine: Option<ftll.protocol.MachineId> = .None
     accounts: ThreadAccounts = ThreadAccounts {}
     available: Vec<ftll.protocol.ModelInfo> = []
     request: Option<u64> = .None
@@ -29,13 +32,14 @@ priv fn update_model(mut app: App) {
 priv fn filter_models(mut m: Models) {
     m.choices.clear()
     m.selected = 0
-    if m.picker == .Closed { return }
+    if m.picker == .Closed || (m.picker == .Effort && m.request.is_some()) { return }
     if m.picker == .Login {
         m.selected = login_index(m.accounts) ?? 0
         for i in 0..=m.accounts.choices.len() { m.choices.push(i) }
     } else if m.picker == .Effort {
-        let .Some(index) = active_model(m) else { return }
+        let .Some(index) = active_model(m) else { m.picker = .Closed; return }
         let options = m.available[index].variants
+        if options.is_empty() { m.picker = .Closed; return }
         m.choices.push(0)
         for i in 0..options.len() {
             if options[i] == m.variant { m.selected = i + 1 }
@@ -47,9 +51,13 @@ priv fn filter_models(mut m: Models) {
             m.choices.push(i)
         }
     } else {
-        let names = ["${model.provider_name} ${model.name}" for model in m.available]
-        let matcher = fuzzy.Matcher.new(.Insensitive)
-        for hit in matcher.rank_lines(m.query, names, names.len(), .Fuzzy) { m.choices.push(hit.index) }
+        let terms = std.text.split_whitespace(std.text.lower(m.query))
+        for i in 0..m.available.len() {
+            let model = m.available[i]
+            let name = std.text.lower("${model.provider_name} ${model.name} ${model.id}")
+            let matches = for term in terms { if !name.contains(term) { break false } } else { true }
+            if matches { m.choices.push(i) }
+        }
     }
 }
 
@@ -57,6 +65,7 @@ priv fn open_picker(mut app: App, picker: Picker, mut cmds: ui.Cmds<Msg>) needs 
     app.models.picker = if app.models.picker == picker { .Closed } else { picker }
     if app.models.picker == .Closed { return }
     app.models.query = ""
+    picker_catalog(mut app)
     if picker == .Login {
         if !can_switch(app) { app.models.picker = .Closed; return }
         app.models.accounts.refresh = true
@@ -90,9 +99,11 @@ priv fn select_model(mut app: App, i: u64) needs { Client } {
             if hub.enabled && hub.pm is .Some(pm) && pm == app.thread { break .Some(hub.project.clone()) }
         } else { .None }
     } else { .None }
-    let command: ftll.protocol.CoreCommand = .ThreadConfigure { thread: app.thread.clone(), model: .Some(model.clone()), variant: move variant }
+    let command: ftll.protocol.CoreCommand = .ThreadConfigure { thread: app.thread.clone(), model: .Some(model.clone()), variant: variant.clone() }
     app.models.picker = .Closed
-    if request(mut app, move command) && swarm is .Some(project) {
+    if !request(mut app, move command) { return }
+    remember_model(mut app,model,variant)
+    if swarm is .Some(project) {
         let settings = ftll.protocol.hub.project.Settings { model: .Some(move model) }
         let _ = area_request(mut app, .Hub, .Hub(.Configure { project, settings }))
     }

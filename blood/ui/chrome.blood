@@ -144,7 +144,7 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             ftll.design.composer_choice(mut v, t, "model", name, "", app.models.picker == .Model)
             v.on_click(.Picker(.Model))
             v.describe_label("Choose a model")
-            if !app.models.variant.is_empty() || (active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty()) {
+            if active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty() || (app.models.catalog.is_none() && !app.models.variant.is_empty()) {
                 ftll.design.composer_choice(mut v, t, "effort", if app.models.variant.is_empty() { "Default" } else { app.models.variant.clone() }, "", app.models.picker == .Effort)
                 v.on_click(.Picker(.Effort))
                 v.describe_label("Choose an effort")

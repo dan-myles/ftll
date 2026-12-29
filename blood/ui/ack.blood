@@ -24,6 +24,7 @@ priv fn created(mut app: App, thread: ftll.protocol.Thread) -> bool {
     let .Some(pending) = std.mem.replace(mut app.creating, .None) else { return false }
     if pending.project != thread.project { app.problem = "Unexpected project in thread reply"; return false }
     if pending.after_send is .Some(revision) && (app.prompts.revision != revision || !can_move_after_send(app)) { return false }
+    new_thread_effort(mut app,thread)
     switch_thread(mut app, thread.id.clone())
     leave_areas(mut app)
     app.watch = .None
@@ -98,7 +99,9 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
     if app.models.request == .Some(serial) {
         app.models.request = .None
         if reply is .Core(.Models { models, default_ }) {
-            app.models.available = models.clone()
+            app.models.catalog = .Some(models.clone())
+            app.models.revision = .None
+            picker_catalog(mut app)
             if app.models.id.is_empty() { app.models.id = default_.clone() ?? "" }
             update_model(mut app)
             filter_models(mut app.models)

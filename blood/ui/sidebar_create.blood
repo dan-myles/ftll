@@ -225,7 +225,7 @@ priv fn side_workspace(mut app: App, owner: u64, worktree: bool) {
         workspace = .NewWorktree { base: if base.is_empty() { .None } else { .Some(base.clone()) } }
     }
     let on_: ftll.protocol.placement.Place = if app.side.setup.machine is .Some(id) { .Machine { machine: id.clone() } } else { .Auto }
-    let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), workspace: move workspace, on_: move on_ }))
+    let serial = area_request(mut app, .Side, .Placement(.ThreadCreate { project: project.clone(), model: app.prompts.model.clone(), workspace: move workspace, on_: move on_ }))
     app.side.place_request = .Some((serial, project.clone(), app.side.setup.machine.clone()))
     if !app.side.setup.pick_host && app.side.setup.members.is_empty() {
         app.side.workspace_request = .Some((serial, move project, worktree))
@@ -317,7 +317,7 @@ priv fn side_setup_reply(mut app: App, serial: u64, reply: ftll.protocol.Reply) 
             app.notice = .Some(note.clone() ?? "Added ${project.name}")
             if app.side.opening.is_none() {
                 let workspace: ftll.protocol.WorkspaceChoice = if project.git == .Some(false) { .Local } else { side_default_workspace(app, project.id) }
-                let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone(), workspace: move workspace }))
+                let id = area_request(mut app, .Side, .Core(.ThreadCreate { project: project.id.clone(), model: app.prompts.model.clone(), workspace: move workspace }))
                 app.side.opening = .Some(id)
             }
         }

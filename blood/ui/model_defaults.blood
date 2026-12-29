@@ -1,0 +1,49 @@
+namespace ftll.ui
+
+// Resolve against the thread's host even when Settings is showing a different
+// machine. Keep the machine's original catalog for re-enabling a provider.
+priv fn picker_catalog(mut app: App) {
+    let .Some(source) = app.models.catalog else { return }
+    let list = app.side.list
+    let machine: Option<ftll.protocol.MachineId> = if list.index.lookup(app.thread) is .Some(i) { list.rows[i].data.machine.clone() } else { .None }
+    if app.models.revision == .Some(app.preferences.synced.rev) && app.models.machine == machine { return }
+    let values = app.preferences.synced
+    let disabled = values.resolve("providers.disabled",machine,.Some(app.project_id.clone()))
+    let off = std.json.decode<Vec<str>>(disabled.value.encode()) ?? []
+    let custom = values.resolve("models.custom",machine,.Some(app.project_id.clone()))
+    let models: Vec<ftll.protocol.ModelInfo> = []
+    for model in source { if !off.contains(model.provider) { models.push(model.clone()) } }
+    if custom.value is .List { items } {
+        for i in 0..items.len() {
+            let row = catalog_fields("models.custom",items[i])
+            let provider = row[0]
+            if provider.is_empty() || row[1].is_empty() || off.contains(provider) { continue }
+            let id = "$provider/${row[1]}"
+            let duplicate = for m in models { if m.id == id { break true } } else { false }
+            if duplicate { continue }
+            let at = models.len()
+            let label = provider.clone()
+            for j in 0..models.len() {
+                if models[j].provider == provider { at = j + 1; label = models[j].provider_name.clone() }
+            }
+            let name = if row[2].is_empty() { row[1].clone() } else { row[2].clone() }
+            models.insert(at,ftll.protocol.ModelInfo { id, name, provider: provider.clone(), provider_name: move label, variants: [], images: false }) catch { std.NotFound {} => return }
+        }
+    }
+    app.models.revision = .Some(values.rev)
+    app.models.machine = machine
+    app.models.available = move models
+}
+
+priv fn remember_model(mut app: App, model: str, variant: Option<str>) {
+    if !app.prompts.valid { app.problem = "Could not read composer preferences."; return }
+    app.prompts.model = .Some(model.clone())
+    app.prompts.variant = variant.clone()
+    app.prompts.defaults = true
+}
+
+priv fn new_thread_effort(mut app: App, thread: ftll.protocol.Thread) {
+    if app.prompts.variant.is_none() || app.prompts.model != thread.model { return }
+    let command = ftll.protocol.CoreCommand.ThreadConfigure { thread: thread.id.clone(), model: thread.model.clone(), variant: app.prompts.variant.clone() }
+    let _ = area_request(mut app,.Side,.Core(move command))
+}
