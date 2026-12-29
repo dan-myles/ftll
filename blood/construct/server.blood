@@ -58,7 +58,7 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
         }
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
-    if tag == "artifact.kv" || tag.starts_with("memory.") {
+    if tag.starts_with("artifact.") || tag.starts_with("memory.") {
         let .Some(server) = listener else { fail unsupported() }
         let project = ftll.protocol.ProjectId { value: field(request, "project")? }
         if !mirror_project_exists(db, server.dir, project.value)? {
@@ -79,8 +79,7 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
             return std.json.encode(memory_request(db, command, now)?)
         }
         let command = std.json.decode<ftll.protocol.hub.artifact.Command>(request.encode()) catch { _ => fail bad_request() }
-        let .Kv { slug, set, .. } = command else { fail bad_request() }
-        return std.json.encode(artifact_kv(db, project, slug, set, now)?)
+        return std.json.encode(client_artifact(db, server.dir, id, command, now)?)
     }
     if tag.starts_with("hub.") {
         let .Some(server) = listener else { fail unsupported() }

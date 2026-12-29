@@ -1,0 +1,100 @@
+namespace ftll.construct
+
+priv fn artifact_summary(db: ftll.store.Db, args: Vec<ftll.store.Value>) -> ftll.protocol.hub.artifact.Summary needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let summary = ftll.protocol.hub.artifact.Summary {}
+    summary.revision = db.integer("SELECT coalesce((SELECT revision FROM artifact_changes WHERE project=?1),0)", args)?.to_u64()
+    summary.artifacts = db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND archived=0", args)?.to_u32()
+    summary.open_comments = db.integer("SELECT count(*) FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.parent IS NULL AND c.resolved=0 AND a.archived=0", args)?.to_u32()
+    summary.kv = db.integer("SELECT coalesce(sum(revision),0) FROM artifact_kv_changes WHERE project=?1", args)?.to_u64()
+    summary
+}
+
+priv fn missing_artifact(slug: str) -> Rejected { Rejected { code: "not_found", message: "There is no artifact `$slug`." } }
+
+priv fn artifacts(db: ftll.store.Db, project: str, slug: Option<str>, archived: bool) -> Vec<ftll.protocol.hub.artifact.Artifact> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let items: Vec<ftll.protocol.hub.artifact.Artifact> = []
+    let filter = if slug.is_some() { "a.slug=?2" } else { "a.archived=?2" }
+    let binding: ftll.store.Value = if slug is .Some(name) { .Text(name.clone()) } else { .Integer(if archived { 1 } else { 0 }) }
+    let sql = "SELECT a.slug,a.title,a.kind,a.tags,a.pinned,a.archived,a.latest,a.created,a.updated,v.size,v.actor,v.thread,
+      (SELECT count(*) FROM artifact_comments c WHERE c.project=a.project AND c.slug=a.slug AND c.parent IS NULL AND c.resolved=0)
+      FROM artifacts a JOIN artifact_versions v ON v.project=a.project AND v.slug=a.slug AND v.version=a.latest
+      WHERE a.project=?1 AND $filter ORDER BY a.pinned DESC,a.updated DESC,a.slug"
+    for r in db.query(sql, [.Text(project.clone()), binding])? {
+        items.push(ftll.protocol.hub.artifact.Artifact { slug: r[0].text()?, title: r[1].text()?, kind: ftll.protocol.hub.artifact.Kind.parse(r[2].text()?) ?? .Markdown,
+            tags: std.json.decode<Vec<str>>(r[3].text()?) ?? [], pinned: .Some(r[4].integer()? != 0), archived: .Some(r[5].integer()? != 0),
+            version: r[6].integer()?.to_u64(), created: r[7].integer()?, updated: r[8].integer()?, size: r[9].integer()?.to_u64(),
+            actor: ftll.protocol.hub.memory.Actor.parse(r[10].text()?) ?? .System, thread: hub_thread(r[11]), open_comments: r[12].integer()?.to_u32() })
+    }
+    items
+}
+
+priv fn artifact_versions(db: ftll.store.Db, project: str, slug: str, version: Option<u64>) -> Vec<ftll.protocol.hub.artifact.Version> needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let items: Vec<ftll.protocol.hub.artifact.Version> = []
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(slug.clone()), .Integer(ftll.protocol.hub.artifact.HISTORY.to_i64())]
+    let filter = ""
+    if version is .Some(n) { filter = "AND version=?4"; args.push(.Integer(n.to_i64())) }
+    let sql = "SELECT version,title,kind,blob,size,mime,note,actor,thread,machine,at,reference FROM artifact_versions WHERE project=?1 AND slug=?2 $filter ORDER BY version DESC LIMIT ?3"
+    for r in db.query(sql, args)? {
+        let .Some(blob) = ftll.protocol.BlobId.parse(r[3].text()?) else { fail .Invalid }
+        let item = ftll.protocol.hub.artifact.Version { version: r[0].integer()?.to_u64(), title: r[1].text()?, kind: ftll.protocol.hub.artifact.Kind.parse(r[2].text()?) ?? .Markdown,
+            blob: blob.clone(), size: r[4].integer()?.to_u64(), mime: r[5].text()?, note: r[6].text()?, actor: ftll.protocol.hub.memory.Actor.parse(r[7].text()?) ?? .System,
+            thread: hub_thread(r[8]), machine: hub_machine(r[9]), at_: r[10].integer()? }
+        if r[11] is .Text(raw) { item.reference = .Some(std.json.decode<ftll.protocol.hub.artifact.Reference>(raw) catch { _ => fail .Invalid }) }
+        items.push(move item)
+    }
+    if items.is_empty() {
+        if version is .Some(n) { fail Rejected { code: "not_found", message: "`$slug` has no version $n." } }
+        fail missing_artifact(slug)
+    }
+    items
+}
+
+priv fn artifact_comments(db: ftll.store.Db, args: Vec<ftll.store.Value>, kind: ftll.protocol.hub.artifact.Kind, text: Option<str>) -> Vec<ftll.protocol.hub.artifact.Comment> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let comments: Vec<ftll.protocol.hub.artifact.Comment> = []
+    for r in db.query("SELECT id,parent,version,anchor,text,actor,thread,for_user,resolved,at FROM artifact_comments WHERE project=?1 AND slug=?2 ORDER BY id", args)? {
+        let c = ftll.protocol.hub.artifact.Comment { id: r[0].integer()?.to_u64(), version: r[2].integer()?.to_u64(), anchor: std.json.decode<ftll.protocol.hub.artifact.Anchor>(r[3].text()?) ?? .Document,
+            text: r[4].text()?, actor: ftll.protocol.hub.memory.Actor.parse(r[5].text()?) ?? .System, thread: hub_thread(r[6]), for_user: .Some(r[7].integer()? != 0),
+            resolved: .Some(r[8].integer()? != 0), at_: r[9].integer()?, outdated: .Some(false) }
+        if r[1] is .Integer(parent) { c.parent = .Some(parent.to_u64()) }
+        if c.anchor is .Text { quote, occurrence } {
+            c.outdated = .Some(true)
+            if text is .Some(body) && ftll.protocol.hub.artifact.locate(kind, body, quote, occurrence ?? 0) is .Some(span) {
+                c.range = .Some(ftll.protocol.Pair<u32,u32> { first: span.start.to_u32(), second: span.end.to_u32() })
+                c.outdated = .Some(false)
+            }
+        }
+        comments.push(move c)
+    }
+    comments
+}
+
+priv fn artifact_read(db: ftll.store.Db, dir: str, cmd: ftll.protocol.hub.artifact.Command) -> ftll.protocol.hub.artifact.Reply needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN")?
+    errdefer db.rollback()
+    let reply: ftll.protocol.hub.artifact.Reply = match cmd {
+        .List { project, archived } => .Listing { project: project.clone(), summary: artifact_summary(db, [.Text(project.value.clone())])?, artifacts: artifacts(db, project.value, .None, archived ?? false)? }
+        .History { project, slug } => .History { project: project.clone(), slug: slug.clone(), versions: artifact_versions(db, project.value, slug, .None)? }
+        .Read { project, slug, version } => {
+            let items = artifacts(db, project.value, .Some(slug.clone()), false)?
+            if items.is_empty() { fail missing_artifact(slug) }
+            let versions = artifact_versions(db, project.value, slug, .Some(version ?? items[0].version))?
+            let shown = versions[0]
+            let text: Option<str> = .None
+            if shown.kind.is_text() {
+                if shown.size > shown.kind.max_size() { fail .Invalid }
+                let body = std.sys.Fs.read_text(blobs(dir).path(shown.blob)) catch { _ => fail Rejected { code: "internal", message: "Could not read the artifact body." } }
+                text = .Some(move body)
+            }
+            let args: Vec<ftll.store.Value> = [.Text(project.value.clone()), .Text(slug.clone())]
+            let comments = artifact_comments(db, args, shown.kind, text)?
+            let tasks: Vec<ftll.protocol.hub.board.TaskRef> = []
+            for r in db.query("SELECT t.seq,t.title,t.status FROM board_task_artifacts a JOIN board_tasks t ON a.project=t.project AND a.seq=t.seq WHERE a.project=?1 AND a.slug=?2 ORDER BY t.seq LIMIT 50", args)? {
+                tasks.push(ftll.protocol.hub.board.TaskRef { seq: r[0].integer()?.to_u64(), title: r[1].text()?, status: ftll.protocol.hub.board.TaskStatus.parse(r[2].text()?) ?? .Todo })
+            }
+            .Artifact { project: project.clone(), artifact: items[0].clone(), version: shown.clone(), text, comments, tasks }
+        }
+        _ => fail bad_request()
+    }
+    db.commit()?
+    reply
+}

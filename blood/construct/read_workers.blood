@@ -6,6 +6,7 @@ priv enum Worker { Subject, Read, Backup }
 priv fn worker_for(tag: str) -> Worker {
     match tag {
         "thread.search" | "settings.usage" | "project.list" | "settings.get" | "machine.list"
+        | "artifact.read" | "artifact.history" | "artifact.list"
         | "dream.list" | "memory.history" | "memory.diff" | "memory.read" => .Read
         "backup.now" | "backup.export" | "backup.list" => .Backup
         _ => .Subject
@@ -63,6 +64,10 @@ priv fn worker_read(db: ftll.store.Db, dir: str, work: Work, now: i64) -> str ne
     }
     let project = ftll.protocol.ProjectId { value: field(raw, "project")? }
     if !mirror_project_exists(db, dir, project.value)? { fail Rejected { code: "not_found", message: "no such project ${project.value}" } }
+    if tag.starts_with("artifact.") {
+        let cmd = std.json.decode<ftll.protocol.hub.artifact.Command>(json) catch { _ => fail bad_request() }
+        return std.json.encode(artifact_read(db, dir, cmd)?)
+    }
     if tag == "dream.list" {
         let summary = dream_summary(db, project.value)?
         let runs = dream_runs(db, project.value, ftll.protocol.hub.dream.LISTED)?

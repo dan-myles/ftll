@@ -127,10 +127,7 @@ pub fn hub_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.hub.
 priv fn hub_summaries(db: ftll.store.Db, project: str, mut hub: ftll.protocol.hub.project.Hub) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let args: Vec<ftll.store.Value> = [.Text(project.clone())]
     hub.memory = memory_summary(db, args)?
-    hub.artifacts.revision = db.integer("SELECT coalesce((SELECT revision FROM artifact_changes WHERE project=?1),0)", args)?.to_u64()
-    hub.artifacts.artifacts = db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND archived=0", args)?.to_u32()
-    hub.artifacts.open_comments = db.integer("SELECT count(*) FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.parent IS NULL AND c.resolved=0 AND a.archived=0", args)?.to_u32()
-    hub.artifacts.kv = db.integer("SELECT coalesce(sum(revision),0) FROM artifact_kv_changes WHERE project=?1", args)?.to_u64()
+    hub.artifacts = artifact_summary(db, args)?
     hub.board.waiting = db.integer("SELECT (SELECT count(*) FROM board_posts WHERE project=?1 AND waiting=1)+(SELECT count(*) FROM board_tasks WHERE project=?1 AND review_waiting=1)", args)?.to_u32()
     let limit = ftll.protocol.hub.board.SUMMARY_ITEMS.to_i64()
     let sql = "WITH grants AS (SELECT updated AS stamp,0 AS source,seq AS id,title,NULL AS kind,NULL AS author FROM board_tasks WHERE project=?1 AND review_waiting=1 ORDER BY updated,seq LIMIT ?2), posts AS (SELECT at AS stamp,1 AS source,id,body,kind,author FROM board_posts WHERE project=?1 AND waiting=1 ORDER BY id LIMIT ?2) SELECT * FROM grants UNION ALL SELECT * FROM posts ORDER BY stamp,source,id LIMIT ?2"

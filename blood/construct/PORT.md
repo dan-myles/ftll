@@ -20,11 +20,11 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
 | `fleet.rs` |  | Missing |
 | `flows.rs` |  | Missing |
-| `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Artifact and open comment counts. Editing remains. |
+| `hub/artifact.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Read](artifact_read.blood), [publish](artifact_publish.blood), [edit and comment](artifact_write.blood), [queue answers](artifact_queue.blood). HTML validation needs the host ArtifactHtml layer. |
 | `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision and [per-artifact reads, limits and atomic changes](artifact_kv.blood). |
 | `hub/artifact/page.rs` |  | Missing |
 | `hub/artifact/share.rs` |  | Missing |
-| `hub/artifact/tool.rs` |  | Missing |
+| `hub/artifact/tool.rs` | [artifact_tool.blood](artifact_tool.blood), [server.blood](server.blood) | Agent actions and client commands. Host tool dispatch, preview, open and sharing remain. |
 | `hub/board/mod.rs` | [board_write.blood](board_write.blood), [board_tasks.blood](board_tasks.blood), [board_driver.blood](board_driver.blood) | Client commands, receipts, expiry, notices and inbox. Agent operations, scheduler hooks and feedback integration remain. |
 | `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery uses the hub driver and the outbox. |
 | `hub/board/tool.rs` |  | Missing |

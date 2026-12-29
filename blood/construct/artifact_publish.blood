@@ -1,0 +1,120 @@
+namespace ftll.construct
+
+pub service ArtifactHtml default ArtifactHtml.Unavailable {
+    fn allowed(html: str) -> bool
+}
+
+pub layer ArtifactHtml.Unavailable: ArtifactHtml {
+    fn allowed(_html: str) -> bool { false }
+}
+
+@derive(std.Json)
+priv struct Publish {
+    title: Option<str> = .None
+    kind: Option<ftll.protocol.hub.artifact.Kind> = .None
+    content: Option<str> = .None
+    path: Option<str> = .None
+    ref_path: Option<str> = .None
+    line: Option<u32> = .None
+    end_line: Option<u32> = .None
+    note: Option<str> = .None
+    tags: Option<Vec<str>> = .None
+}
+
+priv struct ArtifactBody {
+    kind: ftll.protocol.hub.artifact.Kind
+    blob: ftll.protocol.BlobId
+    size: u64
+    mime: str
+    reference: ftll.store.Value = .Null
+}
+
+priv fn artifact_mime(kind: ftll.protocol.hub.artifact.Kind, data: Vec<u8>) -> str needs { ArtifactHtml } fails { Rejected } {
+    if data.len() > kind.max_size() { fail bad_request() }
+    if kind == .Image { return ftll.protocol.hub.artifact.image_mime(data) ?? fail bad_request() }
+    let text = std.bytes.to_str(data) catch { _ => fail bad_request() }
+    if text.trim().is_empty() { fail bad_request() }
+    match kind {
+        .Markdown => "text/markdown"
+        .Json => {
+            let _ = std.json.Value.parse(text) catch { _ => fail bad_request() }
+            "application/json"
+        }
+        .Html => {
+            if !ArtifactHtml.allowed(text) { fail Rejected { code: "bad_request", message: "The HTML can't be shown." } }
+            "text/html"
+        }
+        .CodeRef | .FileRef => "application/json"
+        .Image => fail bad_request()
+    }
+}
+
+priv fn prepare_artifact(dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, args: Publish, kind: ftll.protocol.hub.artifact.Kind) -> ArtifactBody needs { std.sys.Fs, std.sys.Random, ArtifactHtml } fails { Rejected } {
+    let store = blobs(dir)
+    let reference: ftll.store.Value = .Null
+    let content = if kind == .CodeRef || kind == .FileRef {
+        let .Some(path) = args.ref_path else { fail bad_request() }
+        let .Some(machine) = t.machine else { fail bad_request() }
+        ftll.protocol.hub.artifact.check_ref_path(path) catch { _ => fail bad_request() }
+        if args.line is .Some(first) && args.end_line is .Some(last) && last < first { fail bad_request() }
+        let item = ftll.protocol.hub.artifact.Reference { path: path.clone(), thread: t.id.clone(), machine: machine.clone() }
+        if kind == .CodeRef {
+            item.line = args.line
+            item.end_line = args.end_line
+            item.snippet = args.content.clone() ?? ""
+        }
+        reference = .Text(std.json.encode(item))
+        std.json.encode_pretty(item)
+    } else if args.path is .Some(path) {
+        let .Some(upload) = input.upload else { fail bad_request() }
+        if upload.path != path || upload.size > kind.max_size() || !store.has(upload.blob) { fail bad_request() }
+        let data = std.sys.Fs.read(store.path(upload.blob)) catch { _ => fail bad_request() }
+        if data.len() != upload.size { fail bad_request() }
+        return ArtifactBody { kind, blob: upload.blob.clone(), size: upload.size, mime: artifact_mime(kind, data)? }
+    } else {
+        let .Some(text) = args.content else { fail bad_request() }
+        if text.len() > ftll.protocol.hub.artifact.MAX_INLINE { fail bad_request() }
+        text.clone()
+    }
+    let bytes = std.bytes.of_str(content)
+    let mime = artifact_mime(kind, bytes)?
+    let blob = store.store(bytes) catch { _ => fail Rejected { code: "internal", message: "Could not store the artifact body." } }
+    ArtifactBody { kind, blob, size: bytes.len(), mime, reference }
+}
+
+priv fn publish_version(db: ftll.store.Db, change: ArtifactChange, args: Publish, body: ArtifactBody) -> ArtifactOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let project = change.project.clone()
+    let slug = change.slug.clone()
+    let rows = db.query("SELECT title,tags,latest FROM artifacts WHERE project=?1 AND slug=?2", [.Text(project.clone()), .Text(slug.clone())])?
+    let title = if args.title is .Some(name) { name.trim() } else if !rows.is_empty() { rows[0][0].text()? } else { fail bad_request() }
+    if title.is_empty() || title.contains("\n") || title.contains("\r") || board_cut(title, ftll.protocol.hub.artifact.MAX_TITLE) != title { fail bad_request() }
+    let note = args.note.clone() ?? ""
+    if note.len() > ftll.protocol.hub.artifact.MAX_NOTE { fail bad_request() }
+    let tags = if args.tags is .Some(names) {
+        let clean = ftll.protocol.hub.artifact.check_tags(names) catch { _ => fail bad_request() }
+        std.json.encode(clean)
+    } else if !rows.is_empty() { rows[0][1].text()? } else { "[]" }
+    let next: u64 = 1
+    if !rows.is_empty() {
+        let latest = rows[0][2].integer()?.to_u64()
+        let versions = artifact_versions(db, project, slug, .Some(latest))?
+        let prior = versions[0]
+        let same_ref = if prior.reference is .Some(item) { hub_text(body.reference) == .Some(std.json.encode(item)) } else { body.reference is .Null }
+        if prior.blob == body.blob && prior.kind == body.kind && prior.title == title && same_ref {
+            return .Published { slug, version: latest, unchanged: true }
+        }
+        if latest >= ftll.protocol.hub.artifact.MAX_VERSIONS { fail bad_request() }
+        next = latest + 1
+    } else if db.integer("SELECT count(*) FROM artifacts WHERE project=?1", [.Text(project.clone())])?.to_u64() >= ftll.protocol.hub.artifact.MAX_ARTIFACTS { fail bad_request() }
+    let _ = db.execute("INSERT INTO artifact_versions(project,slug,version,title,kind,blob,size,mime,note,actor,thread,machine,reference,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        [.Text(project.clone()), .Text(slug.clone()), .Integer(next.to_i64()), .Text(title.clone()), .Text(body.kind.name()), .Text(body.blob.as_str().to_owned()), .Integer(body.size.to_i64()), .Text(body.mime.clone()), .Text(note.clone()), .Text(change.actor.clone()), change.thread.clone(), change.machine.clone(), body.reference.clone(), .Integer(change.now)])?
+    let _ = db.execute("INSERT INTO artifacts(project,slug,title,kind,tags,latest,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?7)
+        ON CONFLICT(project,slug) DO UPDATE SET title=excluded.title,kind=excluded.kind,tags=excluded.tags,latest=excluded.latest,updated=excluded.updated,archived=0",
+        [.Text(project.clone()), .Text(slug.clone()), .Text(title.clone()), .Text(body.kind.name()), .Text(tags), .Integer(next.to_i64()), .Integer(change.now)])?
+    if change.actor == "worker" {
+        let verb = if next == 1 { "published" } else { "updated" }
+        let detail = if note.is_empty() { "Read it with project_artifact read." } else { "What changed: ${board_cut(note,200)}" }
+        artifact_notice(db, change, "artifact_published", "$verb artifact `$slug` (version $next): ${board_cut(title,200)}", detail, "artifact:$slug:$next")?
+    }
+    .Published { slug, version: next, unchanged: false }
+}

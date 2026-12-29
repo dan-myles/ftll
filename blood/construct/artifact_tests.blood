@@ -1,0 +1,46 @@
+namespace ftll.construct
+
+test "artifact versions, comments and queue answers replay without duplicate effects" {
+    provide { std.sys.Host, ftll.store.Sqlite, ArtifactHtml.Unavailable } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,enabled,updated) VALUES('p:x',1,0)")?
+        let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, machine: .Some(ftll.protocol.MachineId { value: "m" }), project: ftll.protocol.ProjectId { value: "p:x" }, title: "", backend: "", status: .Idle, created_at: 0, updated_at: 0 }
+        let call = ftll.protocol.ToolCall { caller: t.id.clone(), request: ftll.protocol.RequestId { value: "one" }, tool: "project_artifact",
+            arguments: r#"{"action":"publish","slug":"plan","title":"Design","content":"First plan."}"# }
+        let first = project_artifact(db, dir, t, call, 1)?
+        assert project_artifact(db, dir, t, call, 2)?.text == first.text
+        call.request.value = "same"
+        assert project_artifact(db, dir, t, call, 3)?.text.contains("\"unchanged\":true")
+        assert db.integer("SELECT revision FROM artifact_changes", [])? == 1
+        call.arguments = r#"{"action":"comment","slug":"plan","text":"Proceed?","quote":"First","for_user":true}"#
+        call.request.value = "ask"
+        let _ = project_artifact(db, dir, t, call, 4)?
+        let _ = project_artifact(db, dir, t, call, 5)?
+        let entries: Vec<ftll.protocol.QueueEntry> = []
+        artifact_entries(db, mut entries)?
+        assert entries.len() == 1 && entries[0].key == "artifact:p:x:1"
+        artifact_answer(db, dir, entries[0].key, .Text { text: "Yes" }, 6)?
+        artifact_answer(db, dir, entries[0].key, .Text { text: "Yes" }, 7)?
+        let empty: Vec<ftll.protocol.QueueEntry> = []
+        artifact_entries(db, mut empty)?
+        assert empty.is_empty()
+        assert db.integer("SELECT count(*) FROM artifact_comments", [])? == 2
+        assert db.integer("SELECT count(*) FROM hub_inbox", [])? == 2
+        call.arguments = r#"{"action":"read","slug":"plan"}"#
+        let reply = project_artifact(db, dir, t, call, 8)?
+        assert reply.text.contains("First plan.") && reply.text.contains("Yes")
+        let _ = std.json.Value.parse(reply.text)?
+        call.arguments = r#"{"action":"publish","slug":"plan","kind":"html","content":"<script>bad()</script>"}"#
+        call.request.value = "bad"
+        let refused = try { let _ = project_artifact(db, dir, t, call, 9)?; false } catch {
+            Rejected { code: "bad_request", .. } => true
+            _ => ?
+        }
+        assert refused
+        assert db.integer("SELECT count(*) FROM artifact_versions", [])? == 1
+    }
+}

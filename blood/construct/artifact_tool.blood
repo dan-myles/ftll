@@ -1,0 +1,145 @@
+namespace ftll.construct
+
+@derive(std.Json)
+@std.Json(tag: "action", rename_all: "snake_case")
+priv enum ArtifactAction {
+    List { archived: bool = false }
+    Read { slug: str, version: Option<u64> = .None, line: Option<u32> = .None, limit: Option<u32> = .None }
+    History { slug: str }
+    StoreRead { slug: str }
+    StoreWrite { slug: str, key: str, value: Option<std.json.Value> = .None }
+    Publish { slug: str }
+    Pin { slug: str }
+    Unpin { slug: str }
+    Archive { slug: str }
+    Restore { slug: str }
+    Tag { slug: str, tags: Vec<str> }
+    Resolve { slug: str, comment: u64, resolved: Option<bool> = .None }
+    Comment { slug: str, text: str, version: Option<u64> = .None, quote: Option<str> = .None, occurrence: Option<u32> = .None, reply_to: Option<u64> = .None, for_user: bool = false }
+}
+
+priv fn artifact_actor(db: ftll.store.Db, t: ftll.protocol.Thread) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if db.integer("SELECT count(*) FROM hubs WHERE project=?1 AND enabled=1", [.Text(t.project.value.clone())])? == 0 {
+        fail Rejected { code: "conflict", message: "This project has no swarm on, so it has no artifacts to use." }
+    }
+    if db.integer("SELECT count(*) FROM hub_sessions WHERE project=?1 AND thread=?2", [.Text(t.project.value.clone()), .Text(t.id.value.clone())])? > 0 { "pm" } else { "worker" }
+}
+
+priv fn artifact_page(text: str, line: u32, limit: u32) -> str {
+    let lines = text.lines()
+    let total = lines.len()
+    let start = std.num.min(if line == 0 { 0 } else { line.to_u64() - 1 }, total)
+    let end = std.num.min(start + std.num.min(if limit == 0 { 1 } else { limit.to_u64() }, ftll.protocol.hub.artifact.READ_MAX.to_u64()), total)
+    let shown: Vec<str> = []
+    for i in start..end { shown.push(lines[i].clone()) }
+    let joined = std.text.join(shown, "\n")
+    let room = ftll.protocol.MAX_RESULT - 8192
+    let more = end < total || joined.len() > room
+    let body = joined[0..joined.floor_char_boundary(std.num.min(joined.len(), room))].clone()
+    "{\"lines\":\"${start+1}-$end of $total\",\"more\":$more,\"text\":${std.json.encode(body)}}"
+}
+
+@derive(std.Json)
+priv struct ArtifactNote {
+    id: u64
+    reply_to: Option<u64>
+    by: ftll.protocol.hub.memory.Actor
+    text: str
+    quote: Option<str>
+    outdated: bool
+    resolved: bool
+    for_user: bool
+}
+
+priv fn artifact_detail(reply: ftll.protocol.hub.artifact.Reply, line: u32, limit: u32) -> str fails { Rejected } {
+    let .Artifact { artifact, version, comments, text, .. } = reply else { fail bad_request() }
+    let notes: Vec<ArtifactNote> = []
+    for c in comments {
+        let quote: Option<str> = if c.anchor is .Text { quote, .. } { .Some(quote.clone()) } else { .None }
+        notes.push(ArtifactNote { id: c.id, reply_to: c.parent, by: c.actor, text: c.text.clone(), quote, outdated: c.outdated ?? false, resolved: c.resolved ?? false, for_user: c.for_user ?? false })
+    }
+    let body = if text is .Some(value) { artifact_page(value, line, limit) } else { "{\"image\":${std.json.encode(version.mime)},\"bytes\":${version.size}}" }
+    "{\"slug\":${std.json.encode(artifact.slug)},\"title\":${std.json.encode(version.title)},\"kind\":${std.json.encode(version.kind)},\"version\":${version.version},\"newest\":${artifact.version},\"note\":${std.json.encode(version.note)},\"reference\":${std.json.encode(version.reference)},\"body\":$body,\"comments\":${std.json.encode(notes)}}"
+}
+
+priv fn artifact_edit(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, action: ArtifactAction, now: i64) -> ArtifactOutcome needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ArtifactHtml } fails { ftll.store.Error, Rejected } {
+    let .Some(machine) = t.machine else { fail bad_request() }
+    let project = t.project.clone()
+    let raw = std.json.Value.parse(input.arguments) catch { _ => fail bad_request() }
+    let slug = field(raw,"slug")?
+    ftll.protocol.hub.artifact.check_slug(slug) catch { _ => fail bad_request() }
+    let change = ArtifactChange { project: project.value.clone(), slug: slug.clone(), request: input.request.value.clone(), now, thread: .Text(t.id.value.clone()), machine: .Text(machine.value.clone()) }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    change.actor = artifact_actor(db,t)?
+    if artifact_receipt(db, change.request)? is .Some(saved) { db.commit()?; return saved.clone() }
+    if action is .Publish { .. } {
+        let args = std.json.decode<Publish>(input.arguments) catch { _ => fail bad_request() }
+        let kind = if args.kind is .Some(k) { k } else {
+            let existing = db.optional("SELECT kind FROM artifacts WHERE project=?1 AND slug=?2", [.Text(project.value.clone()), .Text(slug.clone())])?
+            ftll.protocol.hub.artifact.Kind.parse(existing ?? "markdown") ?? .Markdown
+        }
+        let body = prepare_artifact(dir,t,input,args,kind)?
+        let result = publish_version(db,change,args,body)?
+        save_artifact(db,change,result)?
+        db.commit()?
+        return result
+    }
+    let cmd: ftll.protocol.hub.artifact.Command = match action {
+        .Pin { .. } | .Unpin { .. } => .Pin { project, slug, pinned: action is .Pin { .. } }
+        .Archive { .. } | .Restore { .. } => .Archive { project, slug, archived: action is .Archive { .. } }
+        .Tag { tags, .. } => .Tag { project, slug, tags: tags.clone() }
+        .Resolve { comment, resolved, .. } => .Resolve { project, slug, comment, resolved: resolved ?? true }
+        .Comment { text, version, quote, occurrence, reply_to, for_user, .. } => {
+            let anchor = ftll.protocol.hub.artifact.Anchor.Document
+            if quote is .Some(q) && !q.trim().is_empty() { anchor = .Text { quote: q.clone(), occurrence } }
+            let latest = db.integer("SELECT coalesce(max(latest),0) FROM artifacts WHERE project=?1 AND slug=?2", [.Text(project.value.clone()), .Text(slug.clone())])?
+            change.for_user = for_user
+            .Comment { project, slug, version: version ?? latest.to_u64(), anchor, text: text.clone(), parent: reply_to }
+        }
+        _ => fail bad_request()
+    }
+    let result = change_artifact(db,dir,change,cmd)?
+    db.commit()?
+    result
+}
+
+pub fn project_artifact(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ArtifactHtml } fails { ftll.store.Error, Rejected } {
+    if t.id != input.caller { fail Rejected { code: "forbidden", message: "The calling thread changed." } }
+    let _ = artifact_actor(db,t)?
+    let action = std.json.decode<ArtifactAction>(input.arguments) catch { _ => fail bad_request() }
+    let project = t.project.clone()
+    let json = match action {
+        .List { archived } => {
+            let items: Vec<str> = []
+            for a in artifacts(db, project.value, .None, archived)? {
+                items.push("{\"slug\":${std.json.encode(a.slug)},\"title\":${std.json.encode(a.title)},\"kind\":${std.json.encode(a.kind)},\"version\":${a.version},\"tags\":${std.json.encode(a.tags)},\"pinned\":${a.pinned ?? false},\"open_comments\":${a.open_comments}}")
+            }
+            "{\"artifacts\":[${std.text.join(items,",")}]}"
+        }
+        .Read { slug, version, line, limit } => {
+            let reply = artifact_read(db,dir,.Read { project, slug: slug.clone(), version })?
+            artifact_detail(reply, line ?? 1, limit ?? ftll.protocol.hub.artifact.READ_LINES)?
+        }
+        .History { slug } => {
+            let versions = artifact_versions(db, project.value, slug, .None)?
+            "{\"slug\":${std.json.encode(slug)},\"versions\":${std.json.encode(versions)}}"
+        }
+        .StoreRead { slug } | .StoreWrite { slug, .. } => {
+            let name = slug.clone()
+            let set: Option<ftll.protocol.hub.artifact.KvSet> = .None
+            if action is .StoreWrite { key, value, .. } { set = .Some(ftll.protocol.hub.artifact.KvSet { key: key.clone(), value: value.clone() }) }
+            let .Kv { revision, entries, .. } = artifact_kv(db,project,name,set,now)? else { fail .Invalid }
+            "{\"slug\":${std.json.encode(name)},\"revision\":$revision,\"store\":${std.json.encode(entries)}}"
+        }
+        _ => match artifact_edit(db,dir,t,input,action,now)? {
+            .Published { slug, version, unchanged } => {
+                let note = if unchanged { "Nothing changed: this is its newest version already." } else { "Published. The user sees it in the swarm's Artifacts tab." }
+                "{\"slug\":${std.json.encode(slug)},\"version\":$version,\"unchanged\":$unchanged,\"note\":${std.json.encode(note)}}"
+            }
+            .Changed { slug } => "{\"slug\":${std.json.encode(slug)},\"done\":true}"
+            .Commented { slug, comment } => "{\"slug\":${std.json.encode(slug)},\"comment\":$comment}"
+        }
+    }
+    ftll.protocol.ToolResult.ok(json)
+}

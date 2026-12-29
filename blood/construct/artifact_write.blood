@@ -1,0 +1,133 @@
+namespace ftll.construct
+
+priv struct ArtifactChange {
+    project: str
+    slug: str
+    request: str
+    now: i64
+    actor: str = "user"
+    thread: ftll.store.Value = .Null
+    machine: ftll.store.Value = .Null
+    for_user: bool = false
+}
+
+@derive(std.Json)
+@std.Json(tag: "did", rename_all: "snake_case")
+priv enum ArtifactOutcome {
+    Published { slug: str, version: u64, unchanged: bool = false }
+    Changed { slug: str }
+    Commented { slug: str, comment: u64 }
+}
+
+priv fn artifact_receipt(db: ftll.store.Db, request: str) -> Option<ArtifactOutcome> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(saved) = db.optional("SELECT outcome FROM artifact_receipts WHERE request=?1", [.Text(request.clone())])? else { return .None }
+    .Some(std.json.decode<ArtifactOutcome>(saved) catch { _ => fail .Invalid })
+}
+
+priv fn save_artifact(db: ftll.store.Db, change: ArtifactChange, result: ArtifactOutcome) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO artifact_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(change.request.clone()), .Text(std.json.encode(result)), .Integer(change.now)])?
+    let _ = db.execute("DELETE FROM artifact_receipts WHERE at<?1", [.Integer(change.now - 7 * DAY_MS)])?
+    if result is .Published { unchanged: true, .. } { return }
+    let _ = db.execute("INSERT INTO artifact_changes(project,revision) VALUES(?1,1) ON CONFLICT(project) DO UPDATE SET revision=revision+1", [.Text(change.project.clone())])?
+}
+
+priv fn artifact_notice(db: ftll.store.Db, change: ArtifactChange, kind: str, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) SELECT project,?2,?3,?4,?5,?6,?7,?8 FROM hubs WHERE project=?1 AND enabled=1",
+        [.Text(change.project.clone()), .Text(kind.clone()), change.thread.clone(), change.machine.clone(), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
+}
+
+priv fn root_comment(db: ftll.store.Db, change: ArtifactChange, id: u64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let rows = db.query("SELECT parent,text FROM artifact_comments WHERE project=?1 AND slug=?2 AND id=?3", [.Text(change.project.clone()), .Text(change.slug.clone()), .Integer(id.to_i64())])?
+    if rows.is_empty() { fail Rejected { code: "not_found", message: "`${change.slug}` has no comment $id." } }
+    if rows[0][0] is .Integer(root) { fail Rejected { code: "bad_request", message: "Comment $id is a reply. Use its parent $root." } }
+    rows[0][1].text()?
+}
+
+priv fn artifact_comment(db: ftll.store.Db, dir: str, change: ArtifactChange, cmd: ftll.protocol.hub.artifact.Command) -> ArtifactOutcome needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, Rejected } {
+    let .Comment { slug, version, anchor, text, parent, .. } = cmd else { fail bad_request() }
+    let body = text.trim()
+    if body.is_empty() || body.len() > ftll.protocol.hub.artifact.MAX_COMMENT || (change.for_user && change.actor == "user") { fail bad_request() }
+    let args: Vec<ftll.store.Value> = [.Text(change.project.clone()), .Text(slug.clone())]
+    if db.integer("SELECT count(*) FROM artifact_comments WHERE project=?1 AND slug=?2", args)?.to_u64() >= ftll.protocol.hub.artifact.MAX_COMMENTS { fail bad_request() }
+    let versions = artifact_versions(db, change.project, slug, .Some(version))?
+    let shown = versions[0]
+    let point = anchor.clone()
+    let about = ""
+    let root: ftll.store.Value = .Null
+    if parent is .Some(n) {
+        let original = root_comment(db, change, n)?
+        about = " in reply to \"${board_cut(original,80)}\""
+        point = .Document
+        root = .Integer(n.to_i64())
+    } else if anchor is .Text { quote, occurrence } {
+        if quote.trim().is_empty() || quote.len() > ftll.protocol.hub.artifact.MAX_QUOTE || !shown.kind.is_text() { fail bad_request() }
+        let content = std.sys.Fs.read_text(blobs(dir).path(shown.blob)) catch { _ => fail Rejected { code: "internal", message: "Could not read the artifact body." } }
+        if ftll.protocol.hub.artifact.locate(shown.kind, content, quote, occurrence ?? 0).is_none() {
+            fail Rejected { code: "bad_request", message: "That quote isn't in `$slug` version $version." }
+        }
+        about = " on \"${board_cut(quote,80)}\""
+    }
+    let id = db.integer("SELECT coalesce(max(id),0)+1 FROM artifact_comments WHERE project=?1", [.Text(change.project.clone())])?
+    let _ = db.execute("INSERT INTO artifact_comments(project,slug,id,parent,version,anchor,text,actor,thread,for_user,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",
+        [.Text(change.project.clone()), .Text(slug.clone()), .Integer(id), root, .Integer(version.to_i64()), .Text(std.json.encode(point)), .Text(body.clone()), .Text(change.actor.clone()), change.thread.clone(), .Integer(if change.for_user { 1 } else { 0 }), .Integer(change.now)])?
+    if parent is .Some(n) {
+        let _ = db.execute("UPDATE artifact_comments SET resolved=0 WHERE project=?1 AND id=?2", [.Text(change.project.clone()), .Integer(n.to_i64())])?
+    }
+    if change.actor == "user" {
+        let summary = "the user commented on artifact `$slug` version $version$about: ${board_cut(body,200)}"
+        artifact_notice(db, change, "artifact_comment", summary, "Answer with project_artifact comment, reply_to ${parent ?? id.to_u64()}.", "artifact-comment:$id")?
+    }
+    .Commented { slug: slug.clone(), comment: id.to_u64() }
+}
+
+priv fn change_artifact(db: ftll.store.Db, dir: str, change: ArtifactChange, cmd: ftll.protocol.hub.artifact.Command) -> ArtifactOutcome needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, Rejected } {
+    if artifact_receipt(db, change.request)? is .Some(saved) { return saved.clone() }
+    let slug = change.slug.clone()
+    ftll.protocol.hub.artifact.check_slug(slug) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    let args: Vec<ftll.store.Value> = [.Text(change.project.clone()), .Text(slug.clone())]
+    if db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND slug=?2", args)? == 0 { fail missing_artifact(slug) }
+    let result = ArtifactOutcome.Changed { slug: slug.clone() }
+    match cmd {
+        .Pin { pinned, .. } => {
+            args.push(.Integer(if pinned { 1 } else { 0 }))
+            let _ = db.execute("UPDATE artifacts SET pinned=?3 WHERE project=?1 AND slug=?2", args)?
+        }
+        .Archive { archived, .. } => {
+            args.push(.Integer(if archived { 1 } else { 0 }))
+            let _ = db.execute("UPDATE artifacts SET archived=?3 WHERE project=?1 AND slug=?2", args)?
+        }
+        .Tag { tags, .. } => {
+            let clean = ftll.protocol.hub.artifact.check_tags(tags) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+            args.push(.Text(std.json.encode(clean)))
+            let _ = db.execute("UPDATE artifacts SET tags=?3 WHERE project=?1 AND slug=?2", args)?
+        }
+        .Comment { .. } => { result = artifact_comment(db, dir, change, cmd)? }
+        .Resolve { comment, resolved, .. } => {
+            let _ = root_comment(db, change, comment)?
+            args.push(.Integer(comment.to_i64()))
+            args.push(.Integer(if resolved { 1 } else { 0 }))
+            let _ = db.execute("UPDATE artifact_comments SET resolved=?4 WHERE project=?1 AND slug=?2 AND id=?3", args)?
+        }
+        _ => fail unsupported()
+    }
+    save_artifact(db, change, result)?
+    result
+}
+
+priv fn client_artifact(db: ftll.store.Db, dir: str, id: str, cmd: ftll.protocol.hub.artifact.Command, now: i64) -> ftll.protocol.hub.artifact.Reply needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, Rejected } {
+    let project = cmd.project()
+    let slug = match cmd {
+        .Pin { slug, .. } | .Archive { slug, .. } | .Tag { slug, .. } | .Resolve { slug, .. } | .Comment { slug, .. } => slug.clone()
+        .Kv { slug, set, .. } => return artifact_kv(db, project, slug, set, now)?
+        .List { .. } | .Read { .. } | .History { .. } => return artifact_read(db, dir, cmd)?
+        _ => fail unsupported()
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let result = change_artifact(db, dir, ArtifactChange { project: project.value.clone(), slug, request: id.clone(), now }, cmd)?
+    db.commit()?
+    match result {
+        .Commented { slug, comment } => .Commented { project, slug: slug.clone(), comment }
+        .Changed { slug } | .Published { slug, .. } => .Changed { project, slug: slug.clone() }
+    }
+}
