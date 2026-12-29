@@ -1,0 +1,45 @@
+namespace ftll.captain
+
+priv fn hub_thread(value: ftll.store.Value) -> Option<ftll.protocol.ThreadId> {
+    if value is .Text(id) { return .Some(ftll.protocol.ThreadId { value: id.clone() }) }
+    .None
+}
+
+priv fn hub_machine(value: ftll.store.Value) -> Option<ftll.protocol.MachineId> {
+    if value is .Text(id) { return .Some(ftll.protocol.MachineId { value: id.clone() }) }
+    .None
+}
+
+priv fn hub_text(value: ftll.store.Value) -> Option<str> {
+    if value is .Text(s) { return .Some(s.clone()) }
+    .None
+}
+
+pub fn pending(db: ftll.store.Db, project: str, limit: i64) -> Vec<ftll.protocol.hub.inbox.InboxEvent> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let events: Vec<ftll.protocol.hub.inbox.InboxEvent> = []
+    for row in db.query("SELECT id,kind,thread,machine,summary,at FROM captain_inbox WHERE captain=?1 AND wake IS NULL ORDER BY id LIMIT ?2", [.Text(project.clone()), .Integer(limit)])? {
+        events.push(ftll.protocol.hub.inbox.InboxEvent {
+            id: row[0].integer()?.to_u64(), kind: ftll.protocol.hub.inbox.InboxKind.parse(row[1].text()?) ?? .ThreadCompleted,
+            thread: hub_thread(row[2]), machine: hub_machine(row[3]), summary: row[4].text()?, at_: row[5].integer()?
+        })
+    }
+    events
+}
+
+priv fn wakes(db: ftll.store.Db, project: str) -> Vec<ftll.protocol.hub.inbox.Wake> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let wakes: Vec<ftll.protocol.hub.inbox.Wake> = []
+    for row in db.query("SELECT id,at,pm,events,sources,state,rotation FROM captain_wakes WHERE captain=?1 ORDER BY id DESC LIMIT 20", [.Text(project.clone())])? {
+        let id = row[0].integer()?
+        let state: ftll.protocol.hub.inbox.WakeState = match row[5].text()? {
+            "sending" => .Sending
+            "sent" => .Sent
+            "failed" => .Failed
+            _ => .Done
+        }
+        let sources = match try std.json.decode<Vec<ftll.protocol.ThreadId>>(row[4].text()?) { .Ok(decoded) => decoded, _ => [] }
+        let summaries = db.strings("SELECT summary FROM captain_inbox WHERE captain=?1 AND wake=?2 ORDER BY id LIMIT 5", [.Text(project.clone()), .Integer(id)])?
+        wakes.push(ftll.protocol.hub.inbox.Wake { id: id.to_u64(), at_: row[1].integer()?, thread: ftll.protocol.ThreadId { value: hub_text(row[2]) ?? "" },
+            events: row[3].integer()?.to_u32(), sources, state, rotation: if row[6].integer()? != 0 { .Some(true) } else { .None }, summaries })
+    }
+    wakes
+}

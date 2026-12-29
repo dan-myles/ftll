@@ -1,0 +1,190 @@
+namespace ftll.captain
+
+priv fn repositories(db: ftll.store.Db, dir: str, home: str, projects: Vec<ftll.protocol.ProjectId>) -> Vec<ftll.protocol.ProjectId> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if projects.len() >= ftll.protocol.swarm.MAX_ITEMS { fail reject("bad_request", "Too many repositories") }
+    let list = projects.clone()
+    list.sort_by { a, b => std.text.cmp(a.value, b.value) }
+    list.dedup()
+    for p in list {
+        let repo = project(db, dir, p.value)?
+        if p.value == home || repo.sidebar.scratch || repo.sidebar.archived || repo.git == .Some(false) {
+            fail reject("bad_request", "Choose another available repository")
+        }
+    }
+    list
+}
+
+priv fn detach(db: ftll.store.Db, id: str, keep: Vec<ftll.protocol.ProjectId>) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='swarm_batches'", [])? == 0 { return }
+    for p in db.strings("SELECT DISTINCT i.project FROM swarm_items i JOIN swarm_batches b ON b.id=i.batch JOIN captains c ON c.id=b.captain WHERE b.captain=?1 AND b.state='running' AND i.project!=c.project", [.Text(id.clone())])? {
+        if !keep.contains(ftll.protocol.ProjectId { value: p.clone() }) { fail reject("conflict", "Finish or cancel the batch using $p first") }
+    }
+}
+
+priv fn available(db: ftll.store.Db, dir: str, thread: str) -> Located needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(found) = locate(db, dir, thread)? else { fail reject("not_found", "Unknown thread") }
+    let args: Vec<ftll.store.Value> = [.Text(thread.clone())]
+    if db.integer("SELECT EXISTS(SELECT 1 FROM hub_sessions WHERE thread=?1 UNION ALL SELECT 1 FROM captain_sessions WHERE thread=?1)", args)? != 0 {
+        fail reject("conflict", "That thread leads a swarm")
+    }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='tool_children'", [])? != 0 {
+        if db.integer("SELECT count(*) FROM tool_children c JOIN hub_sessions s ON s.thread=c.parent WHERE c.thread=?1", args)? != 0 { fail reject("conflict", "That thread belongs to a project swarm") }
+    }
+    found.clone()
+}
+
+priv fn member(db: ftll.store.Db, captain: ftll.protocol.captain.CaptainId, thread: ftll.protocol.ThreadId, join: bool, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let old = crew_of(db, thread.value)?
+    if (old == .Some(captain.value.clone())) == join { return }
+    if old is .Some(c) {
+        emit(db, now, std.json.encode(ftll.protocol.captain.Event.CrewReleased { captain: ftll.protocol.captain.CaptainId { value: c.clone() }, thread: thread.clone() }))?
+    }
+    if join { emit(db, now, std.json.encode(ftll.protocol.captain.Event.CrewJoined { captain: captain.clone(), thread: thread.clone() }))? }
+    let _ = db.execute("INSERT INTO captain_crew(thread,captain,member,at) VALUES(?1,?2,?3,?4) ON CONFLICT(thread) DO UPDATE SET captain=excluded.captain,member=excluded.member,at=excluded.at", [.Text(thread.value.clone()), .Text(captain.value.clone()), .Integer(if join { 1 } else { 0 }), .Integer(now)])?
+}
+
+pub fn appoint(db: ftll.store.Db, dir: str, command: ftll.protocol.captain.Command, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let captain = command.captain()
+    let id = captain.value
+    let spec = std.json.encode(command)
+    if db.optional("SELECT spec FROM captains WHERE id=?1", [.Text(id.clone())])? is .Some(old) {
+        if spec != old { fail reject("conflict", "Swarm id already in use") }
+        return
+    }
+    let name = ""
+    let settings = ftll.protocol.hub.project.Settings {}
+    let runs_on = ftll.protocol.captain.RunsOn.Any
+    let home = ftll.protocol.ProjectId { value: "" }
+    let repos: Vec<ftll.protocol.ProjectId> = []
+    let promoted: Option<ftll.protocol.ThreadId> = .None
+    match command {
+        .Create { project: p, name: n, settings: s, runs_on: r, repositories: attached, .. } => {
+            if id != "chief" { let _ = project(db, dir, p.value)? }
+            home = p.clone()
+            repos = repositories(db, dir, p.value, attached)?
+            name = n.clone()
+            settings = s.clone()
+            runs_on = r.clone()
+        }
+        .Promote { thread, name: n, settings: s, runs_on: r, .. } => {
+            let found = available(db, dir, thread.value)?
+            home = found.thread.project.clone()
+            name = n.clone()
+            settings = s.clone()
+            runs_on = r.clone()
+            promoted = .Some(thread.clone())
+            if crew_of(db, thread.value)? is .Some(old) { member(db, ftll.protocol.captain.CaptainId { value: old.clone() }, thread, false, now)? }
+            let _ = db.execute("INSERT INTO captain_sessions(thread,captain,machine,model,reason,at) VALUES(?1,?2,?3,?4,'promoted',?5)", [.Text(thread.value.clone()), .Text(id.clone()), .Text(found.machine.clone()), nullable(found.thread.model), .Integer(now)])?
+        }
+        _ => fail reject("bad_request", "Expected a new swarm")
+    }
+    name = ftll.protocol.captain.check_name(name) catch { e => fail reject("bad_request", e.message) }
+    settings.check() catch { e => fail reject("bad_request", e.message) }
+    runs_on.check() catch { e => fail reject("bad_request", e.message) }
+    if db.integer("SELECT count(*) FROM captains WHERE archived=0", [])? == 0 { start_feeds(db, dir)? }
+    let _ = db.execute("INSERT INTO captains(id,project,name,settings,runs_on,spec,created,updated,repositories,repository_revision) VALUES(?1,?2,?3,?4,?5,?6,?7,?7,?8,?9)", [.Text(id.clone()), .Text(home.value.clone()), .Text(name.clone()), .Text(std.json.encode(settings)), .Text(std.json.encode(runs_on)), .Text(spec), .Integer(now), .Text(std.json.encode(repos)), .Integer(if repos.is_empty() { 0 } else { 1 })])?
+    if promoted.is_some() {
+        let _ = db.execute("UPDATE captains SET (thread,machine,model,session_started,sessions)=(SELECT thread,machine,model,at,1 FROM captain_sessions WHERE captain=?1) WHERE id=?1", [.Text(id.clone())])?
+    }
+    emit(db, now, std.json.encode(ftll.protocol.captain.Event.Created { captain: captain.clone(), project: home, name, thread: promoted }))?
+    if !repos.is_empty() { emit(db, now, std.json.encode(ftll.protocol.captain.Event.RepositoriesChanged { captain, projects: repos, revision: 1 }))? }
+}
+
+priv fn apply(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.captain.Command, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let captain = command.captain()
+    let id = captain.value
+    if id == "chief" { fail reject("bad_request", "Use chief commands to change Construct") }
+    if command is .Create { .. } || command is .Promote { .. } { appoint(db, dir, command, now)?; return }
+    let args: Vec<ftll.store.Value> = [.Text(id.clone())]
+    let rows = db.query("SELECT project,archived,name,settings,runs_on,thread,repositories,repository_revision FROM captains WHERE id=?1", args)?
+    if rows.is_empty() {
+        if command is .Delete { .. } || command is .Demote { .. } { return }
+        fail reject("not_found", "Unknown swarm")
+    }
+    let row = rows[0]
+    let archived = row[1].integer()? != 0
+    match command {
+        .Configure { name, settings, runs_on, .. } => {
+            let previous = row[2].text()?
+            let label = ftll.protocol.captain.check_name(name.clone() ?? previous) catch { e => fail reject("bad_request", e.message) }
+            settings.check() catch { e => fail reject("bad_request", e.message) }
+            let old = std.json.decode<ftll.protocol.hub.project.Settings>(row[3].text()?) catch { _ => fail .Invalid }
+            let merged = old.merged(settings)
+            let scope = std.json.decode<ftll.protocol.captain.RunsOn>(row[4].text()?) catch { _ => fail .Invalid }
+            if runs_on is .Some(r) { scope = r.clone() }
+            scope.check() catch { e => fail reject("bad_request", e.message) }
+            if label == row[2].text()? && std.json.encode(merged) == row[3].text()? && std.json.encode(scope) == row[4].text()? { return }
+            let _ = db.execute("UPDATE captains SET name=?2,settings=?3,runs_on=?4,updated=?5 WHERE id=?1", [.Text(id.clone()), .Text(label.clone()), .Text(std.json.encode(merged)), .Text(std.json.encode(scope)), .Integer(now)])?
+            emit(db, now, std.json.encode(ftll.protocol.captain.Event.Configured { captain, name: label, settings: merged, runs_on: scope }))?
+        }
+        .Repositories { projects, expected_revision, .. } => {
+            let list = repositories(db, dir, row[0].text()?, projects)?
+            if row[6].text()? == std.json.encode(list) { return }
+            if archived || row[7].integer()?.to_u64() != expected_revision { fail reject("conflict", "Refresh the repository list") }
+            detach(db, id, list)?
+            let _ = db.execute("UPDATE captains SET repositories=?2,repository_revision=repository_revision+1,updated=?3 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(list)), .Integer(now)])?
+            emit(db, now, std.json.encode(ftll.protocol.captain.Event.RepositoriesChanged { captain, projects: list, revision: expected_revision + 1 }))?
+        }
+        .CrewAdd { thread, .. } => {
+            if available(db, dir, thread.value)?.thread.project.value != row[0].text()? { fail reject("bad_request", "Crew must be in the swarm project") }
+            member(db, captain, thread, true, now)?
+        }
+        .CrewRelease { thread, .. } => member(db, captain, thread, false, now)?
+        .Archive { .. } | .Restore { .. } => {
+            let archive = command is .Archive { .. }
+            if archive == archived { return }
+            if archive { detach(db, id, [])? }
+            else if db.integer("SELECT count(*) FROM captains WHERE archived=0", [])? == 0 { start_feeds(db, dir)? }
+            let _ = db.execute("UPDATE captains SET archived=?2,updated=?3 WHERE id=?1", [.Text(id.clone()), .Integer(if archive { 1 } else { 0 }), .Integer(now)])?
+            emit(db, now, std.json.encode(if archive { ftll.protocol.captain.Event.Archived { captain } } else { ftll.protocol.captain.Event.Restored { captain } }))?
+        }
+        .Delete { .. } | .Demote { .. } => {
+            detach(db, id, [])?
+            if command is .Delete { .. } {
+                let _ = db.execute("INSERT OR IGNORE INTO captain_deleting(thread,captain,at) SELECT thread,captain,?2 FROM captain_sessions WHERE captain=?1", [.Text(id.clone()), .Integer(now)])?
+                emit(db, now, std.json.encode(ftll.protocol.captain.Event.Deleted { captain: captain.clone() }))?
+            } else { emit(db, now, std.json.encode(ftll.protocol.captain.Event.Demoted { captain: captain.clone(), thread: hub_thread(row[5]) }))? }
+            for table in ["captain_sessions","captain_crew","captain_inbox","captain_wakes","captain_drive"] {
+                let _ = db.execute("DELETE FROM $table WHERE captain=?1", args)?
+            }
+            let _ = db.execute("DELETE FROM captains WHERE id=?1", args)?
+        }
+        .Wake { .. } => {
+            if archived { fail reject("conflict", "This swarm is archived") }
+            let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,summary,origin,at) VALUES(?1,'manual_wake','The user asked you to look now.',?2,?3)", [.Text(id.clone()), .Text("request:$request"), .Integer(now)])?
+        }
+        .Reset { .. } => {
+            let _ = db.execute("UPDATE captains SET alert=NULL,failures=0,updated=?2 WHERE id=?1", [.Text(id.clone()), .Integer(now)])?
+            emit(db, now, std.json.encode(ftll.protocol.captain.Event.Reset { captain }))?
+        }
+        _ => fail .Invalid
+    }
+}
+
+pub fn command(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.captain.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let captain = cmd.captain()
+    ftll.protocol.captain.check_id(captain) catch { e => fail reject("bad_request", e.message) }
+    let id = captain.value
+    match cmd {
+        .DriveList { .. } => std.json.encode(ftll.protocol.captain.Reply.Drive { captain: captain.clone(), summary: summary(db, id)?, files: files(db, id)? })
+        .DriveRead { path, revision, .. } => {
+            let file = read(db, id, path, revision)?
+            std.json.encode(ftll.protocol.captain.Reply.File { captain, path: path.clone(), revision: file.revision, text: file.text })
+        }
+        .DriveHistory { path, .. } => std.json.encode(ftll.protocol.captain.Reply.History { captain: captain.clone(), path: path.clone(), revisions: history(db, id, path)? })
+        .DriveWrite { path, text, expected_revision, .. } => {
+            let saved = write(db, request, Change { id: id.clone(), path: path.clone(), text: text.clone(), actor: .User, expected: .Some(expected_revision) }, now)?
+            std.json.encode(ftll.protocol.captain.Reply.Written { captain, path: saved.path, revision: saved.revision })
+        }
+        _ => {
+            db.batch("BEGIN IMMEDIATE")?
+            errdefer db.rollback()
+            let key = if cmd is .Repositories { .. } { "repositories/$request" } else { "captain/$request" }
+            if db.execute("INSERT OR IGNORE INTO captain_receipts(request,outcome,at) VALUES(?1,'accepted',?2)", [.Text(key), .Integer(now)])? == 1 {
+                apply(db, dir, request, cmd, now)?
+            }
+            db.commit()?
+            std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+    }
+}

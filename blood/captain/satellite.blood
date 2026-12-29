@@ -1,0 +1,95 @@
+namespace ftll.captain
+
+pub fn optional(value: ftll.store.Value) -> Option<str> {
+    if value is .Text(s) { return .Some(s.clone()) }
+    .None
+}
+
+pub fn nullable(value: Option<str>) -> ftll.store.Value {
+    if value is .Some(s) { return .Text(s.clone()) }
+    .Null
+}
+
+pub fn project(db: ftll.store.Db, dir: str, id: str) -> ftll.protocol.Project needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for log in db.strings("SELECT log FROM mirrors", [])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(id)? is .Some(json) {
+            return std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+        }
+    }
+    fail reject("not_found", "Unknown project $id")
+}
+
+pub struct Located {
+    pub machine: str
+    pub thread: ftll.protocol.Thread
+    pub turns: u32
+    pub running: bool
+    pub log: str
+}
+
+pub fn locate(db: ftll.store.Db, dir: str, id: str) -> Option<Located> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let .Some(json) = mirror.thread(id)? else { continue }
+        let thread = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+        let args: Vec<ftll.store.Value> = [.Text(id.clone())]
+        let turns = mirror.integer("SELECT count(*) FROM runs WHERE thread=?1", args)?.to_u32()
+        let running = thread.status.is_running() || mirror.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')", args)? != 0
+        return .Some(Located { machine: row[1].text()?, thread, turns, running, log })
+    }
+    .None
+}
+
+pub fn place(db: ftll.store.Db, dir: str, id: str, allowed: Vec<ftll.protocol.MachineId>) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let settings = ftll.construct.settings(db)?
+    let best: Option<str> = .None
+    let cost = std.u64.MAX
+    for m in ftll.construct.machines(db)? {
+        if m.status != .Online || (!allowed.is_empty() && !allowed.contains(m.id)) { continue }
+        let roles = ftll.protocol.fleet.roles(settings, m.id)
+        let load = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if !roles.threads || roles.cordon == .Some(true) || roles.full(load.running_threads) { continue }
+        let log = m.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1", [.Text(log.clone())])? != .Some(m.id.value.clone()) { continue }
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let .Some(json) = mirror.project(id)? else { continue }
+        let repo = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+        if repo.git == .Some(false) && !repo.sidebar.scratch { continue }
+        let n = load.running_runs.to_u64()
+        if n < cost { best = .Some(m.id.value.clone()); cost = n }
+    }
+    best
+}
+
+pub enum Delivery {
+    Pending
+    Failed
+    Reply(ftll.protocol.CoreReply)
+}
+
+// The owner changes its claim and queues the command in the same transaction.
+// Only the construct's outbox pump talks to a satellite.
+pub fn dispatch(db: ftll.store.Db, request: str, machine: str, command: ftll.protocol.CoreCommand, now: i64) -> Delivery needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let encoded = std.json.encode(command)
+    for row in db.query("SELECT machine,command FROM outbox WHERE request=?1", [.Text(request.clone())])? {
+        if row[0].text()? != machine || row[1].text()? != encoded { fail reject("conflict", "The request is bound to a different satellite command") }
+        match ftll.construct.outbox_state(db, request)? {
+            .Some(.Queued { .. }) => return .Pending
+            .Some(.Delivered(.Ok { reply })) => {
+                let result = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
+                return .Reply(move result)
+            }
+            _ => return .Failed
+        }
+    }
+    if ftll.construct.outbox_waiting(db, machine)? >= ftll.construct.MAX_QUEUED { fail reject("conflict", "Satellite queue full") }
+    let expires = now + 86400000
+    let _ = db.execute("INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES(?1,?2,?3,?4,?5)", [.Text(request.clone()), .Text(machine.clone()), .Text(encoded), .Integer(now), .Integer(expires)])?
+    emit(db, now, "{\"event\":\"placement.queued\",\"request\":${std.json.encode(request)},\"machine\":${std.json.encode(machine)},\"expires_at\":$expires}")?
+    .Pending
+}

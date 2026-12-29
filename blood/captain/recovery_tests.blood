@@ -19,3 +19,32 @@ test "Drive retries survive rotation and crew cannot read or overwrite the plan"
         assert db.last_seq()? == 1
     }
 }
+
+test "replaying a claimed wake after dispatch joins one satellite request" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO captains(id,project,name,runs_on,spec,created,updated,thread) VALUES('c','p','lead','{"on":"any"}','{}',1,1,'pm')"#)?
+        let work = ftll.construct.Work.Command { request: "manual", device: .None, json: r#"{"command":"captain.wake","captain":"c"}"# }
+        let _ = run(db, "", work, 2)?
+        let _ = run(db, "", work, 3)?
+        let thread = std.json.decode<ftll.protocol.Thread>(r#"{"id":"pm","project":"p","title":"lead","backend":"opencode","status":"idle","created_at":1,"updated_at":1}"#)?
+        let found = Located { thread, turns: 0, running: false, machine: "m", log: "log_a" }
+        db.batch("BEGIN IMMEDIATE")?
+        claim(db, "", "c", found, ftll.protocol.hub.project.Settings {}, 4)?
+        db.commit()?
+        assert pending(db, "c", 50)?.is_empty()
+        assert send(db, "c", "pm", "m", 5)?
+        assert send(db, "c", "pm", "m", 6)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 1
+        let reply = ftll.protocol.CoreReply.MessageSent { run: ftll.protocol.RunId { value: "r" }, item: ftll.protocol.TurnItemId { value: "i" } }
+        assert ftll.construct.delivered(db, "captain/c/wake/1/0", .Ok { reply: std.json.Value.parse(std.json.encode(reply))? }, 7)?
+        assert send(db, "c", "pm", "m", 8)?
+        end_wake(db, "c", "r", .Completed, 9)?
+        end_wake(db, "c", "r", .Failed { message: "late" }, 10)?
+        assert wakes(db,"c")?[0].state == .Done
+        assert db.integer("SELECT failures FROM captains", [])? == 0
+    }
+}

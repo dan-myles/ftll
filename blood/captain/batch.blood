@@ -1,0 +1,35 @@
+namespace ftll.captain
+
+@derive(std.Json)
+priv struct Placing {
+    request: str
+    machine: ftll.protocol.MachineId
+    @std.Json(omit_empty) model: Option<str> = .None
+    reason: str
+    @std.Json(omit_empty) attempt: Option<u32> = .None
+}
+
+priv fn next_pm(project: str, sessions: i64, attempt: u32) -> str {
+    let base = "captain/$project/thread/${sessions + 1}"
+    if attempt == 0 { base } else { "$base/$attempt" }
+}
+
+priv fn wake_batch(db: ftll.store.Db, events: Vec<ftll.protocol.hub.inbox.InboxEvent>) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let text = "${ftll.protocol.hub.inbox.WAKE_OPEN} events=\"${events.len()}\">\n"
+    for event in events {
+        let detail = db.optional("SELECT detail FROM captain_inbox WHERE id=?1", [.Integer(event.id.to_i64())])? ?? ""
+        text.push(ftll.protocol.hub.inbox.wake_line(event.kind, event.summary, detail))
+    }
+    text.push(ftll.protocol.hub.inbox.WAKE_CLOSE)
+    text.push("\nRead what you need with ftll_thread (read, wait), then decide what happens next.")
+    text
+}
+
+priv fn churn_history(db: ftll.store.Db, project: str, now: i64) -> Vec<ftll.construct.PastWake> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let history: Vec<ftll.construct.PastWake> = []
+    for row in db.query("SELECT at,sources FROM captain_wakes WHERE captain=?1 AND churn=1 AND at>?2 ORDER BY id", [.Text(project.clone()), .Integer(now - 3600000)])? {
+        let sources = match try std.json.decode<Vec<ftll.protocol.ThreadId>>(row[1].text()?) { .Ok(ids) => ids, _ => [] }
+        history.push(ftll.construct.PastWake { at: row[0].integer()?, sources })
+    }
+    history
+}

@@ -1,0 +1,71 @@
+namespace ftll.captain
+
+priv fn charge(db: ftll.store.Db, mirror: ftll.store.Db, thread: str, run: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for json in mirror.strings("SELECT json FROM items WHERE thread=?1 AND run=?2 ORDER BY ordinal DESC LIMIT 64", [.Text(thread.clone()), .Text(run.clone())])? {
+        let .Ok(item) = try std.json.decode<ftll.protocol.TurnItem>(json) else { continue }
+        let .Usage { usage } = item.body else { continue }
+        let tokens = usage.input + usage.output + usage.reasoning
+        let _ = db.execute("INSERT OR IGNORE INTO chief_usage(run,thread,tokens,at) VALUES(?1,?2,?3,?4)", [.Text(run.clone()), .Text(thread.clone()), .Integer(std.num.min(tokens, 9223372036854775807).to_i64()), .Integer(now)])?
+        let _ = db.execute("UPDATE chief_reservations SET released=1 WHERE thread=?1", [.Text(thread.clone())])?
+        return
+    }
+}
+
+priv fn record(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, event: ftll.protocol.CoreEvent, origin: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let thread = match event {
+        .RunFinished { thread, .. } => thread.value.clone()
+        .ThreadStatusChanged { thread, status: .NeedsApproval | .NeedsInput, activity: .None } => thread.value.clone()
+        .ThreadDeleted { thread } => {
+            let args: Vec<ftll.store.Value> = [.Text(thread.value.clone())]
+            let _ = db.execute("UPDATE chief_errands SET state='deleted' WHERE thread=?1 AND settled IS NULL", args)?
+            let _ = db.execute("UPDATE captain_wakes SET pm=NULL WHERE pm=?1 AND state='sending'", args)?
+            let _ = db.execute("UPDATE captains SET thread=NULL WHERE thread=?1", args)?
+            return
+        }
+        _ => return
+    }
+    let args: Vec<ftll.store.Value> = [.Text(thread.clone())]
+    let leader = db.optional("SELECT captain FROM captain_sessions WHERE thread=?1", args)?
+    let owner = if leader.is_some() { leader.clone() } else { crew_of(db, thread)? }
+    if event is .RunFinished { run, outcome_, .. } {
+        if owner == .Some("chief") || db.integer("SELECT EXISTS(SELECT 1 FROM dream_runs d JOIN chief c ON c.project=d.project WHERE d.thread=?1 UNION ALL SELECT 1 FROM chief_errands WHERE thread=?1 UNION ALL SELECT 1 FROM swarm_threads t JOIN swarm_batches b ON b.id=t.batch JOIN captain_sessions s ON s.thread=b.by WHERE t.thread=?1 AND s.captain='chief')", args)? != 0 {
+            charge(db, mirror, thread, run.value, now)?
+        }
+        if leader is .Some(id) {
+            end_wake(db, id, run.value, outcome_, now)?
+            if outcome_ is .Completed || outcome_ is .Failed { .. } {
+                let _ = db.execute("UPDATE captains SET pm_failures=CASE WHEN ?2=1 THEN 0 ELSE pm_failures+1 END WHERE id=?1", [.Text(id.clone()), .Integer(if outcome_ is .Completed { 1 } else { 0 })])?
+            }
+        }
+    }
+    if leader.is_some() { return }
+    let .Some(id) = owner else { return }
+    if db.integer("SELECT count(*) FROM captains WHERE id=?1 AND archived=0 AND NOT EXISTS(SELECT 1 FROM swarm_threads WHERE thread=?2) AND NOT EXISTS(SELECT 1 FROM chief_errands WHERE thread=?2 AND settled IS NULL)", [.Text(id.clone()), .Text(thread.clone())])? == 0 { return }
+    let title = mirror.optional("SELECT json_extract(json,'$.title') FROM threads WHERE id=?1", args)? ?? "A thread"
+    if event is .RunFinished { outcome_, .. } {
+        finish_worker(db, mirror, id, thread, outcome_, machine, title, origin, now)?
+    } else {
+        let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,thread,machine,summary,detail,origin,at) VALUES(?1,'thread_waiting',?2,?3,?4,?5,?6,?7)", [.Text(id.clone()), .Text(thread.clone()), .Text(machine.clone()), .Text("$title is waiting on the user on $machine"), .Text("thread $thread"), .Text(origin.clone()), .Integer(now)])?
+    }
+}
+
+pub fn feed(db: ftll.store.Db, mirror: ftll.store.Db, machine: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let log = mirror.log()?
+    let last = mirror.last_seq()?
+    let args: Vec<ftll.store.Value> = [.Text(log.clone())]
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT fed FROM captain_feeds WHERE log=?1", args)?
+    let through = last
+    if !rows.is_empty() && db.integer("SELECT EXISTS(SELECT 1 FROM captains WHERE archived=0)", [])? != 0 {
+        let fed = rows[0][0].integer()?
+        through = std.num.min(last, fed + 512)
+        for row in mirror.query("SELECT seq,json FROM events WHERE seq>?1 AND seq<=?2 AND json_extract(json,'$.event') IN ('run.finished','thread.status_changed','thread.deleted') ORDER BY seq", [.Integer(fed), .Integer(through)])? {
+            let seq = row[0].integer()?
+            let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
+            record(db, mirror, machine, event, "$log:$seq", now)?
+        }
+    }
+    let _ = db.execute("INSERT INTO captain_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed WHERE fed<excluded.fed", [.Text(log.clone()), .Integer(through)])?
+    db.commit()?
+}

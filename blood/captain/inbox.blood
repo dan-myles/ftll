@@ -1,0 +1,52 @@
+namespace ftll.captain
+
+priv fn end_wake(db: ftll.store.Db, project: str, run: str, result: ftll.protocol.RunOutcome, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let rows = db.query("SELECT id FROM captain_wakes WHERE captain=?1 AND state='sent' AND (run=?2 OR run IS NULL) ORDER BY run IS NULL,id LIMIT 1", [.Text(project.clone()), .Text(run.clone())])?
+    if rows.is_empty() { return }
+    let failures = db.integer("SELECT failures FROM captains WHERE id=?1", args)?
+    let done = result is .Completed
+    if done { failures = 0 }
+    if result is .Failed { .. } { failures += 1 }
+    let _ = db.execute("UPDATE captain_wakes SET state=?2 WHERE id=?1", [.Integer(rows[0][0].integer()?), .Text(if done { "done" } else { "failed" })])?
+    let _ = db.execute("UPDATE captains SET failures=?2 WHERE id=?1", [.Text(project.clone()), .Integer(failures)])?
+    if ftll.construct.failure_alert(failures.to_u32(), now) is .Some(alert) {
+        let _ = db.execute("UPDATE captains SET alert=?2 WHERE id=?1", [.Text(project.clone()), .Text(std.json.encode(alert))])?
+        emit(db, now, std.json.encode(ftll.protocol.captain.Event.Tripped { captain: ftll.protocol.captain.CaptainId { value: project.clone() }, alert: alert.clone() }))?
+    }
+}
+
+priv fn inbox_quote(db: ftll.store.Db, text: str) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT substr(s,1,300) || CASE WHEN length(s)>300 THEN ' …' ELSE '' END FROM (SELECT replace(?1,char(10),' ') AS s)", [.Text(text.trim())])? ?? ""
+}
+
+priv fn finish_worker(db: ftll.store.Db, mirror: ftll.store.Db, project: str, thread: str, result: ftll.protocol.RunOutcome, machine: str, title: str, origin: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let detail = "thread $thread"
+    let how = match result {
+        .Completed => "finished"
+        .Failed { message } => { let quote = inbox_quote(db, message)?; detail.push("; failed: $quote"); "failed" }
+        .Interrupted { reason } => { let quote = inbox_quote(db, reason)?; detail.push("; stopped: $quote"); "was stopped" }
+    }
+    let kind = if result is .Completed { "thread_completed" } else { "thread_failed" }
+    let label = if title.trim().is_empty() { "A thread" } else { title.clone() }
+    let summary = "$label $how on $machine"
+    if mirror.optional("SELECT id FROM items WHERE thread=?1 AND json_extract(json,'$.body.type')='assistant_message' ORDER BY ordinal DESC LIMIT 1", [.Text(thread.clone())])? is .Some(id) {
+        if mirror.item(id)? is .Some(json) {
+            let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+            if item.body is .AssistantMessage { text, .. } && !text.trim().is_empty() {
+                let quote = inbox_quote(db, text)?
+                detail.push("; its last message: \"$quote\"")
+            }
+        }
+    }
+    let _ = db.execute("INSERT OR IGNORE INTO captain_inbox(captain,kind,thread,machine,summary,detail,origin,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        [.Text(project.clone()), .Text(kind), .Text(thread.clone()), .Text(machine.clone()), .Text(summary), .Text(detail), .Text(origin.clone()), .Integer(now)])?
+}
+
+priv fn start_feeds(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for log in db.strings("SELECT log FROM mirrors", [])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let _ = db.execute("INSERT INTO captain_feeds(log,fed) VALUES(?1,?2) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed", [.Text(log.clone()), .Integer(mirror.last_seq()?)])?
+    }
+}

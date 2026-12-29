@@ -1,0 +1,163 @@
+namespace ftll.captain
+
+priv fn create(db: ftll.store.Db, id: str, placing: Placing, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let row = db.query("SELECT project,name,sessions FROM captains WHERE id=?1", [.Text(id.clone())])?
+    let command = ftll.protocol.CoreCommand.ThreadCreate { project: ftll.protocol.ProjectId { value: row[0][0].text()? }, title: .Some(row[0][1].text()?), model: placing.model.clone() }
+    let machine = placing.machine.value
+    match dispatch(db, placing.request, machine, command, now)? {
+        .Pending => return
+        .Reply(.Thread { thread }) => {
+            let args: Vec<ftll.store.Value> = [.Text(id.clone()), .Text(thread.id.value.clone()), .Text(machine.clone()), nullable(placing.model), .Integer(now)]
+            let _ = db.execute("UPDATE captains SET thread=?2,machine=?3,model=?4,session_started=?5,sessions=sessions+1,placing=NULL,pm_failures=0,updated=?5 WHERE id=?1", args)?
+            args.push(.Text(placing.reason.clone()))
+            let _ = db.execute("INSERT INTO captain_sessions(thread,captain,machine,model,reason,at) VALUES(?2,?1,?3,?4,?6,?5)", args)?
+            let _ = db.execute("UPDATE captain_wakes SET pm=?2 WHERE captain=?1 AND pm IS NULL AND state='sending'", [.Text(id.clone()), .Text(thread.id.value.clone())])?
+            emit(db, now, std.json.encode(ftll.protocol.captain.Event.Started { captain: ftll.protocol.captain.CaptainId { value: id.clone() }, thread: thread.id.clone(), machine: placing.machine.clone(), reason: placing.reason.clone() }))?
+        }
+        .Failed => {
+            let next = placing.clone()
+            let attempt = (placing.attempt ?? 0) + 1
+            next.attempt = .Some(attempt)
+            next.request = next_pm(id, row[0][2].integer()?, attempt)
+            let _ = db.execute("UPDATE captains SET placing=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(next))])?
+        }
+        _ => fail .Invalid
+    }
+}
+
+priv fn send(db: ftll.store.Db, id: str, pm: str, machine: str, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for row in db.query("SELECT id,attempt,text FROM captain_wakes WHERE captain=?1 AND state='sending' AND pm=?2 LIMIT 1", [.Text(id.clone()), .Text(pm.clone())])? {
+        let wake = row[0].integer()?
+        let attempt = row[1].integer()?
+        let command = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: pm.clone() }, text: row[2].text()? }
+        let request = "captain/$id/wake/$wake/$attempt"
+        match dispatch(db, request, machine, command, now)? {
+            .Pending => return true
+            .Reply(.MessageSent { run, .. }) => {
+                let _ = db.execute("UPDATE captain_wakes SET state='sent',run=?2 WHERE id=?1", [.Integer(wake), .Text(run.value.clone())])?
+            }
+            .Reply(.MessageQueued { .. } | .Queued { .. }) => {
+                let _ = db.execute("UPDATE captain_wakes SET state='sent' WHERE id=?1", [.Integer(wake)])?
+            }
+            .Failed => {
+                let _ = db.execute("UPDATE captain_wakes SET attempt=attempt+1 WHERE id=?1", [.Integer(wake)])?
+            }
+            _ => fail .Invalid
+        }
+        return true
+    }
+    false
+}
+
+priv fn claim(db: ftll.store.Db, dir: str, id: str, found: Located, settings: ftll.protocol.hub.project.Settings, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let waiting = pending(db, id, 50)?
+    if waiting.is_empty() { return }
+    let human = false
+    let sources: Vec<ftll.protocol.ThreadId> = []
+    for event in waiting {
+        if event.kind.human() { human = true }
+        if event.thread is .Some(t) { sources.push(t.clone()) }
+    }
+    if !human && now < std.i64.saturating_add(waiting[0].at_, settings.coalesce_ms().to_i64()) { return }
+    sources.sort_by { a, b => std.text.cmp(a.value, b.value) }
+    sources.dedup()
+    if !human {
+        let named: Vec<ftll.construct.WakeSource> = []
+        for t in sources { named.push(ftll.construct.WakeSource { thread: t.clone(), name: t.value.clone() }) }
+        if ftll.construct.check_churn(churn_history(db, id, now)?, named, now, settings.wakes_per_hour()) is .Some(alert) {
+            let _ = db.execute("UPDATE captains SET alert=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(alert))])?
+            emit(db, now, std.json.encode(ftll.protocol.captain.Event.Tripped { captain: ftll.protocol.captain.CaptainId { value: id.clone() }, alert: alert.clone() }))?
+            return
+        }
+    }
+    let rows = db.query("SELECT session_started,model,pm_failures,sessions,name,project FROM captains WHERE id=?1", [.Text(id.clone())])?
+    let row = rows[0]
+    let pm = found.thread.id.value
+    let text = wake_batch(db, waiting)?
+    let target = ftll.store.Value.Text(pm.clone())
+    if ftll.construct.rotation_due(settings, found.turns, row[0].integer()?, optional(row[1]), row[2].integer()?.to_u32(), now) is .Some(reason) {
+        let allowed: Vec<ftll.protocol.MachineId> = []
+        if settings.machine is .Some(pin) { allowed.push(pin.clone()) }
+        if place(db, dir, row[5].text()?, allowed)? is .Some(host) {
+            let previous = ftll.construct.Previous { thread: pm.clone(), turns: found.turns }
+            let brief = ftll.construct.rotation_brief(project(db, dir, row[5].text()?)?.name, settings, .Some(previous), crew(db, dir, id)?)
+            text = "$brief\nYou lead ${row[4].text()?}. Read your Drive with captain_drive, including NOTES.md.\n$text"
+            target = .Null
+            let placing = Placing { request: next_pm(id, row[3].integer()?, 0), machine: ftll.protocol.MachineId { value: host.clone() }, model: optional(row[1]), reason: "rotation" }
+            if placing.model.is_none() { placing.model = settings.model.clone() }
+            if reason is .Fallback(model) {
+                placing.reason = "fallback"
+                placing.model = .Some(model.clone())
+                let alert = ftll.protocol.hub.project.Alert { kind: .Fallback, message: "Repeated model failures. Switched to $model.", at_: now }
+                let _ = db.execute("UPDATE captains SET alert=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(alert))])?
+            }
+            let _ = db.execute("UPDATE captains SET placing=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(placing))])?
+        }
+    }
+    let rotating = target is .Null
+    let _ = db.execute("INSERT INTO captain_wakes(captain,pm,at,sources,events,churn,text,rotation,state) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,'sending')", [.Text(id.clone()), target, .Integer(now), .Text(std.json.encode(sources)), .Integer(waiting.len().to_i64()), .Integer(if human { 0 } else { 1 }), .Text(text), .Integer(if rotating { 1 } else { 0 })])?
+    let wake = db.rowid()
+    for event in waiting {
+        if db.execute("UPDATE captain_inbox SET wake=?1 WHERE id=?2 AND wake IS NULL", [.Integer(wake), .Integer(event.id.to_i64())])? != 1 { fail .Invalid }
+    }
+}
+
+priv fn plan(db: ftll.store.Db, dir: str, id: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(id.clone())]
+    let rows = db.query("SELECT project,settings,thread,sessions,placing,alert FROM captains WHERE id=?1 AND archived=0", args)?
+    if rows.is_empty() { return }
+    if id == "chief" && db.integer("SELECT count(*) FROM chief WHERE paused=1", [])? > 0 { return }
+    let row = rows[0]
+    if row[5] is .Text(raw) {
+        let alert = std.json.decode<ftll.protocol.hub.project.Alert>(raw) catch { _ => fail .Invalid }
+        if alert.kind.stops() {
+            if (alert.until ?? std.i64.MAX) > now { return }
+            let _ = db.execute("UPDATE captains SET alert=NULL WHERE id=?1", args)?
+        }
+    }
+    if row[4] is .Text(raw) {
+        let placing = std.json.decode<Placing>(raw) catch { _ => fail .Invalid }
+        create(db, id, placing, now)?
+        return
+    }
+    let settings = std.json.decode<ftll.protocol.hub.project.Settings>(row[1].text()?) catch { _ => fail .Invalid }
+    let .Text(pm) = row[2] else {
+        let allowed: Vec<ftll.protocol.MachineId> = []
+        if settings.machine is .Some(pin) { allowed.push(pin.clone()) }
+        let .Some(host) = place(db, dir, row[0].text()?, allowed)? else { return }
+        let placing = Placing { request: next_pm(id, row[3].integer()?, 0), machine: ftll.protocol.MachineId { value: host.clone() }, model: settings.model.clone(), reason: "start" }
+        let _ = db.execute("UPDATE captains SET placing=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(placing))])?
+        create(db, id, placing, now)?
+        return
+    }
+    let .Some(found) = locate(db, dir, pm)? else { return }
+    if found.running { return }
+    if send(db, id, pm, found.machine, now)? { return }
+    for sent in db.query("SELECT run FROM captain_wakes WHERE captain=?1 AND state='sent' LIMIT 1", args)? {
+        if sent[0] is .Text(run) {
+            let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, found.log)?, found.log, false)?
+            defer ftll.store.close(move mirror)
+            if mirror.optional("SELECT status FROM runs WHERE id=?1 AND status!='running'", [.Text(run.clone())])? is .Some(status) {
+                let result: ftll.protocol.RunOutcome = match status { "completed" => .Completed, "failed" => .Failed { message: "" }, _ => .Interrupted { reason: "" } }
+                end_wake(db, id, run, result, now)?
+            }
+        }
+        return
+    }
+    claim(db, dir, id, found, settings, now)?
+}
+
+pub fn tick(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    for row in db.query("SELECT log,machine FROM mirrors", [])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        feed(db, mirror, row[1].text()?, now)?
+    }
+    for id in db.strings("SELECT id FROM captains c WHERE archived=0 AND (thread IS NULL OR placing IS NOT NULL OR alert IS NOT NULL OR EXISTS(SELECT 1 FROM captain_inbox WHERE captain=c.id AND wake IS NULL) OR EXISTS(SELECT 1 FROM captain_wakes WHERE captain=c.id AND state IN ('sending','sent')))", [])? {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        plan(db, dir, id, now)?
+        db.commit()?
+    }
+}
