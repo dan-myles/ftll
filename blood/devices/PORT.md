@@ -6,11 +6,11 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | --- | --- |
 | fleet.rs | fleet.blood probes macOS and Linux tools. Missing Windows tools. Satellite core: cache and refresh. |
 | build/pack.rs | pack.blood reads and writes FTLLPACK1 with descriptor-relative extraction. artifacts.blood collects folders. Missing directory replacement. |
-| build/host.rs | build.blood manages mirrors and slots and runs non-secret builds with a process group deadline and merged log. artifacts.blood finds and collects output with walk globs and enforces per-file and remaining byte limits. Missing subdirectory runs and cancellation. |
+| build/host.rs | build.blood manages mirrors and slots and runs non-secret builds with a process group deadline and merged log. artifacts.blood finds and collects output with walk globs and enforces per-file and remaining byte limits. start_build and poll_build support cancellation with IoChild.abort. Missing subdirectory runs. |
 | build/tree.rs | build.blood captures dirty and untracked files and creates thin bundles. artifacts.blood verifies blob contents and places files and folders under a pinned root. Satellite core: blob storage and transfer. |
-| build/secret.rs | Missing merged output pipe and streaming redaction. Do not run secret builds. |
+| build/secret.rs | secret.blood merges streams, withholds over 1 MiB, and scrubs before returning output. Satellite core: obtain the environment, abort PrivateRun on every exit and append only CleanOutput to the log. |
 | build/mod.rs | Satellite core: slot assignment, cancellation, transfer, build records and routing. |
-| devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Missing catalog conversion. |
+| devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Simlock.catalog returns raw JSON as in Rust. |
 | devices/screen.rs | screen.blood opens streams and decodes input frames. Missing WebSocket transmission. Satellite core: lane relay. |
 | devices/setup.rs | Missing Simlock setup and verification. |
 | devices/simlock.rs | simlock.blood restricts calls to loopback, manages leases and reads bounded tool output from SSE. |

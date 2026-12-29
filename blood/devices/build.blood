@@ -135,6 +135,22 @@ pub fn checkout(project: str, slot: u32, build: str, commit: str, bundle_path: O
 
 pub fn run_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str) -> std.sys.Exit
     needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
+    let child = start_build(slot, build, spec, log)?
+    defer std.sys.IoChild.abort(move child)
+    loop {
+        if poll_build(mut child)? is .Some(exit) { return exit }
+    }
+}
+
+pub fn poll_build(mut child: std.sys.IoChild) -> Option<std.sys.Exit> fails { BuildError, std.sys.IoError } {
+    child.wait_within(50000000) catch {
+        std.sys.IoError { kind: .TimedOut, .. } => fail .Timeout,
+        _ => ?
+    }
+}
+
+pub fn start_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str) -> std.sys.IoChild
+    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
     spec.check()?
     if !build_id(build) || !slot.starts_with("/") || !log.starts_with("/") || spec.command.contains("\0") { fail .Invalid }
     if spec.has_secrets() { fail .Secrets }
@@ -155,7 +171,7 @@ pub fn run_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str)
         env.push("$key=$value")
     }
     cmd.env = .Some(env)
-    let result = std.sys.run_bytes(cmd, 65536)?
-    if result.timed_out { fail .Timeout }
-    result.status
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: cmd.stdout.clone(), stderr: .MergeStdout, own_group: true, reset_sigpipe: true,
+    })?
 }
