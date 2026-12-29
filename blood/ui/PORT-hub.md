@@ -20,5 +20,9 @@ The desktop shell owns live startup, area command transport, thread selection an
 Listing, pinning, archiving, inline text, worker-decoded static previews, sharing, versions, tag edits, linked tasks and source threads, quoted comments, replies, resolution and explicit HTML opening use the area transport.
 The injected script is the existing window.ftll API required by artifact documents.
 Authority stays in Blood. CDN permission lasts for this document only. Missing saved per-device grants and direct text selection. The headless desktop drag check moved a sample task to Done and inspected the accessible task title and history rows.
-A 10,004-row history rendered 380 accessibility nodes. Live VoiceOver, a live board with thousands of cards,
+A 10,004-row history rendered 380 accessibility nodes. With 10,412 generated tasks, the headless desktop
+requested and displayed pages of 50, 50 and 12 at offsets 0, 5,000 and 10,400. A temporary feed supplied
+the pages. Keyboard events exercised creation, Escape, next page and task/post switching. A separate
+probe checked multiline paste, splitting UTF-8 at the caret, rejecting stale edits and saving with the
+expected revision. Live VoiceOver, a live board with thousands of cards,
 native notification delivery and full motion parity remain unverified.
