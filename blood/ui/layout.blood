@@ -47,7 +47,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
     let w = std.mem.replace(mut line.layout, Wrap {})
     let text = line.text
     let lo: u64 = 0
-    if same && w.stable != std.u64.MAX && w.starts.len() > 2 {
+    if w.font == f && w.stable != std.u64.MAX && w.starts.len() > 2 {
         // Revisit the last break as a combining character or longer word may move it.
         let stable = w.starts.len() - 3
         while stable > 0 && w.stops[w.starts[stable + 2]] > w.stable { stable -= 1 }
@@ -58,6 +58,8 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, f
         w.font = f
         measure(mut w, line, theme, host, lo)
     }
+    // Advances survive a width change even though the line breaks do not.
+    if !same { w.starts.clear(); lo = 0 }
     w.width = width
     w.stable = std.u64.MAX
     let last = w.stops.len() - 1

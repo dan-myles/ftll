@@ -106,7 +106,7 @@ pub fn main() -> u8 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
             } else if frame == 1 {
                 std.sys.Stdio.eprintln("first rendered transcript wall_ns=${now - start} cpu_ns=${now_cpu - started_cpu} messages=${app.transcript.messages.len()}")
-            } else if frame <= 1001 {
+            } else if frame <= 1002 {
                 if frame == 101 { scrolled = app.transcript.scroll > 0 }
                 if frame == 601 {
                     moved = app.transcript.dragging && app.transcript.head.row > app.transcript.anchor.row
@@ -122,24 +122,27 @@ pub fn main() -> u8 {
                 if frame == 801 {
                     report("resize wall", mut samples); report("resize cpu", mut cpu)
                 }
-                if frame == 901 {
+                if frame == 802 {
+                    report("show sidebar wall", mut samples); report("show sidebar cpu", mut cpu)
+                }
+                if frame == 902 {
                     report("type while streaming wall", mut samples); report("type while streaming cpu", mut cpu)
                     if app.draft.len() != 100 { return 2 }
                 }
-                if frame == 1001 {
+                if frame == 1002 {
                     report("40 sidebar updates wall", mut samples); report("40 sidebar updates cpu", mut cpu)
                     if app.side.list.rows.len() != 400 || app.side.list.seq != 4000 || app.side.list.rows[39].data.title != "Task 39 at 99" { return 2 }
                     draws = 0
                 }
-                if frame == 201 || frame == 401 || frame == 601 || frame == 801 || frame == 901 || frame == 1001 {
+                if frame == 201 || frame == 401 || frame == 601 || frame == 801 || frame == 802 || frame == 902 || frame == 1002 {
                     std.sys.Stdio.eprintln("frame=$frame allocations=${std.perf.heap_allocs() - allocs} copies=${std.perf.buffer_copies() - copies}")
                     allocs = std.perf.heap_allocs()
                     copies = std.perf.buffer_copies()
                 }
-            } else if frame == 1002 {
+            } else if frame == 1003 {
                 std.sys.Stdio.eprintln("draws immediately after sidebar=$draws")
                 draws = 0
-            } else if frame == 1102 {
+            } else if frame == 1103 {
                 std.sys.Stdio.eprintln("idle draws=$draws over 100 turns")
                 if !scrolled || !moved || !resized {
                     std.sys.Stdio.eprintln("scroll routed=$scrolled drag routed=$moved resize applied=$resized")
@@ -182,23 +185,23 @@ pub fn main() -> u8 {
                     w.set_logical_size(width, 760)
                     let _ = w.post_event(ui.engine.EV_RESIZE, 0, width.to_i32() * 16, 760 * 16)
                 }
-            } else if frame < 901 && frame >= 801 {
-                if frame == 801 {
-                    app.demo = false
-                    app.sidebar = true
-                    app.thread = ftll.protocol.ThreadId { value: "t0" }
-                    app.project_id = ftll.protocol.ProjectId { value: "p0" }
-                    load_sidebar(mut app)
-                }
+            } else if frame == 801 {
+                app.demo = false
+                app.sidebar = true
+                app.thread = ftll.protocol.ThreadId { value: "t0" }
+                app.project_id = ftll.protocol.ProjectId { value: "p0" }
+                load_sidebar(mut app)
                 app.transcript.follow = true
+                app.transcript.scroll = app.transcript.bottom()
+            } else if frame >= 802 && frame < 902 {
                 ftll.ui.append_delta(mut app.transcript, last, "word ")
                 let event = ui.InputEvent { kind: .Text { text: "a" }, x: 0.0, y: 0.0,
                     rect: ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }, mods: ui.Mods {}, time_ns: since }
                 let _ = r.send(mut app, 1, .DraftInput(ftll.ui.draft_field(), move event), |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds))
-            } else if frame >= 901 && frame < 1001 {
-                burst(mut app, frame - 901)
+            } else if frame >= 902 && frame < 1002 {
+                burst(mut app, frame - 902)
             }
-            if frame < 1001 {
+            if frame < 1002 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
                 r.invalidate(1)
             }

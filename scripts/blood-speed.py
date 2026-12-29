@@ -396,7 +396,7 @@ def profile(program):
     first = re.search(r"first rendered transcript wall_ns=(\d+) cpu_ns=(\d+)", output)
     record("blood", "first transcript", wall_ms=int(first[1])/1e6, cpu_ms=int(first[2])/1e6)
     counters = re.findall(r"frame=(\d+) allocations=(\d+) copies=(\d+)", output)
-    labels = ["scroll", "stream", "drag", "resize", "type while streaming", "40 sidebar updates"]
+    labels = ["scroll", "stream", "drag", "resize", "show sidebar", "type while streaming", "40 sidebar updates"]
     if len(counters) != len(labels):
         raise RuntimeError("missing frame counters")
     for label, (_, allocs, copies) in zip(labels, counters):

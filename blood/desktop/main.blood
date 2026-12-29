@@ -128,7 +128,11 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
             if writers.try_recv() is .Ok(output) {
                 defer std.sys.Net.close_quiet(move output)
                 while (try incoming.recv()) is .Ok(update) {
+                    // A keepalive updates the latency label. Let the next
+                    // host turn collect it without forcing a draw.
+                    let latency = update is .Link(info) && info.rtt_ms.is_some()
                     if updates.send(move update).is_err() { break }
+                    if latency { continue }
                     // A full nonblocking socket already has a wake pending.
                     let _ = std.os.send(output, [1u8]) ?? 0
                 }
@@ -441,6 +445,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 match move update {
                     .Link(info) => {
                         if desk.drafts.peer.is_empty() { desk.drafts.peer = info.log.clone() }
+                        if latency_only(mut desk, info) { continue }
                         let _ = r.send(mut desk, first, .Link(move info), |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
                     }
                     .Disconnected => {
@@ -451,6 +456,7 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
                 changed = true
             }
             if checkpoint_turn(mut desk, checkpoints, restored) { changed = true }
+            if desk.drafts.writing { polling = true }
             if desk.store.seq.is_some() && std.mem.replace(mut target, .None) is .Some(id) {
                 desk.pages[0].state.nav.page = .None
                 desk.pages[0].state.watch = .Some(ftll.protocol.ThreadId { value: move id })

@@ -75,6 +75,21 @@ priv fn draw_page(id: u64, desk: Desktop, mut v: ui.View<Action>) {
     }
 }
 
+// Only the connection card and settings display round-trip time.
+priv fn latency_only(mut desk: Desktop, info: ftll.client.LinkInfo) -> bool {
+    let .Some(ms) = info.rtt_ms else { return false }
+    let route = info.route ?? (if desk.local { .Local } else { .Direct })
+    for page in desk.pages {
+        let prefs = page.state.preferences
+        if !page.linked || page.reconnect.is_some() || page.peer != info.name || prefs.open ||
+            prefs.connection.card || prefs.connection.route != route || prefs.connection.software != info.software { return false }
+    }
+    for i in 0..desk.pages.len() {
+        desk.pages[i].state.preferences.connection.round_trip = .Some(ms.to_u32())
+    }
+    true
+}
+
 priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>) needs { ftll.ui.Client, ui.WindowHost, Cocoa } {
     if action is .Wake { desk.woken = true; return }
     if mac_busy(desk) { return }
