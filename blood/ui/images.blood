@@ -12,6 +12,21 @@ pub struct SentFile {
     preview: Option<ui.ImageId> = .None
 }
 
+// Only split the complete prefix written by the composer. Keep the original
+// prompt for history and rewind, including its exact Markdown formatting.
+priv fn quoted_message(text: str) -> Option<(str, str)> {
+    if !text.starts_with(">") { return .None }
+    let .Ok(parts) = try text.split_once("\n\n") else { return .None }
+    if parts.after.is_empty() { return .None }
+    let lines: Vec<str> = []
+    for line in parts.before.lines() {
+        if line == ">" { lines.push("") }
+        else if line.starts_with("> ") { lines.push(line[2..line.len()].clone()) }
+        else { return .None }
+    }
+    .Some((std.text.join(lines,"\n"),parts.after.clone()))
+}
+
 priv fn user_message(item: ftll.protocol.TurnItemId, text: str, attachments: Vec<ftll.protocol.AttachmentMeta>) -> Message {
     if attachments.is_empty() && hub_wake(text) is .Some(message) { return move message }
     let message = Message {}
@@ -24,7 +39,11 @@ priv fn user_message(item: ftll.protocol.TurnItemId, text: str, attachments: Vec
         }
         message.push(move files)
     }
-    if !text.is_empty() || attachments.is_empty() { message.push(Line { text: text.clone(), kind: .User }) }
+    if quoted_message(text) is .Some((quote,body)) {
+        message.quoted_prompt = .Some(text.clone())
+        message.push(Line { text: quote.clone(), kind: .Quote })
+        message.push(Line { text: body.clone(), kind: .User })
+    } else if !text.is_empty() || attachments.is_empty() { message.push(Line { text: text.clone(), kind: .User }) }
     move message
 }
 

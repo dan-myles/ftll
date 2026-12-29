@@ -27,6 +27,15 @@ priv fn sample_fork(name: str, dark: bool) -> Option<App> {
     if side { let _ = s.runs.remove(0) catch { std.NotFound {} => return .None } }
     let app = App { theme: ftll.design.theme(dark) }
     sample_restore(mut app, s)
+    if nested {
+        let parent = sample_snapshot("Resize")
+        parent.thread.id.value = "t-sqlite"
+        parent.thread.forked_from = .Some(ftll.protocol.ForkOrigin { side_chat: true,
+            thread: ftll.protocol.ThreadId { value: "t-diff" }, title: "Port the diff view" })
+        side_area_receive(mut app, .Shell(ftll.protocol.ShellSnapshot { seq: s.seq, projects: [
+            ftll.protocol.Project { id: s.thread.project.clone(), name: "ftll", path: "~/src/ftll", created_at: 0 }
+        ], threads: [move parent.thread, s.thread.clone()] }))
+    }
     if side { app.sidebar = false }
     if name == "project-setup" {
         let machines = machines_area_scene("move-dialog", dark)?

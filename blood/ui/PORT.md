@@ -30,7 +30,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | copy.rs | sidebar_view.blood, swarms.blood | Partial. Both use Swarms. The label is still repeated. |
 | i18n/es.rs | ../design/theme.blood, settings_general.blood | Partial. Spanish lookup covers shared labels and settings. Many views still have English strings. |
 | i18n/mod.rs | ../design/theme.blood, ../desktop/remembered.blood | Partial. Device language and fallback to English. |
-| i18n/native.rs |  | Missing |
+| i18n/native.rs | ../desktop/mac.blood | Partial. AppKit and Dock menu captions follow the selected language. Native spelling and accessibility labels still need verification. |
 | keys/actions.rs | palette.blood | Partial |
 | keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. Action coverage and native menu synchronization incomplete. |
 | keys/menu.rs | ../desktop/mac.blood | Partial |
@@ -77,7 +77,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/quote.rs | composer.blood | Partial |
 | thread/recovery.rs | failed_turn.blood, activity.blood, allowance.blood | Partial. Latest failure actions and expandable provider details. Sidebar limit status follows run events and snapshots. Missing resuming animation. |
 | thread/scenes.rs | scenes.blood, thread_scenes.blood, thread_samples.blood | Partial |
-| thread/side.rs | side_chat.blood, layout.blood, viewport.blood, ../desktop/side_chat.blood | Partial. Fork questions and quotes open a new window. The two panes share measured rows with independent scrolling. Nested parent paths, quote styling and live fork verification remain. |
+| thread/side.rs | side_chat.blood, layout.blood, viewport.blood, ../desktop/side_chat.blood | Partial. Fork questions and quotes open a new window. The two panes share measured rows with independent scrolling. Nested chats follow the parent chain and show depth. Quoted messages keep the original text for recall and rewind. Live fork verification remains. |
 | thread/state.rs | transcript.blood, selection.blood | Partial |
 | thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
 | thread/timeline.rs | layout.blood, heights.blood, selection.blood | Partial. Wrapped lists use the same marker advance for drawing and selection. |

@@ -79,18 +79,48 @@ priv fn branch_width(app: App, available: f32) -> f32 {
     available * (566.0 / 1096.0)
 }
 
+priv fn branch_path(app: App, parent: ftll.protocol.ThreadId) -> (str, u64) {
+    let id = parent.clone()
+    let title = app.parent_title.clone()
+    let names: Vec<str> = []
+    let seen: Vec<ftll.protocol.ThreadId> = []
+    while !seen.contains(id) {
+        seen.push(id.clone())
+        let .Some(i) = app.side.list.index.lookup(id) else { names.push(move title); break }
+        let row = app.side.list.rows[i]
+        if row.deleted { names.push(move title); break }
+        names.push(row.data.title.clone())
+        let .Some(origin) = row.data.forked_from else { break }
+        if !origin.side_chat { break }
+        id = origin.thread.clone()
+        title = origin.title.clone()
+    }
+    names.reverse()
+    (std.text.join(names, " / "), names.len())
+}
+
 priv fn branch_heading(app: App, mut v: ui.View<Msg>) {
     let .Some(parent) = app.side_parent else { return }
     let t = app.theme
-    let title = if app.side.list.index.lookup(parent) is .Some(i) { app.side.list.rows[i].data.title.clone() } else { app.parent_title.clone() }
-    v.row("side-heading", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+    let spanish = t.language == .Spanish
+    let (path, depth) = branch_path(app, parent)
+    let title = if depth > 1 { path.clone() } else if spanish { "De $path" } else { "From $path" }
+    v.row("side-heading", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "heading", t.word("Side conversation"), ftll.design.TEXT_UI_STRONG, t.ink)
+    }
+    ftll.design.rule(mut v, t, "side-rule")
+    v.row("side-parent", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.icon(mut v, "fork", ftll.design.GLYPH_GIT_FORK, t.ink3)
-        let font = t.font(ftll.design.TEXT_UI)
-        v.text_box("source", "From $title", .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
+        v.col("path", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+            let font = t.font(if depth > 1 { ftll.design.TEXT_UI_STRONG } else { ftll.design.TEXT_UI })
+            v.text_box("source", title, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(if depth > 1 { t.ink } else { t.ink2 }) }))
+            if depth > 1 {
+                ftll.design.label(mut v, t, "depth", if spanish { "$depth niveles" } else { "$depth levels deep" }, ftll.design.TEXT_CAPTION, t.ink3)
+            }
+        }
     }
     v.on_click(.WatchThread(parent.clone()))
-    v.describe_click_label("Open $title")
+    v.describe_click_label(title)
 }
 
 priv fn thread_body(app: App, thread: ui.Id) -> ui.Id {

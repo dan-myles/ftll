@@ -138,6 +138,11 @@ priv fn mention_refresh(mut app: App) needs { Client } {
         }
         begin_references(mut app, mut m)
     } else if m.prefix != "@" {
+        // Retry a failed catalog once per new menu, never on every frame or keystroke.
+        if app.slash.failed && !(app.mentions is .Some(old) && old.prefix == m.prefix && old.start == start) {
+            app.slash = SlashCommands {}
+            load_commands(mut app)
+        }
         if app.slash.project == app.project_id.value { command_rows(mut m, app.slash.entries, can_branch(app)) }
         else { command_rows(mut m, [], can_branch(app)) }
     } else if !query.is_empty() {

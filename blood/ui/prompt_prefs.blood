@@ -105,6 +105,9 @@ pub fn take_stash(mut app: App, mut root: std.json.Value) -> bool {
     let stack = app.prompts.stash.clone()
     if change.draft.trim().is_empty() {
         let value = stack.pop() catch { std.NotFound {} => return false }
+        // The shared Rust stash contains text only. Never inherit a previous
+        // draft's file selections when replacing it with a different prompt.
+        app.mentioned.clear()
         app.draft = move value
         app.prompts.revision += 1
         app.prompts.recall = .None
@@ -158,14 +161,15 @@ priv fn recall_prompt(mut app: App, older: bool) {
         if older { i -= 1 }
         for block in rows[i].blocks {
             if block.kind != .User || block.text.is_empty() { continue }
-            app.draft = block.text.clone()
+            app.mentioned.clear()
+            app.draft = rows[i].quoted_prompt.clone() ?? block.text.clone()
             app.prompts.revision += 1
             app.prompts.recall = .Some((i, app.draft.clone()))
             return
         }
         if !older { i += 1 }
     }
-    if !older { app.draft = ""; app.prompts.recall = .None; app.prompts.revision += 1 }
+    if !older { app.mentioned.clear(); app.draft = ""; app.prompts.recall = .None; app.prompts.revision += 1 }
 }
 
 priv fn send_action(app: App, alternate: bool) -> Msg {

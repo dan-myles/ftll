@@ -137,7 +137,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     }
     let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
     let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
+    let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
     let style = if active { ui.Style { bg: .Some(theme.text_select) } }
+        else if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
         else if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture.is_some() { ui.Style {} }
         else if line.review.is_some() || (line.call.is_some() && k > 0 && app.transcript.messages[i].reply.is_some()) || line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
@@ -244,7 +246,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 if line.kind == .Disclosure || line.kind == .Thought {
                     ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
                 } else if line.kind == .Quote {
-                    v.rect("quote", ui.Box { w: .Fixed(ftll.design.SPACE_X1), h: .Fill, style: v.style(ui.Style { bg: .Some(theme.ink3) }) })
+                    v.rect("quote", ui.Box { w: .Fixed(ftll.design.SPACE_X1), h: .Fill, style: v.style(ui.Style { bg: .Some(if quoted { theme.palette.chart_3 } else { theme.ink3 }) }) })
                 } else {
                     v.spacer("fill", .Fill, .Hug)
                     ftll.design.label(mut v, theme, "passed", "Passed", ftll.design.TEXT_CAPTION, theme.ok)

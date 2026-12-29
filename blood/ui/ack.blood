@@ -75,6 +75,7 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
     }
     if app.slash.loading == .Some(serial) {
         app.slash.loading = .None
+        app.slash.failed = !(reply is .Core(.SlashCommands))
         if reply is .Core(.SlashCommands { commands }) {
             app.slash.entries = commands.clone()
             if std.mem.replace(mut app.mentions, .None) is .Some(m) {
@@ -179,7 +180,7 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
         if std.mem.replace(mut app.mentions,.None) is .Some(m) { m.loading = .None; m.failed = true; app.mentions = .Some(move m) }
         return
     }
-    if app.slash.loading == .Some(serial) { app.slash.loading = .None; return }
+    if app.slash.loading == .Some(serial) { app.slash.loading = .None; app.slash.failed = true; return }
     if sent_result(mut app, serial, .None) { return }
     if serial != 0 && app.attached.copying == serial { app.attached.copying = 0; app.problem = reason.clone(); return }
     if app.allowance.reading == .Some(serial) { app.allowance.reading = .None; return }

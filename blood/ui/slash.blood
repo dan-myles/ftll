@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SlashCommands {
+    failed: bool = false
     loading: Option<u64> = .None
     project: str = ""
     entries: Vec<ftll.protocol.SlashCommand> = []
@@ -11,7 +12,7 @@ pub fn load_commands(mut app: App) needs { Client } {
     app.slash = SlashCommands { project: app.project_id.value.clone() }
     app.serial += 1
     let context = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: 0, serial: app.serial }
-    let _ = Client.dispatch(.SlashCommandList { project: app.project_id.clone() }, context) catch { Unavailable { .. } => return }
+    let _ = Client.dispatch(.SlashCommandList { project: app.project_id.clone() }, context) catch { Unavailable { .. } => { app.slash.failed = true; return } }
     app.slash.loading = .Some(app.serial)
 }
 

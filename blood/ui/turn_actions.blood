@@ -83,7 +83,7 @@ priv fn rewinding(app: App) -> bool {
 
 priv fn rewind_reply(mut app: App, target: EditTarget, restored: bool = false) {
     let .Some(i) = app.items.lookup(target.item) else { return }
-    let text = for block in app.transcript.messages[i].blocks { if block.kind == .User { break block.text.clone() } } else { "" }
+    let text = for block in app.transcript.messages[i].blocks { if block.kind == .User { break app.transcript.messages[i].quoted_prompt.clone() ?? block.text.clone() } } else { "" }
     let cmd = ftll.protocol.CoreCommand.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }
     let serial = area_request(mut app, .Side, .Core(move cmd))
     app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, paths: target.paths.clone(), restored })
@@ -118,6 +118,7 @@ priv fn recover_edit(mut app: App, thread: ftll.protocol.ThreadId) {
     let .Some(value) = app.side.rewound.remove(thread) else { return }
     app.prompts.revision += 1
     app.prompts.recall = .None
+    app.mentioned.clear()
     app.draft = move value.draft
     app.attachments = move value.files
     sync_draft(mut app)

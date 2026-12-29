@@ -38,6 +38,7 @@ pub struct Line {
 }
 
 pub struct Message {
+    quoted_prompt: Option<str> = .None
     failure: Option<FailureKind> = .None
     delegation: Option<Delegation> = .None
     origin: Option<ftll.protocol.ForkOrigin> = .None

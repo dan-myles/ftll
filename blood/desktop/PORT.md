@@ -10,3 +10,20 @@ Paths are relative to native/apps/desktop. Partial and missing entries block cut
 | Cargo.toml | package.blood | Partial |
 | bundle/Info.plist | ../../scripts/blood-release/Info.plist | Packaged with the release version |
 | assets/AppIcon.icns, assets/BetaIcon.icns, assets/README.md | ../../scripts/blood-release/AppIcon.icns | Release icon packaged. Beta icon and regeneration instructions pending. |
+
+## Background text insertion
+
+With the thread or Construct prompt focused, background automation typing
+`Please reply with Orchard.` produced `Ph`. Foreground delivery at zero delay
+kept the whole sentence. A temporary desktop probe fed `Please reply wit` and
+`h Orchard.` to each prompt as two Text events through ftll.ui.update. Both
+retained the full sentence.
+
+Blood 0.0.26 pkg/ui/mac/shell_mac.m uses first_scalar(e.characters) for a
+printable keydown that bypasses or falls through interpretKeyEvents. A single
+raw keydown containing `ab` therefore emits only `a`. Two chunks split at 16
+characters would explain the observed result. The insertText commit queue and
+pkg/ui/step.blood CommitText route preserve the whole string. Rune's pinned
+winit macOS event.rs also retains the printable string. Confirm the actual
+event split and IME route on a logged-in Mac before attributing this to the
+host. No live Rune comparison was possible at the login screen.

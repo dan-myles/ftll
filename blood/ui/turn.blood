@@ -46,7 +46,7 @@ priv fn thread_status(app: App, mut v: ui.View<Msg>) {
     v.row("working", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.activity(mut v, t, "mark")
         let n = app.transcript.messages.len()
-        let starting = n == 0 || app.transcript.messages[n - 1].blocks[0].kind == .User
+        let starting = n == 0 || app.transcript.messages[n - 1].blocks[0].kind == .User || app.transcript.messages[n - 1].quoted_prompt.is_some()
         if starting {
             let agent = match app.backend { "opencode" => "OpenCode", "codex" => "Codex", "" => "agent", _ => app.backend.clone() }
             ftll.design.label(mut v, t, "verb", "Starting $agent…", ftll.design.TEXT_UI, t.ink2)
