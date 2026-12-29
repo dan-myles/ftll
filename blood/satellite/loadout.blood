@@ -1,0 +1,166 @@
+namespace ftll.satellite
+
+pub struct Loadout {
+    pub dir: str
+    pub blobs: ftll.blobs.Blobs
+    pub base: std.json.Value = .Null
+    pub deadbolt: str = "deadbolt"
+    priv wanted: Map<str,str> = Map.new()
+    priv running: Map<str,str> = Map.new()
+}
+
+priv const PASSWORD_ACCOUNT: str = "opencode-external-password"
+
+priv fn external_password(settings: ftll.protocol.settings.MachineSettings) -> Option<str> {
+    let name = settings.text("opencode.password",.None)
+    if settings.text("opencode.server",.None) == "external" && !name.is_empty() { .Some(move name) } else { .None }
+}
+
+pub fn external_server(dir: str, keys: ftll.keychain.Keychain) -> Option<(str,ftll.protocol.credential.Secret)>
+    needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } {
+    let .Some(settings) = (load_loadout(dir) ?? StoredLoadout {}).settings else { return .None }
+    if settings.text("opencode.server",.None) != "external" { return .None }
+    let url = settings.text("opencode.url",.None)
+    if url.is_empty() { return .None }
+    let .Some(bytes) = keys.get(PASSWORD_ACCOUNT) ?? .None else { return .None }
+    defer bytes.zeroize()
+    let .Ok(password) = try std.text.from_utf8(bytes) else { return .None }
+    .Some((move url,ftll.protocol.credential.Secret.new(move password)))
+}
+
+priv fn deadbolt_run(program: str, move args: Vec<str>, capture: bool) -> str needs { std.sys.Process } fails { LoadoutError } {
+    let cmd = std.sys.command(program)
+    cmd.args = move args
+    cmd.timeout_ns = 15000000000
+    cmd.stderr = .Null
+    if !capture { cmd.stdout = .Null }
+    let output = std.sys.Process.run(cmd) catch { _ => fail .Keychain }
+    if output.stdout.len() > ftll.protocol.config.MAX_SECRET + 2 { fail .Invalid }
+    let end = output.stdout.len()
+    if end > 0 && output.stdout.byte(end-1) == 10 { end -= 1 }
+    if end > 0 && output.stdout.byte(end-1) == 13 { end -= 1 }
+    output.stdout[0..end].clone()
+}
+
+@overflow(wrap)
+priv fn secret_variable(reference: str) -> str {
+    if !reference.starts_with("deadbolt://") { return "FTLL_SECRET_$reference" }
+    let hash: u64 = 0xcbf29ce484222325
+    for i in 0..reference.len() {
+        hash = (hash ^ reference.byte(i).to_u64()) * 0x100000001b3
+    }
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_hex(hash, 16, .Upper)
+    "FTLL_SECRET_DEADBOLT_${encoded.to_str() ?? ""}"
+}
+
+priv fn resolve_loadout(bundle: ftll.protocol.config.Bundle, refs: ftll.opencode.References, program: str) -> Map<str,str>
+    needs { std.sys.Process } fails { LoadoutError } {
+    let values: Map<str,str> = Map.new()
+    for key in bundle.secrets.value.keys_view() {
+        if !ftll.protocol.config.is_secret_name(key) { fail .Invalid }
+        let variable = secret_variable(key)
+        if !refs.required.contains(variable) { continue }
+        if bundle.secrets.value.get_view(key) is .Some(value) {
+            if value.value.len() > ftll.protocol.config.MAX_SECRET { fail .Invalid }
+            values.insert(move variable,value.value.clone())
+        }
+    }
+    let all = refs.wrapped.clone()
+    for reference in refs.resolved.items_view() { let _ = all.insert(reference.clone()) }
+    if !all.is_empty() {
+        let args: Vec<str> = ["run"]
+        for reference in all.items_view() {
+            args.push("--env")
+            args.push("FTLL_CHECK_${args.len()}=$reference")
+        }
+        args.push("--")
+        args.push("true")
+        let _ = deadbolt_run(program,move args,false)?
+        for reference in refs.resolved.items_view() {
+            values.insert(secret_variable(reference),deadbolt_run(program,["read",reference.clone()],true)?)
+        }
+    }
+    move values
+}
+
+priv fn config_text(state: Loadout, stored: StoredLoadout, endpoints: Vec<ftll.protocol.credential.Endpoint>,
+    wanted: Map<str,str>, running: Map<str,str>) -> str fails { LoadoutError } {
+    let available: Set<str> = Set.new()
+    for key in wanted.keys_view() {
+        if wanted.get_view(key) == running.get_view(key) { let _ = available.insert(key.clone()) }
+    }
+    let (config,_) = ftll.opencode.render(stored.items,state.dir,state.base,available,state.deadbolt) catch { _ => fail .Invalid }
+    let settings = stored.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    let result = ftll.opencode.apply_settings(config,settings,endpoints) catch { _ => fail .Invalid }
+    result.encode()
+}
+
+pub fn Loadout.fetch(state: Loadout, bundle: ftll.protocol.config.Bundle)
+    needs { ftll.blobs.Transfer, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { LoadoutError } {
+    for item in bundle.items {
+        item.validate() catch { _ => fail .Invalid }
+        if item is .McpRef(_) { fail .Invalid }
+    }
+    for item in bundle.items {
+        if item is .Skill(skill) {
+            for file in skill.files {
+                if !state.blobs.has(file.blob) {
+                    state.blobs.fetch_from(file.blob,file.size) catch { _ => fail .MissingBlob }
+                }
+            }
+        }
+    }
+}
+
+pub fn Loadout.endpoints(state: Loadout) -> Vec<ftll.protocol.credential.Endpoint> needs { std.sys.Fs } fails { LoadoutError } {
+    let text = std.sys.Fs.read_text("${state.dir}/endpoints.json") catch {
+        std.sys.IoError { kind: .NotFound, .. } => return []
+        _ => fail .Corrupt
+    }
+    std.json.decode<Vec<ftll.protocol.credential.Endpoint>>(text) catch { _ => fail .Corrupt }
+}
+
+pub fn Loadout.providers(state: Loadout, endpoints: Vec<ftll.protocol.credential.Endpoint>)
+    needs { std.sys.Fs, std.sys.Random, std.os.Libc } fails { std.os.Errno, std.sys.IoError, LoadoutError } {
+    let stored = load_loadout(state.dir)?
+    let config = config_text(state,stored,endpoints,state.wanted,state.running)?
+    std.sys.Fs.make_dir_all(state.dir)?
+    let root = std.os.DirFd.open_dir_nofollow(state.dir)?
+    defer root.close_quiet()
+    if endpoints.is_empty() {
+        root.unlink_at("endpoints.json",0) catch { e => if e.code != std.os.ENOENT { fail e } }
+    } else { atomic_config(root,"endpoints.json",std.json.encode(endpoints),false)? }
+    atomic_config(root,"opencode.json",config,false)?
+}
+
+pub fn Loadout.apply(mut state: Loadout, bundle: ftll.protocol.config.Bundle, keys: ftll.keychain.Keychain) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.keychain.Security, ftll.link.OpenSsl }
+    fails { LoadoutError, std.os.Errno, std.sys.IoError } {
+    for item in bundle.items { item.validate() catch { _ => fail .Invalid } }
+    let (_,refs) = ftll.opencode.render(bundle.items,state.dir,state.base,Set.new(),state.deadbolt) catch { _ => fail .Invalid }
+    let wanted = resolve_loadout(bundle,refs,state.deadbolt)?
+    let stored = StoredLoadout { rev: bundle.rev, hash: bundle.hash.clone(), items: bundle.items.clone(), settings: bundle.settings.clone() }
+    let config = config_text(state,stored,state.endpoints()?,wanted,state.running)?
+    write_loadout(state.dir,state.blobs,move stored,config,bundle.force == .Some(true))?
+    let settings = bundle.settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    if external_password(settings) is .Some(name) && bundle.secrets.value.get_view(name) is .Some(secret) {
+        let _ = keys.set(PASSWORD_ACCOUNT,secret.value) catch { _ => fail .Keychain }
+    } else { keys.delete(PASSWORD_ACCOUNT) catch { _ => fail .Keychain } }
+    state.wanted = move wanted
+    state.running != state.wanted
+}
+
+pub fn Loadout.configure(state: Loadout, mut server: ftll.opencode.ServerConfig) needs { std.sys.Env } {
+    let _ = server.loadout("${state.dir}/opencode.json",state.wanted)
+}
+
+pub fn Loadout.restarted(mut state: Loadout) needs { std.sys.Fs, std.sys.Random, std.os.Libc }
+    fails { std.os.Errno, std.sys.IoError, LoadoutError } {
+    let stored = load_loadout(state.dir)?
+    let config = config_text(state,stored,state.endpoints()?,state.wanted,state.wanted)?
+    let root = std.os.DirFd.open_dir_nofollow(state.dir)?
+    defer root.close_quiet()
+    atomic_config(root,"opencode.json",config,false)?
+    state.running = state.wanted.clone()
+}

@@ -4,7 +4,8 @@
 | --- | --- |
 | transfer.rs | transfer.blood supplies transfer_subject(), refuse_moving() and commit_move() for freeze, thaw and release. Call commit_move on the state owner after stopping an interrupted run and cleaning up the released workspace. It owns the receipt transaction. Missing host routing, live run gate, Git cleanup, manifest, landing and abandon. |
 | transfer/group.rs | Missing group history and worktree preparation. |
-| credentials.rs, credentials/, loadout/, executor.rs | Missing account distribution, sign-in, loadout and executor. |
+| credentials.rs, credentials/, executor.rs | Missing account distribution, sign-in and executor. |
+| loadout/mod.rs, files.rs, deadbolt.rs | loadout.blood and loadout_files.blood validate items, fetch skills, resolve Deadbolt, render through ftll.opencode, gate secret-dependent servers on restart and atomically replace owned files. Missing restart scheduling, Deadbolt status and provider aliases. |
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. Missing host connection. ftll.link needs a MachineKey constructor for a 32-byte keychain seed. |
 | settings.rs, manage.rs, manage/ | Missing trust, configuration and management. |
 | update.rs | update.blood handles binary fetch, digest verification, signed release staging, update admission, startup markers, backup and launch. update_watch.blood runs the PID-checked watchdog and rollback. Missing CLI argument dispatch, host integration, handoff and release staging cleanup. |

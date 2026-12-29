@@ -1,0 +1,37 @@
+namespace ftll.satellite
+
+test "loadout retries replace stale content and only remove previously owned files" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, ftll.keychain.Security } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.join("opencode")?
+        let keys = ftll.keychain.file(temp.path())
+        let state = Loadout { dir: dir.clone(), blobs: ftll.blobs.Blobs { dir: temp.join("blobs")? } }
+        let headers: Map<str,str> = Map.new()
+        headers.insert("Authorization","Bearer {secret:API}")
+        let server = ftll.protocol.config.McpServer { name: "test", transport: .Remote { url: "https://example.org", headers }, disabled: false, broker: [] }
+        let bundle = ftll.protocol.config.Bundle { rev: ftll.protocol.config.Rev { value: 1 }, hash: "first",
+            items: [.Rule(ftll.protocol.config.Rule { name: "guide", text: "read me" }),.Mcp(move server)], force: .None, settings: .None }
+        let secret = ftll.link.new_token()?
+        bundle.secrets.value.insert("API",ftll.protocol.config.SecretValue { value: secret.clone() })
+        assert state.apply(bundle,keys)?
+        assert !std.sys.Fs.read_text("$dir/loadout.json")?.contains(secret)
+        let first = std.sys.Fs.read_text("$dir/opencode.json")?
+        assert first.contains("disabled") && !first.contains(secret)
+        state.restarted()?
+        let live = std.sys.Fs.read_text("$dir/opencode.json")?
+        assert !live.contains("disabled") && live.contains("{env:FTLL_SECRET_API}") && !live.contains(secret)
+        std.sys.write_text("$dir/rules/guide.md","stale")?
+        std.sys.write_text("$dir/rules/local.md","mine")?
+        assert !state.apply(bundle,keys)?
+        assert std.sys.Fs.read_text("$dir/rules/guide.md")? == "read me"
+        bundle.items = []
+        bundle.secrets.value = Map.new()
+        bundle.hash = "removed"
+        assert state.apply(bundle,keys)?
+        assert !std.sys.Fs.exists("$dir/rules/guide.md")?
+        assert std.sys.Fs.read_text("$dir/rules/local.md")? == "mine"
+        assert (try owned_parts("skills/a/../../escape")).is_err()
+        assert (try owned_parts("endpoints.json")).is_err()
+    }
+}

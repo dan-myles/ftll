@@ -1,0 +1,155 @@
+namespace ftll.satellite
+
+@derive(std.Json)
+pub struct StoredLoadout {
+    pub rev: ftll.protocol.config.Rev = ftll.protocol.config.Rev { value: 0 }
+    pub hash: str = ""
+    pub items: Vec<ftll.protocol.config.Item> = []
+    pub files: Map<str,str> = Map.new()
+    @std.Json(omit_empty) pub settings: Option<ftll.protocol.settings.MachineSettings> = .None
+}
+
+@derive(Copy)
+pub enum LoadoutError { Invalid, MissingBlob, Corrupt, Unsafe, Keychain, Restart }
+
+pub fn load_loadout(dir: str) -> StoredLoadout needs { std.sys.Fs } fails { std.sys.IoError, LoadoutError } {
+    let fd = std.sys.Fs.open("$dir/loadout.json",.ReadNonBlockNoFollow) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return StoredLoadout {}
+        _ => ?
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.sys.Fs.read_regular_bounded_fd(fd,ftll.protocol.MAX_FRAME_BYTES)?
+    let raw = data.to_str() catch { _ => fail .Corrupt }
+    std.json.decode<StoredLoadout>(raw) catch { _ => fail .Corrupt }
+}
+
+priv fn owned_parts(path: str) -> Vec<str> fails { LoadoutError } {
+    let parts = path.split("/")
+    if path != "opencode.json" && !(parts.len() == 2 && parts[0] == "rules" && parts[1].ends_with(".md")) &&
+        !(parts.len() >= 3 && parts[0] == "skills") { fail .Unsafe }
+    for part in parts {
+        if part.is_empty() || part == "." || part == ".." || part.contains("\\") || part.contains("\0") { fail .Unsafe }
+    }
+    move parts
+}
+
+priv fn loadout_parent(root: std.os.DirFd, parts: Vec<str>, create: bool) -> std.os.DirFd
+    needs { std.os.Libc } fails { std.os.Errno } {
+    let dir = root.open_dir_at_nofollow(".")?
+    errdefer dir.close_quiet()
+    for i in 0..parts.len()-1 {
+        let next = if create { folder(dir,parts[i])? } else { dir.open_dir_at_nofollow(parts[i])? }
+        dir.close_quiet()
+        dir = move next
+    }
+    move dir
+}
+
+priv fn atomic_config(dir: std.os.DirFd, name: str, data: [u8], executable: bool)
+    needs { std.os.Libc, std.sys.Random } fails { std.os.Errno } {
+    let temp = ".ftll-${std.enc.hex_str(std.sys.Random.bytes(16)?)}"
+    let fd = dir.open_at_bytes(temp,std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC,if executable { 0o755 } else { 0o644 })?
+    defer std.os.close_quiet(move fd)
+    errdefer { dir.unlink_at(temp,0) ?? () }
+    std.os.write_all(fd,data)?
+    std.os.sync(fd)?
+    dir.rename_at_bytes(temp,dir,name)?
+}
+
+priv fn remove_owned(root: std.os.DirFd, parts: Vec<str>) needs { std.os.Libc } fails { std.os.Errno } {
+    let parent = loadout_parent(root,parts,false) catch { e => {
+        if e.code == std.os.ENOENT { return }
+        fail e
+    } }
+    defer parent.close_quiet()
+    parent.unlink_at(parts[parts.len()-1],0) catch { e => if e.code != std.os.ENOENT { fail e } }
+    let path = parts.clone()
+    while path.len() > 1 {
+        let _ = path.pop() ?? ""
+        let dir = loadout_parent(root,path,false)?
+        defer dir.close_quiet()
+        if (try dir.unlink_at(path[path.len()-1],std.os.AT_REMOVEDIR)).is_err() { break }
+    }
+}
+
+priv enum LoadoutContent { Text(str), File(ftll.protocol.config.SkillFile) }
+
+priv fn LoadoutContent.digest(content: LoadoutContent) -> str needs { ftll.link.OpenSsl } fails { LoadoutError } {
+    match content {
+        .Text(value) => std.enc.hex_str(ftll.link.sha256(value) catch { _ => fail .Invalid })
+        .File(file) => if file.executable == .Some(true) { "${file.blob.as_str()}+x" } else { "${file.blob.as_str()}" }
+    }
+}
+
+priv fn install_content(root: std.os.DirFd, path: str, content: LoadoutContent, blobs: ftll.blobs.Blobs)
+    needs { std.os.Libc, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl } fails { std.os.Errno, std.sys.IoError, LoadoutError } {
+    let parts = owned_parts(path)?
+    let dir = loadout_parent(root,parts,true)?
+    defer dir.close_quiet()
+    let name = parts[parts.len()-1]
+    match content {
+        .Text(value) => atomic_config(dir,name,value,false)?
+        .File(file) => {
+            let fd = std.sys.Fs.open(blobs.path(file.blob),.ReadNonBlockNoFollow)?
+            defer std.sys.Fs.close_quiet(move fd)
+            let bytes = std.sys.Fs.read_regular_bounded_fd(fd,file.size)?
+            let digest = ftll.link.sha256(bytes) catch { _ => fail .Corrupt }
+            if bytes.len() != file.size || std.enc.hex_str(digest) != file.blob.as_str() { fail .Corrupt }
+            atomic_config(dir,name,bytes,file.executable == .Some(true))?
+        }
+    }
+}
+
+priv fn write_loadout(dir: str, blobs: ftll.blobs.Blobs, move next: StoredLoadout, config: str, force: bool)
+    needs { std.os.Libc, std.sys.Random, std.sys.Fs, ftll.link.OpenSsl } fails { std.os.Errno, std.sys.IoError, LoadoutError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    defer root.close_quiet()
+    let old = load_loadout(dir)?
+    let contents: Map<str,LoadoutContent> = Map.new()
+    for item in next.items {
+        item.validate() catch { _ => fail .Invalid }
+        match item {
+            .Rule(rule) => contents.insert("rules/${rule.name}.md",.Text(rule.text.clone()))
+            .Skill(skill) => for file in skill.files {
+                contents.insert("skills/${skill.name}/${file.path}",.File(file.clone()))
+            }
+            .McpRef(_) => fail .Invalid
+            _ => ()
+        }
+    }
+    contents.insert("opencode.json",.Text(config.clone()))
+    let previous = old.files.clone()
+    for path in previous.keys_view() { let _ = owned_parts(path)? }
+    for path in contents.keys_view() {
+        let .Some(content) = contents.get_view(path) else { fail .Invalid }
+        let hash = content.digest()?
+        next.files.insert(path.clone(),hash.clone())
+        old.files.insert(path.clone(),move hash)
+    }
+    atomic_config(root,"loadout.json",std.json.encode(old),false)?
+    let paths = contents.keys()
+    paths.sort()
+    for path in paths {
+        if path == "opencode.json" { continue }
+        let .Some(content) = contents.get_view(path) else { fail .Invalid }
+        if !force && previous.lookup(path) == next.files.lookup(path) {
+            let parts = owned_parts(path)?
+            let parent = loadout_parent(root,parts,true)?
+            defer parent.close_quiet()
+            if (try parent.open_at_bytes(parts[parts.len()-1],std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC,0)) is .Ok(fd) {
+                defer std.os.close_quiet(move fd)
+                if (try std.sys.Fs.read_regular_bounded_fd(fd,ftll.protocol.config.MAX_SKILL_BYTES)) is .Ok(data) {
+                    let hash = std.enc.hex_str(ftll.link.sha256(data) catch { _ => fail .Corrupt })
+                    if next.files.lookup(path) == .Some(hash.clone()) { continue }
+                }
+            }
+        }
+        install_content(root,path,content,blobs)?
+    }
+    atomic_config(root,"opencode.json",config,false)?
+    for path in previous.keys_view() {
+        if !next.files.contains(path) { remove_owned(root,owned_parts(path)?)? }
+    }
+    atomic_config(root,"loadout.json",std.json.encode(next),false)?
+}
