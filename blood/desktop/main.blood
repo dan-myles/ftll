@@ -123,7 +123,15 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
                 ftll.ui.load_logins(mut desk.pages[i].state)
                 let open = desk.pages[i].state.terminal.is_some()
                 if open && !desk.pages[i].attached {
-                    let _ = ops.try_send(.Terminal(desk.pages[i].state.thread.clone()))
+                    if ops.try_send(.Terminal(desk.pages[i].state.thread.clone())).is_err() {
+                        desk.pages[i].state.problem = "Cannot open terminal. Client busy"
+                        continue
+                    }
+                } else if !open && desk.pages[i].attached {
+                    if ops.try_send(.ClosePane(desk.pages[i].state.thread.clone())).is_err() {
+                        desk.pages[i].state.problem = "Cannot close terminal. Client busy"
+                        continue
+                    }
                 }
                 desk.pages[i].attached = open
                 let requests = std.mem.replace(mut desk.pages[i].state.terminal_requests, [])

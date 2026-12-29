@@ -1,0 +1,82 @@
+namespace ftll.client
+
+// On TLS the control stream carries every frame. Iroh gives each lane
+// its own bidirectional stream, opened by the holder of the ticket.
+priv linear struct Pipe {
+    id: u64
+    io: ftll.link.Stream
+}
+
+priv fn close_pipe(move pipe: Pipe) needs { ftll.link.OpenSsl, std.os.Libc } {
+    let Pipe { io, .. } = move pipe
+    io.close()
+}
+
+priv fn close_pipes(move pipes: Vec<Pipe>) needs { ftll.link.OpenSsl, std.os.Libc } {
+    Vec.drain_with(move pipes) { move pipe => close_pipe(move pipe) }
+}
+
+priv fn lane_id(frame: ftll.link.Frame) -> Option<u64> {
+    match frame {
+        .LaneAccept(id, _) | .LaneCredit(id, _) | .LaneData(id, _) | .LaneEnd(id) | .LaneReset(id, _) => .Some(id)
+        _ => .None
+    }
+}
+
+priv fn flush_pipes(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, mut live: Session) needs {
+    ftll.link.OpenSsl, std.sys.Clock, std.os.Libc
+} fails { ftll.link.LinkError } {
+    let frames = std.mem.replace(mut live.outgoing, [])
+    for frame in move frames {
+        let .Some(quic) = conn else { write(stream, live.limit, move frame)?; continue }
+        let .Some(id) = lane_id(frame) else { fail .InvalidHandshake }
+        if frame is .LaneAccept {
+            let io = quic.stream(false)?
+            pipes.push_linear(Pipe { id, io })
+        }
+        for i in 0..pipes.len() {
+            if pipes[i].id != id { continue }
+            write(pipes[i].io, live.limit, move frame)?
+            break
+        }
+    }
+    let i: u64 = 0
+    while i < pipes.len() {
+        let id = pipes[i].id
+        if live.media.contains(id) || live.terminals.contains(id) || live.uploads.contains(id) || live.downloads.contains(id) {
+            i += 1
+            continue
+        }
+        let pipe = pipes.swap_remove(i) catch { std.NotFound {} => fail .Closed }
+        close_pipe(move pipe)
+    }
+}
+
+priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Frame> needs {
+    ftll.link.OpenSsl, std.sys.Clock, std.os.Libc
+} fails { ftll.link.LinkError } {
+    let .Some(quic) = conn else { return incoming(stream, deadline, true)? }
+    if quic.poll_stream(true, deadline)? is .Ready(io) {
+        let first = io.read_frame(ftll.protocol.MAX_FRAME, std.sys.Clock.now() + ftll.link.HANDSHAKE_NS) catch {
+            e => { io.close(); fail e }
+        }
+        let .LaneAccept(id, _) = first else { io.close(); fail .Protocol("Expected lane acceptance") }
+        pipes.push_linear(Pipe { id, io })
+        return .Some(move first)
+    }
+    if incoming(stream, deadline, false)? is .Some(frame) {
+        if lane_id(frame).is_some() { fail .Protocol("Lane frame on QUIC control stream") }
+        return .Some(move frame)
+    }
+    for i in 0..pipes.len() {
+        let frame = incoming(pipes[i].io, deadline, false) catch {
+            ftll.link.LinkError.Closed => return .Some(.LaneReset(pipes[i].id, "Lane closed"))
+            _ => ?
+        }
+        if frame is .Some(message) {
+            if lane_id(message) != .Some(pipes[i].id) || message is .LaneAccept { fail .Protocol("Unexpected QUIC lane") }
+            return .Some(move message)
+        }
+    }
+    incoming(stream, deadline, true)?
+}

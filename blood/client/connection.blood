@@ -13,11 +13,13 @@ pub enum Op {
     Unfollow(u64)
     ListTerminals(Origin)
     CloseTerminal(Origin, ftll.protocol.TerminalId)
+    ClosePane(ftll.protocol.ThreadId)
     Observe(Watch)
     Stop(Watch)
     ScreenInput(str, ftll.protocol.fleet.Input)
     StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
+    Request(Origin, ftll.protocol.RequestId, ftll.protocol.Command, ftll.protocol.placement.Delivery)
     Watch(ftll.protocol.ThreadId)
     Terminal(ftll.protocol.ThreadId)
     Input(ftll.protocol.ThreadId, Vec<u8>)
@@ -57,6 +59,7 @@ priv enum Topic { Feed(u64), Shell, Thread(ftll.protocol.ThreadId) }
 priv struct Pending {
     origin: Origin
     body: Vec<u8>
+    ms: u32
 }
 
 priv struct State {
@@ -70,7 +73,7 @@ priv struct State {
     pending: Map<ftll.protocol.RequestId, Pending> = Map.new()
 }
 
-priv enum Purpose { Transfer(u32), Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
+priv enum Purpose { Transfer(u32), Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin, u32), Terminal(ftll.protocol.ThreadId) }
 
 priv struct Flight {
     id: ftll.protocol.RequestId
@@ -79,6 +82,7 @@ priv struct Flight {
 }
 
 priv struct Session {
+    outgoing: Vec<ftll.link.Frame> = []
     offers: Map<u64, bool> = Map.new()
     uploads: Map<u64, Sender> = Map.new()
     downloads: Map<u64, Receiver> = Map.new()
@@ -105,6 +109,7 @@ priv fn issue(mut live: Session, stream: ftll.link.Stream, id: ftll.protocol.Req
     live.next += 1
     let ms = ftll.link.REQUEST_MS
     if purpose is .Transfer(extra) { ms += extra }
+    if purpose is .Command(_, wait) { ms = wait }
     let deadline = std.sys.Clock.now() + ms.to_u64() * 1000000
     write(stream, live.limit, .Request(key, ms, move body))?
     live.flights.insert(key, Flight { id: id.clone(), deadline, purpose: move purpose })
@@ -163,7 +168,7 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     }
     for id in state.pending.keys_view() {
         if state.pending.get_view(id) is .Some(pending) {
-            issue(mut live, stream, id, .Command(pending.origin.clone()), pending.body.clone())?
+            issue(mut live, stream, id, .Command(pending.origin.clone(), pending.ms), pending.body.clone())?
         }
     }
 }
@@ -205,16 +210,36 @@ priv fn notify(mut state: State, live: Session, bytes: Vec<u8>, out: std.sync.Ch
     }
 }
 
-priv fn incoming(stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Frame> needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
-    let first = stream.read_exact(1, std.num.min(deadline, std.sys.Clock.now() + 25000000)) catch {
+priv fn incoming(stream: ftll.link.Stream, deadline: u64, wait: bool) -> Option<ftll.link.Frame> needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let first = if wait { stream.read_exact(1, std.num.min(deadline, std.sys.Clock.now() + 25000000)) catch {
         ftll.link.LinkError.Timeout => return .None
         _ => ?
+    }
+    } else {
+        let byte = Vec.filled<u8>(1, 0)
+        if stream.try_read(mut byte.items.slice_mut(0, 1), deadline)? is .Wait(_) { return .None }
+        byte
     }
     let rest = stream.read_exact(3, deadline)?
     let prefix: [u8; 4] = [first[0], rest[0], rest[1], rest[2]]
     let length = ftll.link.frame_length(prefix, ftll.protocol.MAX_FRAME) catch { e => fail .InvalidFrame(e) }
     let bytes = stream.read_exact(length.to_u64(), deadline)?
     .Some(ftll.link.decode_frame(bytes, ftll.protocol.MAX_FRAME) catch { e => fail .InvalidFrame(e) })
+}
+
+priv fn send_command(mut state: State, mut live: Session, stream: ftll.link.Stream, out: std.sync.Channel<Update>, move origin: Origin,
+    move id: ftll.protocol.RequestId, move command: ftll.protocol.Command, delivery: ftll.protocol.placement.Delivery
+) needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    if state.pending.contains(id) { emit(out, .Failed(move origin, "Command already pending"))?; return }
+    let ms: u32 = if command is .Backup(action) && action.changes() { 1800000 } else { 60000 }
+    let request = ftll.protocol.ClientRequest { id: id.clone(), request: .Command(move command), delivery: .Some(delivery) }
+    let body = std.bytes.of_str(std.json.encode(request))
+    if body.len() + 13 > live.limit.to_u64() {
+        emit(out, .Failed(move origin, "Command exceeds Construct frame limit"))?
+        return
+    }
+    state.pending.insert(id.clone(), Pending { origin: origin.clone(), body: body.clone(), ms })
+    issue(mut live, stream, id, .Command(move origin, ms), move body)?
 }
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
@@ -251,13 +276,13 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
         }
         .Unfollow(handle) => unfollow(mut state, mut live, stream, handle)?
         .ListTerminals(origin) => {
-            let _ = plain(mut live, stream, .TerminalList { thread: origin.thread.clone() }, .Command(move origin))?
+            let _ = plain(mut live, stream, .TerminalList { thread: origin.thread.clone() }, .Command(move origin, ftll.link.REQUEST_MS))?
         }
         .CloseTerminal(origin, terminal) => {
             if state.shells.get_view(origin.thread) is .Some(pty) && pty.terminal == terminal {
                 let _ = state.shells.remove(origin.thread)
             }
-            let _ = plain(mut live, stream, .TerminalClose { thread: origin.thread.clone(), terminal }, .Command(move origin))?
+            let _ = plain(mut live, stream, .TerminalClose { thread: origin.thread.clone(), terminal }, .Command(move origin, ftll.link.REQUEST_MS))?
         }
         .Observe(watch) => {
             if state.media.contains(watch) { return }
@@ -270,7 +295,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
                 if live.media.get_view(id) is .Some(lane) && lane.watch == watch {
                     let _ = live.media.remove(id)
                     live.lanes.reset(id)
-                    write(stream, live.limit, .LaneReset(id, "Stopped watching"))?
+                    live.outgoing.push(.LaneReset(id, "Stopped watching"))
                 }
             }
         }
@@ -291,17 +316,17 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
                 ftll.link.LinkError.Protocol(reason) => { emit(out, .Failed(move origin, reason.clone()))?; return }
                 _ => ?
             }
-            let id = request_id()?
-            let request = ftll.protocol.ClientRequest.new(id.clone(), .Command(.Core(move command)))
-            let body = std.bytes.of_str(std.json.encode(request))
-            if body.len() + 13 > live.limit.to_u64() {
-                emit(out, .Failed(move origin, "Message exceeds Construct frame limit"))?
-                return
-            }
-            state.pending.insert(id.clone(), Pending { origin: origin.clone(), body: body.clone() })
-            issue(mut live, stream, id, .Command(move origin), move body)?
+            send_command(mut state, mut live, stream, out, move origin, request_id()?, .Core(move command), .Now)?
+        }
+        .Request(origin, id, command, delivery) => {
+            send_command(mut state, mut live, stream, out, move origin, move id, move command, delivery)?
+        }
+        .ClosePane(thread) => {
+            let .Some(pty) = state.shells.remove(thread) else { return }
+            let _ = plain(mut live, stream, .TerminalClose { thread, terminal: pty.terminal.clone() }, .Resize)?
         }
         .Terminal(thread) => {
+            if state.shells.contains(thread) { return }
             let .Some(terminal) = ftll.protocol.TerminalId.parse(request_id()?.value) else { fail .InvalidHandshake }
             let pty = Pty { terminal }
             attach(mut live, stream, thread, pty)?
@@ -318,17 +343,28 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             pty.size = size
             state.shells.insert(thread.clone(), move pty)
             let .Some(current) = state.shells.get_view(thread) else { return }
+            if !attached(live, thread) { return }
             let _ = plain(mut live, stream, .TerminalResize { thread: thread.clone(), terminal: current.terminal.clone(), size }, .Resize)?
         }
     }
 }
 
-priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, key: u64, data: Vec<u8>, failed: bool, out: std.sync.Channel<Update>) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+priv fn attached(live: Session, thread: ftll.protocol.ThreadId) -> bool {
+    for id in live.terminals.keys_view() {
+        if live.terminals.get_view(id) is .Some(lane) && lane.thread == thread { return true }
+    }
+    false
+}
+
+priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, key: u64, data: Vec<u8>, failed: bool, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let .Some(flight) = live.flights.remove(key) else { return }
     let text = std.text.from_utf8(data) catch { _ => fail .InvalidHandshake }
     if failed {
         let reason = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .Protocol("Invalid error reply") }
-        if flight.purpose is .Transfer(_) {
+        if flight.purpose is .Terminal(thread) {
+            let _ = state.shells.remove(thread)
+            emit(out, .Problem(reason.message.clone()))?
+        } else if flight.purpose is .Transfer(_) {
             if state.jobs.get_view(flight.id) is .Some(job) { emit(out, .Failed(job.origin.clone(), reason.message.clone()))? }
             retire(mut state, mut live, flight.id)
         } else if flight.purpose is .Follow(handle) {
@@ -336,7 +372,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
                 let _ = state.feeds.remove(handle)
                 emit(out, .FeedStopped(handle, reason.message.clone()))?
             }
-        } else if flight.purpose is .Command(origin) {
+        } else if flight.purpose is .Command(origin, _) {
             let _ = state.pending.remove(flight.id)
             emit(out, .Failed(origin.clone(), reason.message.clone()))?
         } else { emit(out, .Problem(reason.message.clone()))? }
@@ -344,11 +380,11 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     }
     let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail .Protocol("Invalid command reply") }
     match flight.purpose {
-        .Transfer(_) => transfer_reply(mut state, mut live, stream, flight.id, reply, out)?
-        .Media(watch) => media_reply(mut live, stream, state, watch, reply)?
+        .Transfer(_) => transfer_reply(mut state, mut live, flight.id, reply, out)?
+        .Media(watch) => media_reply(mut live, state, watch, reply)?
         .Resize => ()
         .Follow(_) | .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
-        .Command(origin) => {
+        .Command(origin, _) => {
             let _ = state.pending.remove(flight.id)
             emit(out, .Reply(origin.clone(), move reply))?
         }
@@ -356,17 +392,25 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
             let .Core(.TerminalAttached { ticket, terminal, from_, .. }) = reply else { fail .Protocol("Expected a terminal") }
             if ticket.kind != .Terminal || terminal.thread != thread { fail .Protocol("Unexpected terminal lane") }
             let .Some(pty) = state.shells.remove(thread) else { return }
-            if pty.terminal != terminal.id { fail .Protocol("Terminal identity changed") }
+            if pty.terminal != terminal.id {
+                state.shells.insert(thread.clone(), move pty)
+                return
+            }
+            if pty.size != terminal.size {
+                let _ = plain(mut live, stream, .TerminalResize { thread: thread.clone(), terminal: pty.terminal.clone(), size: pty.size }, .Resize)?
+            }
             pty.offset = .Some(from_)
             state.shells.insert(thread.clone(), move pty)
             let accept = live.lanes.accept(ticket, std.sys.Clock.now() / 1000000)?
             live.terminals.insert(ticket.lane.value, Terminal { thread: thread.clone() })
-            write(stream, live.limit, move accept)?
+            live.outgoing.push(move accept)
         }
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
+    let pipes = Vec.new_linear<Pipe>()
+    defer close_pipes(move pipes)
     state.generation += 1
     let live = Session { limit: welcome.max_frame }
     resume(mut state, mut live, stream, welcome, out)?
@@ -384,16 +428,17 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             let .Some(expired) = live.flights.remove(key) else { continue }
             write(stream, live.limit, .Cancel(key))?
             let .Some(pending) = state.pending.get_view(expired.id) else { fail .Timeout }
-            issue(mut live, stream, expired.id, .Command(pending.origin.clone()), pending.body.clone())?
+            issue(mut live, stream, expired.id, .Command(pending.origin.clone(), pending.ms), pending.body.clone())?
         }
         for _ in 0..16 {
             let .Ok(op) = ops.try_recv() else { break }
             dispatch(mut state, mut live, stream, move op, out)?
         }
-        flush_uploads(state, mut live, stream)?
-        flush_media(mut live, stream)?
-        flush_input(mut state, mut live, stream)?
-        let .Some(frame) = incoming(stream, idle)? else { continue }
+        flush_uploads(state, mut live)?
+        flush_media(mut live)?
+        flush_input(mut state, mut live)?
+        flush_pipes(mut pipes, conn, stream, mut live)?
+        let .Some(frame) = receive_frame(mut pipes, conn, stream, idle)? else { continue }
         idle = std.sys.Clock.now() + ftll.link.IDLE_NS
         let complete = frame is .LaneEnd(_)
         match move frame {
@@ -405,7 +450,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             .Error(key, bytes) => answer(mut state, mut live, stream, key, bytes, true, out)?
             .LaneAccept(id, window) => {
                 let ack = live.lanes.confirm(id, window, now / 1000000)?
-                write(stream, live.limit, move ack)?
+                live.outgoing.push(move ack)
                 if live.uploads.remove(id) is .Some(sender) {
                     sender.ready = true
                     live.uploads.insert(id, move sender)
@@ -428,7 +473,7 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                     media_data(mut lane, data.clone(), out)?
                     live.media.insert(id, move lane)
                 }
-                if live.lanes.consume(id, data.len())? is .Some(credit) { write(stream, live.limit, move credit)? }
+                if live.lanes.consume(id, data.len())? is .Some(credit) { live.outgoing.push(move credit) }
             }
             .LaneEnd(id) | .LaneReset(id, _) => {
                 if live.downloads.remove(id) is .Some(receiver) { received(mut state, move receiver, complete, out)? }
@@ -463,11 +508,24 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
 }
 
 priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
-    std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl
+    std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let greeting = ftll.protocol.Hello { name: "FTLL desktop", protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, software: .Some("ftll-client ${ftll.link.VERSION}") }
     let stream = if remote is .Some(peer) {
         greeting.auth = .Some("token:${peer.token}")
+        if peer.quic is .Some(route) {
+            route.target.run(route.key, .None) { conn =>
+                let io = conn.stream(false) catch { e => return .Err(move e) }
+                defer io.close()
+                let welcome = io.dial(greeting) catch { e => return .Err(move e) }
+                try serve(mut state, io, welcome, true, .Some(conn), ops, out)
+            } catch {
+                std.os.Errno { code } => fail .Io(code)
+                std.sys.IoError { .. } => fail .Closed
+                _ => ?
+            }
+            return
+        }
         peer.connect()?
     } else {
         let port = local_port()
@@ -483,7 +541,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, remote.is_some(), ops, out)?
+    serve(mut state, stream, welcome, remote.is_some(), .None, ops, out)?
 }
 
 pub struct Launch {
@@ -492,7 +550,7 @@ pub struct Launch {
     priv env: std.sys.EnvMap
 }
 
-pub fn launch() -> Launch needs { std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
+pub fn launch() -> Launch needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
     let .Some(dir) = root() else { fail .Protocol("Cannot locate the FTLL data folder") }
     let .Some(value) = choice(dir)? else { fail .Protocol("Choose this Mac’s role to connect") }
     let remote: Option<Remote> = .None

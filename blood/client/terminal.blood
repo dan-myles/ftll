@@ -48,14 +48,14 @@ priv fn attach(mut live: Session, stream: ftll.link.Stream, thread: ftll.protoco
         size: pty.size, after: pty.offset, open: if pty.offset.is_none() { .Some(ftll.protocol.TerminalOpen {}) } else { .None } }, .Terminal(thread.clone()))?
 }
 
-priv fn flush_input(mut state: State, mut live: Session, stream: ftll.link.Stream) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+priv fn flush_input(mut state: State, mut live: Session) fails { ftll.link.LinkError } {
     for id in live.terminals.keys_view() {
         let .Some(t) = live.terminals.get_view(id) else { continue }
         if state.shells.get_view(t.thread) is .Some(entry) && entry.input.is_empty() { continue }
         let .Some(pty) = state.shells.remove(t.thread) else { continue }
         if live.lanes.send(id, pty.input)? is .Some(frame) {
             pty.input.clear()
-            write(stream, live.limit, move frame)?
+            live.outgoing.push(move frame)
         }
         state.shells.insert(t.thread.clone(), move pty)
     }

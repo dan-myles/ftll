@@ -22,20 +22,18 @@ priv fn watch_media(mut live: Session, stream: ftll.link.Stream, watch: Watch) n
     let _ = plain(mut live, stream, move request, .Media(watch.clone()))?
 }
 
-priv fn media_reply(mut live: Session, stream: ftll.link.Stream, state: State, watch: Watch, reply: ftll.protocol.Reply) needs {
-    std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
-} fails { ftll.link.LinkError } {
+priv fn media_reply(mut live: Session, state: State, watch: Watch, reply: ftll.protocol.Reply) needs { std.sys.Clock } fails { ftll.link.LinkError } {
     let .Fleet(.Watching { ticket }) = reply else { fail .Protocol("Expected a stream ticket") }
     let kind: ftll.protocol.LaneKind = match watch { .Stage(_) => .Stage, .Screen(_) => .Screen }
     if ticket.kind != kind { fail .Protocol("Unexpected stream type") }
     let .Some(view_) = state.media.lookup(watch) else {
-        write(stream, live.limit, .LaneReset(ticket.lane.value, "No longer watching"))?
+        live.outgoing.push(.LaneReset(ticket.lane.value, "No longer watching"))
         return
     }
     let accept = live.lanes.accept(ticket, std.sys.Clock.now() / 1000000)?
     let pending = if view_ is .Some(message) { message.framed() } else { [] }
     live.media.insert(ticket.lane.value, Media { watch: watch.clone(), pending })
-    write(stream, live.limit, move accept)?
+    live.outgoing.push(move accept)
 }
 
 priv fn media_data(mut lane: Media, move data: Vec<u8>, out: std.sync.Channel<Update>) fails { ftll.link.LinkError } {
@@ -63,13 +61,13 @@ priv fn media_input(mut live: Session, watch: Watch, bytes: Vec<u8>) fails { ftl
     }
 }
 
-priv fn flush_media(mut live: Session, stream: ftll.link.Stream) needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+priv fn flush_media(mut live: Session) fails { ftll.link.LinkError } {
     for id in live.media.keys() {
         if live.media.get_view(id) is .Some(entry) && entry.pending.is_empty() { continue }
         let .Some(lane) = live.media.remove(id) else { continue }
         if live.lanes.send(id, lane.pending)? is .Some(frame) {
             lane.pending.clear()
-            write(stream, live.limit, move frame)?
+            live.outgoing.push(move frame)
         }
         live.media.insert(id, move lane)
     }

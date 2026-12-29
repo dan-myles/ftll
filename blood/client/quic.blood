@@ -1,0 +1,96 @@
+namespace ftll.client
+
+priv struct QuicPeer {
+    target: ftll.link.IrohTarget
+    key: ftll.link.MachineKey
+}
+
+priv fn pairing_record(target: ftll.link.IrohTarget, name: str) -> ftll.link.Joined needs { std.sys.Clock } {
+    let relay = match target.relay {
+        .Off => "off"
+        .N0 => "n0"
+        .Commander(url) => url.clone()
+        .Public(url) => "pub:$url"
+    }
+    ftll.link.Joined { commander: target.id.clone(), fingerprint: "", name: name.clone(), role: .Client,
+        joined: std.time.wall_ns() / 1000000, endpoint: .Some(target.id.clone()), relay: .Some(move relay), addrs: target.addrs.clone() }
+}
+
+priv fn quic_hello(target: ftll.link.IrohTarget, key: ftll.link.MachineKey, relay: Option<str>, greeting: ftll.protocol.Hello) -> str needs {
+    std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl, std.sys.Random, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
+    let name = ""
+    target.run(key, relay) { conn =>
+        let stream = conn.stream(false) catch { e => return .Err(move e) }
+        defer stream.close()
+        let welcome = stream.dial(greeting) catch { e => return .Err(move e) }
+        if welcome.role != .Commander { return .Err(.InvalidHandshake) }
+        name = welcome.name.clone()
+        .Ok(())
+    } catch {
+        std.os.Errno { code } => fail .Io(code)
+        std.sys.IoError { .. } => fail .Closed
+        _ => ?
+    }
+    move name
+}
+
+priv fn keep_identity(keys: ftll.keychain.Keychain, record: ftll.link.Joined, token: str, secret: str) needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random
+} fails { ftll.link.LinkError } {
+    let _ = keys.set(record.account(), token) catch { _ => fail .Protocol("Cannot store device token") }
+    let _ = keys.set(record.key_account(), secret) catch { _ => fail .Protocol("Cannot store device key") }
+}
+
+priv fn pair_quic(dir: str, keys: ftll.keychain.Keychain, target: ftll.link.IrohTarget, code: str, name: str) -> str needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
+    std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
+    let record = pairing_record(target, name)
+    let token = saved(keys, record.account()) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device token") })
+    let secret = saved(keys, record.key_account()) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device key") })
+    let key = machine_key(secret)?
+    keep_identity(keys, record, token, secret)?
+    let relay: Option<str> = if target.relay is .Commander(_) { .Some(ftll.link.relay_token(code)?) } else { .None }
+    let commander = quic_hello(target, key, relay, hello(name, "code:$code:$token"))?
+    record.save(dir) catch { _ => fail .Protocol("Paired but could not save the connection") }
+    move commander
+}
+
+// Close the phrase channel to cancel. Only an approved request may
+// replace a previously saved pairing for this device.
+pub fn ask(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.link.Nearby, name: str, phrase: std.sync.Channel<str>) -> str needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
+    std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
+    let target = nearby.target()
+    let record = pairing_record(target, name)
+    let token = ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device token") }
+    let secret = ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device key") }
+    let key = machine_key(secret)?
+    let host = std.enc.hex_decode_vec(target.id) catch { _ => fail .InvalidHandshake }
+    let device = std.enc.hex_decode_vec(key.id()?) catch { _ => fail .InvalidHandshake }
+    let sent = false
+    let until = std.sys.Clock.now() + 900000000000
+    while !phrase.is_closed() {
+        if std.sys.Clock.now() >= until { fail .Protocol("No one approved this Mac within 15 minutes") }
+        let credential = if sent { "token:$token" } else { "ask:$token" }
+        let reply = quic_hello(target, key, .None, hello(name, move credential)) catch {
+            ftll.link.LinkError.Refused(r) => {
+                if r.code != .Pending { fail .Refused(r.clone()) }
+                if !sent {
+                    if phrase.try_send(ftll.link.phrase(host, device, true)?).is_err() { fail .Closed }
+                    sent = true
+                }
+                std.tasks.sleep(std.time.seconds(1)) catch { _ => fail .Closed }
+                continue
+            }
+            _ => ?
+        }
+        if phrase.is_closed() { fail .Closed }
+        keep_identity(keys, record, token, secret)?
+        record.save(dir) catch { _ => fail .Protocol("Paired but could not save the connection") }
+        return move reply
+    }
+    fail .Closed
+}

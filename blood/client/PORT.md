@@ -6,7 +6,7 @@ and drain Update values in order on the host. Close the update channel and
 cancel the task when the last window closes. Root providers are std.sys.Host,
 std.os.Libc, std.tasks.PoolTasks, ftll.link.OpenSsl, ftll.release.Verify and ftll.keychain.Security.
 The desktop uses Scripted only with an explicit scene. A fresh installation
-can select local startup with --run-here or pipe a TLS client pairing link
+can select local startup with --run-here or pipe a TLS or QUIC client pairing link
 to --pair-stdin. No pairing link belongs in process arguments.
 
 Paths below are relative to native/crates/ftll-client/src. Partial or missing
@@ -17,8 +17,8 @@ rows block cutover.
 | lib.rs | connection.blood, local.blood | Launch and local configuration |
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
-| remote.rs | remote.blood | Partial. TLS code pairing, saved pin and forget. LAN browser worker. Missing QUIC and ask |
-| connection.rs | connection.blood, feeds.blood, transfers.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and lane transfers need live verification |
+| remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and lane transfers need live verification |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Partial. Shell and selected thread. Missing ancillary views |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Partial. Queue and snapshot, missing some delivery events |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -32,7 +32,7 @@ rows block cutover.
 | stage.rs | media.blood | Stage frames, orbit and view replay |
 | screen.rs | media.blood | Device screen bytes and input |
 
-needs ftll.link: MachineKey import and export for keychain base32 values.
+MachineKey uses an in-memory Fs adapter for base32 keychain values.
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
 needs ftll.ui: asynchronous preference replies, navigation by thread ID. Live preferences other than release consent currently return Unavailable.
 
@@ -50,3 +50,9 @@ The same window retained the partial list through Birch and received
 file returned `pineapple`, a word only in the file. This used an inline
 attachment. A subsequent live snapshot restored all three turns and showed
 the attached file. The separate demo scene retained its scripted client.
+
+The same reference then ran with iroh and relay off. Direct QUIC pairing
+and reopening with its saved identity produced byte-identical snapshots.
+A terminal opened on a separate QUIC stream and printed `quic` after
+individual keypresses for `echo quic`. A bulk text injection through the
+GUI driver lost characters. The first resize now waits for attachment.
