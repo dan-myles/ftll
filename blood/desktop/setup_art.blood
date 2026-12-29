@@ -105,7 +105,7 @@ priv fn setup_images(mut page: Page, root: str, jobs: std.sync.Channel<ArtJob>, 
         if page.art.start == 0 { page.art.start = now }
         if now < page.art.next { return false }
         if page.state.headless && page.art.field.is_some() { return false }
-        seconds = .Some(if page.state.headless { 1.5 } else { (now - page.art.start).to_f32() / 1000000000.0 })
+        seconds = .Some(if page.state.headless { ftll.design.BRAND_LAUNCH_SECONDS } else { (now - page.art.start).to_f32() / 1000000000.0 })
         page.art.next = now + 16666667
     }
     let .Some(request) = ftll.ui.setup_illustration(page.state) else { return false }

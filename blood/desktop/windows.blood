@@ -15,6 +15,7 @@ priv struct Page {
 priv struct Desktop {
     local: bool = false
     established: bool = false
+    remembered: Remembered = Remembered {}
     store: ftll.client.Store = ftll.client.Store {}
     abandoned: Vec<u64> = []
     threads: Map<ftll.protocol.ThreadId, bool> = Map.new()
@@ -110,6 +111,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if page.state.preferences.setup.open && !page.state.side.loaded { return }
                 let state = ftll.ui.new_window(page.state)
                 state.window_id = id
+                if desk.remembered.valid { ftll.ui.load_appearance_prefs(mut state, desk.remembered.root) }
                 state.preferences.local = desk.local
                 state.preferences.construct = page.state.preferences.construct.clone()
                 state.preferences.connection.phase = page.state.preferences.connection.phase.clone()

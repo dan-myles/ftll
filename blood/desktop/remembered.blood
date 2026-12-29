@@ -1,0 +1,67 @@
+namespace ftll.desktop
+
+// One writer per device. Each pending change is based on the last confirmed
+// document, even when different windows edit different fields in one turn.
+priv struct Remembered {
+    loaded: bool = false
+    valid: bool = false
+    root: std.json.Value = .Null
+    writing: Option<ftll.client.Origin> = .None
+    proposed: std.json.Value = .Null
+}
+
+priv fn restore_preferences(mut desk: Desktop) {
+    for i in 0..desk.pages.len() {
+        ftll.ui.load_appearance_prefs(mut desk.pages[i].state, desk.remembered.root)
+    }
+}
+
+priv fn load_preferences(mut desk: Desktop, text: Option<str>) {
+    desk.remembered.loaded = true
+    let value = std.json.Value.parse(text ?? "{}") ?? .Null
+    desk.remembered.valid = value.is_object()
+    if !desk.remembered.valid {
+        for i in 0..desk.pages.len() { desk.pages[i].state.preferences.error = "Could not read preferences on this Mac." }
+        return
+    }
+    desk.remembered.root = move value
+    restore_preferences(mut desk)
+}
+
+priv fn saved_preferences(mut desk: Desktop, origin: ftll.client.Origin, saved: bool) -> bool {
+    if desk.remembered.writing != .Some(origin.clone()) { return false }
+    desk.remembered.writing = .None
+    let root = std.mem.replace(mut desk.remembered.proposed, .Null)
+    if saved {
+        desk.remembered.root = move root
+        restore_preferences(mut desk)
+    } else {
+        for i in 0..desk.pages.len() {
+            if desk.pages[i].state.transcript.host == origin.window { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
+        }
+    }
+    true
+}
+
+priv fn save_preferences(mut desk: Desktop, requests: std.sync.Channel<ftll.client.DeviceRequest>) -> bool {
+    if !desk.remembered.loaded || desk.remembered.writing.is_some() { return false }
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.preferences.remember.pending.is_none() { continue }
+        if !desk.remembered.valid {
+            ftll.ui.appearance_prefs_failed(mut desk.pages[i].state)
+            return true
+        }
+        let value = desk.remembered.root.clone()
+        if !ftll.ui.take_appearance_prefs(mut desk.pages[i].state, mut value) { continue }
+        desk.pages[i].state.serial += 1
+        let origin = area_origin(desk.pages[i].state, desk.pages[i].state.serial)
+        if requests.try_send(.SavePreferences(origin.clone(), value.encode())).is_err() {
+            ftll.ui.appearance_prefs_failed(mut desk.pages[i].state)
+            return true
+        }
+        desk.remembered.proposed = move value
+        desk.remembered.writing = .Some(move origin)
+        return false
+    }
+    false
+}

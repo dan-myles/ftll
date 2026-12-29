@@ -40,7 +40,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | keys/when.rs |  | Missing |
 | lib.rs | app.blood, client.blood | Partial |
 | links.rs | links.blood | Partial |
-| motion/mod.rs |  | Missing |
+| motion/mod.rs | chrome.blood, find.blood, pickers.blood, ../design/overlays.blood | Partial. Sidebar and find layout, picker entrance. Picker exit and motion scenes incomplete. |
 | notify/mod.rs | client.blood, ../desktop/main.blood | Partial |
 | palette/index.rs | palette.blood via fuzzy | Partial |
 | palette/mod.rs | palette.blood | Partial |

@@ -260,6 +260,7 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
                 let .Ok(event) = events.try_recv() else { break }
                 if device_event(mut desk, move event) { changed = true }
             }
+            if save_preferences(mut desk, requests) { changed = true }
             while !desk.abandoned.is_empty() {
                 let key = desk.abandoned[desk.abandoned.len() - 1]
                 if ops.try_send(.Unfollow(key)).is_err() { break }

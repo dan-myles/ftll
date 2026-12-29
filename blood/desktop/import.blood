@@ -28,6 +28,8 @@ priv fn choose_session(mut app: ftll.ui.App, id: u64, requests: std.sync.Channel
 
 priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> bool {
     match move event {
+        .Ready(prefs, _, _) => { load_preferences(mut desk, prefs); true }
+        .Saved(origin) => saved_preferences(mut desk, origin, true)
         .Settings(origin, values) => local_reply(mut desk, origin, .Device(move values))
         .Installed(origin, _) => local_reply(mut desk, origin, .Completed)
         .Session(origin, preview) => {
@@ -36,6 +38,7 @@ priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> 
             area_result(mut desk, origin, .Import(origin.serial, .Some(move local)))
         }
         .Failed(origin, reason) => {
+            if saved_preferences(mut desk, origin, false) { return true }
             if local_failed(mut desk, origin, reason.clone()) { return true }
             area_result(mut desk, origin, .Failed(origin.serial, move reason))
         }

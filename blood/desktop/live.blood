@@ -54,6 +54,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
                 desk.pages[i].reconnect = .None
                 desk.pages[i].linked = false
                 reset_peer(mut desk.pages[i].state)
+                if desk.remembered.valid { ftll.ui.load_appearance_prefs(mut desk.pages[i].state, desk.remembered.root) }
             }
         }
     }

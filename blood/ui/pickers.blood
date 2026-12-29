@@ -90,7 +90,7 @@ priv fn select_model(mut app: App, i: u64) needs { Client } {
     let _ = request(mut app, move command)
 }
 
-priv fn model_picker(app: App, mut v: ui.View<Msg>) {
+priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
     let m = app.models
     let t = app.theme
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
@@ -105,8 +105,8 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>) {
         v.key(.Enter, ui.Mods {}, .PickModel(m.selected))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Picker(.Closed))
-        v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: left + ftll.design.SPACE_X12, bottom } }) { mut v =>
-            let bg = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+        v.col("place", ui.Box { h: .Fill, justify: .End, pad: ui.Insets { left: left + ftll.design.SPACE_X12, bottom: bottom - ftll.design.SPACE_X3 * (1.0 - progress) } }) { mut v =>
+            let bg = v.style(ui.Style { opacity: progress, blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("picker", ui.Box { w: .Fixed(width), style: bg, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
                 if m.picker == .Model { ftll.design.field(mut v, t, "search", "Find a model", m.query, |move text| .ModelQuery(move text)) }
                 if m.picker == .Login {

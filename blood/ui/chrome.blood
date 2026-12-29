@@ -9,12 +9,19 @@ priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: 
     v.describe_label(label)
 }
 
+priv fn side_motion_width(app: App, mut v: ui.View<Msg>) -> f32 {
+    let visible = app.sidebar && ftll.design.room(v.width()).sidebar
+    let progress = ftll.design.float_progress(mut v, app.theme, "sidebar-motion", visible)
+    (ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR) * progress
+}
+
 priv fn navigation(app: App, mut v: ui.View<Msg>) { side_area_draw(app, mut v, .Sidebar) }
 
 priv fn legacy_navigation(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let side = v.style(ui.Style { bg: .Some(t.palette.sidebar) })
-    v.col("navigation", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR), h: .Fill, style: side }) { mut v =>
+    let side = v.style(ui.Style { bg: .Some(t.palette.sidebar), clip_children: true })
+    let width = side_motion_width(app, mut v)
+    v.col("navigation", ui.Box { w: .Fixed(width), h: .Fill, style: side }) { mut v =>
         v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
             if app.headless { ftll.design.traffic_lights(mut v, "lights") }
             else { v.spacer("lights", .Fixed(ftll.design.SIZE_RAIL), .Hug) }
@@ -74,8 +81,11 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "name", app.status, ftll.design.TEXT_BAR_TITLE, t.ink)
             v.describe_heading()
         }
-        if files_waiting(app) { ftll.design.mark(mut v, t, "waiting", .Waiting) }
-        if app.run.is_some() {
+        if files_waiting(app) {
+            let question = decision_current(app.files.inline) is .Some(i) && app.files.inline.rows[i].ask is .Questions
+            ftll.design.mark(mut v, t, "waiting", .Waiting)
+            ftll.design.label(mut v, t, "status", if question { "Needs input" } else { "Needs approval" }, ftll.design.TEXT_UI_STRONG, t.signal)
+        } else if app.run.is_some() {
             ftll.design.mark(mut v, t, "mark", .Running)
             ftll.design.label(mut v, t, "status", "Running", ftll.design.TEXT_UI_STRONG, t.live)
         }
@@ -137,9 +147,8 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let surface = v.style(ui.Style { bg: .Some(t.base) })
     let screen = v.scope_id().child("shell").child("thread").child("terminal").child("term_root")
-    let room = ftll.design.room(v.width())
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
-        if app.sidebar && room.sidebar { navigation(app, mut v) }
+        if side_motion_width(app, mut v) > 0.0 || (app.sidebar && ftll.design.room(v.width()).sidebar) { navigation(app, mut v) }
         if app.nav.page is .Some(page) {
             v.col("area-page", ui.Box { h: .Fill }) { mut v => area_draw(app, mut v, page) }
         } else {
@@ -156,7 +165,8 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
     v.col("thread", ui.Box { h: .Fill }) { mut v =>
         bar(app, mut v)
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X12, ftll.design.SPACE_X3) }) { mut v =>
-            if app.find.open { find_bar(app, mut v) }
+            let search = ftll.design.float_progress(mut v, t, "find-motion", app.find.open)
+            if app.find.open || search > 0.0 { find_bar(app, mut v, search) }
             transcript_view(app, mut v)
             if app.context || (!app.transcript.dragging && app.transcript.anchor != app.transcript.head) {
                 v.row("selection", ui.Box { h: .Fixed(ftll.design.SIZE_CONTROL_LG), gap: ftll.design.SPACE_X2 }) { mut v =>

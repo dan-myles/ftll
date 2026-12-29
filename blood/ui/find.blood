@@ -58,11 +58,11 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
     refresh(mut app)
 }
 
-priv fn find_bar(app: App, mut v: ui.View<Msg>) {
+priv fn find_bar(app: App, mut v: ui.View<Msg>, progress: f32) {
     let f = app.find
     let t = app.theme
-    let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL })
-    v.row("find", ui.Box { style, h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+    let style = v.style(ui.Style { opacity: progress, clip_children: true, bg: .Some(t.well), border: .Some(t.line), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_CONTROL })
+    v.row("find", ui.Box { style, h: .Fixed(ftll.design.SIZE_BAR * progress), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
         ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SEARCH, t.ink2)
         let input = v.style(ui.Style { bg: .Some(t.well), font: t.font(ftll.design.TEXT_REPLY), color: .Some(t.ink) })
         v.field("query", "Find in thread", f.query, ui.FieldSpec { style: input, h: .Fixed(ftll.design.SIZE_FIELD) }, |move q| .FindQuery(move q))
