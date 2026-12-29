@@ -1,0 +1,60 @@
+namespace ftll.desktop
+
+// The device serial shares the same per-window counter as area requests.
+// The native window handle survives thread changes, unlike the selected id.
+priv fn local_reply(mut desk: Desktop, origin: ftll.client.Origin, move reply: ftll.ui.PreferenceReply) -> bool {
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.transcript.host != origin.window { continue }
+        ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, move reply)
+        return true
+    }
+    false
+}
+
+priv fn local_failed(mut desk: Desktop, origin: ftll.client.Origin, move reason: str) -> bool {
+    for i in 0..desk.pages.len() {
+        if desk.pages[i].state.transcript.host != origin.window { continue }
+        if !desk.pages[i].state.preferences.host.pending.contains(origin.serial) { return false }
+        ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, move reason)
+        return true
+    }
+    false
+}
+
+priv fn preferences_turn(mut page: Page, requests: std.sync.Channel<ftll.client.DeviceRequest>, ops: std.sync.Channel<ftll.client.Op>) -> bool {
+    let redraw = false
+    let effects = ftll.ui.take_preferences(mut page.state)
+    for effect in move effects {
+        let serial = effect.serial
+        let origin = area_origin(page.state, serial)
+        let accepted = match move effect.request {
+            .LoadDevice => requests.try_send(.LoadSettings(move origin)).is_ok()
+            .Device { key, value } => requests.try_send(.SetDevice(move origin, effect.revision, move key, move value)).is_ok()
+            .InstallCli => requests.try_send(.InstallCli(move origin)).is_ok()
+            .Reconnect => {
+                if ops.try_send(.Reconnect).is_ok() {
+                    page.reconnect = .Some(serial)
+                    continue
+                }
+                false
+            }
+            .Resend(request, command, delivery) => ops.try_send(.Request(move origin, move request, .Core(move command), delivery)).is_ok()
+            .PairLink(secret) => {
+                secret.zeroize()
+                ftll.ui.preference_failed(mut page.state, serial, "Pairing is unavailable")
+                redraw = true
+                continue
+            }
+            _ => {
+                ftll.ui.preference_failed(mut page.state, serial, "This action is unavailable")
+                redraw = true
+                continue
+            }
+        }
+        if !accepted {
+            ftll.ui.preference_failed(mut page.state, serial, "Client busy. Try again")
+            redraw = true
+        }
+    }
+    redraw
+}

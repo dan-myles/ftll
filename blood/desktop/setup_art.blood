@@ -1,0 +1,120 @@
+namespace ftll.desktop
+
+priv struct SetupArt {
+    requested: Option<ftll.ui.SetupIllustration> = .None
+    pending: bool = false
+    assets: Vec<ftll.design.Art> = []
+    field: Option<ftll.design.Art> = .None
+    start: u64 = 0
+    next: u64 = 0
+}
+
+priv struct ArtJob {
+    window: u64
+    request: ftll.ui.SetupIllustration
+    seconds: Option<f32> = .None
+}
+
+priv struct Artwork {
+    job: ArtJob
+    assets: Vec<image.Image> = []
+    strand: Option<image.Image> = .None
+}
+
+priv fn asset(root: str, name: str) -> Option<image.Image> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read("$root/$name.png") else { return .None }
+    try image.decode(bytes, image.Caps {})
+}
+
+priv fn render_art(root: str, move job: ArtJob, mut grains: Vec<u8>) -> Artwork needs { std.sys.Fs } {
+    let result = Artwork { job }
+    if result.job.seconds is .Some(seconds) {
+        if grains.is_empty() { grains = std.sys.Fs.read("$root/brand/sand.bin") ?? [] }
+        if !grains.is_empty() { result.strand = .Some(ftll.design.sand(grains, seconds)) }
+        return move result
+    }
+    for name in result.job.request.names {
+        let .Some(pixels) = asset(root, name) else { return move result }
+        result.assets.push(move pixels)
+    }
+    let link = result.job.request.link
+    if !link.is_empty() { result.strand = asset(root, "links/$link") }
+    move result
+}
+
+priv fn illustrations(root: str, jobs: std.sync.Channel<ArtJob>, results: std.sync.Channel<Artwork>) needs { std.sys.Fs } {
+    let grains: Vec<u8> = []
+    loop {
+        let job = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        if results.send(render_art(root, move job, mut grains)).is_err() { return }
+    }
+}
+
+priv fn release_art(mut art: SetupArt, mut w: ui.Window) needs { ui.WindowHost } {
+    for img in art.assets { w.release_image(img.id) }
+    if art.field is .Some(img) { w.release_image(img.id) }
+    art = SetupArt {}
+}
+
+priv fn install_art(mut page: Page, result: Artwork, mut w: ui.Window) -> bool needs { ui.WindowHost } {
+    page.art.pending = false
+    let .Some(request) = ftll.ui.setup_illustration(page.state) else { return false }
+    if request.slide != result.job.request.slide { return false }
+    if result.job.seconds is .Some(elapsed) {
+        let .Some(pixels) = result.strand else { page.state.preferences.setup.launch = false; return true }
+        let .Some(mark) = page.state.wordmark else { page.state.preferences.setup.launch = false; return true }
+        if page.art.field is .Some(old) {
+            let id = w.replace_image(old.id, pixels.pixels, pixels.w.to_u64(), pixels.h.to_u64())
+            if !id.is_none() { page.art.field = .Some(ftll.design.Art { id, aspect: old.aspect }) }
+        } else { page.art.field = ftll.design.upload(mut w, pixels) }
+        if page.art.field is .Some(field) { let _ = ftll.ui.setup_launch_frame(mut page.state, field, mark, elapsed) }
+        else { page.state.preferences.setup.launch = false }
+        return true
+    }
+    release_art(mut page.art, mut w)
+    page.art.requested = .Some(request.clone())
+    for pixels in result.assets {
+        if ftll.design.upload(mut w, pixels) is .Some(img) { page.art.assets.push(img) }
+    }
+    let images = page.art.assets.clone()
+    let strand: Option<ftll.design.Art> = .None
+    if result.strand is .Some(img) { strand = ftll.design.upload(mut w, img) }
+    if strand is .Some(img) { page.art.assets.push(img) }
+    if !ftll.ui.mount_setup(mut page.state, request, move images, strand) {
+        page.state.problem = "Could not load the setup illustration"
+    }
+    true
+}
+
+priv fn setup_images(mut page: Page, root: str, jobs: std.sync.Channel<ArtJob>, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    if page.state.preferences.setup.launch && (!page.state.preferences.setup.open || page.state.theme.reduced_motion) {
+        page.state.preferences.setup.launch = false
+        page.state.preferences.setup.wind = .None
+        page.state.preferences.setup.word = .None
+        return true
+    }
+    if page.art.pending { return false }
+    if !page.state.preferences.setup.open {
+        if page.art.requested.is_some() { release_art(mut page.art, mut w) }
+        return false
+    }
+    let seconds: Option<f32> = .None
+    if page.art.requested is .Some(prev) && prev.slide == page.state.preferences.setup.tour {
+        if !page.state.preferences.setup.launch { return false }
+        let now = std.perf.now_ns()
+        if page.art.start == 0 { page.art.start = now }
+        if now < page.art.next { return false }
+        if page.state.headless && page.art.field.is_some() { return false }
+        seconds = .Some(if page.state.headless { 1.5 } else { (now - page.art.start).to_f32() / 1000000000.0 })
+        page.art.next = now + 16666667
+    }
+    let .Some(request) = ftll.ui.setup_illustration(page.state) else { return false }
+    let job = ArtJob { window: page.id, request, seconds }
+    if page.state.headless {
+        let grains: Vec<u8> = []
+        let ready = render_art(root, move job, mut grains)
+        return install_art(mut page, ready, mut w)
+    }
+    page.art.pending = jobs.try_send(move job).is_ok()
+    false
+}

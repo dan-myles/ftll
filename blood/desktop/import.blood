@@ -28,12 +28,17 @@ priv fn choose_session(mut app: ftll.ui.App, id: u64, requests: std.sync.Channel
 
 priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> bool {
     match move event {
+        .Settings(origin, values) => local_reply(mut desk, origin, .Device(move values))
+        .Installed(origin, _) => local_reply(mut desk, origin, .Completed)
         .Session(origin, preview) => {
             let ftll.client.Conversation { agent, path, messages, shortened } = move preview
             let local = ftll.ui.SessionPreview { agent, path, messages, shortened }
             area_result(mut desk, origin, .Import(origin.serial, .Some(move local)))
         }
-        .Failed(origin, reason) => area_result(mut desk, origin, .Failed(origin.serial, move reason))
+        .Failed(origin, reason) => {
+            if local_failed(mut desk, origin, reason.clone()) { return true }
+            area_result(mut desk, origin, .Failed(origin.serial, move reason))
+        }
         _ => false
     }
 }

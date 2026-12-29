@@ -3,7 +3,9 @@ namespace ftll.desktop
 priv struct Page {
     id: u64
     state: ftll.ui.App
+    reconnect: Option<u64> = .None
     synth: Object = Object { raw: 0 }
+    art: SetupArt = SetupArt {}
     art_loaded: bool = false
     attached: bool = false
     mounted: bool = false
@@ -80,7 +82,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
             }
         }
         .Quit => if approve_close(desk, .None) {
-            for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]) }
+            for i in 0..desk.pages.len() { stop_synth(mut desk.pages[i]); ftll.ui.close_preferences(mut desk.pages[i].state) }
             cmds.quit()
         }
         .Close(id) => {
@@ -88,6 +90,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
             for i in 0..desk.pages.len() {
                 if desk.pages[i].id != id { continue }
                 stop_synth(mut desk.pages[i])
+                ftll.ui.close_preferences(mut desk.pages[i].state)
                 ftll.ui.leave_areas(mut desk.pages[i].state)
                 for effect in desk.pages[i].state.area_ops {
                     if effect is .Unfollow(key) { desk.abandoned.push(key) }

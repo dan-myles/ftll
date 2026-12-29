@@ -52,6 +52,16 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
             broadcast(mut desk, .Sidebar(move record))
             for i in 0..desk.pages.len() { sidebar(mut desk.pages[i].state) }
         }
+        .Link(info) => {
+            for i in 0..desk.pages.len() {
+                if std.mem.replace(mut desk.pages[i].reconnect, .None) is .Some(serial) {
+                    ftll.ui.preference_result(mut desk.pages[i].state, serial, .Connected(info.name.clone()))
+                }
+                desk.pages[i].state.preferences.construct = info.name.clone()
+                desk.pages[i].state.preferences.connection.route = info.route ?? .Local
+                if info.rtt_ms is .Some(ms) { desk.pages[i].state.preferences.connection.round_trip = .Some(ms.to_u32()) }
+            }
+        }
         .Thread(snapshot) => broadcast(mut desk, .Thread(move snapshot))
         .Event(record) => broadcast(mut desk, .Event(move record.event))
         .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
@@ -64,6 +74,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         .Bytes(origin, bytes) => { let _ = area_result(mut desk, origin, .Bytes(origin.serial, move bytes)) }
         .Stored(origin, blob) => { let _ = area_result(mut desk, origin, .Stored(origin.serial, move blob)) }
         .Failed(origin, reason) => {
+            if local_failed(mut desk, origin, reason.clone()) { return }
             if area_result(mut desk, origin, .Failed(origin.serial, reason.clone())) { return }
             for i in 0..desk.pages.len() {
                 if desk.pages[i].state.transcript.host == origin.window && desk.pages[i].state.thread == origin.thread {
@@ -75,6 +86,12 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         .Reply(origin, reply) => {
             for i in 0..desk.pages.len() {
                 if desk.pages[i].state.transcript.host != origin.window { continue }
+                if desk.pages[i].state.preferences.host.pending.get_view(origin.serial) is .Some(.Resend(id)) {
+                    let key = id.clone()
+                    if reply is .Core(.Queued) { ftll.ui.preference_result(mut desk.pages[i].state, origin.serial, .Queued(move key)) }
+                    else { ftll.ui.preference_failed(mut desk.pages[i].state, origin.serial, "Could not confirm the queued message") }
+                    return
+                }
                 if desk.pages[i].state.area_pending.remove(origin.serial) is .Some(area) {
                     ftll.ui.area_receive(mut desk.pages[i].state, .Reply(origin.serial, move reply), .Some(area))
                     return
@@ -112,7 +129,10 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
         }
         .Disconnected => app.connection = "Disconnected"
         .Connected(reset) => {
-            if reset { app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            if reset && app.side.loaded {
+                ftll.ui.close_preferences(mut app)
+                app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            app.preferences.connection.phase = .Connected
             app.connection = "Connected"
             app.problem = ""
         }
