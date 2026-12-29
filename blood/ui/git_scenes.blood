@@ -124,7 +124,15 @@ priv fn git_action_scene(mut app: App, name: str) {
             app.git.push_due = .Some(true)
         }
         "git-actions-menu" => app.git.actions_open = true
-        "git-forge" => { app.git.screen = .Menu; app.git.workspace.forge = .SignedOut }
+        "git-forge" => {
+            let cmds = ui.Cmds.new<Msg>()
+            app.git.workspace.forge = .SignedOut
+            git_area_update(mut app, .Show(.Menu), mut cmds)
+            if app.git.workspace.restore_request is .Some(id) {
+                app.area_ops.clear()
+                git_area_receive(mut app, .Reply(id, .Repo(.LastRestore { restored: .Some(ftll.protocol.Restored { kept: "restore-1", files: 2 }) })))
+            }
+        }
         "git-branch-picker" | "git-branch-create" | "git-branch-conflict" => {
             git_present(mut app, "branches")
             if name == "git-branch-create" {

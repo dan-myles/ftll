@@ -74,32 +74,43 @@ priv struct PendingRewind {
     thread: ftll.protocol.ThreadId
     text: str
     paths: Vec<str>
-    restored: bool
+    with_files: bool
 }
 
 priv fn rewinding(app: App) -> bool {
     (app.side.files is .Some(job) && job.target.thread == app.thread) || (app.side.rewind is .Some(edit) && edit.thread == app.thread)
 }
 
-priv fn rewind_reply(mut app: App, target: EditTarget, restored: bool = false) {
+priv fn rewind_reply(mut app: App, target: EditTarget, move restore: Option<ftll.protocol.RepoCommand>) {
     let .Some(i) = app.items.lookup(target.item) else { return }
     let text = for block in app.transcript.messages[i].blocks { if block.kind == .User { break app.transcript.messages[i].quoted_prompt.clone() ?? block.text.clone() } } else { "" }
-    let cmd = ftll.protocol.CoreCommand.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }
-    let serial = area_request(mut app, .Side, .Core(move cmd))
-    app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, paths: target.paths.clone(), restored })
+    let with_files = restore.is_some()
+    let cmd: ftll.protocol.Command = if restore is .Some(command) { .Repo(move command) }
+        else { .Core(.ThreadRewind { thread: target.thread.clone(), item: target.item.clone() }) }
+    let serial = area_request(mut app, .Side, move cmd)
+    if with_files { app.files.scripts.pending = .Some(serial); app.files.scripts.note = "" }
+    app.side.rewind = .Some(PendingRewind { serial, thread: target.thread.clone(), text, paths: target.paths.clone(), with_files })
     app.problem = .None
 }
 
-// A request can fail after the files have been restored, or after the
-// operator has started typing in this or another window. Never send a draft.
-priv fn finish_rewind(mut app: App, serial: u64, accepted: bool, reason: str) -> bool {
+// The sheet can close or be replaced while the request is in flight.
+priv fn finish_rewind(mut app: App, serial: u64, reply: Option<view ftll.protocol.Reply>, reason: str) -> bool {
     if !(app.side.rewind is .Some(edit) && edit.serial == serial) { return false }
     let .Some(edit) = std.mem.replace(mut app.side.rewind, .None) else { return false }
-    if !accepted {
-        let note = if edit.restored { "Files restored. Draft unchanged. Rewind not confirmed. You can undo the file restore." }
-            else { "Draft unchanged. Rewind not confirmed." }
-        app.problem = .Detail(move note, reason.clone())
-        if edit.restored && app.files.scripts.thread == edit.thread.value { app.files.scripts.note = app.problem.text(app.theme) }
+    if edit.with_files && reply is .Some(result) && result is .Repo(.Restored { restored }) {
+        if app.git.thread == edit.thread.value {
+            app.git.workspace.restore_request = .None
+            app.git.workspace.kept = .Some(restored.clone())
+        }
+        script_reply(mut app, serial, result)
+    } else if edit.with_files || !(reply is .Some(.Core(.Accepted))) {
+        let problem = AppProblem.Detail("Draft unchanged. Rewind not confirmed.", reason.clone())
+        if app.files.scripts.pending == .Some(serial) {
+            app.files.scripts.pending = .None
+            app.files.scripts.note = problem.text(app.theme)
+            if app.thread == edit.thread && app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path.starts_with("restore-edit/") { return true }
+        }
+        app.problem = move problem
         return true
     }
     app.side.rewound.insert(edit.thread.clone(),ThreadDraft { draft: move edit.text, files: move edit.paths, quote: "" })

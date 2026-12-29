@@ -27,6 +27,20 @@ The supervisor retires that server once it can do so without disrupting other wo
 Managed keys are mirrored on credential writes. Call sync_keys at startup and after replacement before accepting restricted sessions.
 Provider checks use HTTPS with redirects disabled.
 
+## Rewinding a conversation
+
+OpenCode 2.4.6 records a Git tree even with `files:false`. The snapshot is
+the checkout at staging, not a list of changes. Commit removes messages
+without checking out that tree. Only commit a snapshot with an explicit
+empty file list, the expected whole message and exactly one new event.
+After a lost commit reply, check for two events and the missing message.
+
+Edit with files uses one satellite request. The satellite saves the rewind
+cursor and both Git trees before writing files. On restart, it rolls back the
+file selection if OpenCode never staged the edit. When the outcome is still
+unknown, Source control → Undo restore remains available. Undo refuses to
+overwrite later edits and never recreates removed messages.
+
 ## Edit approvals
 
 OpenCode can end a tool execution without replying to the permission. A terminal

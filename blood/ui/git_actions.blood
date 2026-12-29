@@ -77,6 +77,7 @@ pub struct GitWorkspace {
     base: str = ""
     stay: bool = false
     plan: Option<ftll.protocol.RestorePlan> = .None
+    restore_request: Option<u64> = .None
     kept: Option<ftll.protocol.Restored> = .None
     linked: Option<ftll.protocol.ThreadPr> = .None
     checkout: Option<ftll.protocol.Workspace> = .None
@@ -423,6 +424,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             for file in plan.files { if file.yours { let _ = app.git.form.excluded.insert(file.path.clone()) } }
         }
         .Repo(.Restored { restored }) if sent is .Some(.Repo(.GitRestore { .. })) || sent is .Some(.Repo(.GitRestoreUndo { .. })) => {
+            app.git.workspace.restore_request = .None
             app.git.workspace.kept = if sent is .Some(.Repo(.GitRestoreUndo { .. })) { .None } else { .Some(restored.clone()) }
             app.git.workspace.plan = .None
             app.git.result = .Restored(restored.files, sent is .Some(.Repo(.GitRestoreUndo { .. })))

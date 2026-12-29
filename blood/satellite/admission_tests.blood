@@ -363,11 +363,11 @@ test "clear keeps the old transcript and a queued retry moves to the new session
         let .Some(restored) = scheduler.rewinds.get_view(thread) else { fail ftll.store.Error.Invalid }
         assert restored.after == 17
         db.batch("CREATE TRIGGER crash BEFORE INSERT ON receipts BEGIN SELECT RAISE(ABORT,'crash'); END")?
-        assert (try settle_rewind(db,restored,true,10)).is_err()
+        assert (try settle_rewind(db,restored,.Committed,10)).is_err()
         assert db.item(ready.item.value)?.is_some()
         db.batch("DROP TRIGGER crash")?
-        let saved = settle_rewind(db,restored,true,11)?
-        assert settle_rewind(db,restored,false,12)? == saved
+        let saved = settle_rewind(db,restored,.Committed,11)?
+        assert settle_rewind(db,restored,.Unchanged,12)? == saved
         assert db.item(ready.item.value)?.is_none() && db.item(first.item.value)?.is_some()
     }
 }

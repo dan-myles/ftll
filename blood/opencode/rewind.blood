@@ -23,8 +23,15 @@ pub fn rewind_start(shared: view std.sync.Shared<std.sync.Mutex<State>>, session
 // adds a second event, clears the stage and removes that exact message.
 priv fn file_free(staged: std.json.Value, message: str) -> bool {
     let files = field(staged,"files")
+    if !field(staged,"snapshot").is_null() {
+        let tree = string(staged,"snapshot")
+        if (tree.len() != 40 && tree.len() != 64) || !files.is_array() { return false }
+        for c in tree.chars() {
+            if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') { return false }
+        }
+    }
     string(staged,"messageID") == message && field(staged,"partID").is_null() &&
-        field(staged,"snapshot").is_null() && (files.is_null() || (files.is_array() && rows(staged,"files").is_empty()))
+        (files.is_null() || (files.is_array() && rows(staged,"files").is_empty()))
 }
 
 priv fn check_boundary(c: Client, id: str, message: str, after: u64) -> bool needs { Network } fails { Error } {
@@ -58,8 +65,8 @@ pub fn finish_rewind(shared: view std.sync.Shared<std.sync.Mutex<State>>, sessio
     let r = route(shared,session)?
     if !is_segment(message.value) { fail .InDoubt }
     if !resume {
-        let seq = sequence(r.api,r.id) catch { e => fail backend_error(e) }
-        if seq != .Some(after) { return false }
+        let .Ok(.Some(seq)) = try sequence(r.api,r.id) else { return false }
+        if seq != after { return false }
         let body = std.json.object()
         body.push("messageID",.Str { value: message.value.clone() })
         body.push("files",.Bool { value: false })
@@ -69,6 +76,10 @@ pub fn finish_rewind(shared: view std.sync.Shared<std.sync.Mutex<State>>, sessio
 }
 
 test "recovery commits only a whole message rewind without workspace changes" {
+    let git = std.json.Value.parse(r#"{"messageID":"user","snapshot":"c85091a48b784dd9aa079150c688db2230aef93b","files":[]}"#)?
+    assert file_free(git,"user")
+    assert !file_free(git,"other")
+    assert !file_free(std.json.Value.parse(r#"{"messageID":"user","snapshot":"c85091a48b784dd9aa079150c688db2230aef93b","files":[{}]}"#)?,"user")
     let staged = std.json.Value.parse(r#"{"messageID":"user","files":[]}"#)?
     assert file_free(staged,"user")
     assert !file_free(staged,"other")

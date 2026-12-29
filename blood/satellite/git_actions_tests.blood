@@ -65,6 +65,11 @@ test "Restore rejects stale review, recovers after applying, and undo keeps unre
         let undo = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "undo" },
             command: .Repo(.GitRestoreUndo { thread, kept: job.kept.clone() }) }
         let .Restore(reverse) = plan_call(db,undo)? else { fail ftll.store.Error.Invalid }
+        std.sys.write_text("$dir/file","manual edit")?
+        let conflict: Option<Prepared> = try prepare_restore(tmp.path(),reverse)
+        assert conflict.is_none()
+        assert std.sys.Fs.read_text("$dir/file")? == "manual edit"
+        std.sys.write_text("$dir/file","before")?
         let .Pinned(back) = prepare_restore(tmp.path(),reverse)? else { fail ftll.store.Error.Invalid }
         journal_restore(db,undo.request,back,5)?
         let .Restored(done,item) = apply_restore(tmp.path(),back)? else { fail ftll.store.Error.Invalid }
@@ -72,5 +77,125 @@ test "Restore rejects stale review, recovers after applying, and undo keeps unre
         assert std.sys.Fs.read_text("$dir/file")? == "after"
         assert std.sys.Fs.read_text("$dir/other")? == "mine"
         assert db.integer("SELECT undone FROM git_restores WHERE request='restore'",[])? == 1
+    }
+}
+
+test "Restore and Undo resume partial writes from disk and roll back only their own changes" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        let path = std.path.join(tmp.path(),"state.db")
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let run = ftll.protocol.RunId { value: "r1" }
+        std.sys.write_text("$dir/file","before")?
+        std.sys.write_text("$dir/removed","restore me")?
+        let before = ftll.worktree.capture(dir)?
+        std.sys.write_text("$dir/file","after\0with bytes\r\n")?
+        std.sys.Fs.remove("$dir/removed")?
+        std.sys.write_text("$dir/added","keep me")?
+        let after = ftll.worktree.capture(dir)?
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "restore" },
+            command: .Repo(.GitRestore { thread: thread.clone(), run: run.clone(), expect: after.clone(), paths: .None }) }
+        let kept = ftll.worktree.restore_ref(thread,1)
+        let undo = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "undo" },
+            command: .Repo(.GitRestoreUndo { thread: thread.clone(), kept: kept.clone() }) }
+        {
+            let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            seed_thread(db)?
+            let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+            save_capture(db,GitCapture { thread: thread.clone(), seq: 1 },before)?
+            save_capture(db,GitCapture { thread: thread.clone(), seq: 2, run: .Some(run.clone()) },after)?
+            let .Restore(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+            job.kept = kept.clone()
+            let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+            journal_restore(db,call.request,write,3)?
+            std.sys.write_text("$dir/file","before")?
+            let incomplete = false
+            assert apply_rewind_restore(tmp.path(),write,mut incomplete).is_err()
+            assert !incomplete && std.sys.Fs.read_text("$dir/file")? == "before"
+        }
+        {
+            let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            let .Restore(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+            let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+            assert rollback_restore(tmp.path(),write)
+            assert rollback_restore(tmp.path(),write)
+            assert ftll.worktree.capture(dir)? == after
+            std.sys.write_text("$dir/file","before")?
+            let .Restored(saved,notice) = apply_restore(tmp.path(),write)? else { fail ftll.store.Error.Invalid }
+            assert ftll.worktree.capture(dir)? == before
+            let _ = finish_restore(db,call.request,saved,notice,4)?
+        }
+        {
+            let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            let .Restore(job) = plan_call(db,undo)? else { fail ftll.store.Error.Invalid }
+            let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+            journal_restore(db,undo.request,write,5)?
+            std.sys.Fs.make_dir_all("$dir/.git/info")?
+            std.sys.write_text("$dir/.git/info/exclude","added\n")?
+            std.sys.write_text("$dir/added","ignored hand edit")?
+            let blocked: Option<Prepared> = try apply_restore(tmp.path(),write)
+            assert blocked.is_none()
+            assert std.sys.Fs.read_text("$dir/added")? == "ignored hand edit"
+            std.sys.Fs.remove("$dir/.git/info/exclude")?
+            std.sys.write_text("$dir/added","keep me")?
+            std.sys.write_text("$dir/file","later edit")?
+        }
+        let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        let .Restore(job) = plan_call(db,undo)? else { fail ftll.store.Error.Invalid }
+        let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+        let conflict: Option<Prepared> = try apply_restore(tmp.path(),write)
+        assert conflict.is_none()
+        assert !rollback_restore(tmp.path(),write)
+        assert std.sys.Fs.read_text("$dir/file")? == "later edit"
+        assert std.sys.Fs.read_text("$dir/removed")? == "restore me"
+        assert std.sys.Fs.read_text("$dir/added")? == "keep me"
+        std.sys.write_text("$dir/file","before")?
+        let .Restored(saved,notice) = apply_restore(tmp.path(),write)? else { fail ftll.store.Error.Invalid }
+        let _ = finish_restore(db,undo.request,saved,notice,6)?
+        assert ftll.worktree.capture(dir)? == after
+        assert std.sys.Fs.read_text("$dir/file")? == "after\0with bytes\r\n"
+    }
+}
+
+test "A failed removal after a restore write puts the original bytes back" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let run = ftll.protocol.RunId { value: "r1" }
+        std.sys.write_text("$dir/file","checkpoint\n")?
+        save_capture(db,GitCapture { thread: thread.clone(),seq: 1 },ftll.worktree.capture(dir)?)?
+        let deep = dir.clone()
+        for _ in 0..256 { deep = "$deep/d" }
+        std.sys.Fs.make_dir_all(deep)?
+        std.sys.write_text("$deep/leaf","deep\n")?
+        std.sys.write_text("$dir/file","agent\n")?
+        let after = ftll.worktree.capture(dir)?
+        save_capture(db,GitCapture { thread: thread.clone(),seq: 2,run: .Some(run.clone()) },after)?
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "restore" },
+            command: .Repo(.GitRestore { thread, run, expect: after.clone(), paths: .None }) }
+        let .Restore(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        let .Pinned(write) = prepare_restore(tmp.path(),job)? else { fail ftll.store.Error.Invalid }
+        journal_restore(db,call.request,write,3)?
+        let incomplete = false
+        let .Err(error) = apply_rewind_restore(tmp.path(),write,mut incomplete) else { fail ftll.store.Error.Invalid }
+        assert !incomplete && error.message.contains("put back")
+        assert std.sys.Fs.read_text("$dir/file")? == "agent\n"
+        assert ftll.worktree.capture(dir)? == after
     }
 }

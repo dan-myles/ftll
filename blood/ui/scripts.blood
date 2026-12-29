@@ -162,15 +162,23 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             return
         }
         .Restore => {
-            if app.files.scripts.rewind is .Some(target) && !edit_ready(app, target) {
-                app.files.scripts.note = "Thread or draft changed. Review the message again."
-                return
-            }
             let .Some(plan) = app.files.scripts.plan else { return }
             let paths: Vec<str> = []
             for file in plan.files { if !app.files.scripts.excluded.contains(file.path) { paths.push(file.path.clone()) } }
             if paths.is_empty() || plan.now.is_empty() { return }
-            .GitRestore { thread, run: plan.run.clone(), expect: plan.now.clone(), paths: .Some(paths) }
+            let run = plan.run.clone()
+            let expect = plan.now.clone()
+            if app.files.scripts.rewind is .Some(target) {
+                if target.run != .Some(run.clone()) || !edit_ready(app, target) {
+                    app.files.scripts.note = "Thread or draft changed. Review the message again."
+                    return
+                }
+                let edit = target.clone()
+                let item = target.item.clone()
+                prepare_edit(mut app, edit, .Some(.GitRestoreEdit { thread, run, item, expect, paths }))
+                return
+            }
+            .GitRestore { thread, run, expect, paths: .Some(paths) }
         }
         .Undo => {
             if app.files.scripts.kept.is_empty() { return }
@@ -191,10 +199,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
         cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
     }
     if action is .Run { cmds.send(.CloseArea(.Sheet)) }
-    if action is .Restore && app.files.scripts.rewind is .Some(target) {
-        let edit = target.clone()
-        prepare_edit(mut app,edit,.Some(move command))
-    } else { script_request(mut app, move command) }
+    script_request(mut app, move command)
 }
 
 priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
@@ -224,11 +229,9 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
             app.files.scripts.plan = .None
             app.files.scripts.restored = true
             app.files.scripts.kept = restored.kept.clone()
-            app.files.scripts.note = if app.theme.language == .Spanish { "Archivos restaurados: ${restored.files}" } else { "Restored ${restored.files} files" }
-            if std.mem.replace(mut app.files.scripts.rewind, .None) is .Some(target) {
-                if edit_ready(app, target) { rewind_reply(mut app, target, true) }
-                else { app.files.scripts.note.push(". Thread or draft changed. Conversation kept.") }
-            }
+            app.files.scripts.note = if app.theme.language == .Spanish { "Archivos restaurados: ${restored.files}" }
+                else if restored.files == 1 { "Restored 1 file" } else { "Restored ${restored.files} files" }
+            app.files.scripts.rewind = .None
         }
         .Core(.Accepted) if app.files.scripts.folder.is_some() => {
             app.files.scripts.folder = .None
@@ -314,7 +317,7 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
         }
         if state.review.is_some() && state.plan.is_none() && state.pending.is_none() {
             if state.restored && !state.kept.is_empty() { ftll.design.button(mut v, t, "undo-review", t.word("Undo restore"), .Files(.Script(rev, .Undo))) }
-            ftll.design.button(mut v, t, "retry-review", t.word("Review again"), .Files(.Script(rev, .Review)))
+            if !state.restored { ftll.design.button(mut v, t, "retry-review", t.word("Review again"), .Files(.Script(rev, .Review))) }
         } else if !state.init && state.plan.is_none() && state.review.is_none() {
             ftll.design.button(mut v, t, "reload", t.word("Refresh"), .Files(.Script(rev, .Refresh)))
         }

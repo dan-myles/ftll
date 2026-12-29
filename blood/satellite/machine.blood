@@ -41,7 +41,7 @@ pub fn prepare_machine(call: MachineCall) -> MachineResult needs { MachineServic
 priv fn live_reply(command: ftll.protocol.Command) -> bool {
     command is .Core(.ThreadLogins { .. } | .ThreadSuggest { .. }) ||
     command is .Repo(.CloneList { .. } | .CloneCancel { .. }) || command is .Repos(.PrepareClone { .. } | .FinishClone { .. }) ||
-    command is .Repo(.ScriptsList { .. }) ||
+    command is .Repo(.ScriptsList { .. } | .GitLastRestore { .. }) ||
     command is .Repos(.Autopilot { .. }) || command is .Repos(.Heads { .. }) || command is .Repos(.Send { .. }) || command is .Repos(.Receive { .. }) ||
         command is .Config(.Apply { .. }) || (command is .Update(_) && !(command is .Update(.Opencode { .. }))) || command is .Provider(_) || command is .Credentials(_) || command is .Build(_) || command is .Device(_) ||
         command is .Setup(.Doctor { .. }) || command is .Machine(.Diagnose { .. })

@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -88,7 +89,7 @@ def check_threads(child, phase, maximum):
         raise RuntimeError(f"Unexpected {phase} thread count")
 
 
-def exercise(stack, before, after, case, pinned, count_threads=False, rollback=False):
+def exercise(stack, before, after, case, pinned, count_threads=False, rollback=False, recover_rewind=False):
     home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
     data = home / "data/commander"
     satellite = data.parent / "satellite"
@@ -159,8 +160,26 @@ def exercise(stack, before, after, case, pinned, count_threads=False, rollback=F
                 "AND instr(json_extract(json,'$.body.text'),'ORCHID')>0", (run,)).fetchone():
                 raise RuntimeError("Missing model answer")
 
+    rewind = recover_rewind or (case == "normal" and before == after)
+    if rewind:
+        stack.callback(stop_agents, satellite)
     client, stream, machine, child = start(before)
     project = wire["project_check"](client, stream, home, machine)
+    checkout = home / "example"
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=checkout, env=env)
+
+    if rewind:
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "Fixture")
+        git("config", "user.email", "fixture@localhost")
+        tracked = checkout / "tracked"
+        tracked.write_text("base\n")
+        selected = checkout / "selected"
+        selected.write_text("base\n")
+        git("add", "tracked", "selected")
+        git("commit", "-qm", "base")
     wire["wait_for_mirror"](client, stream, 8, "project", project)
     call("project.trust.set", project=project, trust="trusted")
     call("account.add_endpoint", endpoint=dict(id="local", name="Disposable", base_url=api + "/v1",
@@ -190,7 +209,7 @@ def exercise(stack, before, after, case, pinned, count_threads=False, rollback=F
         stop_agents(satellite)
         barrier = gate(stack, link, program, home)
     server.finish.set()
-    client, stream, current, child = start(after, barrier)
+    client, stream, current, child = start(before if recover_rewind else after, barrier)
     if current != machine:
         raise RuntimeError("Home machine changed")
     wire["wait_for_mirror"](client, stream, 11, "project", project)
@@ -199,10 +218,101 @@ def exercise(stack, before, after, case, pinned, count_threads=False, rollback=F
     second = send(thread)
     expect(first, "interrupted" if server.interrupted else "completed")
     expect(second, "completed")
-    expect(send(thread), "completed")
+    third = send(thread)
+    expect(third, "completed")
     if pinned and call("thread.logins", thread=thread)["current"]["pin"] != pin:
         raise RuntimeError("Lost the pinned login")
     print(case, "preserved the thread and answered twice after restart", flush=True)
+    if rewind:
+        tracked.write_text("staged\n")
+        git("add", "tracked")
+        tracked.write_text("unstaged\n")
+        (checkout / "untracked").write_text("mine\n")
+
+        def workspace():
+            return (git("status", "--porcelain"), git("show", ":tracked"),
+                    tracked.read_bytes(), selected.read_bytes(), (checkout / "untracked").read_bytes())
+
+        def history():
+            uri = (satellite / "ftlld.sqlite").as_uri() + "?mode=ro"
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                return db.execute("SELECT run,id FROM items WHERE thread=? AND json_extract(json,'$.body.type') "
+                                  "IN ('user_message','assistant_message') ORDER BY ordinal", (thread,)).fetchall()
+
+        state = workspace()
+        original = history()
+        if [run for run, item in original] != [first, first, second, second, third, third]:
+            raise RuntimeError("Expected three complete turns before rewind")
+        target = original[2][1]
+        if recover_rewind:
+            selected.write_text("before the old restore\n")
+            plan = call("git.restore_plan", thread=thread, run=second)["plan"]
+            old = call("git.restore", thread=thread, run=second,
+                       expect=plan["now"], paths=["selected"])["restored"]
+            if workspace() != state:
+                raise RuntimeError("The old restore did not apply the selection")
+            n = next(numbers)
+            wire["send"](client, struct.pack(">BQI", 2, n, 60000),
+                         dict(id=f"restart-{n}", request=dict(kind="command", command="thread.rewind",
+                                                             thread=thread, item=target)))
+
+            def staged():
+                for path in (satellite / "opencode").rglob("*.db"):
+                    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+                        if db.execute("SELECT 1 FROM session_v2 WHERE json_extract(revert,'$.snapshot') IS NOT NULL "
+                                      "AND json_extract(revert,'$.files')='[]'").fetchone():
+                            return True
+
+            wait_for("old OpenCode snapshot stage", staged)
+            wire["stop"](child)
+            tracked.write_text("changed while stopped\n")
+            state = workspace()
+            client, stream, current, child = start(after)
+            wire["wait_for_mirror"](client, stream, 12, "thread", thread)
+            wait_for("recovered rewind", lambda: history() == original[:2])
+            if workspace() != state or call("git.last_restore", thread=thread)["restored"] != old:
+                raise RuntimeError("Recovery changed the checkout or lost the previous restore")
+            call("git.restore_undo", thread=thread, kept=old["kept"])
+            if selected.read_text() != "before the old restore\n" or tracked.read_text() != "changed while stopped\n":
+                raise RuntimeError("Undo lost the pre-upgrade file or overwrote a newer edit")
+            selected.write_text("base\n")
+        else:
+            remaining = signal.alarm(30)
+            call("thread.rewind", thread=thread, item=target)
+            signal.alarm(remaining)
+        if history() != original[:2]:
+            raise RuntimeError("Rewind did not retain exactly the first turn")
+        if workspace() != state:
+            raise RuntimeError("Rewind changed the checkout")
+        new = send(thread)
+        expect(new, "completed")
+        if [run for run, item in history()] != [first, first, new, new] or workspace() != state:
+            raise RuntimeError("Unexpected history or checkout after sending again")
+        print("Rewound the conversation without changing the checkout")
+
+        uri = (satellite / "ftlld.sqlite").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            wait_for("replacement turn checkpoint", lambda: db.execute(
+                "SELECT 1 FROM git_checkpoints WHERE run=?", (new,)).fetchone())
+        selected.write_text("keep for undo\n")
+        before_edit = workspace()
+        plan = call("git.restore_plan", thread=thread, run=new)["plan"]
+        saved = call("git.restore_edit", thread=thread, run=new, item=history()[2][1],
+                     expect=plan["now"], paths=["selected"])["restored"]
+        if saved["files"] != 1 or selected.read_text() != "base\n" or workspace() != state:
+            raise RuntimeError("Edit with files did not restore only the selected file")
+        if history() != original[:2]:
+            raise RuntimeError("Edit with files did not rewind the selected turn")
+        wire["stop"](child)
+        client, stream, current, child = start(after)
+        wire["wait_for_mirror"](client, stream, 13, "thread", thread)
+        if call("git.last_restore", thread=thread)["restored"] != saved:
+            raise RuntimeError("Lost the restore after restart")
+        call("git.restore_undo", thread=thread, kept=saved["kept"])
+        if workspace() != before_edit or history() != original[:2]:
+            raise RuntimeError("Undo did not recover the selected file independently of history")
+        expect(send(thread), "completed")
+        print("Edit with files preserved the other edits and survived restart and undo")
     if rollback:
         # Rust must use the provider key, even after Blood installed a local
         # relay credential for the same endpoint. Exercise both login paths.
@@ -227,12 +337,18 @@ if __name__ == "__main__":
     parser.add_argument("before", type=Path)
     parser.add_argument("after", nargs="?", type=Path)
     parser.add_argument("--pinned", action="store_true")
+    parser.add_argument("--recover-rewind", action="store_true",
+                        help="stage a Git rewind on the affected build, then recover it on the second build")
     parser.add_argument("--rollback", action="store_true", help="run Rust, Blood, Rust, Blood with a pinned login")
     parser.add_argument("--case", choices=["normal", "slow", "interrupted"])
     parser.add_argument("--check-threads", action="store_true",
                         help="exercise a small Blood carrier budget and check idle and busy thread counts")
     parser.add_argument("--nproc", type=int, help="explicit process limit for a tighter --check-threads run")
     args = parser.parse_args()
+    if args.recover_rewind:
+        if not args.after or args.case not in (None, "normal") or args.rollback:
+            parser.error("--recover-rewind needs the affected and fixed builds and runs only the normal case")
+        args.case = "normal"
     if args.rollback:
         if not args.after or args.case not in (None, "normal") or args.check_threads:
             parser.error("--rollback needs Rust and Blood executables and runs only the normal case without thread counts")
@@ -246,5 +362,5 @@ if __name__ == "__main__":
         signal.alarm(360)
         with ExitStack() as stack:
             exercise(stack, args.before.resolve(), (args.after or args.before).resolve(), case, args.pinned,
-                     args.check_threads, args.rollback)
+                     args.check_threads, args.rollback, args.recover_rewind)
         signal.alarm(0)

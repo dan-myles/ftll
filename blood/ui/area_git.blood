@@ -275,6 +275,10 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             let project = app.project_id.clone()
             if screen == .Linked { app.git.result = .None; app.git.created = .None; pilot_panel(mut app); linked_details(mut app) }
             if (screen == .Menu || screen == .Linked) && app.git.workspace.forge is .Unknown { git_check_forge(mut app) }
+            if screen == .Menu && !thread.value.is_empty() {
+                let serial = area_request(mut app, .Git, .Repo(.GitLastRestore { thread: thread.clone() }))
+                app.git.workspace.restore_request = .Some(serial)
+            }
             if screen == .Branches {
                 git_present(mut app, "branches")
                 app.git.workspace.branch = ""
@@ -510,6 +514,15 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             linked_changed(mut app.git, snapshot.thread.pr.clone())
             pilot_relink(mut app)
             app.git.turns = [run.id.clone() for run in snapshot.runs if run.ended_at.is_some()]
+        }
+        .Failed(id, reason) if app.git.workspace.restore_request == .Some(id) => {
+            app.git.workspace.restore_request = .None
+            if app.git.screen == .Menu { app.git.error = .Raw(reason.clone()) }
+        }
+        .Reply(id, reply) if app.git.workspace.restore_request == .Some(id) => {
+            app.git.workspace.restore_request = .None
+            if reply is .Repo(.LastRestore { restored }) { app.git.workspace.kept = restored.clone() }
+            else if app.git.screen == .Menu { app.git.error = .Local("The machine returned an unexpected reply") }
         }
         .Failed(id, reason) if app.git.workspace.forge_request == .Some(id) => {
             app.git.workspace.forge_request = .None

@@ -43,7 +43,7 @@ pub enum Preparation {
 }
 
 pub enum Prepared {
-    RewindReady(Conversation,u64)
+    RewindReady(Conversation,u64,Option<RestoreWrite>)
     Script(ScriptResult)
     Title(ftll.protocol.ThreadId,u64,str)
     Edited(Conversation,Edited)
@@ -106,6 +106,15 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Core(.SlashCommandRun { thread, name, arguments }) => command_plan(db,thread,.Slash { name: name.clone(), arguments: arguments.clone() },.None)?
         .Core(.ThreadClear { thread }) => conversation(db,thread,.None)?
         .Core(.ThreadRewind { thread, item }) => conversation(db,thread,.Some(item.clone()))?
+        .Repo(.GitRestoreEdit { thread, item, run, .. }) => {
+            let .Edit(edit) = conversation(db,thread,.Some(item.clone()))? else { fail ftll.store.Error.Invalid }
+            if db.optional("SELECT run FROM items WHERE id=?1",[.Text(item.value.clone())])? != .Some(run.value.clone()) {
+                fail move_conflict("The selected message does not belong to this turn.")
+            }
+            let .Restore(restore) = restore_job(db,call,thread)? else { fail ftll.store.Error.Invalid }
+            edit.restore = .Some(move restore)
+            .Edit(move edit)
+        }
         .Core(.ThreadLogins { thread }) => .Logins(thread_record(db,thread)?)
         .Core(.ThreadLoginSet { thread, revision, selection }) => login_change(db,thread,revision,selection)?
         .Core(.ThreadConfigure { thread, model, variant }) => model_change(db,thread,model,variant)?
@@ -408,7 +417,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"
         }
-        .RewindReady(_,_) | .Pinned(_) => fail ftll.store.Error.Invalid
+        .RewindReady(_,_,_) | .Pinned(_) => fail ftll.store.Error.Invalid
         .Restored(write,notice) => finish_restore(db,call.request,write,notice,now)?
         .Cloned(report) => save_clone(db,call.command,report,now)?
         .Forged(result) => save_forge(db,call,result,now,true)?

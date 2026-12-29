@@ -33,10 +33,24 @@ priv fn remove_leaf(dir: std.os.DirFd, names: [str], at: u64) needs { std.os.Lib
 // Apply only to a private staging copy or under the caller's recovery journal.
 pub fn put_back(dir: str, expect: str, target: str) -> u32
     needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    let started = false
+    apply_tree(dir,expect,target,mut started)?
+}
+
+pub fn apply_tree(dir: str, expect: str, target: str, mut started: bool) -> u32
+    needs { std.sys.Process, std.sys.Env, std.os.Libc, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
     let rows = changes(dir, expect, target)?
     let root = pin_cwd(dir)?
     defer root.close_quiet()
     if capture(dir)? != expect { fail .Invalid }
+    for row in rows {
+        if row.change != .Added { continue }
+        let exists = try { let _ = root.fstatat(row.path,std.os.AT_SYMLINK_NOFOLLOW)?; true } catch {
+            std.os.Errno { code } => { if code != std.os.ENOENT { fail std.os.Errno { code } }; false }
+        }
+        if exists { fail .Invalid }
+    }
+    started = true
     let batch: Vec<str> = []
     let size: u64 = 0
     for row in rows {
@@ -94,17 +108,21 @@ pub fn restore_files(checkout: Target, current: str, before: str, last: str, gap
     move rows
 }
 
-pub fn undo_tree(checkout: Target, current: str, applied: str, saved: str) -> str
+pub fn restore_target(checkout: Target, current: str, from: str, to: str) -> Option<str>
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
-    if current == applied { return saved.clone() }
-    let touched = Set.new<str>()
-    for file in changes(checkout.dir,applied,saved)? { let _ = touched.insert(file.path.clone()) }
+    if current == from { return .Some(to.clone()) }
+    if current == to { return .Some(current.clone()) }
+    let changed = Set.new<str>()
+    for file in changes(checkout.dir,from,current)? { let _ = changed.insert(file.path.clone()) }
+    let remaining = Set.new<str>()
+    for file in changes(checkout.dir,current,to)? { let _ = remaining.insert(file.path.clone()) }
     let paths: Vec<str> = []
-    for file in changes(checkout.dir,current,saved)? {
-        if touched.contains(file.path) { paths.push(file.path.clone()) }
+    for file in changes(checkout.dir,from,to)? {
+        if !changed.contains(file.path) { paths.push(file.path.clone()) }
+        else if remaining.contains(file.path) { return .None }
     }
-    if paths.is_empty() { return current.clone() }
-    selected_tree(checkout.dir,current,saved,paths)?
+    if paths.is_empty() { return .Some(current.clone()) }
+    .Some(selected_tree(checkout.dir,current,to,paths)?)
 }
 
 pub fn restore_count(dir: str, now: str, target: str) -> u32

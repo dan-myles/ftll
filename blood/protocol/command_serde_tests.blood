@@ -47,6 +47,8 @@ test "Rust Command fixtures round trip" {
         r#"{"command":"git.init","project":"sample"}"#,
         r#"{"command":"git.restore_plan","thread":"sample","run":"sample"}"#,
         r#"{"command":"git.restore","thread":"sample","run":"sample","expect":"sample"}"#,
+        r#"{"command":"git.restore_edit","thread":"sample","run":"sample","item":"sample","expect":"sample","paths":["file"]}"#,
+        r#"{"command":"git.last_restore","thread":"sample"}"#,
         r#"{"command":"git.restore_undo","thread":"sample","kept":"sample"}"#,
         r#"{"command":"project.create","name":"sample"}"#,
         r#"{"command":"git.publish","project":"sample","private":true}"#,

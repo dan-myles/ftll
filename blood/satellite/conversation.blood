@@ -11,6 +11,7 @@ pub struct Conversation {
     root: FileRoot
     session: ftll.backend.SessionId
     edit: Edit
+    restore: Option<RestoreJob> = .None
 }
 
 pub enum Edited {

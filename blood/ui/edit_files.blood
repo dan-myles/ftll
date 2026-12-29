@@ -37,8 +37,7 @@ priv fn prepare_edit(mut app: App, target: EditTarget, move restore: Option<ftll
     let .Some(i) = app.items.lookup(target.item) else { return }
     let files = app.transcript.messages[i].blocks[0].files
     if files.is_empty() {
-        if restore is .Some(command) { script_request(mut app,move command) }
-        else { rewind_reply(mut app,target) }
+        rewind_reply(mut app,target,move restore)
         return
     }
     let job = EditFiles { target: target.clone(), files: files.clone(), revision: app.prompts.revision,
@@ -84,8 +83,5 @@ priv fn recovered_file(mut app: App, result: PictureResult) {
     }
     job.target.paths.push(result.path.clone())
     if job.target.paths.len() < job.files.len() { read_edit_file(mut app,move job); return }
-    if job.restore is .Some(command) {
-        app.files.scripts.rewind = .Some(move job.target)
-        script_request(mut app,move command)
-    } else { rewind_reply(mut app,job.target) }
+    rewind_reply(mut app,job.target,move job.restore)
 }

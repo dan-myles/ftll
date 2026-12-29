@@ -1,0 +1,78 @@
+namespace ftll.satellite
+
+test "Edit with files recovers both sides of the OpenCode boundary after restart" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        for boundary in ["before stage","committed","unconfirmed"] {
+            let tmp = std.r#test.TempDir.new()?
+            defer tmp.close_quiet()
+            let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+            let path = std.path.join(tmp.path(),"state.db")
+            std.sys.Fs.make_dir_all(dir)?
+            ftll.worktree.initialize(dir,.None)?
+            let thread = ftll.protocol.ThreadId { value: "t1" }
+            let request = ftll.protocol.RequestId { value: "edit" }
+            {
+                let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+                defer ftll.store.close(move db)
+                seed_thread(db)?
+                let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+                let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+                let send = prepared(db)?
+                std.sys.write_text("$dir/file","base")?
+                let _ = commit_message(db,ftll.protocol.RequestId { value: "send" },send,.Queue,2,.None)?
+                capture_prompt(tmp.path(),db,send)?
+                std.sys.write_text("$dir/file","agent")?
+                finish_run(db,thread,send.run.id,.Completed,3)?
+                let after = ftll.worktree.capture(dir)?
+                save_capture(db,GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(send.run.id.clone()) },after)?
+                let call = MachineCall { peer: .Client, request: request.clone(), command: .Repo(.GitRestoreEdit {
+                    thread: thread.clone(), run: send.run.id.clone(), item: send.item.clone(), expect: after, paths: ["file"] }) }
+                let .Edit(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+                let .Some(files) = job.restore else { fail ftll.store.Error.Invalid }
+                let .Pinned(write) = prepare_restore(tmp.path(),files)? else { fail ftll.store.Error.Invalid }
+                let _ = reserve_rewind(db,call,job,17,.Some(write.clone()),4)?
+                let _ = apply_restore(tmp.path(),write)?
+                assert std.sys.Fs.read_text("$dir/file")? == "base"
+            }
+            std.sys.write_text("$dir/other","mine")?
+            let db = ftll.store.open(path,[satellite_subject(),checkpoint_subject(),transfer_subject()])?
+            defer ftll.store.close(move db)
+            let scheduler = Scheduler { state: Orchestrator {}, agents: true, rewind_due: 0 }
+            restore_rewinds(mut scheduler,db)?
+            let queue = std.sync.Channel.new<Work>(1)
+            defer std.sync.Channel.release(move queue)
+            resume_rewinds(mut scheduler,db,queue,5)?
+            let .Ok(.Rewind(plan,true,write)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+            if boundary != "unconfirmed" {
+                let committed = boundary == "committed"
+                let outcome = reconcile_files(tmp.path(),write,committed)
+                let reply = settle_rewind(db,plan,outcome,6)?
+                assert db.receipt(request.value)? == .Some(reply.clone())
+                assert db.item(plan.item.value)?.is_none() == committed
+                if committed { assert reply.contains("repo.restored") }
+                else { assert reply.contains("unchanged") }
+            }
+            if boundary != "before stage" {
+                assert std.sys.Fs.read_text("$dir/file")? == "base"
+                let .Some(saved) = last_restore(db,thread)? else { fail ftll.store.Error.Invalid }
+                let undo = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "undo" },
+                    command: .Repo(.GitRestoreUndo { thread: thread.clone(), kept: saved.kept.clone() }) }
+                let .Restore(reverse) = plan_call(db,undo)? else { fail ftll.store.Error.Invalid }
+                let .Pinned(back) = prepare_restore(tmp.path(),reverse)? else { fail ftll.store.Error.Invalid }
+                journal_restore(db,undo.request,back,7)?
+                let .Restored(done,item) = apply_restore(tmp.path(),back)? else { fail ftll.store.Error.Invalid }
+                let _ = finish_restore(db,undo.request,done,item,8)?
+            }
+            if boundary == "unconfirmed" {
+                assert rewind_current(db,plan)?
+                assert rewind_write(db,plan)?.is_none()
+                let _ = settle_rewind(db,plan,.Committed,9)?
+                assert db.item(plan.item.value)?.is_none()
+            }
+            assert db.integer("SELECT count(*) FROM meta WHERE key GLOB 'rewind:*'",[])? == 0
+            assert last_restore(db,thread)?.is_none()
+            assert std.sys.Fs.read_text("$dir/file")? == "agent"
+            assert std.sys.Fs.read_text("$dir/other")? == "mine"
+        }
+    }
+}

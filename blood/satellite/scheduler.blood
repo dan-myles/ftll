@@ -170,12 +170,13 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 }
             }
         }
-        if run.rewinds.contains(pending.thread) || run.rewind_requests.contains(request) {
-            if run.state.inflight.contains(pending.thread) || (run.agents && run.rewind_requests.contains(request)) {
+        let recovery = pending.call.command is .Repo(.GitLastRestore { .. } | .GitRestoreUndo { .. })
+        if (run.rewinds.contains(pending.thread) && !recovery) || run.rewind_requests.contains(request) {
+            if run.state.inflight.contains(pending.thread) {
                 run.waiting.push_back(move request)
                 continue
             }
-            let error = move_conflict("OpenCode has not yet confirmed this thread's rewind")
+            let error = pending_rewind_error(run,pending.thread)
             complete(mut run,listener,request,"{\"Err\":${std.json.encode(error)}}")?
             continue
         }
@@ -497,29 +498,33 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         }
         .Rewound(plan,resume,applied) => {
             run.active -= 1
-            if applied is .Some(committed) {
-                let saved = settle_rewind(db,plan,committed,now)?
+            if !(applied is .Unconfirmed) {
+                let saved = settle_rewind(db,plan,applied,now)?
+                if plan.restore.is_some() && !run.watches.active.is_empty() { run.watches.wake = 0 }
                 let _ = run.rewinds.remove(plan.thread)
                 let _ = run.rewind_requests.remove(plan.request)
                 if !resume { return complete(mut run,listener,plan.request,saved)? }
             } else {
                 run.rewind_due = std.sys.Clock.now()+5000000000
-                if !resume { run.waiting.push_back(plan.request.clone()) }
+                if !resume {
+                    let error = pending_rewind_error(run,plan.thread)
+                    return complete(mut run,listener,plan.request,"{\"Err\":${std.json.encode(error)}}")?
+                }
             }
             run.state.release(plan.thread,plan.request)
         }
         .Prepared(request,result) => {
-            if result is .Ok(.RewindReady(job,after)) {
+            if result is .Ok(.RewindReady(job,after,write)) {
                 let .Some(waiter) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
-                let plan = reserve_rewind(db,waiter.call,job,after)?
+                let plan = reserve_rewind(db,waiter.call,job,after,write,now)?
                 if !rewind_current(db,plan)? {
                     run.active -= 1
-                    let saved = settle_rewind(db,plan,false,now)?
+                    let saved = settle_rewind(db,plan,.Unchanged,now)?
                     return complete(mut run,listener,request,saved)?
                 }
                 run.rewinds.insert(plan.thread.clone(),plan.clone())
                 run.rewind_requests.insert(request.clone())
-                if queue.try_send(.Rewind(move plan,false)).is_err() { fail ftll.link.LinkError.Closed }
+                if queue.try_send(.Rewind(move plan,false,write.clone())).is_err() { fail ftll.link.LinkError.Closed }
                 return
             }
             if run.pending.get_view(request) is .Some(entry) && entry.call.command is .Transfer(.Import { .. }) { run.imports -= 1 }

@@ -26,7 +26,7 @@ priv fn start_checkpoint(data: str, delivery: DeliveryJob) -> Option<Completion>
 priv enum Work {
     FindPulls
     ReadPull(PullJob)
-    Rewind(Rewind,bool)
+    Rewind(Rewind,bool,Option<RestoreWrite>)
     Park(ParkJob)
     RetireFiles(MoveFiles)
     RemoveAnswers(ftll.protocol.ThreadId)
@@ -64,7 +64,7 @@ priv enum Completion {
     Booted(bool)
     FoundPulls(Option<Vec<ftll.protocol.ThreadId>>)
     ReadPull(PullJob,ftll.worktree.Refresh)
-    Rewound(Rewind,bool,Option<bool>)
+    Rewound(Rewind,bool,RewindOutcome)
     ParkingDone(ParkJob,Parked)
     RetiredFiles(str)
     RetiredSession(str,bool)
@@ -117,7 +117,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<Constr
             remove_answers(std.path.join(data,QUESTION_FILES),thread) ?? ()
             .None
         }
-        .FindPulls | .ReadPull(_) | .Rewind(_,_) | .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .FindPulls | .ReadPull(_) | .Rewind(_,_,_) | .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -245,9 +245,9 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
             continue
         }
-        if job is .Rewind(plan,resume) {
-            let applied = provide { http.DnsLookup } { apply_rewind(worker,plan,resume) }
-            if worker.sender.send(.Done(.Rewound(plan.clone(),resume,applied))).is_err() { return }
+        if job is .Rewind(plan,resume,write) {
+            let applied = provide { http.DnsLookup } { apply_rewind(worker,plan,resume,write) }
+            if worker.sender.send(.Done(.Rewound(plan.clone(),resume,move applied))).is_err() { return }
             continue
         }
         if job is .Pilot(task) {

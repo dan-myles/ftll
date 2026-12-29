@@ -10,19 +10,61 @@ priv struct Rewind {
     ordinal: u64
     after: u64
     next: i64
+    @std.Json(omit_empty) restore: Option<ftll.protocol.Restored> = .None
+}
+
+priv enum RewindOutcome {
+    Committed
+    Unchanged
+    Conflict
+    Refused(ftll.protocol.RpcError)
+    Unconfirmed
+}
+
+priv fn pending_rewind_error(run: Scheduler, thread: ftll.protocol.ThreadId) -> ftll.protocol.RpcError {
+    if run.rewinds.get_view(thread) is .Some(plan) && plan.restore.is_some() {
+        return move_conflict("Still checking the rewind with OpenCode. To put your files back now, use Undo restore in Source control.")
+    }
+    move_conflict("OpenCode has not yet confirmed this thread's rewind")
 }
 
 // Store the agent cursor before staging the reversible boundary. Both
 // processes can now die without losing which user message was selected.
-priv fn reserve_rewind(db: ftll.store.Db, call: MachineCall, job: Conversation, after: u64)
+priv fn reserve_rewind(db: ftll.store.Db, call: MachineCall, job: Conversation, after: u64, write: Option<RestoreWrite> = .None, now: i64 = 0)
     -> Rewind needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let .Core(.ThreadRewind { thread,item }) = call.command else { fail .Invalid }
+    let (thread,item) = match call.command {
+        .Core(.ThreadRewind { thread,item }) if write.is_none() => (thread.clone(),item.clone())
+        .Repo(.GitRestoreEdit { thread,item,.. }) if write.is_some() => (thread.clone(),item.clone())
+        _ => fail .Invalid
+    }
     let .Rewind(ordinal,reference) = job.edit else { fail .Invalid }
     if job.thread.id != thread { fail .Invalid }
     let plan = Rewind { thread: thread.clone(), request: call.request.clone(), session: job.session.value.clone(),
         item: item.clone(), message: reference.value.clone(), ordinal, after, next: db.next_ordinal(thread.value)? }
+    db.begin()?
+    errdefer db.rollback()
+    if write is .Some(files) {
+        journal_restore(db,call.request,files,now)?
+        plan.restore = .Some(ftll.protocol.Restored { kept: files.job.kept.clone(), files: files.files })
+    }
     let _ = db.execute("INSERT INTO meta(key,value) VALUES(?1,?2)",[.Text("rewind:${thread.value}"),.Text(std.json.encode(plan))])?
+    db.commit()?
     move plan
+}
+
+priv fn rewind_write(db: ftll.store.Db, plan: Rewind) -> Option<RestoreWrite>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(restore) = plan.restore else { return .None }
+    let query: Option<Preparation> = try thread_git(db,plan.thread,.Diff(.Uncommitted))
+    let .Some(.Git(git)) = query else { fail .Invalid }
+    for row in db.query("SELECT run,now,tree,undone FROM git_restores WHERE request=?1 AND thread=?2 AND kept=?3 AND done=0",
+        [.Text(plan.request.value.clone()),.Text(plan.thread.value.clone()),.Text(restore.kept.clone())])? {
+        if row[3].integer()? != 0 { return .None }
+        let job = RestoreJob { query: move git, thread: plan.thread.clone(), run: ftll.protocol.RunId { value: row[0].text()? },
+            kept: restore.kept.clone(), before: row[2].text()?, last: row[1].text()?, resume: true }
+        return .Some(RestoreWrite { current: job.last.clone(), target: job.before.clone(), job: move job, files: restore.files })
+    }
+    fail .Invalid
 }
 
 priv fn rewind_current(db: ftll.store.Db, plan: Rewind) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
@@ -31,8 +73,9 @@ priv fn rewind_current(db: ftll.store.Db, plan: Rewind) -> bool needs { ftll.sto
         [.Text(plan.thread.value.clone()),.Text(plan.session.clone()),.Text(plan.item.value.clone()),.Integer(plan.ordinal.to_i64()),.Text(plan.message.clone())])? == 1
 }
 
-priv fn settle_rewind(db: ftll.store.Db, plan: Rewind, applied: bool, now: i64) -> str
+priv fn settle_rewind(db: ftll.store.Db, plan: Rewind, outcome: RewindOutcome, now: i64) -> str
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if outcome is .Unconfirmed { fail .Invalid }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     let changed = db.execute("DELETE FROM meta WHERE key=?1 AND value=?2",[.Text("rewind:${plan.thread.value}"),.Text(std.json.encode(plan))])?
@@ -41,12 +84,21 @@ priv fn settle_rewind(db: ftll.store.Db, plan: Rewind, applied: bool, now: i64) 
         return move previous
     }
     if changed != 1 { fail .Invalid }
-    let result = if applied && rewind_current(db,plan)? {
+    if plan.restore.is_some() && (outcome is .Committed || outcome is .Conflict) {
+        let _ = db.execute("UPDATE git_restores SET done=1 WHERE request=?1",[.Text(plan.request.value.clone())])?
+    }
+    let result = if outcome is .Committed && rewind_current(db,plan)? {
         let _ = append_event(db,.ItemsRemoved { thread: plan.thread.clone(), ordinal: plan.ordinal },now)?
-        let ok = ftll.protocol.Reply.Core(.Accepted)
+        let ok: ftll.protocol.Reply = if plan.restore is .Some(saved) { .Repo(.Restored { restored: saved.clone() }) } else { .Core(.Accepted) }
         "{\"Ok\":${std.json.encode(ok)}}"
+    } else if outcome is .Refused(error) {
+        "{\"Err\":${std.json.encode(error)}}"
     } else {
-        let error = move_conflict("The conversation changed before the rewind could finish. Review the thread before retrying.")
+        let reason = if plan.restore is .Some(saved) {
+            if outcome is .Conflict || outcome is .Committed { "Review the checkout before continuing. Your original files are saved at ${saved.kept}. Use Undo restore in Source control." }
+            else { "The edit did not finish. Your files and conversation are unchanged." }
+        } else { "The conversation changed before the rewind could finish. Review the thread before retrying." }
+        let error = move_conflict(reason)
         "{\"Err\":${std.json.encode(error)}}"
     }
     db.save_receipt(plan.request.value,result)?
@@ -70,7 +122,7 @@ priv fn resume_rewinds(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Ch
         let .Some(plan) = run.rewinds.get_view(thread) else { continue }
         if run.state.inflight.contains(thread) { run.rewind_due = std.sys.Clock.now()+1000000000; continue }
         if !rewind_current(db,plan)? {
-            let _ = settle_rewind(db,plan,false,now)?
+            let _ = settle_rewind(db,plan,.Conflict,now)?
             let _ = run.rewind_requests.remove(plan.request)
             let _ = run.rewinds.remove(thread)
             continue
@@ -79,7 +131,7 @@ priv fn resume_rewinds(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Ch
             run.rewind_due = std.sys.Clock.now()+1000000000
             continue
         }
-        if queue.try_send(.Rewind(plan.to_owned(),true)).is_err() {
+        if queue.try_send(.Rewind(plan.to_owned(),true,rewind_write(db,plan)?)).is_err() {
             run.state.release(thread,plan.request)
             run.rewind_due = std.sys.Clock.now()+1000000000
             continue
@@ -89,17 +141,41 @@ priv fn resume_rewinds(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Ch
 }
 
 priv fn check_rewind(worker: Worker, job: Conversation) -> Prepared
-    needs { ftll.opencode.Network, std.sys.Fs, ftll.backend.Backend } fails { ftll.protocol.RpcError } {
+    needs { ftll.opencode.Network, std.sys.Fs, ftll.backend.Backend, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
     let .Some(agent) = worker.backend else { fail repair_error("OpenCode is unavailable") }
     let .Rewind(_,message) = job.edit else { fail move_conflict("Expected a rewind") }
     let _ = check_conversation(job,worker.limit)?
     let after = ftll.opencode.rewind_start(agent,job.session,message) catch { e => fail backend_error(e) }
-    .RewindReady(job.clone(),after)
+    let write: Option<RestoreWrite> = if job.restore is .Some(files) {
+        let ready = prepare_restore(worker.data,files) catch {
+            ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+            _ => fail move_conflict("Could not prepare this edit. Your files are unchanged.")
+        }
+        let .Pinned(pinned) = ready else { fail move_conflict("Choose files to restore.") }
+        .Some(move pinned)
+    } else { .None }
+    .RewindReady(job.clone(),after,move write)
 }
 
-priv fn apply_rewind(worker: Worker, plan: Rewind, resume: bool) -> Option<bool> needs { ftll.opencode.Network } {
-    let .Some(agent) = worker.backend else { return .None }
+priv fn apply_rewind(worker: Worker, plan: Rewind, resume: bool, write: Option<RestoreWrite>) -> RewindOutcome
+    needs { ftll.opencode.Network, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } {
+    let .Some(agent) = worker.backend else { return .Unconfirmed }
+    if !resume && write is .Some(files) {
+        let incomplete = false
+        if apply_rewind_restore(worker.data,files,mut incomplete) is .Err(error) {
+            return if incomplete { .Conflict } else { .Refused(move error) }
+        }
+    }
     let session = ftll.backend.SessionId { value: plan.session.clone() }
     let message = ftll.backend.MessageRef { value: plan.message.clone() }
-    try ftll.opencode.finish_rewind(agent,session,message,plan.after,resume)
+    let applied: Option<bool> = try ftll.opencode.finish_rewind(agent,session,message,plan.after,resume)
+    let .Some(confirmed) = applied else { return .Unconfirmed }
+    reconcile_files(worker.data,write,confirmed)
+}
+
+priv fn reconcile_files(data: str, write: Option<RestoreWrite>, applied: bool) -> RewindOutcome
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } {
+    if applied { return .Committed }
+    if write is .Some(files) && !rollback_restore(data,files) { return .Conflict }
+    .Unchanged
 }

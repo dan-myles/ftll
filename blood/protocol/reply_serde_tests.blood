@@ -24,6 +24,7 @@ test "Rust Reply fixtures round trip" {
         r#"{"reply":"repo.pulled","pulled":{"branch":"sample","before":"sample","after":"sample"}}"#,
         r#"{"reply":"repo.restore_plan","plan":{"run":"sample","now":"sample","files":[],"more":1,"yours":1,"later_turns":1}}"#,
         r#"{"reply":"repo.restored","restored":{"files":1,"kept":"sample"}}"#,
+        r#"{"reply":"repo.last_restore","restored":{"files":1,"kept":"sample"}}"#,
         r#"{"reply":"repo.created","project":{"id":"sample","name":"sample","path":"sample","created_at":1,"sidebar":{"pinned":false,"archived":false,"scratch":false,"color":"mint"},"trust":"undecided"}}"#,
         r#"{"reply":"repo.published","url":"sample"}"#,
         r#"{"reply":"repo.publish_owners"}"#,

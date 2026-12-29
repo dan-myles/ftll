@@ -181,6 +181,16 @@ pub enum RepoCommand {
         run: RunId,
         expect: str,
     },
+    @std.Json(rename: "git.restore_edit") GitRestoreEdit {
+        thread: ThreadId,
+        run: RunId,
+        item: TurnItemId,
+        expect: str,
+        paths: Vec<str>,
+    },
+    @std.Json(rename: "git.last_restore") GitLastRestore {
+        thread: ThreadId,
+    },
     @std.Json(rename: "git.restore_undo") GitRestoreUndo {
         thread: ThreadId,
         kept: str,
@@ -232,6 +242,9 @@ pub enum RepoReply {
     },
     @std.Json(rename: "repo.restore_plan") RestorePlan {
         plan: RestorePlan,
+    },
+    @std.Json(rename: "repo.last_restore") LastRestore {
+        restored: Option<Restored>,
     },
     @std.Json(rename: "repo.restored") Restored {
         restored: Restored,
@@ -379,7 +392,7 @@ pub fn RepoCommand.is_read(command: RepoCommand) -> bool {
         .ScriptsList { .. } => true,
         .CloneList { .. } => true,
         .CloneRepos { .. } => true,
-        .GitRestorePlan { .. } => true,
+        .GitRestorePlan { .. } | .GitLastRestore { .. } => true,
         .GitPublishOwners { .. } => true,
         .GitHookPreview { .. } => true,
         _ => false,
@@ -411,6 +424,7 @@ pub fn RepoCommand.target(command: RepoCommand) -> RepoTarget {
         .GitPull { thread } => .Thread(ThreadId { value: thread.value.clone() }),
         .GitRestorePlan { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
         .GitRestore { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
+        .GitRestoreEdit { thread, .. } | .GitLastRestore { thread } => .Thread(thread.clone()),
         .GitRestoreUndo { thread, .. } => .Thread(ThreadId { value: thread.value.clone() }),
         .GitHookPreview { hooks, .. } => match hooks.thread {
             .Some(thread) => .Thread(ThreadId { value: thread.value.clone() }),

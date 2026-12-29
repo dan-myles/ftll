@@ -285,7 +285,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         .Import(serial, preview) => side_import_preview(mut app, serial, preview)
         .Reply(serial, reply) => {
             if edit_file_reply(mut app,serial,.Some(reply)) { return }
-            if finish_rewind(mut app, serial, reply is .Core(.Accepted), "") { return }
+            if finish_rewind(mut app, serial, .Some(reply), "") { return }
             if app.side.regenerating.remove(serial) {
                 if app.side.title_request is .Some((request, _)) && serial == request { app.side.title_request = .None }
                 return
@@ -373,7 +373,7 @@ priv fn side_area_receive(mut app: App, input: AreaInput) {
         }
         .Failed(serial, reason) => {
             if edit_file_reply(mut app,serial,.None) { return }
-            if finish_rewind(mut app, serial, false, reason) { return }
+            if finish_rewind(mut app, serial, .None, reason) { return }
             if app.side.regenerating.remove(serial) {
                 let .Some((request, target)) = app.side.title_request else { return }
                 if serial != request { return }

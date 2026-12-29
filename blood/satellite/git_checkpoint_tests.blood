@@ -52,6 +52,9 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
             observe_commits(mut scheduler,db,0,0)?
             let .Some(first) = scheduler.captures.pop_front() else { fail ftll.store.Error.Invalid }
             save_capture(db,first,capture_workspace(tmp.path(),first,query)?)?
+            std.sys.write_text("$dir/committed","between opening and sending\n")?
+            let _ = ftll.worktree.commit_all(dir,"Before sending","")?
+            std.sys.write_text("$dir/untracked","not staged\n")?
             let seq = db.last_seq()?
             let edit = prepared(db)?
             edit.run = run.clone()
@@ -145,6 +148,16 @@ test "Restore keeps hand edits after idle and manual summaries and read-only tur
         let command = GitCapture { thread: thread.clone(), seq: db.last_seq()?, run: .Some(shell.run.id.clone()) }
         save_capture(db,command,capture_workspace(tmp.path(),command,query)?)?
         assert restore_preview(tmp.path(),db,last.run)?.files[0].yours
+        let request = ftll.protocol.RequestId { value: "restore-first" }
+        let call = MachineCall { peer: .Client, request, command: .Repo(.GitRestore {
+            thread, run: run.id.clone(), expect: ftll.worktree.capture(dir)?, paths: .None }) }
+        let .Restore(first) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        let .Pinned(write) = prepare_restore(tmp.path(),first)? else { fail ftll.store.Error.Invalid }
+        journal_restore(db,call.request,write,17)?
+        let _ = apply_restore(tmp.path(),write)?
+        assert std.sys.Fs.read_text("$dir/README")? == "base\n"
+        assert std.sys.Fs.read_text("$dir/committed")? == "between opening and sending\n"
+        assert std.sys.Fs.read_text("$dir/untracked")? == "not staged\n"
     }
 }
 
