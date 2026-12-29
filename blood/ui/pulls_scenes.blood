@@ -17,7 +17,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         "github-tour" => "pulls-tour",
         "github-guide" => "pulls-guide",
         "github-stack" => "pulls-stack",
-        "autopilot-ready" | "autopilot-paused" | "autopilot-off" | "autopilot-needs-you" | "autopilot-waiting" => "autopilot-working",
+        "autopilot-settings" | "autopilot-ready" | "autopilot-paused" | "autopilot-off" | "autopilot-needs-you" | "autopilot-waiting" => "autopilot-working",
         "issues-close" => "issues",
         "state-issues-filtered" | "state-issues-empty" | "state-pulls-filtered" => "state-pulls-empty",
         _ => scene_name.clone()
@@ -139,7 +139,11 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
             ]
         }
         "autopilot-working" => {
-            app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 96, url: "", state: .Open, checks: .Passing, review: .Approved, title: "Hub overview counts" })
+            let .Some(linked) = linked_scene("git-pr-tab", dark) else { return .None }
+            app = move linked
+            app.git.reviews.number = 128
+            app.git.workspace.linked = .Some(ftll.protocol.ThreadPr { number: 128, url: "https://github.com/you/ftll/pull/128", state: .Open,
+                head: "ftll/outbox-answers", base: "main", checks: .Pending, review: .None, title: "Deliver answers through the outbox" })
             app.git.admin = true
             app.git.reviews.tab = .Autopilot
             let state: ftll.protocol.autopilot.State = match scene_name {
@@ -152,13 +156,14 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
                 .NeedsYou => "Review the open decisions in Construct", .Working => "Reviewing feedback on the totals migration"
             }
             app.git.reviews.pilot = .Some(ftll.protocol.autopilot.Status {
-                thread: app.thread.clone(), number: 96, state, summary,
+                thread: app.thread.clone(), number: 128, state, summary,
                 limits: ftll.protocol.autopilot.Limits { attempts: 3, tokens: 200000 }, spent: 54000, turns: 1, merge_when_ready: false,
                 globally_paused: false, chief_paused: false, paused: state == .Paused, conflicts: false, risky: false, passed: 2, checks: 2
             })
         }
         _ => ()
     }
+    if scene_name == "autopilot-settings" { pilot_update(mut app, .Settings) }
     if scene_name == "github-review" {
         app.git.reviews.body = "The migration is separate now."
         review_update(mut app, .Verdict(.Approve))

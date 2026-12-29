@@ -115,6 +115,8 @@ pub enum Msg {
     Edge
     Activate(Point)
     Release
+    FocusHistory
+    LeaveHistory
     Latest
     ScrollHistory(f32)
     Scroll { dy: f32, height: f32 }
@@ -311,6 +313,13 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             app.transcript.edge = 0.0
         }
         .Release => { app.transcript.dragging = false; app.transcript.edge = 0.0 }
+        .FocusHistory => {
+            app.transcript.keyboard_focus = !app.transcript.keyboard_focus
+            if app.transcript.keyboard_focus {
+                cmds.focus(thread_body(app, ui.key("page").child("layers").child("shell").child("thread")).child("history").child("viewport"))
+            } else { cmds.focus(composer_field(app)) }
+        }
+        .LeaveHistory => app.transcript.keyboard_focus = false
         .Latest => {
             app.transcript.follow = true
             app.transcript.scroll = app.transcript.bottom()
@@ -488,6 +497,10 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
         v.stack("layers", ui.Box.fill()) { mut v =>
             let root = v.scope_id()
             command_keys(app, mut v, root)
+            if app.nav.page.is_none() && app.nav.sheet.is_none() && !app.palette.open && app.review.is_none() && app.models.picker == .Closed && app.side.menu == .None {
+                v.key(.F { n: 6 }, ui.Mods {}, .FocusHistory)
+                v.key(.F { n: 6 }, ui.Mods { shift: true }, .FocusHistory)
+            }
             if !app.palette.open && app.review.is_none() && app.find.open {
                 v.key(.Escape, ui.Mods {}, .FindClose)
                 v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))

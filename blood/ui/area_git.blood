@@ -330,6 +330,7 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         .Failed(id, _) if app.git.sending_comments.contains(id) => git_comments_received(mut app.git, id, false)
         .Feed(id, .Plain(.Fleet { value })) if id == app.git.fleet && id != 0 => {
             app.git.admin = value.admin
+            if !value.admin { app.git.reviews.pilot_draft = .None }
             if !value.admin && app.git.proposal is .Some(p) && p.command is .Autopilot(a) && (a is .Configure || a is .PauseAll) {
                 app.git.proposal = .None
                 app.git.error = "Your permissions changed. Refresh Autopilot."
@@ -420,6 +421,10 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(id, reply) if app.git.pending == .Some(id) => {
             app.git.pending = .None
+            if reply is .Autopilot || app.git.sent is .Some(.Autopilot(_)) {
+                pulls_reply(mut app, reply)
+                return
+            }
             if linked_reply(mut app, id, reply) { return }
             match reply {
                 _ if app.git.screen == .Pulls => {

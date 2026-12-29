@@ -121,7 +121,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
         .Initialize(project) => {
             let .Some(i) = app.side.list.project_index.lookup(project) else { return }
             if app.side.list.projects[i].git != .Some(false) { return }
-            let _ = area_request(mut app, .Hub, .Repo(.GitInit { project: move project }))
+            open_folder(mut app, move project, mut cmds)
         }
         .Retry => {
             app.hub.contact_due = 0

@@ -36,6 +36,7 @@ pub struct Reviews {
     label: str = ""
     reply: Option<u64> = .None
     verifying: Option<ftll.protocol.PullsAct> = .None
+    pilot_draft: Option<ftll.protocol.autopilot.Status> = .None
     pilot: Option<ftll.protocol.autopilot.Status> = .None
     merge: bool = false
     delete_branch: bool = false

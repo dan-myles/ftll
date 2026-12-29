@@ -153,7 +153,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Browse(action) => browse(mut app, move action, mut cmds)
         .Command(_) => cmds.send(.Navigate(Route { area: .Files, path: "inbox" }))
         .Open(route) => {
-            if route.path == "image" || route.path == "recover" { return }
+            if route.path == "image" || route.path == "init" || route.path == "recover" { return }
             if route.path == "trust" {
                 app.serial += 1
                 app.files.trust = .Some(TrustReview { serial: app.serial, thread: app.thread.clone(), project: app.project_id.clone(),

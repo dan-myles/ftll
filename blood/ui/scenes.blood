@@ -32,11 +32,20 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    if name == "repo-folder" {
+        let app = scene("home", dark)?
+        let i = app.side.list.project_index.lookup(app.project_id)?
+        app.side.list.projects[i].git = .Some(false)
+        let cmds = ui.Cmds.new<Msg>()
+        side_area_update(mut app, .New(i, false), mut cmds)
+        return .Some(move app)
+    }
     if name == "project-setup" || name == "fork-link" || name == "side-chat" || name == "side-nested" { return sample_fork(name, dark) }
     if name == "review-comments" { return sample_review_comments(dark) }
     if name == "git-grouped" || name == "git-workspace-menu" { return workspace_sample(name, dark) }
     if name == "requests-resolved" { return answered_sample(dark) }
     let source = match name {
+        "focus-transcript" => "diagrams",
         "mode-picker" => "approval-command",
         "state-commander-only" => "state-machines-loading",
         "image-zoom" | "image-pixels" => "sent-images",
@@ -49,6 +58,10 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         _ => name.clone()
     }
     let app = scripted_scene(source, dark)?
+    if name == "focus-transcript" {
+        app.sidebar = false
+        app.transcript.keyboard_focus = true
+    }
     if name == "image-zoom" || name == "image-pixels" {
         let file = app.transcript.messages[0].blocks[0].files[1]
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "image" })

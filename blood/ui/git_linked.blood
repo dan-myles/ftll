@@ -175,6 +175,10 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
     let w = app.git.workspace
     let .Some(pr) = w.linked else { linked_empty(app, mut v); return }
     v.scroll("linked", git_stack()) { mut v =>
+        if app.git.admin && pilot_linked(app.git) && app.git.reviews.pilot_draft is .Some(draft) {
+            pilot_options(mut v, t, draft)
+            return
+        }
         v.row("state", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.icon(mut v, "pr", ftll.design.GLYPH_GIT_PULL_REQUEST, t.ok)
             ftll.design.label(mut v, t, "state", review_state(pr.state), ftll.design.TEXT_UI_STRONG, if pr.state == .Open { t.ok } else { t.ink2 })
@@ -230,7 +234,10 @@ fn linked_panel(app: App, mut v: ui.View<Msg>) {
             git_button(mut v, t, "unlink", "Unlink", .Linked(.Unlink))
         }
         if !pr.watch && pr.state.is_open() && pr.url.starts_with("https://github.com/") {
-            ftll.design.button(mut v, t, "pilot", "Autopilot settings", .Navigate(Route { area: .Git, path: "pilot-pr/${pr.number}" }))
+            if pilot_linked(app.git) && app.git.reviews.pilot is .Some(status) && status.thread == app.thread && status.number == pr.number {
+                ftll.design.rule(mut v, t, "pilot-rule")
+                pilot_view(app, mut v)
+            } else { git_button(mut v, t, "pilot", "Autopilot", .Review(.Pilot(.Refresh))) }
         }
     }
     ftll.design.rule(mut v, t, "footer")

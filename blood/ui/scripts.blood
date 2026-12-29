@@ -19,6 +19,7 @@ priv struct ScriptPanel {
     repos: Vec<ftll.protocol.HostRepo> = []
     choosing: bool = false
     filter: str = ""
+    folder: Option<ftll.protocol.ProjectId> = .None
     init: bool = false
     clones: Vec<ftll.protocol.CloneJob> = []
     cloning: bool = false
@@ -47,6 +48,13 @@ pub enum ScriptAction {
     Init(ftll.protocol.ProjectId)
     Initialize(ftll.protocol.ProjectId)
     Poll
+}
+
+priv fn open_folder(mut app: App, move project: ftll.protocol.ProjectId, mut cmds: ui.Cmds<Msg>) {
+    app.side.menu = .None
+    app.side.list.release_order()
+    app.files.scripts = ScriptPanel { revision: app.files.scripts.revision + 1, thread: app.thread.value.clone(), folder: .Some(move project) }
+    navigate(mut app, Route { area: .Files, place: .Sheet, path: "init" }, mut cmds)
 }
 
 priv fn script_turn(s: ScriptPanel) -> Option<ftll.protocol.RunId> {
@@ -105,6 +113,17 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
             .CloneList { machine }
         }
         .Init(project) if project == app.project_id => { app.files.scripts.init = true; return }
+        .Initialize(project) if app.files.scripts.folder == .Some(project.clone()) => {
+            let .Some(i) = app.side.list.project_index.lookup(project) else { return }
+            if app.side.list.projects[i].git != .Some(false) { app.files.scripts.note = "This folder has changed. Open it again."; return }
+            let url = app.files.scripts.url.trim()
+            let remote = ftll.protocol.github_url(url)
+            if !url.is_empty() && !(remote is .Some(target) && ftll.protocol.RepoKey.remote(target).is_some()) {
+                app.files.scripts.note = "Enter a valid origin or leave it blank."
+                return
+            }
+            .GitInit { project: project.clone(), remote: move remote }
+        }
         .Initialize(project) if project == app.project_id && app.files.scripts.init => {
             app.files.scripts.init = false
             .GitInit { project: project.clone() }
@@ -203,6 +222,10 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
                 else { app.files.scripts.note.push(". Thread or draft changed. Conversation kept.") }
             }
         }
+        .Core(.Accepted) if app.files.scripts.folder.is_some() => {
+            app.files.scripts.folder = .None
+            if app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "init" { app.nav.sheet = .None }
+        }
         .Core(.Accepted) => {
             if app.files.scripts.cloning { let machine = app.files.scripts.machine.clone(); script_request(mut app, .CloneList { machine }) }
             else { let thread = app.thread.clone(); script_request(mut app, .ScriptsList { thread }) }
@@ -215,6 +238,24 @@ priv fn script_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let state = app.files.scripts
     let rev = state.revision
+    if state.folder is .Some(project) {
+        let .Some(i) = app.side.list.project_index.lookup(project) else { return }
+        let name = app.side.list.projects[i].name
+        v.col("folder", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
+            ftll.design.heading(mut v, t, "title", "Not a git repo")
+            ftll.design.paragraph(mut v, t, "detail", "Initialize Git in $name to start new threads. Other machines can clone it once you push to the origin.", t.ink2)
+            ftll.design.label(mut v, t, "label", "Origin (optional)", ftll.design.TEXT_UI, t.ink2)
+            ftll.design.field(mut v, t, "origin", "https://github.com/owner/repo or owner/repo", state.url, |move text| .Files(.Script(rev, .URL(move text))))
+            if !state.note.is_empty() { ftll.design.paragraph(mut v, t, "note", state.note, t.failure) }
+            v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "cancel", "Cancel", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet, hint: "esc" })
+                if state.pending.is_none() {
+                    ftll.design.button(mut v, t, "init", "Make it a repo", .Files(.Script(rev, .Initialize(project.clone()))), ftll.design.Button { tone: .Primary })
+                } else { ftll.design.label(mut v, t, "busy", "Initializing…", ftll.design.TEXT_UI, t.ink2) }
+            }
+        }
+        return
+    }
     v.col("scripts", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X5) }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.heading(mut v, t, "title", if state.cloning { "Clone repository" } else if state.review.is_some() { "Restore files" } else { "Scripts" })

@@ -55,6 +55,7 @@ pub struct Message {
 
 pub struct Transcript {
     steps: Map<ftll.protocol.TurnItemId, StepLocation> = Map.new()
+    keyboard_focus: bool = false
     inherited: u64 = 0
     split: bool = false
     past_scroll: i64 = 0

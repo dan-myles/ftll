@@ -44,6 +44,16 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
 
 priv fn input(t: Transcript, e: ui.InputEvent, history: bool) -> ui.Reply<Msg> {
     if t.split && !history && t.floor() >= t.heights.total() && !t.dragging { return .Pass }
+    if !history && t.keyboard_focus {
+        match e.kind {
+            .Blur => return .Send(.LeaveHistory)
+            .Key { key: .PageUp, .. } => return .Send(.Scroll { dy: -e.rect.h * 0.9, height: e.rect.h })
+            .Key { key: .PageDown, .. } => return .Send(.Scroll { dy: e.rect.h * 0.9, height: e.rect.h })
+            .Key { key: .End, .. } => return .Send(.Latest)
+            .Key { key: .Home, .. } => return .Send(.Scroll { dy: -ui.engine.points(t.scroll), height: e.rect.h })
+            _ => ()
+        }
+    }
     if !history && t.decision_height > 0 && !t.dragging && t.scroll + ui.engine.units(e.y) >= t.heights.total() {
         if e.kind is .Wheel { dy, .. } { return .Send(.Scroll { dy, height: e.rect.h }) }
         return .Pass
@@ -238,7 +248,8 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
 
 pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
     let t = app.transcript
-    v.col("viewport", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    let style = ui.Style { clip_children: true, border: if !history && t.keyboard_focus { .Some(app.theme.action) } else { .None }, border_w: if !history && t.keyboard_focus { 2.0 } else { 0.0 } }
+    v.col("viewport", ui.Box { h: .Fill, style: v.style(style) }) { mut v =>
         let scroll = if history { t.past_scroll } else { t.scroll }
         let height = if history { t.past_height } else { t.height }
         if height <= 0.0 { return }

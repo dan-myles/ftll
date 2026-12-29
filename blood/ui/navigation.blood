@@ -92,7 +92,7 @@ priv fn area_overlay(app: App, mut v: ui.View<Msg>) {
             let setup = route.area == .Machines && !app.machines.setup_id.is_empty()
             let radius = if setup { ftll.design.BRAND_RADIUS_SHEET } else { ftll.design.RADIUS_FLOAT }
             let surface = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float, radius) })
-            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if setup { 576.0 } else if popover { 404.0 } else if route.area == .Machines && route.path == "connect" { 560.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
+            v.col("content", ui.Box { h: if panel { .Fill } else { .Hug }, max_h: v.height(), max_w: if route.area == .Files && route.path == "init" { 524.0 } else if setup { 576.0 } else if popover { 404.0 } else if route.area == .Machines && route.path == "connect" { 560.0 } else if panel { ftll.design.SIZE_PANEL } else if route.area == .Git { 566.0 } else { ftll.design.SIZE_PALETTE }, style: surface }) { mut v =>
                 area_draw(app, mut v, route)
             }
         }
