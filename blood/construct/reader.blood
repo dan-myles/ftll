@@ -24,6 +24,7 @@ priv enum LaneOp {
     Collect(u64)
     Pin
     Health
+    Load
     Route
     PageNetwork
     Network(u64)

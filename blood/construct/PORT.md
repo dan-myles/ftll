@@ -76,10 +76,10 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `server/screens.rs` | [relay_lanes.blood](relay_lanes.blood) | Screen and scene tickets, credit, input scopes and closure. |
 | `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell, thread and Chief canvas snapshots and replay. Live fanout, [event decoration](placement.blood) and [live Git relay](streams.blood). |
 | `server/terminals.rs` | [relay_lanes.blood](relay_lanes.blood) | Terminal requests, attachment relay, read-only input filtering and half-close. |
-| `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. Downstream notifications, MCP and thread policy remain. |
+| `settings/mod.rs` | [settings.blood](settings.blood) | Get, set and pairing duties. [MCP assignments](../loadouts/settings.blood) use loadout revisions. Downstream notifications and thread policy remain. |
 | `settings/store.rs` | [settings.blood](settings.blood), [settings_tests.blood](settings_tests.blood) | Values, revisions, receipts and expiry. |
 | `settings/usage.rs` | [reports.blood](reports.blood) | Local calendar ranges, totals and price overrides. Deadline checked between queries. |
-| `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | [Atomic pin and switch](transfer.blood), [restartable driver](transfer_driver.blood), verified blob lanes and durable release or rollback. Automatic repository checkout and retargeting live Git streams remain. |
+| `transfer.rs` | [schema.blood](schema.blood), [mirror.blood](mirror.blood), [queue.blood](queue.blood) | [Atomic pin and switch](transfer.blood), [restartable driver](transfer_driver.blood), verified blob lanes and durable release or rollback. [Git subscriptions](streams.blood) follow the committed holder. Automatic repository checkout remains. |
 | `update.rs` | [update_commands.blood](update_commands.blood) | Status, check, now, fleet, logs, retry and signed satellite updates. The signed app archive must contain the same executable digest as this Construct. No unsigned local build offers. OpenCode forwarded to the satellite. CLI dispatch is wired. Self-install stays disabled until the host verifies service ownership and provides restart recovery. |
 | `wake.rs` | [wake.blood](wake.blood) | Wake planning, deduplication and retry helper. A standalone probe verified duplicate suppression and retry delay. Feature schedulers still run independently. |
 

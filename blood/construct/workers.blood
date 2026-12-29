@@ -284,7 +284,10 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
                 for job in running.keys_view() {
                     if running.lookup(job) == .Some(done.stamp) { finished = .Some(job.clone()); break }
                 }
-                if finished is .Some(key) { let _ = running.remove(key) }
+                if finished is .Some(key) {
+                    let _ = running.remove(key)
+                    if key.0 == "" { follow_move(mut state,db,key.1)? }
+                }
             }
             if done.refresh { state.fleet = .None; state.revision += 1 }
             if done.notice { continue }

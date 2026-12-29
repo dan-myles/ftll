@@ -35,11 +35,21 @@ test "a move pins its source until the mirrored switch and queues cleanup once a
         let _ = mirror.execute("INSERT INTO threads VALUES('t','p',0,?1)",[.Text(std.json.encode(thread))])?
         let .Some(before) = holder(db,dir,"t")? else { fail ftll.store.Error.Invalid }
         assert before.machine == "a"
+        let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
+        let name = ftll.protocol.RequestId { value: "updates" }
+        state.streams.push(StreamRelay { client: 7, name: name.clone(), upstream: name.clone(), generation: 2, machine: "a", command: .SubscribeLive { thread: thread.id.clone() }, request: .None })
+        follow_move(mut state,db,"t")?
+        assert state.streams.len() == 1
         assert save_move(db,dir,ready,cleaning.clone(),.None)?
         let reopened = ftll.store.connect(path,false)?
         defer ftll.store.close(move reopened)
         let .Some(after) = holder(reopened,dir,"t")? else { fail ftll.store.Error.Invalid }
         assert after.machine == "b"
+        follow_move(mut state,reopened,"t")?
+        follow_move(mut state,reopened,"t")?
+        assert state.streams.len() == 2
+        assert state.streams[0].cancelled
+        assert state.streams[1].machine == "b" && state.streams[1].name == name
         let .Some(last) = move_row(reopened,"t")? else { fail ftll.store.Error.Invalid }
         cleaning.step = .Done
         assert save_move(reopened,dir,last,cleaning.clone(),.None)?

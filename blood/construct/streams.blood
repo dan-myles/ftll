@@ -66,6 +66,23 @@ priv fn follow_live(mut state: Broker, db: ftll.store.Db, dir: str, client: u64,
     state.streams.push(StreamRelay { client, name: sub.id.clone(), upstream, generation, machine: target.machine.clone(), command, request: .None })
 }
 
+priv fn follow_move(mut state: Broker, db: ftll.store.Db, thread: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(machine) = db.optional("SELECT mirrors.machine FROM transfer_moves JOIN mirrors ON mirrors.log=transfer_moves.holder WHERE transfer_moves.thread=?1",[.Text(thread.clone())])? else { return }
+    for i in 0..state.streams.len() {
+        let sub = state.streams[i]
+        if sub.done || sub.cancelled || sub.machine == machine { continue }
+        let .SubscribeLive { thread: watched } = sub.command else { continue }
+        if watched.value != thread { continue }
+        state.revision += 1
+        let upstream = ftll.protocol.RequestId { value: "live:${sub.client}:${state.revision}:0" }
+        let next = StreamRelay { client: sub.client, name: sub.name.clone(), upstream, generation: 0, machine: machine.clone(), command: sub.command.clone(), request: .None }
+        state.streams[i].items.clear()
+        state.streams[i].cancelled = true
+        state.streams.push(move next)
+        state.pump = true
+    }
+}
+
 priv fn stream_lost(mut sub: StreamRelay) {
     if sub.command is .SubscribeLive { .. } {
         sub.generation = 0

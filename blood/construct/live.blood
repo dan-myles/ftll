@@ -127,6 +127,11 @@ pub fn Live.route(live: Live, machine: str) -> Option<ftll.protocol.machine.Rout
     std.json.decode_bytes<Option<ftll.protocol.machine.Route>>(bytes) catch { _ => fail offline() }
 }
 
+pub fn Live.load(live: Live, machine: str) -> Option<ftll.protocol.machine.Load> needs { std.sys.Clock } fails { Rejected } {
+    let bytes = exchange(live,.None,.Load,.None,.Some(machine.clone()),[],5000)?
+    std.json.decode_bytes<Option<ftll.protocol.machine.Load>>(bytes) catch { _ => fail offline() }
+}
+
 pub fn Live.health(live: Live, machine: str) -> Option<ftll.protocol.machine.BackendHealth> needs { std.sys.Clock } fails { Rejected } {
     let bytes = exchange(live,.None,.Health,.None,.Some(machine.clone()),[],5000)?
     std.json.decode_bytes<Option<ftll.protocol.machine.BackendHealth>>(bytes) catch { _ => fail offline() }
@@ -177,13 +182,17 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
         if call.tail.is_some() { tails.push(move call); continue }
         if call.io is .Network(_) | .Remirror(_) | .PageNetwork { dispatch_machine(db,listener,mut state,move call); continue }
         if call.io is .Approved { dispatch_approval(db, listener, move call); continue }
-        if call.io is .Health | .Route {
+        if call.io is .Health | .Route | .Load {
             let json = "null"
             if call.machine is .Some(name) && state.feeds.links.lookup(name) is .Some(generation)
                 && (call.generation.is_none() || call.generation == .Some(generation))
                 && current_link(state,generation) is .Some(slot) && still_active(db,state,slot)
                 && listener.reports.get_view(name) is .Some(report) {
-                json = if call.io is .Health { std.json.encode(report.backend) } else { std.json.encode(report.route) }
+                json = match call.io {
+                    .Health => std.json.encode(report.backend)
+                    .Load => std.json.encode(report.load)
+                    _ => std.json.encode(report.route)
+                }
             }
             let LiveCall { answer, .. } = move call
             finish_live(move answer,.Ok(std.bytes.of_str(json)))
