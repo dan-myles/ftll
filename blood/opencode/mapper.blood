@@ -31,6 +31,8 @@ priv struct Tool {
 }
 
 pub struct Tracker {
+    priv context: str = "",
+    priv context_revision: u64 = 0,
     pub root: str,
     pub restricted: bool,
     pub mark: Option<str> = .None,

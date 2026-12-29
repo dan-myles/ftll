@@ -451,6 +451,8 @@ pub fn watch_client(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
         for key in state.tracked.keys() {
             if key.starts_with(RESTRICTED) != restricted { continue }
             if state.tracked.remove(key) is .Some(t) {
+                t.context = ""
+                t.context_revision += 1
                 t.restart_pending = !t.queued.is_empty()
                 t.uncertain_stop = false
                 state.tracked.insert(key.clone(), move t)

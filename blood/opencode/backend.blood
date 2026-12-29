@@ -158,6 +158,16 @@ priv fn stop_deadline(now: u64, until: u64) fails { ftll.backend.BackendError } 
     }
 }
 
+priv fn invalidate_context(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId) {
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        if state.tracked.remove(session.value) is .Some(t) {
+            t.context = ""
+            t.context_revision += 1
+            state.tracked.insert(session.value.clone(), move t)
+        }
+    }
+}
+
 priv fn await_stop(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId)
     needs { std.sys.Clock } fails { ftll.backend.BackendError } {
     let until = std.sys.Clock.now() + WAIT_NS
@@ -403,6 +413,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn prepare_session(session: ftll.backend.SessionId) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
+        invalidate_context(shared, session)
         set_rules(r.api, r.id, fixed_rules()) catch {
             Error.Http(404) => fail .UnknownSession(session.clone()),
             e => fail backend_error(e),
@@ -509,11 +520,38 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn set_context(session: ftll.backend.SessionId, context: Option<ftll.protocol.hub.project.Context>) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
+        let hash = std.crypto.Sha256.new()
+        if context is .Some(value) {
+            digest_part(mut hash, std.json.encode(value.role))
+            digest_part(mut hash, value.text)
+        }
+        let wanted = std.enc.hex_str(hash.finish())
+        let revision: Option<u64> = std.sync.Shared.with_mutex(shared) { mut state =>
+            let .Some(t) = state.tracked.remove(session.value) else { return .Some(0) }
+            let unchanged = t.context == wanted
+            if !unchanged {
+                t.context = ""
+                t.context_revision += 1
+            }
+            let revision = t.context_revision
+            state.tracked.insert(session.value.clone(), move t)
+            if unchanged { .None } else { .Some(revision) }
+        }
+        let .Some(ticket) = revision else { return }
         ftll.opencode.set_context(r.api, r.id, context) catch { e => fail backend_error(e) }
+        if ticket == 0 { return }
+        std.sync.Shared.with_mutex(shared) { mut state =>
+            if state.tracked.remove(session.value) is .Some(t) {
+                if t.context_revision == ticket { t.context = wanted.clone() }
+                else { t.context = "" }
+                state.tracked.insert(session.value.clone(), move t)
+            }
+        }
     }
 
     fn configure(session: ftll.backend.SessionId, config: ftll.backend.SessionUpdate) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
+        if config is .Worktree { .. } { invalidate_context(shared, session) }
         ftll.opencode.configure(r.api, r.id, config) catch { e => fail backend_error(e) }
     }
 

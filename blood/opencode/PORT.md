@@ -118,3 +118,10 @@ FTLL_SMOKE_PORT to a free high loopback port. The check uses the free
 opencode/big-pickle model and writes sample.txt inside the temporary home.
 
 The check uses the HTTP client and the Backend service. Satellite integration is separate.
+
+A disposable OpenCode 2.4.6 session accepted a dream instruction. Repeating
+the same role and text succeeded with the API unreachable. Removing it failed
+while offline and succeeded after reconnection. The instruction list then
+omitted ftll-project. After prepare_session reset the rules, applying the
+same dream again restored both shell and edit denials. The tracker forgets
+confirmed context on server replacement and worktree changes too.
