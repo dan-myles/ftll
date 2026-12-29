@@ -1,0 +1,96 @@
+namespace ftll.worktree
+
+pub struct PullReport {
+    pub lines: Vec<str> = [],
+    pub marks: Vec<str> = [],
+}
+
+// Core commits marks together with a queued wake. A rerun has its own URL.
+pub fn report(page: ftll.protocol.PullsView, seen: Set<str>, since: i64) -> PullReport {
+    let result = PullReport {}
+    let key = "seen:${page.row.number}:"
+    let count: u64 = 0
+    for check in page.checks {
+        let url = check.url ?? ""
+        let mark = "${key}check:${check.name}|$url"
+        if check.outcome_ != .Failed || seen.contains(mark) { continue }
+        if count == 0 {
+            let on = if page.head_oid.is_empty() { "" } else { " on ${prefix(page.head_oid, 7)}" }
+            result.lines.push("- Checks failed$on:")
+        }
+        if count < 8 {
+            let link = if url.is_empty() { "" } else { " $url" }
+            result.lines.push("  - ${check.name}$link")
+        }
+        result.marks.push(mark)
+        count += 1
+    }
+    if count > 8 { result.lines.push("  - and ${count - 8} more") }
+    let lines: Vec<str> = []
+    count = 0
+    for note in page.remarks {
+        let mark = "${key}remark:${note.id}"
+        if note.at < since || (page.me.is_some() && note.author == page.me) || seen.contains(mark) { continue }
+        result.marks.push(mark)
+        count += 1
+        if count > 8 { continue }
+        let who = note.author ?? "someone"
+        let body = std.text.join(std.text.split_whitespace(note.body), " ")
+        if prefix(body, 400) != body { body = "${prefix(body, 397)}..." }
+        let state = match note.verdict {
+            .Some(.Approve) => "approved",
+            .Some(.RequestChanges) => "changes requested",
+            .Some(.Comment) => "commented",
+            .None => "",
+        }
+        let said = if body.is_empty() && !state.is_empty() { state.clone() }
+            else if state.is_empty() || state == "commented" { "\"$body\"" }
+            else { "\"$body\" ($state)" }
+        lines.push("  - $who: $said")
+    }
+    if count > 0 {
+        let noun = if count == 1 { "comment" } else { "comments" }
+        result.lines.push("- $count new $noun:")
+        for line in lines { result.lines.push(line.clone()) }
+        if count > 8 { result.lines.push("  - and ${count - 8} more") }
+    }
+    result
+}
+
+pub enum Refresh {
+    Read(ftll.protocol.PullsView),
+    Missing,
+    GatewayLimited,
+    RateLimited,
+    Failed,
+}
+
+@derive(Copy)
+pub struct PollState {
+    pub failures: u32 = 0,
+    pub pause_local: bool = false,
+}
+
+// Seconds until the next read. A managed gateway owns its own rate limit.
+pub fn PollState.delay(mut state: PollState, result: Refresh, now_ms: i64, thread_ms: i64) -> Option<u64> {
+    state.pause_local = false
+    match result {
+        .Read(page) => {
+            state.failures = 0
+            if page.row.state == .Merged { return .None }
+            let updated = if page.row.updated > 0 { page.row.updated } else { thread_ms }
+            let active = now_ms.saturating_sub(updated) < 1800000
+            for check in page.checks { if check.outcome_ == .Pending { active = true } }
+            let open = page.row.state == .Open || page.row.state == .Draft
+            .Some(if active && open { 60 } else { 300 })
+        },
+        .Missing => { state.failures = 0; .Some(900) },
+        .GatewayLimited => .Some(60),
+        .RateLimited => { state.pause_local = true; .Some(900) },
+        .Failed => {
+            let wait = std.num.min(900u64, 60u64 << std.num.min(16u32, state.failures).to_u64())
+            state.failures = state.failures.saturating_add(1)
+            .Some(wait)
+        },
+    }
+}

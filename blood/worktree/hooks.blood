@@ -62,7 +62,17 @@ priv fn add_hook(mut plan: Plan, mut hash: std.bytes.Bytes, name: str, content: 
 }
 
 priv fn hook_file(path: str, executable: bool) -> Option<Vec<u8>> needs { std.os.Libc } fails { std.os.Errno, Error } {
-    let fd = std.os.open(path, std.os.O_NONBLOCK | std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) catch {
+    let names = path.split("/")
+    let last = names.len() - 1
+    let parent = std.text.join(names.slice(0, last), "/")
+    let held = pin_cwd(parent) catch {
+        std.os.Errno { code } => {
+            if code == std.os.ENOENT { return .None }
+            fail std.os.Errno { code }
+        }
+    }
+    defer held.close_quiet()
+    let fd = held.open_at_bytes(names[last], std.os.O_NONBLOCK | std.os.O_RDONLY | std.os.O_CLOEXEC | std.os.o_nofollow(), 0) catch {
         std.os.Errno { code } => {
             if code == std.os.ENOENT || code == std.os.ENOTDIR { return .None }
             fail std.os.Errno { code }
@@ -110,7 +120,9 @@ pub fn inspect(dir: str, project: ftll.protocol.ProjectId, thread: Option<ftll.p
         let src = "$root/$event"
         let .Some(bytes) = hook_file(src, true)? else { continue }
         if std.text.from_utf8_lossy(bytes).trim().replace("\r\n", "\n") == "#!/usr/bin/env sh\n. \"$$(dirname \"$$0\")/h\"" {
-            for (source, dest) in [("$root/h", "hooks/h"), ("$root/../$event", event.clone())] {
+            let names = root.split("/")
+            let outer = std.text.join(names.slice(0, names.len() - 1), "/")
+            for (source, dest) in [("$root/h", "hooks/h"), ("$outer/$event", event.clone())] {
                 if hook_file(source, false)? is .Some(script) {
                     files.insert(dest.clone(), source.clone())
                     plan.snapshots.insert(dest.clone(), script.clone())

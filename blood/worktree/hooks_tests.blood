@@ -77,5 +77,9 @@ test "push approvals bind the destination, current hook bytes and configured com
         assert run_steps(dir, steps, mut done)? is .Complete
         assert done.pushed == .Some("origin/main") && done.commit.is_some()
         assert revision(dir, "@{u}")? == revision(dir, "HEAD")?
+        std.sys.Fs.rename("$dir/.checks", "$base/outside")?
+        std.os.symlink("$base/outside", "$dir/.checks")?
+        let unsafe_plan: Option<Plan> = try inspect(dir, id, .None, "origin/main")
+        assert unsafe_plan.is_none()
     }
 }
