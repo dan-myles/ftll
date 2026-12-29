@@ -48,6 +48,7 @@ priv linear struct SocketState {
 
 pub linear struct Host {
     priv poll: std.sys.Poller
+    priv extra: Vec<std.os.Fd>
     priv peers: Vec<SocketState>
     priv limits: HostLimits
     priv next: u64 = 1
@@ -60,7 +61,7 @@ pub fn Host.open(listener: std.os.Fd, limits: HostLimits) -> Host needs { std.sy
     let poll = std.sys.Poll.open()?
     errdefer { std.sys.Poll.close(mut poll) ?? () }
     std.sys.Poll.register_fd(mut poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
-    Host { poll, peers: Vec.new_linear<SocketState>(), limits }
+    Host { poll, peers: Vec.new_linear<SocketState>(), extra: Vec.new_linear<std.os.Fd>(), limits }
 }
 
 pub fn Host.waker(mut host: Host) -> std.sys.Waker fails { std.sys.IoError } {
@@ -74,7 +75,8 @@ priv fn dispose_peer(move peer: SocketState) needs { std.os.Libc, OpenSsl } {
 }
 
 pub fn Host.close(move host: Host) needs { std.sys.Poll, std.os.Libc, OpenSsl } {
-    let Host { poll, peers, .. } = host
+    let Host { poll, peers, extra, .. } = host
+    Vec.drain_with(move extra) { move fd => std.os.close_quiet(move fd) }
     std.sys.Poll.close(mut poll) ?? ()
     Vec.drain_with(move peers) { move peer => dispose_peer(move peer) }
 }
@@ -322,7 +324,7 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
     let deadline = until
     if host.retry_accept != 0 {
         if start >= host.retry_accept {
-            let registered: Option<()> = try std.sys.Poll.register_fd(mut host.poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))
+            let registered: Option<()> = try register_listeners(mut host, listener)
             host.retry_accept = if registered.is_some() { 0 } else { start + 250000000 }
         }
         if host.retry_accept != 0 { deadline = std.num.min(deadline, host.retry_accept) }
@@ -337,8 +339,11 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
     let _ = std.sys.Poll.wait(mut host.poll, mut host.ready, .Some(span))?
     let now = std.sys.Clock.now()
     let events: Vec<HostEvent> = []
-    let accept = false
-    for ev in host.ready { if ev.token.raw == 0 { accept = true } }
+    let listeners: Vec<u64> = []
+    for ev in host.ready {
+        if ev.token.raw == 0 { listeners.push(0) }
+        else if ev.token.raw > BRIDGE_FIRST && ev.token.raw <= BRIDGE_FIRST + host.extra.len() { listeners.push(ev.token.raw - BRIDGE_FIRST) }
+    }
     let i: u64 = 0
     while i < host.peers.len() {
         let id = host.peers[i].id
@@ -357,15 +362,16 @@ pub fn Host.wait(mut host: Host, listener: std.os.Fd, identity: ServerIdentity, 
             if peer.announced { events.push(.Left(id)) }
         } else { i += 1 }
     }
-    if accept && host.retry_accept == 0 {
+    for index in listeners {
+        if host.retry_accept != 0 { break }
         for _ in 0..64 {
-            let fd = std.os.accept_nonblocking(listener) catch {
+            let fd = accept_on(host, listener, index) catch {
                 std.os.Errno { code } => {
                     if code == std.os.EAGAIN { break }
                     if code != std.os.EMFILE && code != std.os.ENFILE && code != std.os.ENOBUFS && code != std.os.ENOMEM { continue }
                     // A queued connection keeps a level-triggered listener readable
                     // even at the descriptor limit. Let existing links drain first.
-                    std.sys.Poll.deregister_fd(mut host.poll, listener.borrow()) ?? ()
+                    pause_listeners(mut host, listener)
                     host.retry_accept = now + 250000000
                     break
                 }
@@ -429,7 +435,41 @@ pub fn Host.replace_listener(mut host: Host, mut socket: std.os.Fd, move new: st
     std.os.set_nonblocking(new)?
     std.sys.Poll.register_fd(mut host.poll, new.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
     if host.retry_accept == 0 { std.sys.Poll.deregister_fd(mut host.poll, socket.borrow()) ?? () }
-    host.retry_accept = 0
+    if host.retry_accept != 0 { std.sys.Poll.deregister_fd(mut host.poll, new.borrow()) ?? () }
     let old = std.mem.replace(mut socket, move new)
     std.os.close_quiet(move old)
+}
+
+priv fn accept_on(host: Host, listener: std.os.Fd, index: u64) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    if index == 0 { return std.os.accept_nonblocking(listener)? }
+    std.os.accept_nonblocking(host.extra[index-1])?
+}
+
+priv fn pause_listeners(mut host: Host, listener: std.os.Fd) needs { std.sys.Poll } {
+    std.sys.Poll.deregister_fd(mut host.poll, listener.borrow()) ?? ()
+    for fd in host.extra { std.sys.Poll.deregister_fd(mut host.poll, fd.borrow()) ?? () }
+}
+
+priv fn register_listeners(mut host: Host, listener: std.os.Fd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    errdefer pause_listeners(mut host, listener)
+    std.sys.Poll.register_fd(mut host.poll, listener.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+    for i in 0..host.extra.len() {
+        std.sys.Poll.register_fd(mut host.poll, host.extra[i].borrow(), std.sys.Token { raw: BRIDGE_FIRST + i + 1 }, std.sys.Interest.of(.Readable))?
+    }
+}
+
+pub fn Host.add_listener(mut host: Host, move extra: std.os.Fd) needs { std.os.Libc, std.sys.Poll } fails { std.os.Errno, std.sys.IoError } {
+    errdefer std.os.close_quiet(move extra)
+    std.os.set_nonblocking(extra)?
+    if host.retry_accept == 0 {
+        let token = std.sys.Token { raw: BRIDGE_FIRST + host.extra.len() + 1 }
+        std.sys.Poll.register_fd(mut host.poll, extra.borrow(), token, std.sys.Interest.of(.Readable))?
+    }
+    host.extra.push_linear(move extra)
+}
+
+pub fn Host.clear_listeners(mut host: Host) needs { std.os.Libc, std.sys.Poll } {
+    let extra = std.mem.replace(mut host.extra, Vec.new_linear<std.os.Fd>())
+    for fd in extra { std.sys.Poll.deregister_fd(mut host.poll, fd.borrow()) ?? () }
+    Vec.drain_with(move extra) { move fd => std.os.close_quiet(move fd) }
 }
