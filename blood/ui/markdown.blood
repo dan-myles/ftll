@@ -39,7 +39,7 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
         .Link { dest, safe, .. } => {
             state.start = line.text.len()
             let url = std.text.from_utf8_slice(dest) ?? ""
-            if safe || std.text.lower(url).starts_with("ftll://") { state.url = move url }
+            if safe || workspace_link(url).is_some() || std.text.lower(url).starts_with("ftll://") { state.url = move url }
         }
         .EndLink => {
             if !state.url.is_empty() {
@@ -50,7 +50,14 @@ priv fn inline_event(mut line: Line, mut state: InlineState, part: md.Inline) {
         .EndImage => ()
         .Text { text } => append_span(mut line, text, if !state.url.is_empty() { .Function } else if state.deleted > 0 { .Deletion }
             else if state.strong > 0 { .Keyword } else if state.emphasis > 0 { .Parameter } else { .Plain })
-        .Code { text } => append_span(mut line, text, .StringLit)
+        .Code { text } => {
+            let start = line.text.len()
+            let url = std.text.from_utf8_slice(text) ?? ""
+            if state.url.is_empty() && workspace_link(url).is_some() {
+                append_span(mut line, text, .Function)
+                line.links.push(Link { start, end: line.text.len(), url })
+            } else { append_span(mut line, text, .StringLit) }
+        }
         .Autolink { text, safe, .. } => {
             let start = line.text.len()
             append_span(mut line, text, .Function)

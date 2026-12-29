@@ -273,7 +273,8 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                         app.transcript.dragging = false
                         app.transcript.edge = 0.0
                         if std.text.lower(url).starts_with("ftll://") { follow_link(mut app, url) }
-                        else { app.url = .Some(move url) }
+                        else if workspace_link(url) is .Some(target) { follow_workspace(mut app, target, mut cmds) }
+                        else if !url.starts_with("file://") { app.url = .Some(move url) }
                         return
                     }
                 }

@@ -1,0 +1,78 @@
+namespace ftll.ui
+
+priv struct WorkspaceLink { path: str, line: u32 }
+
+priv fn link_number(text: str) -> Option<u32> {
+    let n = std.num.parse_u64(text) ?? 0
+    if n > 0 && n <= std.u32.MAX_U64 { .Some(n.to_u32()) } else { .None }
+}
+
+priv fn workspace_link(url: str) -> Option<WorkspaceLink> {
+    if url.is_empty() || url.len() > 400 || url.starts_with("-") { return .None }
+    let path = if url.starts_with("file://") { url[7..].clone() } else { url.clone() }
+    let line: u32 = 0
+    if (try path.split_once("#L")) is .Ok(anchor) {
+        line = link_number(anchor.after.split("-")[0]) ?? 0
+        path = anchor.before.clone()
+    }
+    for _ in 0..2 {
+        if (try std.text.rsplit_once(path, ":")) is .Ok(pair) && link_number(pair.after) is .Some(n) {
+            line = n
+            path = pair.before.clone()
+        } else { break }
+    }
+    let letter = false
+    for c in path.chars() {
+        if c == '/' { letter = false; continue }
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 128 { letter = true; continue }
+        if !(c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' || c == '+' || c == '@') { return .None }
+    }
+    if !letter { return .None }
+    if !path.contains("/") {
+        let .Ok(pair) = try std.text.rsplit_once(path, ".") else { return .None }
+        if pair.before.is_empty() || pair.after.is_empty() || pair.after.len() > 12 { return .None }
+        if path.starts_with("v") {
+            let version = true
+            for part in path[1..].clone().split(".") { let number: Option<u64> = try std.num.parse_u64(part); if number.is_none() { version = false; break } }
+            if version { return .None }
+        }
+    }
+    .Some(WorkspaceLink { path, line })
+}
+
+priv fn thread_folder(app: App) -> Option<str> {
+    let list = app.side.list
+    let .Some(i) = list.index.lookup(app.thread) else { return .None }
+    let row = list.rows[i].data
+    if row.workspace is .Some(work) { return .Some(work.path.clone()) }
+    let .Some(p) = list.project_index.lookup(row.project) else { return .None }
+    side_move_path(list.projects[p], row.machine)
+}
+
+// The satellite checks the actual checkout and symlinks on every read.
+priv fn relative_link(app: App, path: str) -> Option<str> {
+    let start: u64 = 0
+    if path.starts_with("/") {
+        let .Some(root) = thread_folder(app) else { return .None }
+        let prefix = if root.ends_with("/") { root.clone() } else { "$root/" }
+        if !path.starts_with(prefix) { return .None }
+        start = prefix.len()
+    }
+    let parts: Vec<str> = []
+    for part in path[start..].clone().split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            if (try parts.pop()).is_err() { return .None }
+        } else { parts.push(part.clone()) }
+    }
+    if parts.is_empty() { .None } else { .Some(std.text.join(parts, "/")) }
+}
+
+priv fn follow_workspace(mut app: App, target: WorkspaceLink, mut cmds: ui.Cmds<Msg>) {
+    let .Some(path) = relative_link(app, target.path) else {
+        app.problem = "That file is outside this workspace."
+        return
+    }
+    browse(mut app, .Linked(path, target.line), mut cmds)
+    cmds.send(.Navigate(Route { area: .Files, place: .Panel, path: "files" }))
+}

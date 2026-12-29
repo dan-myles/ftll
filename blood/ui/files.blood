@@ -68,6 +68,7 @@ priv struct Browser {
 }
 
 pub enum FileAction {
+    Linked(str, u32)
     Config(ftll.protocol.ThreadId, str)
     Folder(str)
     Grep
@@ -141,7 +142,7 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         stop_grep(mut app)
         let rev = app.files.browser.revision + 1
         app.files.browser = Browser { scope: .Some(scope.clone()), revision: rev }
-        if !(action is .Folder || action is .Grep || action is .Config) { return }
+        if !(action is .Folder || action is .Grep || action is .Config || action is .Linked) { return }
     }
     if action is .Zoom || action is .Disk || action is .Preview || action is .Edit || action is .Line || action is .Copy
         || action is .Save || action is .Discard || action is .Cancel || action is .Favorite || action is .Editors || action is .External {
@@ -185,6 +186,12 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
     }
     stop_grep(mut app)
     match move action {
+        .Linked(path, line) => {
+            browser_reset(mut app.files.browser, .Folder)
+            app.files.browser.line = line
+            app.files.browser.pending_path = path.clone()
+            file_query(mut app, .Read { scope, path })
+        }
         .Config(thread, path) if thread == app.thread && ftll.protocol.config_files().contains(path) => {
             browser_reset(mut app.files.browser, .Folder)
             app.files.browser.dir = ""
