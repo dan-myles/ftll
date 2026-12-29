@@ -2,6 +2,7 @@ namespace ftll.satellite
 
 priv struct FleetCache {
     labels: Option<str> = .None
+    commander: Option<u64> = .None
     refreshing: bool = false
     next: u64 = 0
 }
@@ -22,7 +23,5 @@ priv fn detected(mut run: Scheduler, listener: Listener, labels: Vec<ftll.protoc
     let raw = std.json.encode(ftll.protocol.machine.UplinkNotice.Labels { labels: labels.clone() })
     if run.fleet.labels == .Some(raw.clone()) { return }
     run.fleet.labels = .Some(move raw)
-    for slot in run.clients.keys_view() {
-        if run.clients.get_view(slot) is .Some(conn) && conn.peer == .Commander { publish_fleet(run.fleet,listener,slot)? }
-    }
+    if run.fleet.commander is .Some(slot) && run.clients.contains(slot) { publish_fleet(run.fleet,listener,slot)? }
 }
