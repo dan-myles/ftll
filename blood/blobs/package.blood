@@ -1,0 +1,4 @@
+Package {
+    name: "ftll.blobs"
+    deps: [Dep { name: "ftll.protocol" }]
+}

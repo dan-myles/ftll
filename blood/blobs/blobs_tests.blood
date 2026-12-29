@@ -1,0 +1,15 @@
+namespace ftll.blobs
+
+test "blob requests reject paths and require exactly 64 lowercase hex digits" {
+    let good = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    let short = good[0..63]
+    for name in [good.clone(),"../../etc/passwd","/etc/passwd","..",".","","tmp","../${good[0..61]}","$short/","$short\\","$short\0",good.replace("a","A"),"${good}a",short.clone()] {
+        let encoded = std.json.encode(name)
+        for line in ["{\"kind\":\"blob_get\",\"blob\":$encoded}","{\"kind\":\"blob_put\",\"blob\":$encoded,\"size\":3,\"ticket\":{\"lane\":5,\"kind\":\"blob\",\"size\":3,\"route\":\"link\"}}"] {
+            assert (try ftll.protocol.decode<ftll.protocol.Request>(line)).is_ok() == (name == good)
+        }
+    }
+    let .Some(id) = ftll.protocol.BlobId.parse(good) else { fail Error.Invalid }
+    let b = Blobs { dir: "data" }
+    assert b.path(id) == "data/$good"
+}

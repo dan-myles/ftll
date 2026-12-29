@@ -1,0 +1,105 @@
+namespace ftll.blobs
+
+pub service Transfer {
+    fn accept(ticket: ftll.protocol.LaneTicket) fails { Error }
+    fn offer(size: u64) -> ftll.protocol.LaneTicket fails { Error }
+    fn receive(lane: ftll.protocol.LaneId, deadline: u64) -> Option<Vec<u8>> fails { Error }
+    fn send(lane: ftll.protocol.LaneId, data: [u8], deadline: u64) fails { Error }
+    fn finish(lane: ftll.protocol.LaneId) fails { Error }
+    fn reset(lane: ftll.protocol.LaneId)
+    fn get(blob: ftll.protocol.BlobId, deadline: u64) -> ftll.protocol.CoreReply fails { Error }
+    fn put(blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket, deadline: u64) -> u64 fails { Error }
+    fn reply(id: u64, response: ftll.protocol.CoreReply) fails { Error }
+    fn accepted(id: u64, deadline: u64) -> bool fails { Error }
+}
+
+priv fn deadline(size: u64) -> u64 needs { std.sys.Clock } fails { Error } {
+    if size > ftll.protocol.MAX_BLOB { fail .TooLarge }
+    std.sys.Clock.now() + (60 + size/1000000)*1000000000
+}
+
+pub fn Blobs.take(b: Blobs, lane: ftll.protocol.LaneId, id: ftll.protocol.BlobId, size: u64, until: u64) needs { Transfer,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    errdefer Transfer.reset(lane)
+    if size > ftll.protocol.MAX_BLOB { fail Error.TooLarge }
+    Transfer.finish(lane)?
+    let stage = b.staged_file(id.as_str())?
+    let fd = std.sys.Fs.open(stage,.ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { std.sys.Fs.remove(stage) ?? () }
+    let sha = std.crypto.Sha256.new()
+    let received: u64 = 0
+    loop {
+        let .Some(chunk) = Transfer.receive(lane,until)? else { break }
+        if chunk.len() > size-received { fail Error.WrongSize }
+        received += chunk.len()
+        sha.update(chunk)
+        std.sys.Fs.write_all(fd,chunk)?
+    }
+    if received != size { fail Error.WrongSize }
+    if digest(sha.finish())? != id { fail Error.WrongDigest }
+    std.sys.Fs.sync(fd,.Stable)?
+    std.sys.Fs.rename(stage,b.path(id))?
+}
+
+pub fn Blobs.fetch(b: Blobs, ticket: ftll.protocol.LaneTicket, id: ftll.protocol.BlobId, size: u64) needs { Transfer,std.sys.Fs,std.sys.Clock,std.sys.Random } fails { Error,std.sys.IoError } {
+    let until = deadline(size)?
+    if ticket.kind != .Blob { fail Error.Invalid }
+    if ticket.size is .Some(n) { if size != n { fail Error.WrongSize } }
+    Transfer.accept(ticket)?
+    b.take(ticket.lane,id,size,until)?
+}
+
+pub fn Blobs.fetch_from(b: Blobs, id: ftll.protocol.BlobId, size: u64) needs { Transfer,std.sys.Fs,std.sys.Clock,std.sys.Random } fails { Error,std.sys.IoError } {
+    let until = deadline(size)?
+    let .Blob { ticket, size: sent } = Transfer.get(id,until)? else { fail Error.Invalid }
+    if size != sent || ticket.kind != .Blob { fail Error.WrongSize }
+    Transfer.accept(ticket)?
+    b.take(ticket.lane,id,size,until)?
+}
+
+pub fn send_file(lane: ftll.protocol.LaneId, fd: std.os.Fd, size: u64, until: u64) needs { Transfer,std.sys.Fs,std.sys.Clock } fails { Error,std.sys.IoError } {
+    errdefer Transfer.reset(lane)
+    let offset: u64 = 0
+    let data = std.bytes.Bytes.with_capacity(262144)
+    while offset < size {
+        data.clear()
+        let n = std.sys.Fs.read_at(fd,offset,std.num.min(size-offset,262144),mut data)?
+        if n == 0 { fail Error.WrongSize }
+        Transfer.send(lane,data,until)?
+        offset += n
+    }
+    Transfer.finish(lane)?
+    let linger = std.num.min(until,std.sys.Clock.now()+10000000000)
+    loop {
+        let .Ok(.Some(_)) = try Transfer.receive(lane,linger) else { break }
+    }
+}
+
+pub fn Blobs.get(b: Blobs, request: u64, id: ftll.protocol.BlobId) needs { Transfer,std.sys.Fs,std.sys.Clock } fails { Error,std.sys.IoError } {
+    if !b.has(id) { fail Error.Missing }
+    let fd = std.sys.Fs.open(b.path(id),.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    let until = deadline(size)?
+    let ticket = Transfer.offer(size)?
+    Transfer.reply(request,.Blob { ticket,size })?
+    send_file(ticket.lane,fd,size,until)?
+}
+
+pub fn Blobs.put(b: Blobs, request: u64, ticket: ftll.protocol.LaneTicket, id: ftll.protocol.BlobId, size: u64) needs { Transfer,std.sys.Fs,std.sys.Clock,std.sys.Random } fails { Error,std.sys.IoError } {
+    let until = deadline(size)?
+    if ticket.kind != .Blob { fail Error.Invalid }
+    Transfer.accept(ticket)?
+    if b.has(id) { Transfer.reset(ticket.lane) } else { b.take(ticket.lane,id,size,until)? }
+    Transfer.reply(request,.Accepted)?
+}
+
+pub fn Blobs.push_to(b: Blobs, id: ftll.protocol.BlobId, size: u64) needs { Transfer,std.sys.Fs,std.sys.Clock } fails { Error,std.sys.IoError } {
+    let until = deadline(size)?
+    let fd = std.sys.Fs.open(b.path(id),.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let ticket = Transfer.offer(size)?
+    let request = Transfer.put(id,size,ticket,until)?
+    let _sent: Option<()> = try send_file(ticket.lane,fd,size,until)
+    if !Transfer.accepted(request,until)? { fail Error.Closed }
+}

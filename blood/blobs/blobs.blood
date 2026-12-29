@@ -1,0 +1,84 @@
+namespace ftll.blobs
+
+pub struct Blobs { pub dir: str }
+
+@derive(Copy,Eq)
+pub enum Error { Invalid, TooLarge, WrongSize, WrongDigest, Missing, Closed, TimedOut }
+
+pub fn Blobs.path(b: Blobs, id: ftll.protocol.BlobId) -> str {
+    "${b.dir}/${id.as_str()}"
+}
+
+pub fn Blobs.has(b: Blobs, id: ftll.protocol.BlobId) -> bool needs { std.sys.Fs } {
+    let .Ok(info) = try std.sys.Fs.lstat(b.path(id)) else { return false }
+    info.kind == .File
+}
+
+pub fn Blobs.sweep_staged(b: Blobs) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "${b.dir}/tmp"
+    if !std.sys.Fs.exists(tmp)? { return 0 }
+    let count: u64 = 0
+    for entry in std.sys.Fs.list(tmp)? {
+        if entry.kind == .File {
+            std.sys.Fs.remove("$tmp/${entry.name}")?
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn Blobs.staged_file(b: Blobs, label: str) -> str needs { std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    if !ftll.protocol.is_plain(label) { fail Error.Invalid }
+    let tmp = "${b.dir}/tmp"
+    std.sys.Fs.make_dir_all(tmp)?
+    let uuid = std.Uuid.v4() catch { _ => fail Error.Invalid }
+    let suffix = uuid.text().replace("-","")
+    "$tmp/$label.$suffix"
+}
+
+pub fn hex(data: [u8]) -> str {
+    let out: Vec<u8> = []
+    for i in 0..data.len() { out.push_hex(data[i].to_u64(),2,.Lower) }
+    out.to_str() ?? ""
+}
+
+priv fn digest(data: [u8]) -> ftll.protocol.BlobId fails { Error } {
+    let .Some(id) = ftll.protocol.BlobId.parse(hex(data)) else { fail .Invalid }
+    move id
+}
+
+pub fn Blobs.store(b: Blobs, data: [u8]) -> ftll.protocol.BlobId needs { std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    let id = digest(std.crypto.sha256(data))?
+    if !b.has(id) {
+        let stage = b.staged_file(id.as_str())?
+        errdefer { std.sys.Fs.remove(stage) ?? () }
+        let fd = std.sys.Fs.open(stage,.ReadWriteCreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd,data)?
+        std.sys.Fs.sync(fd,.Stable)?
+        std.sys.Fs.rename(stage,b.path(id))?
+    }
+    move id
+}
+
+pub fn Blobs.store_file(b: Blobs, file: str) -> (ftll.protocol.BlobId,u64) needs { std.sys.Fs } fails { Error,std.sys.IoError } {
+    let prefix = "${b.dir}/tmp/"
+    if !file.starts_with(prefix) || !ftll.protocol.is_plain(file[prefix.len()..file.len()]) { fail Error.Invalid }
+    let fd = std.sys.Fs.open(file,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if std.sys.Fs.stat_fd(fd)?.kind != .File { fail Error.Invalid }
+    let sha = std.crypto.Sha256.new()
+    let data = std.bytes.Bytes.with_capacity(262144)
+    let size: u64 = 0
+    loop {
+        data.clear()
+        let n = std.sys.Fs.read_at(fd,size,262144,mut data)?
+        if n == 0 { break }
+        sha.update(data)
+        size += n
+    }
+    let id = digest(sha.finish())?
+    if b.has(id) { std.sys.Fs.remove(file)? }
+    else { std.sys.Fs.rename(file,b.path(id))? }
+    (move id,size)
+}
