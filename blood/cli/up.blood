@@ -1,0 +1,94 @@
+namespace ftll.cli
+
+priv fn release_ports(move ports: std.sync.Sink<u16>) { std.sync.Sink.release(move ports) }
+
+priv layer Bound(move sender: std.sync.Sink<u16>, move role: str): ftll.construct.Ready needs { std.sys.Stdio } {
+    let ports: std.sync.Sink<u16> = move sender
+    let command: str = move role
+    defer release_ports(move ports)
+    fn bound(port: u16) {
+        let _ = try std.sys.Stdio.write_out(std.bytes.of_str("ftll $command listening on 127.0.0.1:$port\n"))
+        let _ = ports.send(port)
+    }
+}
+
+priv struct Up {
+    construct: ftll.construct.Config
+    satellite: Vec<str>
+}
+
+priv fn up_args(args: [str]) -> Up needs { std.sys.Env, std.sys.Fs } fails { ftll.construct.Rejected } {
+    let server: Vec<str> = []
+    let machine: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--override" { server.push(flag.clone()); continue }
+        if flag == "--no-opencode" { machine.push(flag.clone()); continue }
+        if flag == "--commander" { fail ftll.construct.Rejected { code: "bad_request", message: "`ftll up` runs its own construct; use `ftll satellite --commander`" } }
+        if flag == "--stdio" { fail ftll.construct.Rejected { code: "bad_request", message: "`ftll up` listens on a port; use `ftll satellite --stdio` for a stdio link" } }
+        if i == args.len() { fail ftll.construct.Rejected { code: "bad_request", message: "$flag needs a value" } }
+        let value = args[i]
+        i += 1
+        if flag == "--listen" || flag == "--transport" || flag == "--relay" || flag == "--relay-port" {
+            server.push(flag.clone())
+            server.push(value.clone())
+        } else {
+            machine.push(flag.clone())
+            machine.push(value.clone())
+        }
+    }
+    let config = ftll.satellite.Config.from_args(machine) catch {
+        e => fail ftll.construct.Rejected { code: "bad_request", message: e.message.clone() }
+    }
+    let .Port(port) = config.listen else { fail ftll.construct.Rejected { code: "bad_request", message: "Expected a port" } }
+    let construct = ftll.construct.Config.from_args(server)?
+    construct.port = port
+    construct.data_dir = "${config.data_dir}/commander"
+    config.data_dir = "${config.data_dir}/satellite"
+    config.settle_machine() catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Cannot determine satellite identity" } }
+    construct.name = config.machine.clone()
+    construct.home = .Some(ftll.protocol.MachineId { value: config.machine.clone() })
+    machine.push("--data-dir")
+    machine.push(config.data_dir.clone())
+    Up { construct: move construct, satellite: move machine }
+}
+
+priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, move role: str) -> u8
+    needs { std.sys.Process, std.sys.Env, std.tasks.Tasks, std.sys.Poll, ftll.construct.Handlers, ftll.construct.Socket,
+        std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random,
+        ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
+    let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
+    provide { Bound(ports.sink(),move role), ftll.swarm.Contributions } {
+        ftll.construct.run(config,move registry) catch {
+            ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln("ftll: $message"); return 1 }
+            _ => { std.sys.Stdio.eprintln("ftll: Cannot run construct"); return 1 }
+        }
+    }
+    0
+}
+
+priv fn serve(config: ftll.construct.Config, satellite: Option<Vec<str>>) -> u8
+    needs { std.sys.Threads, std.sys.Process, std.sys.TlsRoots, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
+        ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
+        ftll.construct.Handlers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
+        std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
+    let ports = std.sync.Channel.new<u16>(1)
+    defer std.sync.Channel.release(move ports)
+    let .Some(args) = satellite else { return construct(config,ports,"construct") }
+    let environment = std.sys.Env.snapshot()
+    scope {
+        let worker = fork {
+            provide { std.sys.Env.Fixed(environment.clone()) } { std.sys.Process.exit(construct(config,ports,"up")) }
+        }
+        defer std.tasks.Task.cancel(move worker)
+        let port = ports.recv() ?? 0
+        if port == 0 { std.sys.Process.exit(1) }
+        let flags = args.clone()
+        flags.push("--commander")
+        flags.push("127.0.0.1:$port")
+        std.sys.Process.exit(ftll.satellite.standalone(flags))
+    }
+    1
+}

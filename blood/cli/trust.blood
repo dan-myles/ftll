@@ -1,0 +1,112 @@
+namespace ftll.cli
+
+priv struct Trust {
+    dir: Option<str> = .None
+    port: u16 = 7420
+    role: ftll.protocol.Role = .Satellite
+    name: Option<str> = .None
+    target: Option<str> = .None
+    host: Option<str> = .None
+    transport: Option<str> = .None
+    scopes: Vec<ftll.protocol.machine.Scope> = []
+    ttl: Option<u32> = .None
+}
+
+priv struct Usage { message: str }
+
+priv fn duration(value: str) -> u32 fails { Usage } {
+    let multiplier: u32 = if value.ends_with("m") { 60 } else if value.ends_with("h") { 3600 } else if value.ends_with("d") { 86400 } else { 1 }
+    let number = if multiplier > 1 || value.ends_with("s") { value[0..value.len()-1].clone() } else { value.clone() }
+    let n = std.num.parse_u32(number) ?? 0
+    if n == 0 || n > std.u32.MAX / multiplier { fail Usage { message: "--ttl takes a time such as 90s, 15m or 1h" } }
+    n * multiplier
+}
+
+priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails { Usage } {
+    let options = Trust {}
+    if !join && std.sys.Env.var("FTLL_PORT") is .Some(port) {
+        options.port = std.num.parse_u16(port) catch { _ => fail Usage { message: "FTLL_PORT needs a number" } }
+    }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if join && !flag.starts_with("--") {
+            if options.target.is_some() { fail Usage { message: "unexpected second link" } }
+            options.target = .Some(flag.clone())
+            continue
+        }
+        if i == args.len() { fail Usage { message: "$flag needs a value" } }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--data-dir" => options.dir = .Some(value.clone())
+            "--role" => options.role = match value {
+                "satellite" => .Satellite
+                "client" => .Client
+                _ => fail Usage { message: "--role is satellite or client" }
+            }
+            "--name" if join => options.name = .Some(value.clone())
+            "--port" if !join => options.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
+            "--ttl" if !join => options.ttl = .Some(duration(value)?)
+            "--host" if !join => options.host = .Some(value.clone())
+            "--transport" if !join => options.transport = .Some(value.clone())
+            "--scopes" if !join => {
+                options.scopes.clear()
+                for raw in value.split(",") {
+                    let part = raw.trim()
+                    if part.is_empty() { continue }
+                    let .Some(scope) = ftll.protocol.machine.Scope.parse(if part == "act" { "operate" } else { part }) else {
+                        fail Usage { message: "use read, operate (act) or admin" }
+                    }
+                    options.scopes.push(scope)
+                }
+            }
+            _ => fail Usage { message: "unknown argument $flag" }
+        }
+    }
+    if options.role == .Satellite && !options.scopes.is_empty() { fail Usage { message: "--scopes is for clients; satellites have one fixed set of abilities" } }
+    if join && options.target.is_none() { fail Usage { message: "give the link `ftll pair` printed" } }
+    move options
+}
+
+priv fn span(ms: i64) -> str {
+    let seconds = ms / 1000
+    if seconds < 60 { return "in $seconds s" }
+    if seconds < 3600 { return "in ${seconds/60} min" }
+    if seconds < 86400 { return "in ${seconds/3600} h" }
+    "in ${seconds/86400} days"
+}
+
+priv fn pair(options: Trust)
+    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError } {
+    let dir = options.dir.clone() ?? (ftll.construct.default_data_dir() catch { e => fail .Protocol(e.message.clone()) })
+    let local = Local { dir, port: options.port }
+    let bytes = request(local,"ftll pair",.Machine(.DevicePair { role: options.role, scopes: options.scopes.clone(),
+        ttl_secs: options.ttl, host: options.host.clone(), transport: options.transport.clone() }))?
+    defer bytes.zeroize()
+    let .Ok(.Pairing { pairing }) = try std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) else { fail .Protocol("Expected a pairing link") }
+    let what = if pairing.role == .Client { "a client with ${scope_names(pairing.scopes)}" } else { "a satellite" }
+    let flag = if pairing.role == .Client { " --role client" } else { "" }
+    let expires = span(pairing.expires - std.time.wall_ns()/1000000)
+    let kind = if (try ftll.link.Join.parse(pairing.link)) is .Ok(.Iroh(_,_)) { "key" } else { "fingerprint" }
+    let note = if pairing.warning is .Some(warning) { "\nNote: $warning\n" } else { "" }
+    let text = "Pairing link for $what. It works once, and expires $expires:\n\n  ${pairing.link}\n\nOn the new machine, run:\n\n  ftll join$flag '${pairing.link}'\n\nConstruct $kind: ${pairing.fingerprint}\n$note"
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { _ => fail .Closed }
+}
+
+priv fn scope_names(scopes: [ftll.protocol.machine.Scope]) -> str {
+    if scopes.is_empty() { return "no scopes" }
+    let words = ""
+    for i in 0..scopes.len() {
+        if i != 0 { words.push(if i+1 == scopes.len() { " and " } else { ", " }) }
+        words.push(scopes[i].name())
+    }
+    move words
+}
+
+priv const PAIR_USAGE: str = r#"ftll pair [--role satellite|client] [--as thread-satellite|build-machine | --roles threads,builds,devices,3d] [--scopes read,operate,admin] [--ttl 15m] [--host HOST] [--transport iroh|tcp] [--port N] [--data-dir PATH]
+       ftll pair --agent NAME [--scopes read,act] [--remote | --http] [--ttl 15m] [--host HOST]"#
+
+priv const JOIN_USAGE: str = r#"ftll join <ftll://link | host:port> [--role satellite|client] [--as thread-satellite|build-machine | --roles threads,builds,devices,3d] [--name NAME] [--data-dir PATH] | ftll join --agent NAME <ftll://link>"#

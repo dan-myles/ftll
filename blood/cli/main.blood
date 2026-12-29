@@ -1,20 +1,33 @@
 namespace ftll.cli
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.construct.Socket, ftll.satellite.Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.construct.Ready.Silent, ftll.construct.Contributions.Core, ftll.construct.Handlers.Unavailable } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.construct.Socket, ftll.satellite.Socket, ftll.satellite.InstallMode, ftll.release.Verify, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.construct.Handlers.Unavailable } {
         let args = std.os.args()
         if args.is_empty() { return 2 }
         let rest = args[1..]
         match args[0] {
-            "satellite" => ftll.satellite.standalone(rest)
-            "construct" => {
-                let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
-                let registry = subjects() catch { e => { std.sys.Stdio.eprintln(e.message); return 1 } }
-                ftll.construct.run(config,move registry) catch {
-                    ftll.construct.Rejected { message,.. } => { std.sys.Stdio.eprintln(message); return 1 }
-                    _ => { std.sys.Stdio.eprintln("Cannot run construct"); return 1 }
+            "pair" | "join" => {
+                let joining = args[0] == "join"
+                let options = trust_args(rest,joining) catch {
+                    e => {
+                        let usage = if joining { JOIN_USAGE } else { PAIR_USAGE }
+                        std.sys.Stdio.eprintln("ftll: ${e.message}\nusage: $usage")
+                        return 2
+                    }
                 }
+                if joining { join(options) catch { e => return problem(e) } }
+                else { pair(options) catch { e => return problem(e) } }
                 0
+            }
+            "update-watch" => ftll.satellite.update_watch(rest)
+            "satellite" => ftll.satellite.standalone(rest)
+            "construct" | "commander" => {
+                let config = ftll.construct.Config.from_args(rest) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+                serve(config,.None)
+            }
+            "up" => {
+                let up = up_args(rest) catch { e => { std.sys.Stdio.eprintln("ftll: ${e.message}"); return 2 } }
+                serve(up.construct,.Some(up.satellite.clone()))
             }
             _ => { std.sys.Stdio.eprintln("Unsupported command"); 2 }
         }

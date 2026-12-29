@@ -16,6 +16,7 @@ priv fn subjects() -> ftll.construct.Subjects fails { ftll.construct.Rejected } 
     all.register(ftll.swarm.subject())?
     all.register(ftll.tools.canvas_subject())?
     all.register(ftll.tools.subject())?
+    all.register(ftll.tools.private_subject())?
     all.register(ftll.tools.visual_subject())?
     all.register(ftll.vaults.subject())?
     move all

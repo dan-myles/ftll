@@ -1,0 +1,115 @@
+namespace ftll.cli
+
+priv bundle PairHost = { ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
+    std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks, std.sys.Env, std.sys.Stdio }
+
+priv fn secret(keys: ftll.keychain.Keychain, account: str) -> str needs { PairHost } fails { ftll.link.LinkError } {
+    if (keys.get(account) ?? .None) is .Some(bytes) {
+        defer bytes.zeroize()
+        if (try std.text.from_utf8(bytes)) is .Ok(token) && ftll.link.is_token(token) { return token.clone() }
+    }
+    ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device identity") }
+}
+
+priv fn redeem(target: ftll.link.Join, record: ftll.link.Joined, keys: ftll.keychain.Keychain, token: str) -> str
+    needs { PairHost } fails { ftll.link.LinkError } {
+    match target {
+        .Link(endpoint,code,digest) => {
+            let pin = ftll.link.Pin.exact(digest.clone())?
+            let fd = endpoint.connect() catch { _ => fail .Closed }
+            let stream = ftll.link.Stream.take_tls(move fd,mut pin)?
+            defer stream.close()
+            let welcome = stream.dial(hello(record.role,record.name,"code:$code:$token"))?
+            if welcome.role != .Commander { fail .InvalidHandshake }
+            welcome.name.clone()
+        }
+        .Iroh(peer,code) => {
+            let account = record.key_account()
+            let identity = secret(keys,account)?
+            let .Some(seed) = ftll.link.decode_base32(identity) else { fail .InvalidHandshake }
+            let key = ftll.link.MachineKey.from_seed(move seed)?
+            let _ = keys.set(account,identity) catch { _ => fail .Protocol("Cannot store device key") }
+            let relay: Option<str> = if peer.relay is .Commander(_) { .Some(ftll.link.relay_token(code)?) } else { .None }
+            let name = ""
+            let greeting = hello(record.role,record.name,"code:$code:$token")
+            peer.run(key,relay) { conn =>
+                let stream = conn.stream(false) catch { e => return .Err(move e) }
+                defer stream.close()
+                let welcome = stream.dial(greeting) catch { e => return .Err(move e) }
+                if welcome.role != .Commander { return .Err(.InvalidHandshake) }
+                name = welcome.name.clone()
+                .Ok(())
+            } catch {
+                std.os.Errno { code: error } => fail .Io(error)
+                std.sys.IoError { .. } => fail .Closed
+                _ => ?
+            }
+            move name
+        }
+        _ => fail .Protocol("This build requires a pairing link with a code")
+    }
+}
+
+priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
+    let .Some(link) = options.target else { fail .Protocol("Missing pairing link") }
+    let route = ftll.link.Join.parse(link) catch { _ => fail .Protocol("Invalid pairing link") }
+    let root = ftll.satellite.default_data_dir() catch { e => fail .Protocol(e.message.clone()) }
+    let role = options.role
+    let dir = options.dir.clone() ?? (if role == .Client { "$root/client" } else { root.clone() })
+    let name = options.name.clone() ?? ftll.link.named() ?? ""
+    if name.is_empty() && role == .Satellite {
+        let machine = ftll.satellite.Config { data_dir: dir.clone() }
+        machine.settle_machine() catch { _ => fail .Protocol("Cannot determine satellite identity") }
+        name = machine.machine.clone()
+    }
+    if name.is_empty() { name = ftll.link.machine_name() }
+    let record = ftll.link.Joined { commander: "", fingerprint: "", role, name: name.clone(), joined: std.time.wall_ns()/1000000 }
+    match route {
+        .Link(endpoint,_,digest) => {
+            record.commander = endpoint.addr()
+            record.fingerprint = ftll.link.base32(digest)
+        }
+        .Iroh(peer,_) => {
+            record.commander = peer.id.clone()
+            record.endpoint = .Some(peer.id.clone())
+            record.addrs = peer.addrs.clone()
+            record.relay = .Some(match peer.relay {
+                .Off => "off"
+                .N0 => "n0"
+                .Commander(url) => url.clone()
+                .Public(url) => "pub:$url"
+            })
+        }
+        _ => fail .Protocol("This build requires a pairing link with a code")
+    }
+    let keys = ftll.keychain.open(dir)
+    let account = record.account()
+    let token = secret(keys,account)?
+    let storage = keys.set(account,token) catch { _ => fail .Protocol("Cannot store device token") }
+    let old = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read existing pairing") }
+    let commander = redeem(route,record,keys,token) catch {
+        ftll.link.LinkError.Refused(reason) => {
+            if old.is_none() {
+                let _: Option<()> = try keys.delete(account)
+                if record.endpoint.is_some() { let _: Option<()> = try keys.delete(record.key_account()) }
+            }
+            fail .Refused(reason.clone())
+        }
+        _ => ?
+    }
+    record.save(dir) catch { _ => fail .Protocol("joined, but could not save $dir") }
+    let what = if role == .Satellite { "a satellite" } else { "a client" }
+    let place = match storage { .Mac => "the macOS Keychain", .File => "a file only you can read", .SecretService => "the Secret Service keyring" }
+    let text = if record.endpoint.is_some() {
+        "Joined the construct $commander (key ${record.commander}) over iroh as $what named $name.\nThis device's key and token are in $place.\n"
+    } else {
+        "Joined the construct $commander at ${record.commander} as $what named $name.\nIts fingerprint, now pinned here: ${record.fingerprint}\nThe device token is in $place.\n"
+    }
+    if old is .Some(previous) && previous.account() != record.account() { text.push("This replaces the pairing with the construct at ${previous.commander}.\n") }
+    if role == .Client { text.push("Saved in $dir/commander.json.\n") }
+    else {
+        let flag = if dir == root { "" } else { " --data-dir $dir" }
+        text.push("Start this machine's satellite with `ftll satellite$flag` and it links to the construct.\n")
+    }
+    std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { _ => fail .Closed }
+}

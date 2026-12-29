@@ -1,0 +1,53 @@
+namespace ftll.cli
+
+priv struct Local {
+    dir: str
+    port: u16
+}
+
+priv fn hello(role: ftll.protocol.Role, name: str, move auth: str) -> ftll.protocol.Hello {
+    ftll.protocol.Hello { role, name: name.clone(), auth: .Some(move auth),
+        software: .Some("ftll ${ftll.link.VERSION}"), protocol: ftll.protocol.PROTOCOL_VERSION }
+}
+
+priv fn request(local: Local, name: str, move command: ftll.protocol.Command) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError } {
+    let .Some(token) = ftll.link.read_local_token("${local.dir}/local.token") catch {
+        _ => fail .Protocol("could not read local.token")
+    } else { fail .Protocol("no construct has run in ${local.dir} (there is no local.token). Start one with `ftll construct`, or pass --data-dir with its data folder") }
+    let fd = ftll.link.connect(std.sys.SocketAddr.localhost(local.port)) catch {
+        _ => fail .Protocol("no construct is answering on 127.0.0.1:${local.port}. Start one with `ftll construct`, or pass --port")
+    }
+    let stream = ftll.link.Stream.take(move fd)?
+    defer stream.close()
+    let welcome = stream.dial(hello(.Client,name,"local:$token"))?
+    if welcome.role != .Commander { fail .InvalidHandshake }
+    let link = ftll.link.Link.new(true,ftll.protocol.MAX_FRAME,welcome.max_frame)?
+    let nonce = ftll.link.new_code() catch { _ => fail .Protocol("Cannot generate request id") }
+    let request = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: "cli_${nonce[0..16]}" }, request: .Command(move command) }
+    let id = link.request(stream,std.bytes.of_str(std.json.encode(request)),60000)?
+    loop {
+        match move link.next_frame(stream)? {
+            .Reply(n,bytes) if n == id => return move bytes
+            .Error(n,bytes) if n == id => {
+                let error = std.json.decode_bytes<ftll.protocol.RpcError>(bytes) catch { _ => fail .InvalidHandshake }
+                fail .Protocol(error.message.clone())
+            }
+            _ => ()
+        }
+    }
+}
+
+priv fn problem(error: ftll.link.LinkError) -> u8 needs { std.sys.Stdio } {
+    let reason = match error {
+        .Protocol(s) => s.clone()
+        .Refused(r) => r.reason.clone()
+        .PinMismatch => "Construct fingerprint mismatch"
+        .Timeout => "Connection timed out"
+        .Closed => "Connection closed"
+        _ => "Construct connection failed"
+    }
+    std.sys.Stdio.eprintln("ftll: $reason")
+    1
+}
