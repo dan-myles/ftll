@@ -187,4 +187,3 @@ pub fn decode_frame(bytes: [u8], limit: u32) -> Frame fails { FrameError } {
     if kind >= ftll.protocol.KIND_OPTIONAL { return .Unknown(kind) }
     fail .UnknownKind(kind)
 }
-

@@ -20,3 +20,11 @@ test "relay upgrade checks the RFC 6455 challenge and never accepts a substitute
         }
     }
 }
+
+test "iroh packet bounds include the outgoing address and ECN byte" {
+    check_relay_size(65502, true)?
+    assert((try check_relay_size(65503, true)).is_err())
+    check_relay_size(65537, false)?
+    assert((try check_relay_size(65538, false)).is_err())
+    assert((try check_relay_size(0, false)).is_err())
+}

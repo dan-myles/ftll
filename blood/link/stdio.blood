@@ -89,9 +89,9 @@ priv fn append_line(mut said: str, bytes: [u8]) {
     }
 }
 
-/// Run concurrently with the stream. The caller signals stop when the link ends.
 pub fn Child.diagnostics(child: view Child) -> std.os.BorrowedFd from { child } { child.stderr.borrow() }
 
+/// Run concurrently with the stream. The caller signals stop when the link ends.
 pub fn said(log: std.os.BorrowedFd, stop: std.sync.WaitFlag) -> str needs { std.os.Libc } {
     let fd = log.raw_fd()
     let buf = Vec.filled<u8>(4096, 0)

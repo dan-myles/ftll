@@ -1,5 +1,9 @@
 namespace ftll.link
 
+// iroh v3 limits outgoing messages including the tag, destination and ECN.
+// The receive limit applies to the content after the frame type.
+priv const RELAY_LIMIT: u64 = 65536
+
 pub linear struct Relay {
     priv stream: Stream,
 }
@@ -139,9 +143,15 @@ priv fn read_message(stream: Stream, until: u64) -> Vec<u8> needs { OpenSsl, std
     }
 }
 
+priv fn check_relay_size(n: u64, outgoing: bool) fails { LinkError } {
+    let max = if outgoing { RELAY_LIMIT - 34 } else { RELAY_LIMIT + 1 }
+    if n == 0 || n > max { fail .Protocol("invalid relay frame length") }
+}
+
 priv fn Relay.send(r: Relay, destination: str, packet: [u8]) needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
     let id = std.enc.hex_decode_vec(destination) catch { std.Malformed { .. } => fail .InvalidHandshake }
-    if id.len() != 32 || packet.len > 65536 { fail .Protocol("invalid relay datagram") }
+    check_relay_size(packet.len, true)?
+    if id.len() != 32 { fail .Protocol("invalid relay datagram") }
     let frame = std.bytes.Bytes.new()
     frame.push_byte(4)
     frame.push_bytes(id)
@@ -154,11 +164,11 @@ priv struct DatagramBatch { pub sender: str, pub bytes: Vec<u8>, pub segment: u6
 
 priv fn Relay.receive(r: Relay, until: u64) -> Option<DatagramBatch> needs { OpenSsl, std.sys.Clock, std.os.Libc, std.sys.Random } fails { LinkError, std.os.Errno } {
     let body = read_message(r.stream, until)?
-    if body.is_empty() { fail .Protocol("empty relay frame") }
+    check_relay_size(body.len(), false)?
     match body[0] {
         6 | 7 => {
             let start: u64 = if body[0] == 6 { 34 } else { 36 }
-            if body.len() <= start || body.len() - start > 65536 { fail .Protocol("invalid relay packet") }
+            if body.len() <= start { fail .Protocol("invalid relay packet") }
             let segment = if start == 34 { body.len() - start } else { std.bytes.load_u16_be(body,34).to_u64() }
             if segment == 0 { fail .Protocol("empty relay segment") }
             return .Some(DatagramBatch { sender: std.enc.hex_str(body.view_of()[1..33]), bytes: body.slice(start,body.len()), segment })
