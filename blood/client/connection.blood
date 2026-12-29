@@ -15,7 +15,9 @@ pub struct LinkInfo {
 }
 
 pub enum Op {
+    PauseConnecting
     Reconnect
+    Unwatch(ftll.protocol.ThreadId)
     Progress(Offer, ftll.protocol.UpdateProgress)
     Transfer(Origin, Transfer)
     Follow(u64, ftll.protocol.PlainRequest)
@@ -40,6 +42,7 @@ pub enum Op {
 }
 
 pub enum Update {
+    RetryAt(Option<u64>)
     Link(LinkInfo)
     StageOffer(Offer)
     Upgrade(Skew)
@@ -80,6 +83,7 @@ priv struct Pending {
 }
 
 priv struct State {
+    offline: std.VecDeque<Op> = std.VecDeque.new<Op>()
     generation: u64 = 0
     jobs: Map<ftll.protocol.RequestId, TransferJob> = Map.new()
     feeds: Map<u64, ftll.protocol.PlainRequest> = Map.new()
@@ -274,9 +278,23 @@ priv fn send_command(mut state: State, mut live: Session, stream: ftll.link.Stre
     issue(mut live, stream, id, .Command(move origin, ms), move body)?
 }
 
+priv fn unwatch(mut state: State, mut live: Session, stream: ftll.link.Stream, thread: ftll.protocol.ThreadId) needs {
+    std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    if state.watched.remove(thread).is_none() { return }
+    for id in live.subscriptions.keys() {
+        if live.subscriptions.get_view(id) is .Some(.Thread(old)) && old == thread {
+            let _ = live.subscriptions.remove(id)
+            let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Resize)?
+        }
+    }
+}
+
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .PauseConnecting => ()
         .Reconnect => fail .Closed
+        .Unwatch(thread) => unwatch(mut state, mut live, stream, thread)?
         .Progress(offer, progress) => {
             if offer.generation != state.generation || live.offers.remove(offer.rpc).is_none() { return }
             if progress is .AwaitingConsent { emit(out, .Upgrade(.App(offer.request.version.clone())))? }
@@ -341,14 +359,7 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
         .Watch(thread) => {
             // A second window has no transcript yet. Retire the old wire
             // ID before resubscribing so late deltas cannot race the snapshot.
-            if state.watched.contains(thread) {
-                for id in live.subscriptions.keys() {
-                    if live.subscriptions.get_view(id) is .Some(.Thread(old)) && old == thread {
-                        let _ = live.subscriptions.remove(id)
-                        let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Resize)?
-                    }
-                }
-            }
+            unwatch(mut state, mut live, stream, thread)?
             state.watched.insert(thread.clone(), Cursor {})
             subscribe(mut live, stream, .Thread(move thread), Cursor {})?
         }
@@ -476,7 +487,8 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
         }
         expire(state, mut live, stream, now)?
         for _ in 0..16 {
-            let .Ok(op) = ops.try_recv() else { break }
+            let op = if state.offline.pop_front() is .Some(earlier) { move earlier }
+                else { let .Ok(next) = ops.try_recv() else { break }; move next }
             dispatch(mut state, mut live, stream, move op, out)?
         }
         flush_uploads(state, mut live)?
@@ -640,6 +652,50 @@ pub fn run(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Upda
     provide { std.sys.Env.Fixed(config.env.clone()) } { reconnect(config, ops, out) }
 }
 
+// Wait on operations during backoff so a local retry does not wait out
+// the timer. Keep the same bounded order as the live channel.
+priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, delay: u64) -> bool needs {
+    std.sys.Clock
+} {
+    let until = std.sys.Clock.now() + delay
+    let paused = false
+    if out.send(.RetryAt(.Some(until))).is_err() { return false }
+    while !out.is_closed() {
+        let now = std.sys.Clock.now()
+        if !paused && now >= until { break }
+        let left: u64 = if paused { 250000000 } else { until - now }
+        match ops.recv_timeout(left) {
+            .Err(.Closed) => return false
+            .Err(.Timeout) => continue
+            .Ok(.Reconnect) => break
+            .Ok(.PauseConnecting) => if state.generation == 0 {
+                paused = true
+                if out.send(.RetryAt(.None)).is_err() { return false }
+            }
+            .Ok(op) if state.offline.len() >= 64 => {
+                let problem = "Connection queue full. Reconnect and try again"
+                let failure: Update = match op {
+                    .Send(origin, _) | .Request(origin, _, _, _) | .Command(origin, _) | .Transfer(origin, _) |
+                    .ListTerminals(origin) | .CloseTerminal(origin, _) => .Failed(origin.clone(), problem.clone())
+                    .Follow(handle, _) => .FeedStopped(handle, problem.clone())
+                    _ => .Problem(problem.clone())
+                }
+                if out.send(move failure).is_err() { return false }
+            }
+            .Ok(.Unwatch(thread)) => {
+                let _ = state.watched.remove(thread)
+                state.offline.push_back(.Unwatch(thread.clone()))
+            }
+            .Ok(.Progress(_, _)) => ()
+            .Ok(.Follow(handle, .SubscribeGrep)) => {
+                if out.send(.FeedStopped(handle, "Reconnect to search")).is_err() { return false }
+            }
+            .Ok(op) => state.offline.push_back(move op)
+        }
+    }
+    out.send(.RetryAt(.None)).is_ok()
+}
+
 priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
@@ -671,7 +727,7 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
         if std.sys.Clock.now() - start > 10000000000 { attempt = 0 }
         let bits = std.sys.Random.bytes(1) ?? [128]
         let delay = retry.delay_ns(attempt, bits[0].to_f64() / 255.0)
-        if (try std.tasks.sleep(std.time.nanos(delay))).is_err() { return }
+        if !wait_retry(mut state, ops, out, delay) { return }
         if attempt < 32 { attempt += 1 }
     }
 }

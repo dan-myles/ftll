@@ -49,11 +49,21 @@ pub fn forget(dir: str, keys: ftll.keychain.Keychain) needs { ftll.keychain.Secu
     }
 }
 
+priv fn pairing_link(link: str) -> ftll.link.Join fails { ftll.link.LinkError } {
+    let join = ftll.link.Join.parse(link.trim()) catch { _ => fail .Protocol("Invalid pairing link") }
+    if join is .Ask(_) || join is .IrohAsk(_) { fail .Protocol("Choose an app pairing link with a code from the Construct’s Machines panel") }
+    move join
+}
+
+pub fn check_pairing(link: str) fails { ftll.link.LinkError } {
+    let _ = pairing_link(link)?
+}
+
 pub fn pair(dir: str, keys: ftll.keychain.Keychain, link: str, name: str) -> str needs {
     ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
     std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
-    let join = ftll.link.Join.parse(link) catch { _ => fail .Protocol("Invalid pairing link") }
+    let join = pairing_link(link)?
     if join is .Iroh(target, code) { return pair_quic(dir, keys, target, code, name)? }
     let .Link(endpoint, code, digest) = join else { fail .Protocol("Choose a pairing link with a code") }
     let record = ftll.link.Joined { commander: endpoint.addr(), fingerprint: ftll.link.base32(digest),
@@ -65,6 +75,7 @@ pub fn pair(dir: str, keys: ftll.keychain.Keychain, link: str, name: str) -> str
     let stream = remote.connect()?
     defer stream.close()
     let welcome = stream.dial(hello(name, "code:$code:${remote.token}"))?
+    if welcome.role != .Commander { fail .InvalidHandshake }
     record.save(dir) catch { _ => fail .Protocol("Paired but could not save the connection") }
     welcome.name.clone()
 }

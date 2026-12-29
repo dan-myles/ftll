@@ -124,3 +124,9 @@ Use one Origin for each draft on the device worker. Read charges the
 remaining byte allowance, ReleaseBytes returns a removed file’s allowance
 and DropDraft forgets it. For shutdown, save_now waits up to two seconds
 for the final ticket after earlier saves, on a single receipt consumer.
+
+Unwatch retires the wire subscription and cursor when the final viewer
+leaves. PauseConnecting pauses backoff before the first successful link.
+RetryAt carries an optional monotonic deadline in nanoseconds. Reconnect
+wakes the backoff, including when paused. Up to 64 queued operations
+survive backoff, and overflow returns a failure to the originating request.
