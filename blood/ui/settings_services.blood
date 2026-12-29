@@ -111,14 +111,35 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
     ftll.design.segmented(mut v, t, "period", ["7 days", "30 days", "90 days"], choice, ftll.design.SIZE_MACHINE,
         |i| .Preferences(.Service(.Usage(periods[i]))))
     if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No usage in this period.", t.ink2); return }
+    let runs: u64 = 0
+    let total: f64 = 0.0
+    for model in s.models { runs += model.runs; total += model.cost }
+    let cents = (std.num.max(0.0, total) * 100.0 + 0.5).to_u64()
+    let pad = if cents % 100 < 10 { "0" } else { "" }
+    ftll.design.row(mut v, t, "summary", "$runs runs", ftll.design.Row { detail: "Estimated API cost", meta: "USD ${cents/100}.$pad${cents%100}" })
     let peak: f32 = 1.0
     for day in s.daily { peak = std.num.max(peak, day.input.to_f32() + day.output.to_f32()) }
-    ftll.design.label(mut v, t, "tokens", "Tokens by day", ftll.design.FONT_BODY_STRONG, t.ink)
-    for day in s.daily {
-        v.row(day.date, ui.Box { align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-            ftll.design.label(mut v, t, "date", day.date, ftll.design.FONT_META, t.ink2)
-            ftll.design.meter(mut v, t, "meter", (day.input.to_f32() + day.output.to_f32()) / peak, t.live, t.line)
-            v.describe_label("${day.input} input, ${day.output} output")
+    v.row("legend", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.label(mut v, t, "tokens", "Tokens by day", ftll.design.FONT_BODY_STRONG, t.ink)
+        ftll.design.label(mut v, t, "input", "Input", ftll.design.TEXT_UI, t.live)
+        ftll.design.label(mut v, t, "output", "Output", ftll.design.TEXT_UI, t.palette.chart_3)
+    }
+    let gap = if s.daily.len() > 30 { ftll.design.SIZE_PIXEL } else { ftll.design.SPACE_X1 }
+    v.row("days", ui.Box { h: .Fixed(ftll.design.SIZE_EMPTY_SYMBOL), gap }) { mut v =>
+        for day in s.daily {
+            v.col(day.date, ui.Box { h: .Fill, justify: .End }) { mut v =>
+                let scale = ftll.design.SIZE_EMPTY_SYMBOL / peak
+                v.rect("out", ui.Box { w: .Fill, h: .Fixed(day.output.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) })
+                v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.live) }) })
+            }
+            v.describe_label("${day.date} · ${day.input} input, ${day.output} output")
+        }
+    }
+    if !s.daily.is_empty() {
+        v.row("dates", ui.Box {}) { mut v =>
+            ftll.design.label(mut v, t, "first", s.daily[0].date, ftll.design.FONT_META, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            ftll.design.label(mut v, t, "last", s.daily[s.daily.len()-1].date, ftll.design.FONT_META, t.ink2)
         }
     }
     ftll.design.label(mut v, t, "models", "By model", ftll.design.FONT_BODY_STRONG, t.ink)

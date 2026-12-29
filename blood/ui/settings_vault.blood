@@ -205,13 +205,17 @@ priv fn remove_value(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<M
 }
 
 priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if p.login.listing { login_view(p, t, mut v); return }
+    if p.vault.open { vault_form(p, t, mut v); return }
+    vault_list(p, t, mut v)
+}
+
+priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if !editing_account(p) {
         if !p.store.is_empty() { ftll.design.label(mut v, t, "store", p.store, ftll.design.FONT_BODY_STRONG, t.ink) }
         if !p.previous_host.is_empty() { ftll.design.paragraph(mut v, t, "moved", "Previously stored on ${p.previous_host}.", t.ink2) }
         if !p.blocked.is_empty() { ftll.design.paragraph(mut v, t, "locked", p.blocked, t.failure); return }
     }
-    if p.login.listing { login_view(p, t, mut v); return }
-    if p.vault.open { vault_form(p, t, mut v); return }
     let account = editing_account(p)
     if account { ftll.design.button(mut v, t, "subscription", "Add a subscription", login_msg(.List)) }
     ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })

@@ -50,20 +50,24 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
                 }
             }
             ftll.design.rule(mut v, t, "tabs-rule")
-            if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
-            v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
-                v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
-                    if p.directory { settings_directory(p, t, mut v) }
-                    else if p.page == .Keybindings && p.query.is_empty() {
-                        ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
-                        for command in commands(app) {
-                            if command.shortcut.is_empty() { continue }
-                            ftll.design.row(mut v, t, command.id, command.title, ftll.design.Row { meta: command.shortcut.clone() })
-                            ftll.design.rule(mut v, t, "after-${command.id}")
+            let sheet = p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
+            if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+            v.stack("body", ui.Box { h: .Fill }) { mut v =>
+                v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
+                    v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
+                        if p.directory { settings_directory(p, t, mut v) }
+                        else if p.page == .Keybindings && p.query.is_empty() {
+                            ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
+                            for command in commands(app) {
+                                if command.shortcut.is_empty() { continue }
+                                ftll.design.row(mut v, t, command.id, command.title, ftll.design.Row { meta: command.shortcut.clone() })
+                                ftll.design.rule(mut v, t, "after-${command.id}")
+                            }
                         }
+                        else { settings_page(p, t, mut v) }
                     }
-                    else { settings_page(p, t, mut v) }
                 }
+                if sheet { settings_sheet(p, t, mut v) }
             }
         }
     }
@@ -110,7 +114,14 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
             }
         }
     }
-    if !results && (p.page == .Accounts || p.page == .Secrets) { vault_view(p, t, mut v); return }
+    if !results && p.page == .Accounts { vault_list(p, t, mut v); return }
+    if !results && p.page == .Secrets { vault_view(p, t, mut v); return }
+    if p.page == .Usage && !results {
+        v.row("usage-actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "price", "Custom prices", .Preferences(.Catalog(.Open("usage.prices"))))
+            ftll.design.button(mut v, t, "refresh", "Refresh", .Preferences(.Service(.Usage(p.services.days))))
+        }
+    }
     let special = !results && (fleet_view(p, t, mut v) || service_view(p, t, mut v))
     if special && p.rows.is_empty() { return }
     if p.rows.is_empty() {
@@ -134,6 +145,7 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>)
     }
     let section = ""
     for d in p.rows {
+        if d.control is .Prices && !results { continue }
         if !(p.level is .Global) && (d.scope == .Device || !d.levels.allows(p.level)) { continue }
         let heading = if results { "${d.page.title()} · ${d.section}" } else { d.section.clone() }
         if heading != section {
@@ -194,6 +206,27 @@ priv fn setting_row(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.desig
                     v.on_key(.Enter, ui.Mods {}, .Preferences(.Save(d.key.clone())))
                     if d.key.starts_with("slack.") { slack_picker(p, d.key, value, t, mut v) }
                     if p.editing == d.key { ftll.design.button(mut v, t, "save", "Save", .Preferences(.Save(d.key.clone()))) }
+                }
+            }
+        }
+    }
+}
+
+priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    let shade = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("sheet", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("outside", ui.Box.fill())
+        v.on_click(.Preferences(.Close))
+        v.col("center", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
+            v.scroll("scroll", ui.Box { max_w: ftll.design.SIZE_EMPTY_COPY, style: panel }) { mut v =>
+                v.col("form", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                    if p.catalog.key == "usage.prices" {
+                        if ftll.protocol.settings.def(p.catalog.key) is .Some(d) { catalog_view(p, d, .Null, false, t, mut v) }
+                    } else if p.page == .Tools { tool_form(p.services.form, t, mut v) }
+                    else if p.login.listing { login_view(p, t, mut v) }
+                    else { vault_form(p, t, mut v) }
                 }
             }
         }

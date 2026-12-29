@@ -72,19 +72,7 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
 
 priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let form = p.services.form
-    if form.open {
-        ftll.design.card(mut v, t, "form") { mut v =>
-            ftll.design.label(mut v, t, "heading", if form.revision.is_some() { "Edit MCP server" } else { "Add MCP server" }, ftll.design.FONT_BODY_STRONG, t.ink)
-            if form.revision.is_some() { ftll.design.label(mut v, t, "name", form.name, ftll.design.FONT_LABEL, t.ink) }
-            else { ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
-            ftll.design.field(mut v, t, "target", "Server URL or command", form.target, |move text| .Preferences(.Tool(.Target(move text))))
-            v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
-            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "save", if form.revision.is_some() { "Save" } else { "Add server" }, .Preferences(.Tool(.Save)))
-                ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Tool(.Cancel)))
-            }
-        }
-    } else { ftll.design.button(mut v, t, "add", "Add MCP server", .Preferences(.Tool(.Add))) }
+    if !form.open { ftll.design.button(mut v, t, "add", "Add MCP server", .Preferences(.Tool(.Add))) }
     for entry in p.services.servers {
         let name = entry.server.name
         let detail = match entry.server.transport {
@@ -124,6 +112,20 @@ priv fn tools_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                     ftll.design.button(mut v, t, "done", "Done", .Preferences(.Tool(.Cancel)))
                 }
             }
+        }
+    }
+}
+
+priv fn tool_form(form: ToolForm, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.card(mut v, t, "form") { mut v =>
+        ftll.design.label(mut v, t, "heading", if form.revision.is_some() { "Edit MCP server" } else { "Add MCP server" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        if form.revision.is_some() { ftll.design.label(mut v, t, "name", form.name, ftll.design.FONT_LABEL, t.ink) }
+        else { ftll.design.field(mut v, t, "name", "Server name", form.name, |move text| .Preferences(.Tool(.Name(move text)))) }
+        ftll.design.field(mut v, t, "target", "Server URL or command", form.target, |move text| .Preferences(.Tool(.Target(move text))))
+        v.on_key(.Enter, ui.Mods {}, .Preferences(.Tool(.Save)))
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "save", if form.revision.is_some() { "Save" } else { "Add server" }, .Preferences(.Tool(.Save)))
+            ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Tool(.Cancel)))
         }
     }
 }
