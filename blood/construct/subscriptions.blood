@@ -66,7 +66,7 @@ priv fn fleet_snapshot(db: ftll.store.Db, listener: Listener, caller: Caller) ->
         list.push(ftll.protocol.machine.FleetMachine { machine: machine.clone(), host: .Some(host) })
     }
     ftll.protocol.machine.Fleet { commander: listener.name.clone(), machines: list, admin, you,
-        devices: if admin { devices(db, listener.fingerprint)? } else { [] } }
+        devices: if admin { devices(db, listener)? } else { [] } }
 }
 
 priv struct Subscription {

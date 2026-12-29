@@ -40,6 +40,11 @@ test "relay membership requires a known endpoint or an open pairing code, and re
         let next = issue(db,.Owner,.Client,[],60,now,.None)?
         assert !network_allowed(db,listener,peer,.Some(ftll.link.relay_token(next)?),true)
         assert !network_allowed(db,listener,peer,.None,false)
+        let ask = ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, name: "tablet", role: .Client, auth: .Some("ask:${fresh(32)?}") }
+        let denied: Option<Caller> = try admit(db,ask,Peer { remote: true,secure: true,endpoint: .Some(other.clone()) },"",now)
+        assert denied.is_none()
+        let pending = devices(db,listener)?
+        assert pending.len() == 1 && pending[0].phrase == .Some(ftll.link.phrase(owner,other,true)?)
     }
 }
 
