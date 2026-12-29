@@ -1,5 +1,19 @@
 namespace ftll.satellite
 
+test "rollback registration holds the failed release until import or an explicit retry" {
+    provide { std.sys.Host, ftll.release.Verify } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let gate = UpdateGate { dir: dir.clone(), exe: "$dir/ftll" }
+        gate.begin()?
+        std.sys.write_text("$dir/update-pending","bad-version")?
+        update_registered(dir,ftll.link.VERSION)?
+        assert (try gate.prepare_release("","vbad-version",true)) is .Err(.NotRegistered)
+        assert (try gate.prepare_release("","vbad-version",false)) is .Err(.InvalidBuild)
+    }
+}
+
 test "a bad download leaves both builds untouched and watchdog launch failure restores the old build" {
     provide { std.sys.Host, InstallMode, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.release.Verify } {
         let temp = std.r#test.TempDir.new()?

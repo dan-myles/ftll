@@ -3,6 +3,8 @@ namespace ftll.keychain
 pub shareable extern service Security {
     @target(os: "macos") priv fn set(account: std.ffi.CStr, bytes: [u8]) -> i32 = "ftll_item_set"
     @target(os: "macos") priv fn get(account: std.ffi.CStr, mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_get"
+    @target(os: "macos") priv fn quiet(account: std.ffi.CStr, mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_get_quiet"
+    @target(os: "macos") priv fn owned(path: std.ffi.CStr, directory: i32) -> i32 = "ftll_item_private"
     @target(os: "macos") priv fn delete(account: std.ffi.CStr) -> i32 = "ftll_item_delete"
     @target(os: "macos") priv fn names(mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_names"
     priv fn chmod(path: std.ffi.CStr, mode: u16) -> i32 = "chmod"
@@ -32,8 +34,17 @@ priv fn path(k: Keychain, account: str) -> str {
     "${k.dir}/$safe.secret"
 }
 
-priv fn file_set(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+priv fn check_owner(path: str, directory: bool) needs { Security } fails { Error } {
+    if std.os.target() == .Linux { return }
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(path) catch { _ => fail .Invalid }
+        if Security.owned(name,if directory { 1 } else { 0 }) != 1 { fail .Invalid }
+    }
+}
+
+priv fn file_set(k: Keychain, account: str, bytes: [u8], replace: bool) needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
     std.sys.Fs.make_dir_all(k.dir)?
+    check_owner(k.dir,true)?
     provide { std.mem.Arena } {
         let dir = std.ffi.CStr.from_str(k.dir) catch { _ => fail Error.Invalid }
         if std.sys.Fs.lstat(k.dir)?.kind == .Symlink || Security.chmod(dir,0o700) != 0 { fail Error.Unavailable }
@@ -43,9 +54,15 @@ priv fn file_set(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sy
     let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage),.ReadWriteCreateNew,0o600)?
     defer std.sys.Fs.close_quiet(move fd)
     errdefer { std.sys.Fs.remove(stage) ?? () }
+    check_owner(stage,false)?
     std.sys.Fs.write_all(fd,bytes)?
     std.sys.Fs.sync(fd,.Stable)?
-    std.sys.Fs.rename(stage,path(k,account))?
+    if replace { std.sys.Fs.rename(stage,path(k,account))? }
+    else {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(stage),std.path.OsPath.from_str(path(k,account)))?
+        std.sys.Fs.remove(stage)?
+    }
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(k.dir))?
 }
 
 priv fn native_set(account: str, bytes: [u8]) -> bool needs { Security,std.sys.Clock,std.sys.Process } fails { Error } {
@@ -57,7 +74,7 @@ priv fn native_set(account: str, bytes: [u8]) -> bool needs { Security,std.sys.C
 }
 
 pub fn Keychain.set_strict(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sys.Clock,std.sys.Process,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
-    if k.store == .File { file_set(k,account,bytes)? }
+    if k.store == .File { file_set(k,account,bytes,true)? }
     else if !native_set(account,bytes)? { fail Error.Unavailable }
 }
 
@@ -66,18 +83,18 @@ pub fn Keychain.set(k: Keychain, account: str, bytes: [u8]) -> Store needs { Sec
         std.sys.Fs.remove(path(k,account)) ?? ()
         return k.store
     }
-    file_set(k,account,bytes)?
+    file_set(k,account,bytes,true)?
     .File
 }
 
-priv fn native_get(account: str) -> Option<Vec<u8>> needs { Security,std.sys.Process } fails { Error } {
+priv fn native_get(account: str, quiet: bool) -> Option<Vec<u8>> needs { Security,std.sys.Process } fails { Error } {
     if std.os.target() == .Linux { return service_get(account)? }
     let out = Vec.zeroed_u8(65536)
     errdefer out.zeroize()
     let n: u64 = 0
     provide { std.mem.Arena } {
         let name = std.ffi.CStr.from_str(account) catch { _ => fail .Invalid }
-        let code = Security.get(name,mut out,mut n)
+        let code = if quiet { Security.quiet(name,mut out,mut n) } else { Security.get(name,mut out,mut n) }
         if code == -25300 { return .None }
         if code != 0 { fail .Unavailable }
     }
@@ -103,15 +120,37 @@ priv fn file_get(k: Keychain, account: str) -> Option<Vec<u8>> needs { std.sys.F
 
 pub fn Keychain.get_strict(k: Keychain, account: str) -> Option<Vec<u8>> needs { Security,std.sys.Process,std.sys.Fs } fails { Error,std.sys.IoError } {
     if k.store == .File { return file_get(k,account)? }
-    native_get(account)?
+    native_get(account,false)?
 }
 
 pub fn Keychain.get(k: Keychain, account: str) -> Option<Vec<u8>> needs { Security,std.sys.Process,std.sys.Fs } fails { Error,std.sys.IoError } {
     if k.store != .File {
-        let found = native_get(account) ?? .None
+        let found = native_get(account,false) ?? .None
         if found is .Some(_) { return move found }
     }
     file_get(k,account)?
+}
+
+pub fn Keychain.pairing(k: Keychain) -> Keychain {
+    Keychain { store: if k.store == .Mac { .File } else { k.store }, dir: k.dir.clone() }
+}
+
+pub fn Keychain.legacy_pairing(k: Keychain, account: str, attended: bool) -> Option<Vec<u8>> needs { Security,std.sys.Process } fails { Error } {
+    if k.store != .Mac { fail .Invalid }
+    native_get(account,!attended)?
+}
+
+pub fn Keychain.pairing_file(k: Keychain, account: str) -> Option<Vec<u8>> needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let file = path(k,account)
+    if !std.sys.Fs.exists(file)? { return .None }
+    check_owner(k.dir,true)?
+    check_owner(file,false)?
+    if (std.sys.Fs.lstat(k.dir)?.mode & 0o077) != 0 || (std.sys.Fs.lstat(file)?.mode & 0o077) != 0 { fail Error.Invalid }
+    file_get(k,account)?
+}
+
+pub fn Keychain.import_pairing(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    file_set(k,account,bytes,false)?
 }
 
 priv fn native_delete(account: str) needs { Security,std.sys.Process } fails { Error } {

@@ -52,8 +52,9 @@ ftll satellite
 ftll service install --role satellite
 ```
 
-`ftll join` pairs the machine and keeps its token in the keychain (a file only you can read where
-there is none). `ftll satellite`, with no `--name`, runs as the machine it joined as. It starts
+`ftll join` keeps the token and iroh key in private files on macOS and uses
+Secret Service on Linux when available. [Import older Mac pairings](UPGRADE.md#before-updating-a-paired-mac)
+before updating. `ftll satellite`, with no `--name`, runs as the machine it joined as. It starts
 `opencode serve` and links to the construct, which lists it on its Machines screen.
 
 ## The client
@@ -66,7 +67,7 @@ the app's first screen asks what the Mac is for. Choose "Connect to my construct
 - paste the link.
 
 The client starts no `ftll up`, no OpenCode and no service, and listens on no port. It keeps
-`role.json` and `commander.json` in `~/.ftll/client`, with its token and key in the keychain.
+`role.json` and `commander.json` in `~/.ftll/client`, with its token and key in `~/.ftll/client/keychain/`.
 
 ## Mac login sessions
 

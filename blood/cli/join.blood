@@ -3,11 +3,25 @@ namespace ftll.cli
 priv bundle PairHost = { ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     std.sys.Net, std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks, std.sys.Env, std.sys.Stdio }
 
-priv fn secret(keys: ftll.keychain.Keychain, account: str) -> str needs { PairHost } fails { ftll.link.LinkError } {
-    if (keys.get(account) ?? .None) is .Some(bytes) {
-        defer bytes.zeroize()
-        if (try std.text.from_utf8(bytes)) is .Ok(token) && ftll.link.is_token(token) { return token.clone() }
+priv fn import_pairing(args: [str]) -> u8 needs { PairHost } {
+    if !std.os.macos() { std.sys.Stdio.eprintln("Pairing import is only needed on macOS."); return 2 }
+    let dir = if args.len() == 2 && args[0] == "--data-dir" { args[1].clone() }
+        else if args.is_empty() {
+            let root = ftll.satellite.default_data_dir() catch { _ => { std.sys.Stdio.eprintln("Set HOME or FTLL_DATA_DIR"); return 2 } }
+            if std.sys.Fs.exists("$root/commander.json") ?? true { root.clone() } else { "$root/client" }
+        } else { std.sys.Stdio.eprintln("usage: ftll import-pairing [--data-dir PATH]"); return 2 }
+    let .Some(record) = ftll.link.Joined.load(dir) ?? .None else {
+        std.sys.Stdio.eprintln("No readable pairing. Use --data-dir with the folder containing commander.json.")
+        return 1
     }
+    let _ = record.credentials(dir,ftll.keychain.open(dir),true) catch {
+        _ => { std.sys.Stdio.eprintln("Could not import the pairing. The original Keychain items are unchanged."); return 1 }
+    }
+    print_line("Pairing saved in private files. The original Keychain items are unchanged.")
+}
+
+priv fn secret(keys: ftll.keychain.Keychain, account: str) -> str needs { PairHost } fails { ftll.link.LinkError } {
+    if ftll.link.saved_pairing(keys,account)? is .Some(token) { return move token }
     ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device identity") }
 }
 
@@ -145,7 +159,7 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
             })
         }
     }
-    let keys = ftll.keychain.open(dir)
+    let keys = record.join_store(dir,ftll.keychain.open(dir))?
     let old = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read existing pairing") }
     let (commander,storage) = if route is .Ask(_) || route is .IrohAsk(_) {
         ask_to_join(route,mut record,keys)?

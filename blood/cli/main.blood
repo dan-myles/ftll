@@ -26,6 +26,7 @@ pub fn run_cli() -> u8
         "path" => path_command(rest)
         "service" => service_command(rest)
         "doctor" => doctor_command(rest)
+        "import-pairing" => import_pairing(rest)
         "trace" => trace(rest)
         "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
         "providers" | "provider" | "machines" if !rest.is_empty() && rest[0] == "boat" => {

@@ -6,6 +6,35 @@ nightly before changing the fleet. Follow the [rollback guide](../scripts/releas
 if you need to return. Before rolling back, let Accounts finish syncing on
 each satellite with the corrected relay build. See the [login recovery notes](../scripts/release/README.md#rollback-limits).
 
+## Before updating a paired Mac
+
+On a Mac satellite paired by an older build, **import its pairing before
+updating**. Leave the old service running. Download and verify the new Mac
+build separately, then run its `ftll` as the user who paired the Mac:
+
+```sh
+./ftll import-pairing
+```
+
+Allow Keychain access to the device token and, for iroh, the device key.
+For a custom data directory, use `--data-dir PATH` with the folder containing
+`commander.json`. The command looks in the satellite folder first, then
+`client`. To import a viewer explicitly, use `--data-dir ~/.ftll/client`;
+for a paired agent, use `--data-dir ~/.ftll/agents/NAME`. Restart the viewer
+after import. The command never prints credentials or replaces existing files.
+
+Once both private files exist (only the token for TCP), this and later builds
+use them without asking Keychain. Keep `keychain/` local and out of shared
+backups. FTLL leaves the original items in place for rollback. Older builds
+try Keychain first, even with the files present. Restarting one can still
+prompt if the keychain is locked or the user only granted access once.
+
+Without pre-import the new build tries a silent copy. If macOS refuses,
+the satellite exits without registering. The watchdog restores the previous
+build. Check `update.log` or run the new build's `ftll doctor`. The automatic
+updater holds that release until a successful import or an explicit retry.
+If you deny or cancel import, run it again when ready. Don't pair again.
+
 ## What changes on purpose
 
 - A pinned login uses a built-in loopback relay. There is no separate

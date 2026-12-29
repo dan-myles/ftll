@@ -11,12 +11,9 @@ priv fn agent_dir(name: str) -> str needs { std.sys.Env } fails { Usage } {
 }
 
 priv fn agent_token(dir: str,record: ftll.link.Joined) -> str needs { PairHost } fails { ftll.link.LinkError } {
-    let keys = ftll.keychain.open(dir)
-    let .Some(bytes) = keys.get(record.account()) catch { _ => fail .Protocol("could not read the agent's token") }
+    let keys = record.credentials(dir,ftll.keychain.open(dir),false)?
+    let .Some(text) = ftll.link.saved_pairing(keys,record.account())?
         else { fail .Protocol("the agent's token is missing; pair it again") }
-    defer bytes.zeroize()
-    let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
-    if !ftll.link.is_token(text) { fail .InvalidHandshake }
     move text
 }
 

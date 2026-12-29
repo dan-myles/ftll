@@ -42,13 +42,14 @@ priv fn keep_identity(keys: ftll.keychain.Keychain, record: ftll.link.Joined, to
     let _ = keys.set(record.key_account(), secret) catch { _ => fail .Protocol("Cannot store device key") }
 }
 
-priv fn pair_quic(dir: str, keys: ftll.keychain.Keychain, target: ftll.link.IrohTarget, code: str, name: str) -> str needs {
+priv fn pair_quic(dir: str, source: ftll.keychain.Keychain, target: ftll.link.IrohTarget, code: str, name: str) -> str needs {
     ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
     std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let record = pairing_record(target, name)
-    let token = saved(keys, record.account()) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device token") })
-    let secret = saved(keys, record.key_account()) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device key") })
+    let keys = record.join_store(dir,source)?
+    let token = ftll.link.saved_pairing(keys, record.account())? ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device token") })
+    let secret = ftll.link.saved_pairing(keys, record.key_account())? ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device key") })
     let key = machine_key(secret)?
     keep_identity(keys, record, token, secret)?
     let relay: Option<str> = if target.relay is .Commander(_) { .Some(ftll.link.relay_token(code)?) } else { .None }
@@ -118,7 +119,7 @@ priv fn request_pairing(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.lin
             }
         }
         if phrase.is_closed() { fail .Closed }
-        keep_identity(keys, record, token, secret)?
+        keep_identity(keys.pairing(), record, token, secret)?
         record.save(dir) catch { _ => fail .Protocol("Paired but could not save the connection") }
         return move reply
     }

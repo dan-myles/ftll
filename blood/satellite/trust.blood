@@ -28,20 +28,18 @@ priv fn loopback(endpoint: ftll.link.Endpoint) -> std.sys.SocketAddr fails { ftl
 
 priv fn pairing_secret(keys: ftll.keychain.Keychain, account: str) -> str
     needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
-    let .Some(bytes) = keys.get(account) catch { _ => fail .Protocol("Cannot open the satellite keychain") }
+    let .Some(text) = ftll.link.saved_pairing(keys,account)?
         else { fail .Protocol("Missing pairing credential. Join again") }
-    defer bytes.zeroize()
-    let text = std.text.from_utf8(bytes) catch { _ => fail .Protocol("Invalid pairing credential. Join again") }
-    if !ftll.link.is_token(text.trim()) { fail .Protocol("Invalid pairing credential. Join again") }
-    text.trim()
+    move text
 }
 
-pub fn construct_target(config: Config, keys: ftll.keychain.Keychain, root: Option<str>) -> Option<ConstructTarget>
-    needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+pub fn construct_target(config: Config, source: ftll.keychain.Keychain, root: Option<str>) -> Option<ConstructTarget>
+    needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Random } fails { ftll.link.LinkError } {
     let joined = ftll.link.Joined.load(config.data_dir) catch { _ => fail .Protocol("Cannot read the satellite pairing. Join again") }
     if joined is .Some(record) {
         if record.role != .Satellite { fail .Protocol("This pairing belongs to a client. Join as a satellite") }
         if record.name != config.machine { fail .Protocol("The machine name differs from the satellite pairing") }
+        let keys = record.credentials(config.data_dir,source,false)?
         let remote = record.iroh() catch { _ => fail .Protocol("Invalid construct endpoint. Join again") }
         let route: ConstructRoute = if remote is .Some(target) {
             let .Some(seed) = ftll.link.decode_base32(pairing_secret(keys,record.key_account())?) else { fail .InvalidHandshake }

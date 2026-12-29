@@ -9,7 +9,8 @@ The vault uses libsodium XChaCha20-Poly1305. The local key file lets a
 headless Construct start without an interactive Keychain prompt. Anyone with
 both the key and database can read the vault. Isolate the service account,
 protect backups and transfer the key separately. Keychain can still prompt
-when FTLL imports a legacy secret or a paired Mac changes builds.
+when FTLL imports a legacy secret. Mac pairings use private files (0600
+under a 0700 `keychain/` folder). [Import older pairings before upgrading](UPGRADE.md#before-updating-a-paired-mac).
 Linux device tokens can fall back to files if the session secret service
 is unavailable. Strict secret operations must fail closed.
 

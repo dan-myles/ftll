@@ -8,6 +8,7 @@ commands:
   construct   run the AI that manages projects and machines across your fleet (alias: commander)
   pair        print a one-time link (and QR code) that pairs another machine or app with this construct
   join        pair this machine with a construct, from the link `ftll pair` printed there
+  import-pairing [--data-dir PATH]  copy this Mac's saved pairing from Keychain (may prompt)
   devices     list, approve or revoke the machines and apps paired with this construct
   machines    list this construct's machines and how each link travels, or add one over SSH
   service     run up, a construct or a satellite as a launchd or systemd user service

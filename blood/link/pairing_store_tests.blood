@@ -1,0 +1,101 @@
+namespace ftll.link
+
+priv layer OldPairing(move original: ftll.keychain.Keychain, trusted: bool, allow: bool): LegacyPairing needs { ftll.keychain.Security, std.sys.Fs, std.sys.Process } {
+    fn read(account: str, attended: bool) -> Option<Vec<u8>> fails { ftll.keychain.Error } {
+        if !trusted && account.ends_with(".iroh") && !(attended && allow) { fail .Unavailable }
+        original.get_strict(account) catch { _ => fail .Unavailable }
+    }
+}
+
+priv layer NoKeychain: LegacyPairing {
+    fn read(_account: str, _attended: bool) -> Option<Vec<u8>> fails { ftll.keychain.Error } {
+        fail .Unavailable
+    }
+}
+
+test "refusing the seed keeps both originals, holds the update and permits attended recovery" {
+    provide { std.sys.Host, ftll.keychain.Security } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let old = ftll.keychain.file("$dir/old")
+        let files = ftll.keychain.file(dir)
+        let record = Joined { commander: "peer", endpoint: .Some("peer"), fingerprint: "", name: "test Mac", role: .Satellite, joined: 1 }
+        record.save(dir)?
+        let token = new_token()?
+        let seed = new_token()?
+        old.set_strict(record.account(),token)?
+        old.set_strict(record.key_account(),seed)?
+        std.sys.write_text("$dir/update-pending",VERSION)?
+        provide { OldPairing(ftll.keychain.file("$dir/old"),false,false) } {
+            for attended in [false,true] {
+                let .Err(.Protocol(message)) = try migrate_pairing(record,dir,files,attended) else { fail LinkError.InvalidHandshake }
+                assert message == PAIRING_LOCKED
+                assert files.accounts()?.is_empty()
+                assert std.sys.Fs.read_text("$dir/update-pending")? == VERSION
+                assert std.sys.Fs.read_text("$dir/pairing-locked")? == VERSION
+                assert !std.sys.Fs.exists("$dir/update-ready")?
+            }
+            assert (try LegacyPairing.read(record.key_account(),false)) is .Err(.Unavailable)
+        }
+        provide { OldPairing(ftll.keychain.file("$dir/old"),true,false) } {
+            assert LegacyPairing.read(record.account(),false)? == .Some(std.bytes.of_str(token))
+            assert LegacyPairing.read(record.key_account(),false)? == .Some(std.bytes.of_str(seed))
+            let trusted = ftll.keychain.file("$dir/trusted")
+            migrate_pairing(record,"$dir/trusted",trusted,false)?
+            assert trusted.get(record.account())? == old.get(record.account())?
+            assert trusted.get(record.key_account())? == old.get(record.key_account())?
+        }
+        provide { OldPairing(ftll.keychain.file("$dir/old"),false,true) } {
+            migrate_pairing(record,dir,files,true)?
+        }
+        assert !std.sys.Fs.exists("$dir/update-pending")?
+        assert !std.sys.Fs.exists("$dir/pairing-locked")?
+        assert (std.sys.Fs.stat("$dir/keychain")?.mode & 0o777) == 0o700
+        for suffix in ["",".iroh"] {
+            let path = "$dir/keychain/peer.satellite.test_Mac$suffix.secret"
+            assert (std.sys.Fs.stat(path)?.mode & 0o777) == 0o600
+            let contents = std.sys.Fs.read_text(path)?
+            if suffix.is_empty() { assert contents == token } else { assert contents == seed }
+        }
+        assert old.get(record.account())? == files.get(record.account())?
+        assert old.get(record.key_account())? == files.get(record.key_account())?
+        provide { NoKeychain } {
+            migrate_pairing(record,dir,files,false)?
+            migrate_pairing(record,dir,files,true)?
+        }
+        files.delete(record.account())?
+        provide { OldPairing(ftll.keychain.file("$dir/old"),false,false) } {
+            migrate_pairing(record,dir,files,false)?
+        }
+        assert old.get(record.account())? == files.get(record.account())?
+        assert old.get(record.key_account())? == files.get(record.key_account())?
+    }
+}
+
+test "silent TLS import publishes only a complete valid token and never overwrites a newer file" {
+    provide { std.sys.Host, ftll.keychain.Security } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let dir = tmp.path()
+        let files = ftll.keychain.file(dir)
+        let old = ftll.keychain.file("$dir/old")
+        let record = Joined { commander: "peer", fingerprint: "pin", name: "viewer", role: .Client, joined: 1 }
+        let account = record.account()
+        let token = new_token()?
+        provide { OldPairing(ftll.keychain.file("$dir/old"),true,false) } {
+            old.set_strict(account,"truncated")?
+            assert (try migrate_pairing(record,dir,files,false)).is_err()
+            assert files.accounts()?.is_empty()
+            old.set_strict(account,token)?
+            migrate_pairing(record,dir,files,false)?
+        }
+        let race: Option<()> = try files.import_pairing(account,new_token()?)
+        assert race.is_none()
+        assert std.sys.Fs.list("$dir/keychain")?.len() == 1
+        assert std.sys.Fs.read_text("$dir/keychain/pin.client.viewer.secret")? == token
+        std.sys.Fs.remove("$dir/keychain/pin.client.viewer.secret")?
+        std.sys.Fs.symlink("$dir/old/keychain/pin.client.viewer.secret","$dir/keychain/pin.client.viewer.secret")?
+        assert (try saved_pairing(files,account)).is_err()
+    }
+}

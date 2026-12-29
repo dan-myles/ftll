@@ -43,10 +43,10 @@ This does not exercise a production signature on Blood.
 
 ## Login keychain during updates
 
-An unanswered security prompt can roll back a satellite update even if
-both builds support the same keychain format. Allow
-time at the Mac for the first login after a build changes. Approval of one
-ad hoc build may not carry over to the next.
+[Import legacy Mac pairings](../../docs/UPGRADE.md#before-updating-a-paired-mac)
+before rollout. The new build never prompts for pairing credentials on
+startup. If silent import fails, the satellite cannot register, so the
+watchdog restores the old build. That build may still prompt on restart.
 
 The local Construct uses a token file. Its Vault opens `vault/key` on disk.
 Before binding it can still ask Keychain for an old secret that has never

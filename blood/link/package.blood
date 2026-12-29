@@ -1,6 +1,6 @@
 Package {
     name: "ftll.link"
-    deps: [Dep { name: "ftll.protocol" }, Dep { name: "ftll.retry" }]
+    deps: [Dep { name: "ftll.protocol" }, Dep { name: "ftll.retry" }, Dep { name: "ftll.keychain", allow_ffi: true }]
     ffi: Ffi {
         symbols: ["ftll_ssl_*", "SSL_stream_conclude", "SHA1", "SHA256", "CRYPTO_memcmp", "EVP_MD_CTX_new", "EVP_MD_CTX_free", "EVP_sha256", "EVP_DigestInit", "EVP_DigestUpdate", "EVP_DigestFinal_ex"]
         common: Link { c_sources: ["openssl.c", "quic.c"], include_dirs: ["vendor/include"], libs: ["ftllssl", "ftllcrypto"] }

@@ -108,7 +108,13 @@ priv fn observe_update(mut row: UpdateRow,version: str,current: Option<str>,onli
     if row.participant.progress is .Restarting | .Downloading { .. } {
         let last = row.history[row.history.len()-1].at
         let grace: i64 = if row.participant.progress is .Restarting { 60000 } else { 600000 }
-        if now >= last && now-last >= grace { transition_update(mut row,.Failed { reason: "The machine did not return on the new release." },now) }
+        if now >= last && now-last >= grace {
+            let reason = "The machine did not return on the new release."
+            if row.participant.target is .Satellite { .. } && row.participant.progress is .Restarting {
+                reason.push(" If update.log reports a Keychain refusal, run `ftll import-pairing` with the new build on that Mac before retrying.")
+            }
+            transition_update(mut row,.Failed { reason: move reason },now)
+        }
         return
     }
     if !online { transition_update(mut row,.Offline,now); return }

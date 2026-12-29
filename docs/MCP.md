@@ -29,8 +29,9 @@ ftll pair --agent ci --scopes read          # look only
 ftll pair --agent ops --scopes read,act,admin
 ```
 
-This mints a device named `claude`, redeems it at once, and keeps its token in your keychain (the
-pairing lives in `~/.ftll/agents/claude/`). It prints the snippets below.
+This mints a device named `claude` and redeems it at once. The pairing lives in
+`~/.ftll/agents/claude/`. On macOS its token is a private file under `keychain/` there.
+The command prints the snippets below.
 
 For an agent on another machine, `ftll pair --agent NAME --remote` prints a one-time link; on that
 machine run `ftll join --agent NAME '<link>'`. `ftll devices` lists agents beside your other

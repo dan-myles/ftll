@@ -20,26 +20,20 @@ priv fn hello(name: str, move auth: str) -> ftll.protocol.Hello {
         software: .Some("ftll-client ${ftll.link.VERSION}"), auth: .Some(move auth) }
 }
 
-priv fn saved(keys: ftll.keychain.Keychain, account: str) -> Option<str> needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } {
-    let .Some(bytes) = keys.get(account) ?? .None else { return .None }
-    defer bytes.zeroize()
-    let .Ok(token) = try std.text.from_utf8(bytes) else { return .None }
-    if ftll.link.is_token(token) { .Some(move token) } else { .None }
-}
-
-pub fn load(dir: str, keys: ftll.keychain.Keychain) -> Option<Remote> needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+pub fn load(dir: str, source: ftll.keychain.Keychain) -> Option<Remote> needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Random } fails { ftll.link.LinkError } {
     let .Some(record) = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read the pairing record") } else { return .None }
     if record.role != .Client { return .None }
+    let keys = record.credentials(dir,source,false)?
     let account = record.account()
     if record.endpoint.is_some() {
         let .Some(target) = record.iroh() catch { _ => fail .Protocol("Invalid Construct endpoint") } else { fail .InvalidHandshake }
-        let .Some(token) = saved(keys, account) else { fail .Protocol("Missing Construct token. Connect again") }
-        let .Some(secret) = saved(keys, record.key_account()) else { fail .Protocol("Missing device key. Connect again") }
+        let .Some(token) = ftll.link.saved_pairing(keys, account)? else { fail .Protocol("Missing Construct token. Connect again") }
+        let .Some(secret) = ftll.link.saved_pairing(keys, record.key_account())? else { fail .Protocol("Missing device key. Connect again") }
         return .Some(Remote { account, quic: .Some(QuicPeer { target, key: machine_key(secret)? }), token })
     }
     let .Some(digest) = record.pin() else { fail .Protocol("Damaged Construct fingerprint. Connect again") }
     let endpoint = ftll.link.Endpoint.parse(record.commander) catch { _ => fail .Protocol("Invalid Construct address") }
-    let .Some(token) = saved(keys, account) else { fail .Protocol("Missing Construct token. Connect again") }
+    let .Some(token) = ftll.link.saved_pairing(keys, account)? else { fail .Protocol("Missing Construct token. Connect again") }
     .Some(Remote { account, endpoint: .Some(move endpoint), digest, token })
 }
 
@@ -90,17 +84,18 @@ pub fn check_pairing(link: str) fails { ftll.link.LinkError } {
     let _ = pairing_link(link)?
 }
 
-pub fn pair(dir: str, keys: ftll.keychain.Keychain, link: str, name: str) -> str needs {
+pub fn pair(dir: str, source: ftll.keychain.Keychain, link: str, name: str) -> str needs {
     ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
     std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let join = pairing_link(link)?
-    if join is .Iroh(target, code) { return pair_quic(dir, keys, target, code, name)? }
+    if join is .Iroh(target, code) { return pair_quic(dir, source, target, code, name)? }
     let .Link(endpoint, code, digest) = join else { fail .Protocol("Choose a pairing link with a code") }
     let record = ftll.link.Joined { commander: endpoint.addr(), fingerprint: ftll.link.base32(digest),
         name: name.clone(), role: .Client, joined: std.time.wall_ns() / 1000000 }
     let account = record.account()
-    let token = saved(keys, account) ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device token") })
+    let keys = record.join_store(dir,source)?
+    let token = ftll.link.saved_pairing(keys, account)? ?? (ftll.link.new_token() catch { _ => fail .Protocol("Cannot generate device token") })
     let _ = keys.set(account, token) catch { _ => fail .Protocol("Cannot store device token") }
     let remote = Remote { account, endpoint: .Some(move endpoint), digest, token }
     let stream = remote.connect()?

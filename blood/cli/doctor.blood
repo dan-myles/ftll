@@ -53,6 +53,9 @@ priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost, ftll.stor
     let running = service_checks(opts.label,mut findings)
     findings.push(folder_check(opts.root))
     store_checks(opts.root,mut findings)
+    for dir in [opts.root.clone(),"${opts.root}/satellite","${opts.root}/client"] {
+        if std.sys.Fs.exists("$dir/pairing-locked") ?? false { findings.push(finding(.Fail,ftll.link.PAIRING_LOCKED.clone())); break }
+    }
     for path in ["${opts.root}/update-broken","${opts.root}/satellite/update-broken"] {
         let reason = std.sys.Fs.read_text(path) ?? ""
         if !reason.is_empty() { findings.push(finding(.Fail,reason.trim())); break }
