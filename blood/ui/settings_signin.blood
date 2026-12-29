@@ -33,7 +33,7 @@ priv fn sign_in_result(mut p: Preferences, move result: PreferenceReply) needs {
     p.login.done = state is .Complete
     if p.login.done {
         let reply = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = move reason; return } }
-        if reply is .Accounts(accounts) { p.accounts = accounts.clone() }
+        if reply is .Accounts(accounts) { received_accounts(mut p, accounts.clone()) }
         else { p.error = "Could not refresh accounts." }
     }
 }

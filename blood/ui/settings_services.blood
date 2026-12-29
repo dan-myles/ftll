@@ -23,6 +23,11 @@ pub enum SettingsRequest {
 
 priv fn load_service(mut p: Preferences) needs { Client } {
     match p.page {
+        .Accounts => {
+            let response = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            if response is .Accounts(accounts) { received_accounts(mut p, accounts.clone()) }
+            else { p.error = "Could not read accounts." }
+        }
         .Machines => load_network(mut p, .None)
         .Updates => service_request(mut p, .Update(.Status))
         .Backups => service_request(mut p, .Backup(.List))

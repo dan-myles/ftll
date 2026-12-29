@@ -9,6 +9,7 @@ pub struct FleetPreferences {
 }
 
 priv fn diagnose(mut p: Preferences, move id: ftll.protocol.MachineId) needs { Client } {
+    let _ = p.fleet.diagnoses.remove(id.value)
     let request: PreferenceRequest = .Machine(.Diagnose { machine: .Some(id.clone()) })
     let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
     if reply is .Diagnosis(report) && report.machine == id {
@@ -96,6 +97,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
 priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
     match p.page {
         .Machines => {
+            ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
             if p.fleet.network is .Some(network) {
                 ftll.design.label(mut v, t, "reach", "Who can connect", ftll.design.FONT_BODY_STRONG, t.ink)
                 if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }
@@ -112,6 +114,7 @@ priv fn fleet_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) ->
         .Swarms => swarms_view(p, t, mut v)
         .WorkerTools => tool_matrix(p, t, mut v)
         .Diagnostics => {
+            diagnosis_summary(p, t, mut v)
             for level in p.targets {
                 let .Machine { machine } = level else { continue }
                 v.col(machine.value, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>

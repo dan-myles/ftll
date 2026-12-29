@@ -1,6 +1,6 @@
 # Settings, setup and connection
 
-Keep the Rust implementation. All rows below are partial unless marked missing. Paths on the left are relative to native/crates/ftll-ui/src. Blood filenames on the right omit .blood.
+Keep the Rust implementation. All 42 reference files have a Blood counterpart. Each row is partial. Paths on the left are relative to native/crates/ftll-ui/src. Blood filenames on the right omit .blood.
 
 | Reference | Blood implementation | Remaining differences |
 | --- | --- | --- |
@@ -9,7 +9,7 @@ Keep the Rust implementation. All rows below are partial unless marked missing. 
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
 | settings/view/preferences.rs | settings_view | Schema rows and command list. Shortcut editing and application of local preferences missing. |
 | settings/view/notifications.rs | settings_view | Schema controls only. Custom quiet hours, permissions and delivery preview missing. |
-| settings/view/boat.rs | missing | Boat connection and setup missing. |
+| settings/view/boat.rs | settings_boat | Status, limits, scoped key entry and disconnect confirmation. Account site, spend breakdown and rental management missing. |
 | settings/view/catalog.rs | settings_catalog, settings_view | Schema fields and list editors. Discovery and model suggestions missing. |
 | settings/view/machines.rs | settings_fleet | Machine targets, network reach, fixed policy and diagnoses. Rename, removal and SSH controls missing. |
 | settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
@@ -18,8 +18,8 @@ Keep the Rust implementation. All rows below are partial unless marked missing. 
 | settings/accounts_view/sheets.rs | settings_view, settings_vault, settings_signin | Key and subscription forms. Custom endpoint and machine sheets missing. |
 | settings/backups.rs | settings_services | Status, list, manual backup, matched export receipt and restore commands. Local download and asynchronous progress missing. |
 | settings/diagnostics.rs | settings_fleet | Explicit checks and verdicts. Fix actions missing. |
-| settings/diagnostics/summary.rs | missing | Summary aggregation and copy missing. |
-| settings/first_model.rs | missing | First model picker and fallback missing. |
+| settings/diagnostics/summary.rs | settings_summary | Connection, database findings and capacity. Live session readings and copy missing. |
+| settings/first_model.rs | settings_first_model | First-account transition, revision checks and fallback protection. Later machine application events and delayed catalog refresh missing. |
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. Browser handoff, polling, device challenge display and method questions missing. |
 | settings/repositories.rs | settings_catalog | Project and folder fields with protocol validation. Project picker and reordering missing. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes | All requested reference names render. Fixtures and data density differ. |

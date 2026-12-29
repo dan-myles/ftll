@@ -1,0 +1,61 @@
+namespace ftll.ui
+
+pub enum BoatAction { Open, Key, Disconnect, Close }
+
+priv fn boat_request(mut p: Preferences, move command: ftll.protocol.provision.Command) needs { Client } {
+    let request: PreferenceRequest = .Provision(move command)
+    let reply = try Client.preferences(request, p)
+    match move request { .Provision(.Connect { key, .. }) => key.zeroize(), _ => () }
+    clear_vault(mut p.vault)
+    p.error = ""
+    p.disconnecting = false
+    let .Ok(.Rent(rent)) = reply else { p.error = "Could not confirm the Boat account. Check the connection and try again."; return }
+    if rent.provider.name != "boat" { p.error = "Unexpected provider."; return }
+    p.rent = .Some(move rent)
+}
+
+priv fn boat_update(mut p: Preferences, move action: BoatAction) needs { Client } {
+    match move action {
+        .Open => boat_request(mut p, .Status)
+        .Key => { if p.rent.is_some() { p.disconnecting = false; vault_update(mut p, .Add) } }
+        .Disconnect => {
+            let .Some(rent) = p.rent else { return }
+            if !rent.provider.connected { return }
+            if !p.disconnecting { p.disconnecting = true; return }
+            boat_request(mut p, .Disconnect { provider: "boat" })
+        }
+        .Close => { clear_vault(mut p.vault); p.rent = .None; p.disconnecting = false; p.error = "" }
+    }
+}
+
+priv fn boat_view(p: Preferences, rent: ftll.protocol.provision.Rent, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let provider = rent.provider
+    let limits = provider.guard
+    ftll.design.label(mut v, t, "heading", "Boat", ftll.design.BRAND_PAGE_TITLE, t.ink)
+    ftll.design.paragraph(mut v, t, "intro", "Rent build machines and run them as satellites.", t.ink2)
+    if p.vault.open {
+        ftll.design.paragraph(mut v, t, "key-info", "Use a scoped key. Only the Construct keeps this key.", t.ink2)
+        masked_field(p.vault, t, mut v, "Boat API key")
+        ftll.design.button(mut v, t, "submit", if provider.connected { "Replace key" } else { "Connect" }, vault_msg(.Save))
+        ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        return
+    }
+    let active: u64 = 0
+    for machine in rent.machines { if machine.provider_state != "deleted" { active += 1 } }
+    ftll.design.row(mut v, t, "status", provider.account.clone() ?? "Boat account", ftll.design.Row {
+        detail: if provider.connected { "Connected · $active machines" } else { "No account connected" },
+        status: .Some(if provider.connected { .Online } else { .Idle }) })
+    if provider.scope is .Some(scope) { ftll.design.paragraph(mut v, t, "scope", scope, t.ink2) }
+    ftll.design.row(mut v, t, "sizes", "Sizes", ftll.design.Row { meta: std.text.join(limits.sizes, ", ") })
+    ftll.design.row(mut v, t, "ttl", "Auto-stop", ftll.design.Row { meta: "${limits.ttl_default_secs / 60} minutes · maximum ${limits.ttl_max_secs / 60}" })
+    ftll.design.row(mut v, t, "max", "Running at once", ftll.design.Row { meta: "${limits.max_running}" })
+    ftll.design.row(mut v, t, "spend", "Monthly cap", ftll.design.Row { meta: "USD ${limits.monthly_cap_micro_dollars.to_f64()/1000000.0}", detail: "USD ${provider.spent_micro_dollars.to_f64()/1000000.0} spent" })
+    if p.disconnecting { ftll.design.paragraph(mut v, t, "caution", "Disconnecting leaves rented machines on your account. Check Boat for ongoing charges.", t.failure) }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.button(mut v, t, "key", if provider.connected { "Replace key" } else { "Connect Boat" }, .Preferences(.Boat(.Key)))
+        if provider.connected {
+            ftll.design.button(mut v, t, "disconnect", if p.disconnecting { "Confirm disconnect" } else { "Disconnect" }, .Preferences(.Boat(.Disconnect)), ftll.design.Button { tone: .Destructive })
+        }
+        ftll.design.button(mut v, t, "done", "Done", .Preferences(.Boat(.Close)))
+    }
+}

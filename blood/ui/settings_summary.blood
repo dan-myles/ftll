@@ -1,0 +1,33 @@
+namespace ftll.ui
+
+priv fn diagnosis_summary(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let failed: Vec<str> = []
+    let checked: u64 = 0
+    let machines: u64 = 0
+    let builds: u64 = 0
+    let devices: u64 = 0
+    for level in p.targets {
+        let .Machine { machine } = level else { continue }
+        machines += 1
+        if p.fleet.hosts.get_view(machine.value) is .Some(host) {
+            if host.roles.build && host.roles.cordon != .Some(true) { builds += host.roles.build_slots.to_u64() }
+            if host.roles.devices && host.roles.cordon != .Some(true) { devices += host.device_capacity.to_u64() }
+        }
+        let .Some(report) = p.fleet.diagnoses.get_view(machine.value) else { continue }
+        let passed = false
+        let uncertain = false
+        for check in report.findings {
+            if check.area != .Some(.Store) { continue }
+            if check.verdict == .Fail { failed.push(machine.value.clone()); passed = false; break }
+            if check.verdict == .Note { uncertain = true }
+            passed = true
+        }
+        if passed && !uncertain { checked += 1 }
+    }
+    let live = p.connection.phase is .Connected || p.connection.phase is .Back
+    let status: ftll.design.Status = if !failed.is_empty() { .Failed } else if checked == machines && machines > 0 { .Done } else { .Idle }
+    let detail = if !failed.is_empty() { "Failed on ${std.text.join(failed, ", ")}" } else if checked == 0 { "Not checked yet" } else { "$checked of $machines checked" }
+    ftll.design.row(mut v, t, "connection", "Connection", ftll.design.Row { detail: p.construct.clone(), status: .Some(if live { .Online } else { .Idle }) })
+    ftll.design.row(mut v, t, "databases", "Databases", ftll.design.Row { detail, status: .Some(status) })
+    ftll.design.row(mut v, t, "capacity", "Fleet capacity", ftll.design.Row { detail: "$builds build slots · $devices devices" })
+}

@@ -47,7 +47,7 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
     clear_vault(mut p.vault)
     p.error = ""
     match move reply {
-        .Ok(.Accounts(accounts)) if editing_account(p) => p.accounts = move accounts
+        .Ok(.Accounts(accounts)) if editing_account(p) => received_accounts(mut p, move accounts)
         .Ok(.Secrets(secrets)) if p.page == .Secrets => p.secrets = move secrets
         _ => p.error = "Could not save the change. Check the name and try again."
     }
@@ -102,6 +102,13 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         }
         .Save => {
             if !p.vault.open || p.vault.access.revision.is_some() { return }
+            if p.rent.is_some() && p.page == .Machines && !p.setup.open {
+                if p.vault.bytes.is_empty() { p.error = "Enter a Boat API key."; return }
+                let value = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
+                p.vault.bytes.zeroize()
+                boat_request(mut p, .Connect { provider: "boat", key: ftll.protocol.credential.Secret.new(move value) })
+                return
+            }
             if p.setup.open && p.setup.pairing {
                 let link = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 clear_vault(mut p.vault)
@@ -220,6 +227,7 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if account { ftll.design.button(mut v, t, "subscription", "Add a subscription", login_msg(.List)) }
     ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
     if account {
+        if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", "New threads use ${p.first_model}. Change it in Chat.", t.ink2) }
         if !p.accounts.is_empty() { ftll.design.button(mut v, t, "allowance", "Refresh usage", vault_msg(.Allowance)) }
         if p.accounts.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No accounts yet.", t.ink2) }
         for a in p.accounts {

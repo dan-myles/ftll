@@ -2,6 +2,9 @@ namespace ftll.ui
 
 priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> PreferenceReply fails { Unavailable } {
     match request {
+        .Provision(.Status) => .Rent(state.rent.clone() ?? sample_rent(false))
+        .Provision(.Connect { provider, key }) if provider == "boat" && !key.is_empty() => .Rent(sample_rent(true))
+        .Provision(.Disconnect { provider }) if provider == "boat" && state.disconnecting => .Rent(sample_rent(false))
         .Settings(.SlackList { list, cursor }) => {
             let entries: Vec<ftll.protocol.settings.SlackChoice> = match list {
                 .Workspace => [ftll.protocol.settings.SlackChoice { id: "T04ATELIER", name: "Atelier" }]
@@ -71,7 +74,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     if name.starts_with("ob-") { return onboarding_scene(name, dark) }
     if !name.starts_with("settings-") { return .None }
     let .Some(app) = scene("streaming", dark) else { return .None }
-    let p = Preferences { open: true, construct: "Iris", local: true }
+    let p = Preferences { accounts_loaded: true, open: true, construct: "Iris", local: true }
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "Iris" } })
     p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "forge" } })
     p.targets.push(.Project { project: ftll.protocol.ProjectId { value: "ftll" } })
@@ -248,7 +251,9 @@ priv fn sample_providers() -> ftll.protocol.provider.Catalog {
     let providers: Vec<ftll.protocol.provider.Provider> = []
     for name in ["OpenCode", "GitHub Copilot", "Codex", "Poe"] {
         let id = match name { "GitHub Copilot" => "github-copilot", "Codex" => "openai", _ => std.text.lower(name) }
-        providers.push(ftll.protocol.provider.Provider { id, name: name.clone(), ready: false, disabled: .None,
+        let models: Vec<ftll.protocol.provider.Model> = []
+        if id == "openai" { models.push(ftll.protocol.provider.Model { id: "gpt-5", name: "GPT-5", context: .None, status: .None, free: .Some(false) }) }
+        providers.push(ftll.protocol.provider.Provider { id, models, name: name.clone(), ready: false, disabled: .None,
             methods: [ftll.protocol.provider.Method { id: .Some("device"), kind: .Oauth, label: "Sign in with $name", startable: .Some(true) }] })
     }
     ftll.protocol.provider.Catalog { machine: ftll.protocol.MachineId { value: "Iris" }, harness: "OpenCode", server: .Managed, default_model: .None, providers }
@@ -270,4 +275,12 @@ priv fn login_scene(mut p: Preferences, name: str) {
         if name == "settings-sign-in-done" { login_update(mut p, .Wait) }
         if name == "settings-sign-in-failed" { sign_in_result(mut p, .Provider(.SignInState { state: .Expired })) }
     }
+}
+
+priv fn sample_rent(connected: bool) -> ftll.protocol.provision.Rent {
+    ftll.protocol.provision.Rent { machines: [], provider: ftll.protocol.provision.Provider {
+        name: "boat", connected, spent_micro_dollars: 0, warn: false,
+        guard: ftll.protocol.provision.Guard { sizes: ["small", "medium"], max_running: 2,
+            monthly_cap_micro_dollars: 50000000, ttl_default_secs: 3600, ttl_max_secs: 14400, auto_extend: false }
+    } }
 }

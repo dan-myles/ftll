@@ -59,6 +59,11 @@ priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { C
         let .Setup(.Report { report }) = setup_request(p, .Setup(.Doctor {}))? else { fail Unavailable { reason: "No agent report received." } }
         p.setup.report = .Some(move report)
     }
+    if step == .Accounts {
+        let result = try setup_request(p, .Account(.List))
+        if result is .Ok(.Accounts(accounts)) { received_accounts(mut p, accounts.clone()) }
+        else { p.accounts_loaded = false; p.error = "Could not read accounts." }
+    }
     if step == .Import {
         let .Setup(.Scan { scan }) = setup_request(p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }))? else {
             fail Unavailable { reason: "No import scan received." }

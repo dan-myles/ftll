@@ -50,7 +50,7 @@ priv fn scripted_setup(request: PreferenceRequest, state: Preferences) -> Prefer
         .Machine(.List) if state.setup.waiting => .Joined("forge")
         .Machine(.Diagnose { machine: .Some(id) }) => {
             .Diagnosis(ftll.protocol.machine.Diagnosis { machine: id.clone(), at_: 0, findings: [
-                ftll.protocol.machine.Finding { verdict: .Ok, sentence: "The data folder is writable." },
+                ftll.protocol.machine.Finding { area: .Some(.Store), verdict: .Ok, sentence: "The data folder is writable." },
                 ftll.protocol.machine.Finding { verdict: .Ok, sentence: "OpenCode is running." }
             ] })
         }
@@ -157,6 +157,7 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
             _ => return .None
         }
     }
+    app.preferences.accounts_loaded = true
     app.preferences.construct = if ob.step == .Welcome { "" } else { "Iris" }
     app.preferences.local = ob.here && ob.step != .Welcome
     app.preferences.setup = move ob
