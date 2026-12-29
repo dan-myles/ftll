@@ -8,8 +8,11 @@ pub enum ProjectError {
 }
 
 priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
-    needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
-    let cmd = git_command(dir, args, seconds)
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ProjectError, std.sys.IoError } {
+    let cmd = git_command(args, seconds)
+    let pinned = pin_cwd(dir) catch { _ => fail .Invalid }
+    defer pinned.close_quiet()
+    cmd.cwd = pinned_path(pinned) catch { _ => fail .Invalid }
     let out = std.sys.run_bytes(cmd, 16777216)?
     if out.timed_out { fail .Timeout }
     if out.truncated { fail .TooLarge }
@@ -20,9 +23,9 @@ priv fn run(dir: str, args: Vec<str>, seconds: u64) -> str
     std.text.from_utf8_lossy(out.stdout)
 }
 
-priv fn git_command(dir: str, args: [str], seconds: u64) -> std.sys.Command needs { std.sys.Env } {
+priv fn git_command(args: [str], seconds: u64) -> std.sys.Command needs { std.sys.Env } {
     let cmd = std.sys.command("git")
-    cmd.cwd = dir.clone()
+
     for arg in args { cmd.args.push(arg.clone()) }
     cmd.timeout_ns = seconds * 1000000000
     let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_ALLOW_PROTOCOL=file", "GIT_LFS_SKIP_SMUDGE=1", "LC_ALL=C"]
@@ -38,7 +41,7 @@ priv fn git_command(dir: str, args: [str], seconds: u64) -> std.sys.Command need
 }
 
 pub fn clone_bundle(dir: str, bundle: Option<str>, origin: str, branch: Option<str>)
-    needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ProjectError, std.sys.IoError } {
     if !ftll.protocol.clone_url_ok(origin) || origin.trim() != origin { fail .Invalid }
     let name = branch ?? ""
     if bundle is .Some(file) {
@@ -59,7 +62,7 @@ pub fn initialize(dir: str, title: str) -> Option<str>
     let chars: u64 = 0
     for _ in name.chars() { chars += 1 }
     if chars > ftll.protocol.MAX_PROJECT_NAME { fail .Invalid }
-    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    let root = pin_cwd(dir)?
     defer root.close_quiet()
     let readme = false
     let repo = false

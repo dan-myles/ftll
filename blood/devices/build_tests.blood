@@ -8,3 +8,17 @@ test "build paths and revisions cannot supply options or leave the build root" {
     let safe = project_folder(ftll.protocol.ProjectId { value: "../escape" })
     assert safe.len() == 32 && build_id(safe)
 }
+
+test "a build cannot select an external working directory through a symlink" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("build-dir")?
+        defer tmp.close_quiet()
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("$root/slot")?
+        std.os.symlink("..", "$root/slot/out")?
+        let spec = ftll.protocol.BuildSpec { command: "touch ran", dir: .Some("out"), timeout_secs: 30 }
+        let result: Option<std.sys.Exit> = try run_build("$root/slot", "build1", spec, "$root/log")
+        assert result.is_none()
+        assert !std.sys.Fs.exists("$root/ran")?
+    }
+}

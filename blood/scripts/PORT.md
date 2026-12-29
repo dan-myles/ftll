@@ -1,6 +1,6 @@
 # Repository scripts and project creation
 
-Run these operations on a blocking worker. Only pass directories reserved by the satellite. The caller supplies the trust decision.
+Run these operations on a blocking worker. Only pass canonical absolute directories reserved by the satellite. cwd.blood pins each launch. The caller supplies the trust decision.
 
 | Rust satellite source | Blood and remaining work |
 | --- | --- |

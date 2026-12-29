@@ -1,6 +1,6 @@
 # Terminal workers
 
-Keep each session on a dedicated worker. Serialize slot changes and release reservations on failed starts as well as close.
+Keep each session on a dedicated worker. cwd.blood pins the canonical directory through spawn. Serialize slot changes and release reservations on failed starts as well as close.
 
 | Rust satellite source | Blood and remaining work |
 | --- | --- |

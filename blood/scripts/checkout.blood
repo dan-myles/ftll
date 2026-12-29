@@ -15,7 +15,7 @@ pub struct Checkout {
 }
 
 pub fn checkout(dir: str, bundle: str, origin: str, branch: Option<str>) -> Checkout
-    needs { std.sys.Env, std.sys.Process } fails { ProjectError, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ProjectError, std.sys.IoError } {
     if !ftll.protocol.clone_url_ok(origin) || origin.trim() != origin || !bundle.starts_with("/") || bundle.contains("\0") { fail .Invalid }
     let name = branch ?? ""
     let args: Vec<str> = ["clone", "--progress"]
@@ -23,7 +23,10 @@ pub fn checkout(dir: str, bundle: str, origin: str, branch: Option<str>) -> Chec
     args.push("--")
     args.push(bundle.clone())
     args.push(".")
-    let cmd = git_command(dir, args, 1800)
+    let cmd = git_command(args, 1800)
+    let pinned = pin_cwd(dir) catch { _ => fail .Invalid }
+    defer pinned.close_quiet()
+    cmd.cwd = pinned_path(pinned) catch { _ => fail .Invalid }
     let deadline = std.perf.now_ns() + cmd.timeout_ns
     let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
         stdin: .Null, stdout: .Null, stderr: .Capture, own_group: true, reset_sigpipe: true,
@@ -54,7 +57,7 @@ priv fn record(mut job: Checkout) {
 }
 
 // Poll until completion. Abort the handle on every exit, including cancellation.
-pub fn Checkout.poll(mut job: Checkout) -> bool needs { std.sys.Env, std.sys.Process }
+pub fn Checkout.poll(mut job: Checkout) -> bool needs { std.sys.Env, std.sys.Process, std.os.Libc }
     fails { ProjectError, std.sys.IoError } {
     if std.perf.now_ns() >= job.deadline { fail .Timeout }
     if !job.eof {
@@ -80,7 +83,7 @@ pub fn Checkout.poll(mut job: Checkout) -> bool needs { std.sys.Env, std.sys.Pro
     true
 }
 
-pub fn Checkout.abort(move job: Checkout) needs { std.sys.Process } {
+pub fn Checkout.abort(move job: Checkout) needs { std.sys.Process, std.os.Libc } {
     let Checkout { child, .. } = move job
     std.sys.IoChild.abort(move child)
 }

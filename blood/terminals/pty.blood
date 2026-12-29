@@ -13,8 +13,10 @@ pub fn spawn(cwd: str, program: str, args: [str], cols: u16, rows: u16, command:
     if command is .Some(line) {
         if line.len() > ftll.protocol.MAX_TERMINAL_COMMAND || line.contains("\0") { fail std.sys.io(.Invalid, "terminal command") }
     }
+    let dir = pin_cwd(cwd) catch { _ => fail std.sys.io(.Invalid, "terminal cwd") }
+    defer dir.close_quiet()
     let options = pty.SpawnOptions {
-        cwd: cwd.clone(),
+        cwd: pinned_path(dir) catch { _ => fail std.sys.io(.Invalid, "terminal cwd") },
         size: dimensions(cols, rows)?,
         env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "FTLL")] },
     }

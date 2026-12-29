@@ -24,9 +24,11 @@ priv fn oid(id: str) fails { BuildError } {
 }
 
 priv fn git_bytes(dir: str, args: Vec<str>, seconds: u64) -> Vec<u8>
-    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { BuildError, std.sys.IoError } {
     let cmd = std.sys.command("git")
-    cmd.cwd = dir.clone()
+    let pinned = pin_cwd(dir) catch { _ => fail .Invalid }
+    defer pinned.close_quiet()
+    cmd.cwd = pinned_path(pinned) catch { _ => fail .Invalid }
     cmd.args = args.clone()
     cmd.timeout_ns = seconds * 1000000000
     let env: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C"]
@@ -43,7 +45,7 @@ priv fn git_bytes(dir: str, args: Vec<str>, seconds: u64) -> Vec<u8>
 
 pub fn snapshot(dir: str) -> Snapshot needs { std.sys.Process, std.sys.Env, std.os.Libc }
     fails { BuildError, std.sys.IoError, std.os.Errno } {
-    let root = std.os.DirFd.open_dir_nofollow(dir)?
+    let root = pin_cwd(dir)?
     defer root.close_quiet()
     let commit = std.text.from_utf8_lossy(git_bytes(dir, ["rev-parse", "--verify", "HEAD^{commit}"], 20)?).trim()
     oid(commit)?
@@ -58,7 +60,7 @@ pub fn snapshot(dir: str) -> Snapshot needs { std.sys.Process, std.sys.Env, std.
 
 // The output path is a fresh file name in the caller's private blob staging directory.
 pub fn bundle(dir: str, build: str, commit: str, have: [str], output: str)
-    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { BuildError, std.sys.IoError } {
     if !build_id(build) || build.contains("-") || !output.starts_with("/") || have.len() > 16 { fail .Invalid }
     oid(commit)?
     let name = "refs/ftll/build/$build"
@@ -75,7 +77,7 @@ pub fn bundle(dir: str, build: str, commit: str, have: [str], output: str)
 }
 
 pub fn have(mirror: str, commit: str) -> ftll.protocol.BuildReply
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { BuildError, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { BuildError, std.sys.IoError } {
     oid(commit)?
     if !std.sys.Fs.exists("$mirror/HEAD")? { return .Have { has: false, heads: [] } }
     let has: Option<Vec<u8>> = try git_bytes(mirror, ["cat-file", "-e", "$commit^{commit}"], 20)
@@ -88,7 +90,7 @@ pub fn checkout(project: str, slot: u32, build: str, commit: str, bundle_path: O
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { BuildError, std.sys.IoError, std.os.Errno } {
     if !project.starts_with("/") || !build_id(build) || extra.len() > ftll.protocol.MAX_DIRTY { fail .Invalid }
     oid(commit)?
-    let root = std.os.DirFd.open_dir_nofollow(project)?
+    let root = pin_cwd(project)?
     defer root.close_quiet()
     let mirror = "$project/repo.git"
     let dir = "$project/slot-$slot"
@@ -134,7 +136,7 @@ pub fn checkout(project: str, slot: u32, build: str, commit: str, bundle_path: O
 }
 
 pub fn run_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str) -> std.sys.Exit
-    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
     let child = start_build(slot, build, spec, log)?
     defer std.sys.IoChild.abort(move child)
     loop {
@@ -150,14 +152,15 @@ pub fn poll_build(mut child: std.sys.IoChild) -> Option<std.sys.Exit> fails { Bu
 }
 
 pub fn start_build(slot: str, build: str, spec: ftll.protocol.BuildSpec, log: str) -> std.sys.IoChild
-    needs { std.sys.Process, std.sys.Env } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { BuildError, std.sys.IoError, ftll.protocol.InvalidBuild } {
     spec.check()?
     if !build_id(build) || !slot.starts_with("/") || !log.starts_with("/") || spec.command.contains("\0") { fail .Invalid }
     if spec.has_secrets() { fail .Secrets }
-    if spec.dir.is_some() { fail .Subdirectory }
+    let pinned = build_directory(slot, spec.dir)?
+    defer pinned.close_quiet()
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", spec.command.clone()]
-    cmd.cwd = slot.clone()
+    cmd.cwd = pinned_path(pinned) catch { _ => fail .Invalid }
     cmd.stdout = .File { path: log.clone(), append: true }
     cmd.stderr = .MergeStdout
     cmd.timeout_ns = spec.timeout_secs * 1000000000

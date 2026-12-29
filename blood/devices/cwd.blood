@@ -1,0 +1,33 @@
+namespace ftll.devices
+
+// Resolve canonical absolute directories one component at a time. Hold the
+// descriptor through spawn so a rename cannot redirect the child's chdir.
+priv fn pin_cwd(path: str) -> std.os.DirFd needs { std.os.Libc } fails { std.os.Errno } {
+    if !path.starts_with("/") || path.contains("\0") { fail std.os.Errno { code: std.os.EINVAL } }
+    let dir = std.os.DirFd.open_dir_nofollow("/")?
+    errdefer dir.close_quiet()
+    for part in path.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { fail std.os.Errno { code: std.os.EINVAL } }
+        let next = dir.open_dir_at_nofollow(part)?
+        dir.close_quiet()
+        dir = move next
+    }
+    move dir
+}
+
+priv fn pinned_path(dir: std.os.DirFd) -> str needs { std.os.Libc } fails { std.os.Errno } {
+    if std.os.target() == .Linux { return "/proc/self/fd/${dir.raw_fd()}" }
+    if std.os.target() != .MacOs { fail std.os.Errno { code: std.os.ENOSYS } }
+    let st = dir.fstatat(".", 0)?
+    "/.vol/${std.sys.stat_dev(st)}/${std.sys.stat_ino(st)}"
+}
+
+priv fn build_directory(slot: str, subdir: Option<str>) -> std.os.DirFd needs { std.os.Libc } fails { BuildError } {
+    let path = subdir ?? "."
+    if path.starts_with("/") || path.contains("\\") || path.contains("\0") { fail .Subdirectory }
+    for name in path.split("/") {
+        if name == ".." || std.text.ascii_lower_str(name) == ".git" { fail .Subdirectory }
+    }
+    pin_cwd("$slot/$path") catch { _ => fail .Subdirectory }
+}
