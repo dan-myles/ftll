@@ -57,6 +57,7 @@ priv fn summary(db: ftll.store.Db, mirror: ftll.store.Db, key: str, t: ftll.prot
                         s.finished = .None
                         match try std.json.decode<ftll.protocol.CoreReply>(reply.encode()) {
                             .Ok(.MessageSent { run,.. }) => s.run = .Some(run.value.clone())
+                            .Ok(.Accepted) => s.run = mirror.last_run(id)?
                             .Ok(.MessageQueued { .. }) => s.run = .None
                             _ => s.note = .Some("Unexpected reply to the queued message.")
                         }

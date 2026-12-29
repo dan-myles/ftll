@@ -65,3 +65,50 @@ transports, update status reported that this construct could not verify
 service ownership. Tools forward the live construct answers. Local machine
 status with a satellite connected had the same keys and local route, with
 different log IDs, timestamps and software identifiers.
+
+### Live MCP and mutation checks
+
+Two TCP satellites on one Mac used disposable homes and a shared project.
+With OpenCode and gateway Haiku, the parent transcript recorded launch and
+wait, the child ran on the second satellite, and both returned TULIP.
+The same live parent returned DAFFODIL after a queue text answer and
+DISMISSED after a second question was dismissed.
+
+For deterministic timing an OpenCode fixture called the satellite's HTTP
+MCP server with its session ID. A steer wrote one attributed message on the
+existing run. Interrupt and wait returned that run's ID and interrupted
+status. The satellite replies Accepted for a steer. Rust's thread tool
+reported an error after this successful write, so Blood accepts this reply
+for steers to prevent a retry from sending the message twice. A separate
+offline send appeared once in the child's transcript after restarting the
+construct and reconnecting the satellite. The fixture also exercised both
+artifact byte limits and compared the published blobs with their sources.
+
+The 181 direct mappings in rows.blood were exercised with Rust command
+fixtures from blood/protocol. The thread sent 159 through MCP. A local
+operator sent the 22 outside-only memory and artifact actions via tool.call.
+A second operator pass covered 167 mappings. Many inputs deliberately had
+no matching thread, project or machine. Those runs checked decoding,
+authorization and refusal. They cannot prove a successful write. Network
+and Executor status now work from a thread while remirror and installation
+still require an administrator.
+
+Separate runs on real temporary targets checked the following effects.
+
+- The satellite stored the new thread title, pinned and settled shelves,
+  edited queue order, empty queue after removal and send-now, thread
+  deletion and project archive. The registry stored the machine label.
+- A file write changed the checkout, a branch became current and the commit
+  appeared in Git history. The terminal created a file in that checkout.
+- Captain events recorded crew join and release, reset, archive, restore
+  and deletion. Drive read returned the revision just written. Queue pause
+  appeared in the next queue snapshot.
+- The automation list reflected update, pause, resume, run and deletion.
+  Loadout resolution reflected assignment and removal. A backup appeared
+  in the backup list. A memory revert restored the original text. Artifact
+  read returned the pin, tags, archive state and resolved comment.
+
+The remaining positive checks include external forge operations, machine
+setup, Executor installation, credential-dependent actions and recovery
+from specific delivery failures. No publication, account change or machine
+installation was attempted against a user's environment.

@@ -36,13 +36,17 @@ priv fn started(db: ftll.store.Db, call: Call, id: str, machine: str, depth: i64
     let pending: ftll.store.Value = .Null
     match reply {
         .MessageSent { run, .. } => sent.run = .Some(run.value.clone())
+        // A steer joins the current run. The satellite acknowledges it without a new run ID.
+        .Accepted if steer => {
+            if !behind.is_empty() { sent.run = .Some(behind.clone()) }
+        }
         .MessageQueued { id: q } => {
             sent.queued = .Some(q.value.clone())
             sent.status = "queued behind its current turn"
             pending = .Text("queued:${q.value}|$behind")
         }
         .Queued { .. } => {
-            sent.status = "queued until its machine is back"
+            sent.status = if step=="send" { "queued: $machine is offline, and gets the message when it is back" } else { "queued until its machine is back" }
             pending = .Text(request)
         }
         _ => fail invalid("Unexpected message response.")
@@ -76,7 +80,9 @@ priv fn send(db: ftll.store.Db, dir: str, call: Call, id: str, steer: bool) -> f
     reach(db, call.agent, t, invasive || input.fresh_context)?
     let mirror = store_of(db, dir, t)?
     defer ftll.store.close(move mirror)
-    let behind = mirror.last_run(id)? ?? ""
+    let behind = if invasive {
+        mirror.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid DESC LIMIT 1",[.Text(id.clone())])? ?? ""
+    } else { mirror.last_run(id)? ?? "" }
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     charge(db, agent_key(call.agent), id, call.now)?

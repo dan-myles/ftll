@@ -102,7 +102,10 @@ priv fn local(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.
         // Only these handlers accept checked typed commands from a thread.
         // Keep the authenticated source on the work item, never an owner link.
         let .Uplink { machine,caller,tag: "hub.tool_call",.. } = original else { fail refused("That command requires an app link.") }
-        if owner!=.Some("repos") && owner!=.Some("config") && owner!=.Some("credentials") && owner!=.Some("secrets") && owner!=.Some("catalog") && owner!=.Some("scheduler") {
+        if command is .Machine(.Network) {
+            return std.json.encode(ftll.protocol.CoreReply.Network { network: live.network()? })
+        }
+        if tag!="executor.status" && owner!=.Some("repos") && owner!=.Some("config") && owner!=.Some("credentials") && owner!=.Some("secrets") && owner!=.Some("catalog") && owner!=.Some("scheduler") {
             fail refused("That command requires an app link.")
         }
         if owner!=.Some("repos") && ftll.construct.required(value)?!="read" { fail refused("That command requires an app link.") }
