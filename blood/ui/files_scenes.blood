@@ -159,7 +159,18 @@ priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
         for dir in ["assets", "blood", "docs", "native", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
         for file in ["AGENTS.md", "Cargo.lock", "Cargo.toml", "README.md"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }
         browser_reply(mut app.files.browser, 1, .Workspace(.Entries { dir: "", entries }))
-        if name == "files-tree" { return .Some(move app) }
+        if name == "files-tree" {
+            expand_directory(mut app.files.browser, 1, [
+                ftll.protocol.FilesEntry { name: "design", kind: .Dir },
+                ftll.protocol.FilesEntry { name: "protocol", kind: .Dir },
+                ftll.protocol.FilesEntry { name: "ui", kind: .Dir }
+            ])
+            expand_directory(mut app.files.browser, 3, [
+                ftll.protocol.FilesEntry { name: "files.blood", kind: .File },
+                ftll.protocol.FilesEntry { name: "queue.blood", kind: .File }
+            ])
+            return .Some(move app)
+        }
         app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "goto" })
         app.files.finder = Browser { scope: .Some(browser_scope(app)), query: "files" }
         browser_reply(mut app.files.finder, 1, .Workspace(.Found { matches: [

@@ -32,6 +32,8 @@ priv struct Document {
 }
 
 priv struct FileRow {
+    depth: u64 = 0
+    expanded: bool = false
     path: str
     label: str
     directory: bool = false
@@ -49,6 +51,7 @@ priv struct Browser {
     left: f32 = 0.0
     request: Option<u64> = .None
     grep: Option<u64> = .None
+    expanding: Option<u64> = .None
     restoring: Option<(u64, u64)> = .None
     pending_path: str = ""
     line: u32 = 0
@@ -72,6 +75,7 @@ pub enum FileAction {
     Offset(u64, u64, f32)
     Disk(u64, u64, f32)
     Preview(u64)
+    SelectRow(u64, u64, ui.Id)
     Pick(u64, u64)
     Edit(u64)
     Line(u64, u64, u64, str)
@@ -98,6 +102,7 @@ priv fn file_query(mut app: App, move command: ftll.protocol.FilesCommand) {
 }
 
 priv fn browser_reset(mut b: Browser, mode: BrowserMode) {
+    b.expanding = .None
     b.restoring = .None
     b.mode = mode
     b.revision += 1
@@ -141,12 +146,30 @@ priv fn browse(mut app: App, move action: FileAction, mut cmds: ui.Cmds<Msg>) {
         return
     }
     if action is .Search(rev) && rev != app.files.browser.revision { return }
+    if action is .SelectRow(rev, n, key) {
+        if rev != app.files.browser.revision || n >= app.files.browser.rows.len() { return }
+        app.files.browser.selection = n
+        if n < app.files.browser.offset { app.files.browser.offset = n }
+        if n > app.files.browser.offset + 6 { app.files.browser.offset = n - 6 }
+        cmds.focus(key.child("entry-${app.files.browser.rows[n].path}"))
+        return
+    }
     if action is .Pick(rev, n) {
         if rev != app.files.browser.revision || n >= app.files.browser.rows.len() { return }
         let row = app.files.browser.rows[n].clone()
+        if row.directory && app.files.browser.mode is .Folder {
+            let b = app.files.browser
+            if b.request.is_some() { return }
+            app.files.browser.selection = n
+            if row.expanded { fold_directory(mut app.files.browser, n); return }
+            app.files.browser.expanding = .Some(n)
+            file_query(mut app, .List { scope, dir: row.path })
+            return
+        }
         if row.directory { action = .Folder(row.path) }
         else {
             stop_grep(mut app)
+            app.files.browser.expanding = .None
             app.files.browser.pending_path = row.path.clone()
             app.files.browser.line = row.line
             file_query(mut app, .Read { scope, path: row.path })
@@ -298,13 +321,57 @@ priv fn file_result(mut app: App, id: u64, reply: Option<view ftll.protocol.Repl
     if app.files.browser.request != .Some(id) { return }
     app.files.browser.request = .None
     app.files.browser.status = error.clone()
-    let .Some(value) = reply else { return }
+    let .Some(value) = reply else { app.files.browser.expanding = .None; return }
     let pending = std.mem.replace(mut app.files.browser.restoring, .None)
     browser_reply(mut app.files.browser, id, value)
     if pending is .Some((rev, i)) { resume_read(mut app, id, rev, i) }
 }
 
+// The flat list contains only expanded branches. Move the tail once per
+// change so opening a large folder never shifts every sibling per child.
+priv fn expand_directory(mut b: Browser, parent: u64, entries: Vec<ftll.protocol.FilesEntry>) {
+    let dir = b.rows[parent].path.clone()
+    let depth = b.rows[parent].depth + 1
+    b.rows[parent].expanded = true
+    let rows = std.mem.replace(mut b.rows, [])
+    let index: u64 = 0
+    for row in move rows {
+        b.rows.push(move row)
+        if index == parent {
+            for entry in entries {
+                b.rows.push(FileRow { depth, path: "$dir/${entry.name}", label: entry.name.clone(), directory: entry.kind == .Dir })
+            }
+        }
+        index += 1
+    }
+    b.revision += 1
+    b.status = if entries.is_empty() { "Empty folder" } else { "" }
+}
+
+priv fn fold_directory(mut b: Browser, parent: u64) {
+    let depth = b.rows[parent].depth
+    b.rows[parent].expanded = false
+    let rows = std.mem.replace(mut b.rows, [])
+    let index: u64 = 0
+    let nested = false
+    for row in move rows {
+        if nested && row.depth <= depth { nested = false }
+        if !nested { b.rows.push(move row) }
+        if index == parent { nested = true }
+        index += 1
+    }
+    b.revision += 1
+    b.status = ""
+}
+
 priv fn browser_reply(mut b: Browser, id: u64, reply: ftll.protocol.Reply) {
+    if std.mem.replace(mut b.expanding, .None) is .Some(parent) {
+        if reply is .Workspace(.Entries { dir, entries, truncated }) && parent < b.rows.len() && b.rows[parent].path == dir {
+            expand_directory(mut b, parent, entries)
+            if truncated == .Some(true) { b.status = "Showing the first ${entries.len()} entries in $dir" }
+        } else { b.status = "Folder changed. Open it again." }
+        return
+    }
     match reply {
         .Workspace(.Entries { dir, entries, truncated }) if dir == b.dir => {
             for entry in entries {

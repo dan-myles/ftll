@@ -77,11 +77,31 @@ priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
             if b.mode == .Folder && b.rows.is_empty() && b.request.is_none() && b.status.is_empty() { ftll.design.heading(mut v, t, "empty", "Empty folder") }
             for n in first..last {
                 let file = b.rows[n]
-                ftll.design.row(mut v, t, "row-${b.revision}-$n", file.label, ftll.design.Row {
-                    glyph: if file.directory { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT },
+                let key = if b.mode == .Folder { "entry-${file.path}" } else { "row-${b.revision}-$n" }
+                ftll.design.row(mut v, t, key, file.label, ftll.design.Row {
+                    selected: b.mode == .Folder && b.selection == n,
+                    indent: ftll.design.SIZE_LIST_MARGIN + std.num.min(10, file.depth).to_f32() * ftll.design.SPACE_X3,
+                    glyph: if file.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else if file.directory { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_FILE_TEXT },
                     detail: file.detail.clone(), height
                 })
                 v.on_click(file_msg(.Pick(b.revision, n)))
+                if b.mode == .Folder {
+                    let scope = v.scope_id()
+                    if n > 0 { v.on_key(.Up, ui.Mods {}, file_msg(.SelectRow(b.revision, n - 1, scope))) }
+                    if n + 1 < b.rows.len() { v.on_key(.Down, ui.Mods {}, file_msg(.SelectRow(b.revision, n + 1, scope))) }
+                    v.on_key(.Enter, ui.Mods {}, file_msg(.Pick(b.revision, n)))
+                    if file.directory && !file.expanded { v.on_key(.Right, ui.Mods {}, file_msg(.Pick(b.revision, n))) }
+                    if file.expanded {
+                        v.on_key(.Left, ui.Mods {}, file_msg(.Pick(b.revision, n)))
+                        if n + 1 < b.rows.len() && b.rows[n+1].depth > file.depth {
+                            v.on_key(.Right, ui.Mods {}, file_msg(.SelectRow(b.revision, n + 1, scope)))
+                        }
+                    } else if file.depth > 0 {
+                        let parent = n
+                        while parent > 0 && b.rows[parent].depth >= file.depth { parent -= 1 }
+                        v.on_key(.Left, ui.Mods {}, file_msg(.SelectRow(b.revision, parent, scope)))
+                    }
+                }
             }
         }
         file_scroll(mut v, b.revision, first, b.rows.len(), height)
