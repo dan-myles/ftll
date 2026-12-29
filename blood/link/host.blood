@@ -69,7 +69,12 @@ pub fn Host.waker(mut host: Host) -> std.sys.Waker fails { std.sys.IoError } {
 }
 
 priv fn dispose_peer(move peer: SocketState) needs { std.os.Libc, OpenSsl } {
-    let SocketState { fd, ssl, .. } = peer
+    let SocketState { fd, ssl, input, queue, .. } = peer
+    input.zeroize()
+    loop {
+        let .Some(bytes) = queue.pop_front() else { break }
+        bytes.zeroize()
+    }
     if ssl is .Some(p) { OpenSsl.free(p) }
     std.os.close(move fd) ?? ()
 }
@@ -173,7 +178,8 @@ priv fn flush_peer(mut peer: SocketState, now: u64) needs { std.os.Libc, OpenSsl
         peer.offset += sent
         peer.waiting -= sent
         if peer.offset == bytes.len() {
-            let _ = peer.queue.pop_front()
+            let .Some(sent_bytes) = peer.queue.pop_front() else { fail .Closed }
+            sent_bytes.zeroize()
             peer.offset = 0
         }
         peer.write_end = if peer.waiting == 0 { std.u64.MAX } else { now + WRITE_NS }
@@ -237,6 +243,7 @@ priv fn read_peer(mut peer: SocketState, identity: ServerIdentity, welcome: ftll
             continue
         }
         let frame = decode_frame(peer.input, peer.local) catch { e => fail .InvalidFrame(e) }
+        peer.input.zeroize()
         peer.input = [0,0,0,0]
         peer.phase = .Prefix
         if !peer.live {

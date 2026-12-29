@@ -1,0 +1,43 @@
+namespace ftll.construct
+
+// A subject never sees the enclosing delivery policy. Reject delayed sends
+// before handing it the command or looking for a route to a satellite.
+priv fn live_only(envelope: std.json.Value, tag: str) -> bool fails { Rejected } {
+    let subject = if tag.starts_with("account.") { "accounts" }
+        else if tag.starts_with("secret.") { "secrets" }
+        else if tag.starts_with("config.") { "configuration" }
+        else { return false }
+    if envelope.get_view("delivery") is .Some(policy) && !policy.is_null() && field(policy, "delivery")? != "now" {
+        fail Rejected { code: "bad_request", message: "$subject change only while the construct is reachable; this is never queued" }
+    }
+    true
+}
+
+priv fn wipe_json(move json: std.json.Value) {
+    match move json {
+        .Str { value } => std.text.zeroize(mut value)
+        .List { items } => while items.len() > 0 { wipe_json(items.pop()) }
+        .Object { keys, values } => {
+            while keys.len() > 0 {
+                let key = keys.pop()
+                std.text.zeroize(mut key)
+            }
+            while values.len() > 0 { wipe_json(values.pop()) }
+        }
+        _ => ()
+    }
+}
+
+priv fn erase_input(move input: Input) {
+    match move input {
+        .Frame(.Request(_, _, bytes) | .Reply(_, bytes) | .Error(_, bytes) | .Notify(bytes)) => bytes.zeroize()
+        _ => ()
+    }
+}
+
+priv fn erase_task(move task: Task) {
+    match move task.work {
+        .Command { json, .. } => std.text.zeroize(mut json)
+        _ => ()
+    }
+}

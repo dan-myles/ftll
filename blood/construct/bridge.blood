@@ -32,7 +32,7 @@ priv fn bridge_events(mut transport: Transport, bridge: ftll.link.HostBridge, mu
             }
         }
         if slot < ftll.link.BRIDGE_FIRST { continue }
-        match event {
+        match move event {
             .Hello(_, hello, endpoint) => {
                 if endpoint.len() != 32 || transport.endpoints.contains(slot) {
                     transport.output.push_back(.Disconnect(slot))
@@ -46,7 +46,8 @@ priv fn bridge_events(mut transport: Transport, bridge: ftll.link.HostBridge, mu
                 events.push(.Hello(slot, hello.clone(), true, true))
             }
             .Message(_, frame) => {
-                if transport.endpoints.contains(slot) { events.push(.Message(slot, frame.clone())) }
+                if transport.endpoints.contains(slot) { events.push(.Message(slot, move frame)) }
+                else { erase_input(.Frame(move frame)) }
             }
             .Paused(_) => { let _ = transport.paused.insert(slot) }
             .Drained(_) => {

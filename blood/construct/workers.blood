@@ -34,8 +34,10 @@ priv struct Done {
 priv fn handler(jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
     loop {
         let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
+        defer erase_task(move task)
         let frame = try {
             let text = Handlers.handle(task.subject, task.work)?
+            defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
         let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, frame }
@@ -45,12 +47,17 @@ priv fn handler(jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, w
 }
 
 priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, bytes: Vec<u8>) -> Option<Task> fails { Rejected } {
-    let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
-    let envelope = std.json.Value.parse(text) catch { _ => fail bad_request() }
+    let envelope = std.json.Value.parse_bytes(bytes) catch { _ => fail bad_request() }
+    defer wipe_json(move envelope)
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
     if field(request, "kind")? != "command" { return .None }
-    let .Some(subject) = listener.subjects.owner(field(request, "command")?) else { return .None }
     session.caller.allow(request)?
+    let tag = field(request, "command")?
+    let sensitive = live_only(envelope, tag)?
+    let .Some(subject) = listener.subjects.owner(tag) else {
+        if sensitive { fail unsupported() }
+        return .None
+    }
     let device: Option<str> = match session.caller { .Owner => .None, .Device { id: name, .. } => .Some(name.clone()) }
     let work = Work.Command { request: field(envelope, "id")?, device, json: request.encode() }
     .Some(Task { slot: session.slot, id, stamp, subject, work })
@@ -103,16 +110,17 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
             network_allowed(db, listener, key, token, relay)
         }
         let previous = state.revision
-        for event in events {
+        for event in move events {
             let slot = match event {
                 .Hello(id, _, _, _) | .Message(id, _) | .Left(id) | .Drained(id) => id
             }
-            let input: Input = match event {
-                .Hello(_, h, remote, secure) => .Hello(h.clone(), Peer { remote, secure, endpoint: transport.endpoints.lookup(slot) })
-                .Message(_, frame) => .Frame(frame.clone())
+            let input: Input = match move event {
+                .Hello(_, h, remote, secure) => .Hello(move h, Peer { remote, secure, endpoint: transport.endpoints.lookup(slot) })
+                .Message(_, frame) => .Frame(move frame)
                 .Left(_) => .Left
                 .Drained(_) => .Tick
             }
+            defer erase_input(move input)
             if input is .Left { let _ = transport.endpoints.remove(slot) }
             if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
             if input is .Frame(.Request(id, timeout, bytes)) {
@@ -126,7 +134,8 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
                     let task = task_for(listener, session, id, stamp, bytes) catch {
                         Rejected { code, message } => { send_peer(mut host, mut transport, slot, error_frame(id, code, message)); continue }
                     }
-                    if task is .Some(job) {
+                    if task.is_some() {
+                        let .Some(job) = move task else { continue }
                         let account = match session.caller {
                             .Owner => "owner"
                             .Device { id: device, .. } => "device:$device"
@@ -136,12 +145,18 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
                             if charges.get_view(key) is .Some(value) && value == account { used += 1 }
                         }
                         if used >= DEVICE_LIMIT || charges.len() >= HANDLER_LIMIT {
+                            erase_task(move job)
                             send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
                             continue
                         }
                         charges.insert(stamp, account)
                         pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
-                        if jobs.try_send(job.clone()) is .Err(_) {
+                        let submitted = jobs.try_send(move job)
+                        if submitted is .Err(_) {
+                            match move submitted {
+                                .Err(.Full { item } | .Closed { item }) => erase_task(move item)
+                                _ => ()
+                            }
                             let _ = charges.remove(stamp)
                             let _ = pending.remove((slot, id))
                             send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Request queue full. Try again later."))
@@ -155,13 +170,14 @@ priv fn drive(mut host: ftll.link.Host, mut socket: std.os.Fd, bridge: ftll.link
         }
         loop {
             let .Ok(done) = results.try_recv() else { break }
+            defer erase_input(.Frame(move done.frame))
             let _ = charges.remove(done.stamp)
             let key = (done.slot, done.id)
             let .Some((serial, expires)) = pending.lookup(key) else { continue }
             if serial != done.stamp { continue }
             let _ = pending.remove(key)
             if std.sys.Clock.now() < expires && state.sessions.contains(done.slot) {
-                deliver(mut host, mut transport, done.slot, .Frames([done.frame.clone()]), welcome)
+                send_peer(mut host, mut transport, done.slot, done.frame)
             }
             state.fleet = .None
             state.revision += 1

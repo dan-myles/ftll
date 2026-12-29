@@ -19,11 +19,13 @@ priv fn answer(state: State) -> str fails { Rejected } {
 
 pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener: Option<view Listener>) -> str needs { std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let envelope = std.json.Value.parse(payload) catch { _ => fail bad_request() }
+    defer wipe_json(move envelope)
     let id = field(envelope, "id")?
     let .Some(request) = envelope.get_view("request") else { fail bad_request() }
     caller.allow(request)?
     if field(request, "kind")? != "command" { fail unsupported() }
     let tag = field(request, "command")?
+    let _ = live_only(envelope, tag)?
     if tag == "project.list" {
         let .Some(server) = listener else { fail unsupported() }
         let snapshot = shell_snapshot(db, server.dir)?

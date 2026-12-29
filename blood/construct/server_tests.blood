@@ -151,3 +151,26 @@ test "a search accepts only its own upstream subscription and reports a lost fee
     let .Stream { subscription, item: .Plain(.Grep { value }) } = item else { fail bad_request() }
     assert subscription.value == "local" && value.done is .Some(ftll.protocol.GrepDone { stopped: .Some(.Lost), .. })
 }
+
+test "live-only commands reject delayed delivery before subject dispatch" {
+    provide { Handlers.Unavailable, std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let listener = Listener.open(tmp.path(), ftll.link.Endpoint { host: "127.0.0.1", port: 43765 }, "home")?
+        let tags: Vec<str> = ["account.list", "secret.create", "config.status"]
+        listener.subjects.register(Subject { name: "vault", commands: tags.clone(), events: [], jobs: [], steps: [] })?
+        let session = Session { slot: 1, caller: .Owner, name: "local", satellite: false, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW) }
+        for tag in tags {
+            let payload = "{\"id\":\"r\",\"request\":{\"kind\":\"command\",\"command\":\"$tag\"},\"delivery\":{\"delivery\":\"when_online\",\"ttl\":100}}"
+            assert (try task_for(listener, session, 1, 1, std.bytes.of_str(payload))) is .Err(Rejected { code: "bad_request", .. })
+            let refused = try { let _ = route(db, .Owner, payload, 1, .None)?; false } catch {
+                Rejected { code: "bad_request", .. } => true
+                _ => ?
+            }
+            assert refused
+        }
+        assert outbox_state(db, "r")?.is_none()
+    }
+}
