@@ -22,6 +22,19 @@ pub fn stop(move server: Server) needs { std.sys.Process } {
 
 pub fn start(config: ServerConfig) -> Server
     needs { Network, std.sys.Env, std.sys.Process, std.sys.Random } fails { Error } {
+    launch_server(config, inherited())?
+}
+
+pub fn inherited() -> Vec<str> needs { std.sys.Env } {
+    let env: Vec<str> = []
+    for key in runtime_env() {
+        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    env
+}
+
+pub fn launch_server(config: ServerConfig, runtime: Vec<str>) -> Server
+    needs { Network, std.sys.Process, std.sys.Random } fails { Error } {
     let home = config.home
     if !home.starts_with("/") || home == "/" || config.port == 0 { fail .Invalid }
     let password = std.enc.hex_str(std.sys.Random.bytes(32) catch { _ => fail .Entropy })
@@ -33,8 +46,10 @@ pub fn start(config: ServerConfig) -> Server
         "XDG_CONFIG_HOME=$home/config", "XDG_CACHE_HOME=$home/cache",
         "OPENCODE_PASSWORD=$password",
     ]
-    for key in runtime_env() {
-        if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    for entry in runtime {
+        let end = entry.find("=") ?? 0
+        if end == 0 || !runtime_env().contains(entry[0..end]) { fail .Invalid }
+        env.push(entry.clone())
     }
     for key in config.env.keys_view() {
         if !ftll.protocol.config.is_secret_name(key) { fail .Invalid }

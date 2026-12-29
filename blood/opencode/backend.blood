@@ -4,6 +4,7 @@ pub struct State {
     pub normal: Client,
     pub restricted: Option<Client> = .None,
     pub tracked: Map<str, Tracker> = Map.new(),
+    priv restricted_pid: u32 = 0,
     priv syncing: bool = false,
     priv dirty: bool = false,
     priv ids: Ids = Ids {},

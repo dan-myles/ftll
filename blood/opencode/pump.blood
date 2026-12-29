@@ -186,13 +186,25 @@ priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     defer http.HttpStream.close(move stream)
     let parser = Decoder {}
     let held = Held {}
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    // Keep a producer alive between event scopes. Releasing the last one closes the channel.
+    let producer = events.sink()
+    defer std.sync.Sink.release(move producer)
+    let batch = Batch {}
+    defer flush(mut batch)
     while !std.tasks.scope_cancelled() {
         let event = next_event(mut stream, mut parser)?
         if string(event, "type") == "server.connected" {
             reconcile_all(shared, c, restricted)?
             continue
         }
-        route_event(shared, c, restricted, mut held, event)?
+        let sink = producer.share()
+        let result = provide { ftll.backend.Events(move sink) } {
+            try route_event(shared, c, restricted, mut held, event)
+        }
+        drain(mut batch, events, parser.at == parser.chunk.len())
+        result?
     }
 }
 
@@ -219,15 +231,16 @@ priv fn serve_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, move ser
     needs { Network, std.sys.Process, ftll.backend.EventSink } fails { Error } {
     defer stop(move server)
     let c = server.api.clone()
+    let pid = server.pid
     std.sync.Shared.with_mutex(shared) { mut state =>
-        if restricted { state.restricted = .Some(c.clone()) }
+        if restricted { state.restricted = .Some(c.clone()); state.restricted_pid = pid }
         else { state.normal = c.clone() }
     }
     pump(shared, c, restricted)?
 }
 
-pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: ServerConfig, move initial: Server)
-    needs { Network, std.sys.Env, std.sys.Process, std.sys.Random, ftll.backend.EventSink } fails { Error } {
+pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: ServerConfig, runtime: Vec<str>, move initial: Server)
+    needs { Network, std.sys.Process, std.sys.Random, ftll.backend.EventSink } fails { Error } {
     let restricted = !config.project_config
     let delay: i64 = 250
     serve_once(shared, move initial, restricted) catch {
@@ -239,7 +252,7 @@ pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: Se
         std.sys.Clock.sleep(std.time.millis(delay))
         delay = std.num.min(delay * 2, 30000)
         if std.tasks.scope_cancelled() { return }
-        let replacement = start(config) catch {
+        let replacement = launch_server(config, runtime) catch {
             Error.Version => continue,
             Error.Invalid => fail .Invalid,
             Error.Startup | Error.Transport | Error.Http(_) => continue,

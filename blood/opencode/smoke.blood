@@ -29,7 +29,17 @@ priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str,
         if kind == "permission.asked" {
             let (action, _) = permission_action(data)
             let allow = goal == .Permission && action == "read" && !permitted
-            reply(c, session, string(data, "id"), allow)?
+            let request = string(data, "id")
+            if allow {
+                let next = connected(c)?
+                let previous = std.mem.replace(mut stream, move next)
+                http.HttpStream.close(move previous)
+                parser = Decoder {}
+                let snapshots = recover(c, [session.clone()])?
+                if !has_prompt(snapshots[0].permissions, request) { fail Error.Gap }
+                std.sys.Stdio.write_out("reconnected with pending read permission confirmed\n")?
+            }
+            reply(c, session, request, allow)?
             if allow { std.sys.Stdio.write_out("read permission answered once\n")? }
         }
         if kind == "permission.replied" { permitted = true }
@@ -172,6 +182,12 @@ pub fn main() -> u8 {
             std.sys.write_text(file, base.encode())?
             let _ = config.loadout(file, Map.new())
             exercise(config)?
+            let reserve = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+            let other = std.sys.Net.local_port(reserve) catch { e => { std.sys.Net.close_quiet(move reserve); fail e } }
+            std.sys.Net.close_quiet(move reserve)
+            if other < 10000 { fail Error.Invalid }
+            config.port = other
+            provide { std.tasks.PoolTasks } { automatic(config)? }
             0
         } catch {
             Error.Http(status) => { std.sys.Stdio.eprintln("HTTP $status"); 1 },
@@ -179,6 +195,76 @@ pub fn main() -> u8 {
             Error.Invalid => { std.sys.Stdio.eprintln("invalid response or failed run"); 1 },
             Error.Gap => { std.sys.Stdio.eprintln("stream gap"); 1 },
             _ => { std.sys.Stdio.eprintln("smoke failed"); 1 },
+        }
+    }
+}
+
+priv fn automatic(config: ServerConfig)
+    needs { Network, std.sys.Stdio, std.sys.Process, std.sys.Random, std.sys.Fs, std.sys.TlsRoots, std.tasks.Tasks, std.sys.Env }
+    fails { Error, std.sys.IoError } {
+    let shared = std.sync.Shared.new_mutex(State { normal: client(1, "") })
+    defer std.sync.Shared.release_mutex(move shared)
+    let events = std.sync.Channel.new<ftll.backend.BackendEvent>(0)
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    let handle = shared.share()
+    let home = config.home.clone()
+    provide { ftll.backend.Events(move sink), OpenCode(move home, move handle) } {
+        let runtime = inherited()
+        scope {
+            let task = fork {
+                let server = launch_server(config, runtime)?
+                supervise(shared, config, runtime, move server)?
+            }
+            let result = try { automatic_run(shared, events, config.home)? }
+            std.tasks.Task.cancel(move task)
+            result?
+        }
+    }
+    std.sys.Stdio.write_out("supervisor replaced killed server and resumed streaming\n")?
+}
+
+priv fn automatic_run(shared: view std.sync.Shared<std.sync.Mutex<State>>,
+    events: view std.sync.Channel<ftll.backend.BackendEvent>, home: str)
+    needs { Network, std.sys.Process, ftll.backend.Backend } fails { Error } {
+    let began = std.sys.Clock.now()
+    let pid: u32 = 0
+    while pid == 0 {
+        if std.sys.Clock.now() - began > 60000000000 { fail .Startup }
+        pid = std.sync.Shared.with_mutex(shared) { mut s => s.restricted_pid }
+        if pid == 0 { std.sys.Clock.sleep(std.time.millis(20)) }
+    }
+    let session = ftll.backend.Backend.start_session(ftll.backend.StartSession {
+        directory: home.clone(), project_config: false,
+        config: ftll.backend.SessionConfig { model: .Some(FALLBACK_MODEL.clone()), variant: .None },
+    }) catch { _ => fail .Startup }
+    let killed = false
+    for name in ["first", "again"] {
+        let run = ftll.protocol.RunId { value: name.clone() }
+        let text = if killed { "Reply with only READY. Do not use tools." } else { "Write a 3000 word essay on mountains." }
+        ftll.backend.Backend.send(session, run, ftll.backend.Backend.new_message_ref(), ftll.backend.prompt(text)) catch { _ => fail .Invalid }
+        let output = ""
+        let started = std.sys.Clock.now()
+        loop {
+            let elapsed = std.sys.Clock.now() - started
+            if elapsed >= 90000000000 { fail .Gap }
+            let .Ok(event) = events.recv_timeout(90000000000 - elapsed) else { fail .Gap }
+            if event.run != .Some(run.clone()) { continue }
+            if event.kind is .TextDelta { text, .. } {
+                output.push(text)
+                if !killed {
+                    if !signal_group(pid, "-KILL") { fail .Startup }
+                    killed = true
+                }
+            }
+            if event.kind is .RunFinished { outcome } {
+                if name == "first" {
+                    if !killed || outcome is .Completed { fail .Invalid }
+                    let next = std.sync.Shared.with_mutex(shared) { mut s => s.restricted_pid }
+                    if next == pid || next == 0 { fail .Startup }
+                } else if !(outcome is .Completed) || !output.contains("READY") { fail .Invalid }
+                break
+            }
         }
     }
 }

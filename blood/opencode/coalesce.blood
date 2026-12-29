@@ -1,0 +1,42 @@
+namespace ftll.opencode
+
+// Per-root order matters. A delta can share a dispatch with another delta for
+// the same item, never with a change of run, tool or parent.
+priv struct Batch {
+    pub pending: Map<str, ftll.backend.BackendEvent> = Map.new(),
+    pub since: u64 = 0,
+}
+
+priv fn flush(mut batch: Batch) needs { ftll.backend.EventSink } {
+    for key in batch.pending.keys() {
+        if batch.pending.remove(key) is .Some(event) { ftll.backend.EventSink.emit(move event) }
+    }
+    batch.since = 0
+}
+
+priv fn forward(mut batch: Batch, move event: ftll.backend.BackendEvent) needs { ftll.backend.EventSink } {
+    let session = event.session.value.clone()
+    if batch.pending.remove(session) is .Some(previous) {
+        if previous.run == event.run && previous.kind is .TextDelta { key, text } &&
+            event.kind is .TextDelta { key: next, text: more } && key == next {
+            let combined = text.clone()
+            combined.push(more)
+            batch.pending.insert(move session, ftll.backend.BackendEvent {
+                session: event.session.clone(), run: event.run.clone(),
+                kind: .TextDelta { key: key.clone(), text: combined },
+            })
+            return
+        }
+        ftll.backend.EventSink.emit(move previous)
+    }
+    if event.kind is .TextDelta { .. } { batch.pending.insert(move session, move event) }
+    else { ftll.backend.EventSink.emit(move event) }
+}
+
+priv fn drain(mut batch: Batch, events: view std.sync.Channel<ftll.backend.BackendEvent>, empty: bool)
+    needs { ftll.backend.EventSink, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if batch.since == 0 { batch.since = now }
+    while events.try_recv() is .Ok(event) { forward(mut batch, move event) }
+    if empty || now - batch.since >= 33000000 { flush(mut batch) }
+}

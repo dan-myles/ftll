@@ -111,9 +111,11 @@ pub linear struct Adopted {
     priv link: std.os.Fd,
 }
 
-pub fn Adopted.close(move adopted: Adopted) needs { std.sys.Net } {
+pub fn Adopted.close(move adopted: Adopted) needs { std.sys.Net, std.sys.Poll } {
     let Adopted { link, .. } = move adopted
-    std.sys.Net.close_quiet(move link)
+    defer std.sys.Net.close_quiet(move link)
+    std.sys.Net.shutdown_write(link) ?? ()
+    let _ = readable(link.borrow().raw_fd(), 8000000000) ?? false
 }
 
 pub fn take_server(config: ServerConfig, pidfile: str) -> Adopted

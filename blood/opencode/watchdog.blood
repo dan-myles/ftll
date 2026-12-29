@@ -134,8 +134,16 @@ pub fn watchdog() -> u8 needs { Network, std.sys.Process, std.sys.Env, std.sys.S
     let link: Option<std.os.Fd> = .None
     loop {
         let next = follow(mut child, link) ?? Option<std.os.Fd>.None
+        if next is .None {
+            close_link(move next)
+            if link is .Some(_) {
+                let _ = signal_group(child.pid(), "-TERM")
+                let _ = child.wait_within(3000000000) ?? .None
+            }
+            close_link(move link)
+            return 0
+        }
         close_link(move link)
-        if next is .None { close_link(move next); return 0 }
         link = move next
     }
 }
