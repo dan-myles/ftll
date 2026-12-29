@@ -22,6 +22,36 @@ feature. Inspect the two images before deciding where to make a change.
 Large blank regions can hide the wrong command, a missing action, or a
 wrongly selected thread even when the score is low.
 
+## Integrated capture
+
+Blood drew 419 scenes in both themes. Of those, 269 met the threshold.
+All 241 missing names returned the unknown-scene diagnostic. They include
+148 screens, 66 motion samples and 27 Hill layout or material studies.
+The reference has 22 pairs identical to an earlier pair across both themes.
+These overlap the categories above. No timed-out, crashed or unreadable
+renders were counted as missing.
+
+The capture used local commit `25ac4a832` before rebasing. To reproduce
+its source, start from `032ba0bdb` and apply the two commits immediately
+before the commit that added this table. They add swarm activity and
+remove recursive transcript and list dispatch. The resulting Git tree was
+`4a44eb11979d15fb585ad5680990e7cd0cee8083`.
+
+- Boat setup showed the rentals list in place of a progress dialog.
+  Replacing a Boat key opened an inline field. The scripts menu appeared
+  as a modal sheet. Git actions left the diff open behind a taller form.
+- The split swarm overview now includes its alert, agents and recent
+  activity. Its width, row order, actions, timestamps and spacing differ.
+  Showing more activity increased the measured error on the split views.
+  The separate overview places the chart and ticket controls closer to
+  their reference positions. Studio still uses a different chart scale.
+- The sidebar archive dialog shows the worktree and machine. Archive
+  search, thread metadata and the command summary behind it still differ.
+  The brief illustration now scales its text with its diagrams. The two
+  draft diagrams are still images.
+- Screenshots verify layout. They cannot establish delivery of a swarm
+  command, correctness of a worktree restore, or motion between samples.
+
 ## Earlier baseline
 
 The desktop and the [design gallery](COMPARISON.md) have separate fixtures.
