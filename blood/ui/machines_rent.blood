@@ -175,7 +175,7 @@ priv fn rental_form(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
 priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
     let s = app.machines
     let t = app.theme
-    v.col("setup",ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+    v.col("setup",ui.Box { pad: ui.Insets.all(28.0), gap: ftll.design.SPACE_X5 }) { mut v =>
         if s.fleet is .Some(f) && f.rent is .Some(r) {
             for vm in r.machines {
                 if vm.id != s.setup_id { continue }
@@ -184,26 +184,39 @@ priv fn rental_progress(app: App, mut v: ui.View<Msg>) {
                 let active = rental_setup(vm)
                 let title = if vm.ready { "${vm.name} is ready" } else if vm.op == .Some("cancel") { "Cancelling setup for ${vm.name}" }
                     else if active { "Setting up ${vm.name}" } else { "Setup ended for ${vm.name}" }
-                machine_heading(t,title,mut v)
+                v.row("heading",ui.Box { align: .Center }) { mut v =>
+                    v.text_box("title",title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.TEXT_IMAGE_TITLE) }))
+                    icon_button(mut v,t,"close",ftll.design.GLYPH_X,"Hide",.CloseArea(.Sheet))
+                }
                 let install = if installed { "Done" } else if !active { "Incomplete" } else if running { "Installing" } else { "Waiting" }
                 let join = if !installed { "Waiting" } else if vm.health == "pairing" { "Pairing" } else { vm.health.clone() }
                 let done = if vm.ready { 3u64 } else if installed { 2u64 } else if running { 1u64 } else { 0u64 }
                 let labels = ["Create VM","Install FTLL","Join ${f.commander}"]
                 let states = [if running { "Running" } else { vm.provider_state.clone() },install,join]
-                for i in 0..3 {
-                    ftll.design.rule(mut v,t,"line-$i")
-                    let status: ftll.design.Status = if i < done { .Online } else if i == done && active { .Running } else { .Offline }
-                    ftll.design.row(mut v,t,"step-$i",labels[i],ftll.design.Row { status: .Some(status), meta: states[i].clone(), indent: 0.0 })
+                v.col("steps",ui.Box {}) { mut v =>
+                    for i in 0..3 {
+                        ftll.design.rule(mut v,t,"line-$i")
+                        v.row("step-$i",ui.Box { h: .Fixed(46.0), align: .Center, gap: 10.0 }) { mut v =>
+                            let lamp: ftll.design.Lamp = if i < done { .Live } else if i == done && active { .Signal } else { .Offline }
+                            ftll.design.lamp(mut v,t,"lamp",lamp,7.0)
+                            v.text_box("label",labels[i],.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.FONT_BODY) }))
+                            ftll.design.label(mut v,t,"state",states[i],ftll.design.TEXT_CAPTION,t.ink2)
+                        }
+                    }
                 }
                 ftll.design.segmented_progress(mut v,t,"progress",(done*100/3).to_u8())
                 if vm.error is .Some(error) { ftll.design.paragraph(mut v,t,"error",error,t.failure) }
                 if !s.error.is_empty() { ftll.design.paragraph(mut v,t,"request",s.error,t.failure) }
+                v.key(.Enter,ui.Mods {},.CloseArea(.Sheet))
                 ftll.design.rule(mut v,t,"line")
-                v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
+                v.row("actions",ui.Box { align: .Center, justify: .End, gap: ftll.design.SPACE_X3 }) { mut v =>
                     if active && f.admin && r.provider.connected && s.pending == 0 {
-                        ask_machine(mut v,t,"cancel","Cancel setup","Cancel setup for ${vm.name}?","This permanently deletes the new machine and its disk. Charges already incurred may still apply.",.Provision(.Cancel { id: vm.id.clone() }))
+                        let review = MachineChange { title: "Cancel setup for ${vm.name}?", action: "Cancel setup",
+                            detail: "This permanently deletes the new machine and its disk. Charges already incurred may still apply.",
+                            command: .Provision(.Cancel { id: vm.id.clone() }) }
+                        ftll.design.button(mut v,t,"cancel","Cancel",.Machines(.Ask(move review)),ftll.design.Button { tone: .Quiet, large: true })
                     }
-                    ftll.design.button(mut v,t,"hide","Hide",.CloseArea(.Sheet),ftll.design.Button { tone: .Primary, large: true })
+                    ftll.design.setup_primary(mut v,t,"hide","Hide",.CloseArea(.Sheet),ftll.design.SetupButton { hint: true })
                 }
                 return
             }
