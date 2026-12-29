@@ -1,0 +1,22 @@
+namespace ftll.link
+
+test "FTLL DNS-SD reports a commander once, honors goodbye and bounds compressed names" {
+    provide { std.sys.Random.Live, OpenSsl } {
+        let key = MachineKey.generate()?
+        let ips: Vec<std.sys.Ipv4Addr> = [std.sys.Ipv4Addr.from_bits(0xc0a80101)]
+        let packet = announcement(key, 9501, "macos", "Mac\nBook", ips, false)?
+        let browser = Browser.new()
+        assert(browser.question(0).is_some())
+        assert(browser.question(250).is_none())
+        let .Some(.Found(peer)) = read_announcement(mut browser, packet, 14)? else { assert(false); return }
+        assert(peer.id == key.id()?)
+        assert(peer.name == "MacBook")
+        assert(peer.addrs == ["192.168.1.1:9501"])
+        assert(peer.discovery_ms == .Some(14))
+        assert(read_announcement(mut browser, packet, 21)?.is_none())
+        let bye = announcement(key, 9501, "macos", "MacBook", ips, true)?
+        assert(read_announcement(mut browser, bye, 22)? is .Some(.Gone(_)))
+        let at: u64 = 0
+        assert((try dns_name([192,0], mut at)).is_err())
+    }
+}

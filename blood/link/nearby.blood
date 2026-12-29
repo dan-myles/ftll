@@ -1,0 +1,86 @@
+namespace ftll.link
+
+pub const MAX_FOUND: u64 = 64
+priv const TAG: str = "ftll-commander:"
+
+pub fn commander_data(system: str, name: str) -> str {
+    let clean = ""
+    for c in name.chars() {
+        if c >= 32 && (c < 127 || c > 159) { std.text.push_scalar(mut clean, c) }
+        if clean.len() > 200 { break }
+    }
+    let end = clean.floor_char_boundary(std.num.min(clean.len(), 200))
+    "$TAG$system:${clean[0..end]}"
+}
+
+@derive(Eq)
+pub struct Nearby {
+    pub id: str,
+    pub name: str,
+    pub system: str,
+    pub addrs: Vec<str>,
+    pub discovery_ms: Option<u64>,
+}
+
+pub fn Nearby.target(peer: Nearby) -> IrohTarget {
+    IrohTarget { id: peer.id.clone(), relay: .Off, addrs: peer.addrs.clone() }
+}
+
+pub enum Seen { Found(Nearby), Gone(str) }
+
+pub struct Browser {
+    priv found: Map<str, Nearby>,
+    priv expires: Map<str, u64> = Map.new(),
+    priv asked: Option<u64> = .None,
+    priv sent: Option<u64> = .None,
+}
+
+pub fn Browser.new() -> Browser { Browser { found: Map.new() } }
+
+pub fn Browser.question(mut browser: Browser, now: u64) -> Option<Vec<u8>> {
+    if browser.asked is .Some(last) {
+        if now < last || now - last < 3000 { return .None }
+    }
+    browser.asked = .Some(now)
+    browser.sent = .Some(now)
+    .Some([0,0,0,0,0,1,0,0,0,0,0,0,5,95,102,116,108,108,4,95,117,100,112,5,108,111,99,97,108,0,0,12,0,1])
+}
+
+pub fn Browser.update(mut browser: Browser, label: str, data: str, addrs: Vec<str>, now: u64, expired: bool) -> Option<Seen> {
+    if label.len() != 52 { return .None }
+    let .Some(key) = decode_base32(label) else { return .None }
+    let id = std.enc.hex_str(key)
+    if expired {
+        let _ = browser.expires.remove(id)
+        if browser.found.remove(id).is_some() { return .Some(.Gone(move id)) }
+        return .None
+    }
+    if !data.starts_with(TAG) || data.len() > 245 { return .None }
+    let rest = data[TAG.len()..data.len()]
+    let at = rest.find(":") catch { NotFound { .. } => return .None }
+    let system = rest[0..at].trim()
+    if system.len() > 16 { return .None }
+    for i in 0..system.len() {
+        if !std.text.is_ascii_alnum(system.byte(i)) { return .None }
+    }
+    let name = rest[at+1..rest.len()].trim()
+    if name.is_empty() { return .None }
+    let ms: Option<u64> = .None
+    let old = browser.found.lookup(id)
+    if old is .Some(previous) {
+        if previous.addrs == addrs { ms = previous.discovery_ms }
+    } else {
+        if browser.found.len() >= MAX_FOUND { return .None }
+        if browser.sent is .Some(sent) {
+            if now >= sent && now - sent <= 250 {
+                for addr in addrs {
+                    if !addr.starts_with("[") { ms = .Some(now - sent); break }
+                }
+            }
+        }
+    }
+    let entry = Nearby { id: id.clone(), name, system, addrs: addrs.clone(), discovery_ms: ms }
+    if old == .Some(entry.clone()) { return .None }
+    browser.found.insert(move id, entry.clone())
+    .Some(.Found(move entry))
+}

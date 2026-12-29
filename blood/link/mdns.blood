@@ -1,0 +1,212 @@
+namespace ftll.link
+
+priv const SERVICE: str = "_ftll._udp.local"
+priv const GROUP: u32 = 0xe00000fb
+
+priv fn multicast() -> std.sys.SocketAddr {
+    std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(GROUP), 5353)
+}
+
+pub fn mdns_socket() -> std.os.Fd needs { std.sys.Net, std.os.Libc } fails { std.sys.IoError, std.os.Errno } {
+    let fd = std.sys.Net.socket(.V4, .Datagram)?
+    errdefer std.sys.Net.close_quiet(move fd)
+    let raw = fd.borrow().raw_fd()
+    let yes = std.os.SockOpt { value: 1 }
+    let _ = std.os.Libc.setsockopt(raw, std.os.SOL_SOCKET, std.os.SO_REUSEADDR, yes, 4)?
+    let _ = std.os.Libc.setsockopt(raw, std.os.SOL_SOCKET, std.os.SO_REUSEPORT, yes, 4)?
+    std.sys.Net.bind(fd, std.sys.SocketAddr.unspecified(5353))?
+    let group = std.sys.Ipv4Addr.from_bits(GROUP)
+    let joined = false
+    for addr in std.sys.Net.local_addrs()? {
+        if (try std.sys.Net.join_multicast_v4(fd, group, addr)).is_ok() { joined = true }
+    }
+    if !joined { std.sys.Net.join_multicast_v4(fd, group, std.sys.Ipv4Addr.from_bits(0))? }
+    std.sys.Net.set_nonblocking(fd, true)?
+    move fd
+}
+
+priv fn put_name(mut out: std.bytes.Bytes, name: str) {
+    for label in name.split(".") {
+        out.push_byte(label.len().to_u8())
+        out.push_str(label)
+    }
+    out.push_byte(0)
+}
+
+priv fn put_record(mut out: std.bytes.Bytes, name: str, kind: u16, ttl: u32, data: [u8]) {
+    put_name(mut out, name)
+    out.push_u16_be(kind)
+    out.push_u16_be(1)
+    out.push_u32_be(ttl)
+    out.push_u16_be(data.len.to_u16())
+    out.push_bytes(data)
+}
+
+pub fn announcement(key: MachineKey, port: u16, system: str, name: str, ips: Vec<std.sys.Ipv4Addr>, goodbye: bool) -> std.bytes.Bytes needs { OpenSsl } fails { LinkError } {
+    let id = std.enc.hex_decode_vec(key.id()?) catch { std.Malformed { .. } => fail .Tls, _ => ? }
+    let label = base32(id)
+    let instance = "$label.$SERVICE"
+    let host = "$label-$port.local"
+    let txt = "user-data=${commander_data(system, name)}"
+    if port == 0 || txt.len() > 255 || ips.len() > 64 { fail .Protocol("invalid mDNS announcement") }
+    let ttl: u32 = if goodbye { 0 } else { 120 }
+    let out = std.bytes.Bytes.new()
+    out.push_u32_be(0x8400)
+    out.push_u32_be(3)
+    out.push_u32_be(ips.len().to_u32())
+    let data = std.bytes.Bytes.new()
+    put_name(mut data, instance)
+    put_record(mut out, SERVICE, 12, ttl, data)
+    data.clear()
+    data.push_u32_be(0)
+    data.push_u16_be(port)
+    put_name(mut data, host)
+    put_record(mut out, instance, 33, ttl, data)
+    data.clear()
+    data.push_byte(txt.len().to_u8())
+    data.push_str(txt)
+    put_record(mut out, instance, 16, ttl, data)
+    for ip in ips { put_record(mut out, host, 1, ttl, ip.octets()) }
+    out
+}
+
+pub fn announce(fd: std.os.Fd, packet: [u8]) needs { std.sys.Net } fails { std.sys.IoError } {
+    let _ = std.sys.Net.send_to(fd, multicast(), packet)?
+}
+
+priv fn dns_name(packet: [u8], mut pos: u64) -> str fails { LinkError } {
+    let at = pos
+    let jumped = false
+    let name = ""
+    for _ in 0..128 {
+        if at >= packet.len { fail .Protocol("truncated DNS name") }
+        let n = packet[at].to_u64()
+        at += 1
+        if n == 0 {
+            if !jumped { pos = at }
+            return move name
+        }
+        if n >= 192 {
+            if at >= packet.len { fail .Protocol("truncated DNS pointer") }
+            let target = (n - 192) * 256 + packet[at].to_u64()
+            if target >= at - 1 { fail .Protocol("invalid DNS pointer") }
+            if !jumped { pos = at + 1; jumped = true }
+            at = target
+            continue
+        }
+        if n > 63 || at + n > packet.len || name.len() + n > 253 { fail .Protocol("invalid DNS label") }
+        let part = std.text.from_utf8_slice(packet[at..at+n]) catch { std.Malformed { .. } => fail .Protocol("invalid DNS label") }
+        if part.contains(".") { fail .Protocol("ambiguous DNS label") }
+        if !name.is_empty() { name.push(".") }
+        name.push(part)
+        at += n
+    }
+    fail .Protocol("DNS name too long")
+}
+
+priv struct ServiceRecord { label: str, host: str, port: u16, ttl: u32 }
+
+priv fn read_announcement(mut browser: Browser, packet: [u8], now: u64) -> Option<Seen> fails { LinkError } {
+    if packet.len < 12 || packet[2] & 128 == 0 { return .None }
+    let questions = std.bytes.load_u16_be(packet, 4).to_u64()
+    let records = std.bytes.load_u16_be(packet, 6).to_u64() + std.bytes.load_u16_be(packet, 8).to_u64() + std.bytes.load_u16_be(packet, 10).to_u64()
+    if questions > 64 || records > 256 { return .None }
+    let at: u64 = 12
+    for _ in 0..questions { let _ = dns_name(packet, mut at)?; at += 4 }
+    let services: Vec<ServiceRecord> = []
+    let txt = Map.new<str,str>()
+    let ips = Map.new<str,Vec<str>>()
+    for _ in 0..records {
+        let name = std.text.ascii_lower_str(dns_name(packet, mut at)?)
+        if at + 10 > packet.len { return .None }
+        let kind = std.bytes.load_u16_be(packet, at)
+        let class = std.bytes.load_u16_be(packet, at + 2) & 32767
+        let ttl = std.bytes.load_u32_be(packet, at + 4)
+        let end = at + 10 + std.bytes.load_u16_be(packet, at + 8).to_u64()
+        if end > packet.len { return .None }
+        at += 10
+        if class != 1 { at = end; continue }
+        if name.ends_with(".$SERVICE") && name.len() == SERVICE.len() + 53 && name.is_char_boundary(52) {
+            let label = name[0..52].clone()
+            if kind == 33 && at + 6 < end {
+                let port = std.bytes.load_u16_be(packet, at + 4)
+                at += 6
+                let host = std.text.ascii_lower_str(dns_name(packet, mut at)?)
+                if at != end || port == 0 { return .None }
+                services.push(ServiceRecord { label, host, port, ttl })
+            } else if kind == 16 {
+                while at < end {
+                    let n = packet[at].to_u64()
+                    at += 1
+                    if at + n > end { return .None }
+                    let text = std.text.from_utf8_slice(packet[at..at+n]) ?? ""
+                    if text.starts_with("user-data=") { txt.insert(label.clone(), text[10..text.len()].clone()) }
+                    at += n
+                }
+            }
+        } else if (kind == 1 && end - at == 4) || (kind == 28 && end - at == 16) {
+            let ip = if kind == 1 {
+                std.sys.Ipv4Addr.from_bits(std.bytes.load_u32_be(packet, at)).text()
+            } else {
+                let bytes: [u8; 16] = [0; 16]
+                for i in 0..16 { bytes[i] = packet[at+i] }
+                "[${std.sys.Ipv6Addr.from_octets(bytes).text()}]"
+            }
+            let list = ips.remove(name) ?? []
+            list.push(move ip)
+            ips.insert(move name, move list)
+        }
+        at = end
+    }
+    for service in services {
+        let expires = now + service.ttl.to_u64() * 1000
+        let data = txt.lookup(service.label) ?? ""
+        let addrs: Vec<str> = []
+        let hosts = ips.lookup(service.host) ?? []
+        for host in hosts { addrs.push("$host:${service.port}") }
+        let result = browser.update(service.label, data, addrs, now, service.ttl == 0)
+        if decode_base32(service.label) is .Some(key) {
+            let id = std.enc.hex_str(key)
+            if browser.found.contains(id) { browser.expires.insert(id, expires) }
+        }
+        if result is .Some(event) {
+            return .Some(move event)
+        }
+    }
+    .None
+}
+
+pub fn Browser.next(mut browser: Browser, fd: std.os.Fd, until_ns: u64) -> Option<Seen> needs { std.sys.Net, std.sys.Clock, std.os.Libc } fails { LinkError, std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let now = std.sys.Clock.now() / 1000000
+        let wake = until_ns
+        let gone: Option<str> = .None
+        for id in browser.expires.keys_view() {
+            let expiry = browser.expires.lookup(id) ?? 0
+            if expiry <= now { gone = .Some(id.clone()); break }
+            wake = std.num.min(wake, expiry * 1000000)
+        }
+        if gone is .Some(id) {
+            let _ = browser.found.remove(id)
+            let _ = browser.expires.remove(id)
+            return .Some(.Gone(move id))
+        }
+        if std.sys.Clock.now() >= until_ns { return .None }
+        if browser.question(now) is .Some(query) {
+            announce(fd, query) catch { std.sys.IoError { .. } => { browser.sent = .None } }
+        }
+        if browser.asked is .Some(last) { wake = std.num.min(wake, (last + 3000) * 1000000) }
+        wait_ready(fd.borrow().raw_fd(), std.os.POLLIN, wake) catch {
+            LinkError.Timeout => continue,
+            _ => ?,
+        }
+        bytes.clear()
+        let _ = std.sys.Net.recv_from(fd, mut bytes, 65535) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue,
+            _ => ?,
+        }
+        let event = read_announcement(mut browser, bytes, std.sys.Clock.now()/1000000) ?? .None
+        if event.is_some() { return move event }
+    }
+}
