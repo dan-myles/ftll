@@ -10,6 +10,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    Drain(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Preparation)
     Prepare(ftll.protocol.RequestId, Preparation)
     Deliver(DeliveryJob)
     Automatic(AutomaticReply)
@@ -18,6 +19,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    Drained(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Result<Prepared,ftll.protocol.RpcError>)
     Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
     Delivered(DeliveryJob, Result<(),ftll.backend.BackendError>)
     Unanswered(AutomaticReply)
@@ -27,6 +29,10 @@ priv enum Completion {
 priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
+        .Drain(thread,id,job) => {
+            let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
+            .Some(.Drained(thread.clone(),id.clone(),move value))
+        }
         .Prepare(request,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
             .Some(.Prepared(request.clone(),move value))

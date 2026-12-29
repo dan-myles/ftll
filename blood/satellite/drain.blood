@@ -1,0 +1,75 @@
+namespace ftll.satellite
+
+// A retryable prompt already linked to an item must keep its backend ID.
+// Never feed one through new-message preparation.
+priv fn due_message(db: ftll.store.Db, thread: ftll.protocol.ThreadId) -> Option<ftll.protocol.QueuedId>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Text(thread.value.clone())]
+    if db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running' UNION ALL SELECT 1 FROM transfer_out WHERE thread=?1)",args)? != 0 { return .None }
+    let slot = db.optional("SELECT s.id FROM thread_slots s JOIN queue q ON s.id=q.id WHERE q.thread=?1 ORDER BY s.ticket LIMIT 1",args)?
+    if slot is .Some(ticket) {
+        if next_ticket(db)? != slot { return .None }
+        return .Some(ftll.protocol.QueuedId { value: ticket.clone() })
+    }
+    if db.optional("SELECT status FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1",args)? != .Some("completed") { return .None }
+    let .Some(raw) = db.optional("SELECT json FROM queue WHERE thread=?1 ORDER BY position LIMIT 1",args)? else { return .None }
+    let entry = std.json.decode<ftll.protocol.QueuedMessage>(raw) catch { _ => fail .Invalid }
+    if entry.error.is_some() { return .None }
+    .Some(entry.id.clone())
+}
+
+priv fn drain_failed(db: ftll.store.Db, thread: ftll.protocol.ThreadId, id: ftll.protocol.QueuedId, error: ftll.protocol.RpcError, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if due_message(db,thread)? == .Some(id.clone()) {
+        let _ = append_event(db,.QueueFailed { thread: thread.clone(), id: id.clone(), message: error.message.clone() },now)?
+        if db.integer("SELECT count(*) FROM thread_slots s JOIN queue q ON q.id=s.id WHERE q.thread=?1",[.Text(thread.value.clone())])? == 0 {
+            let _ = append_event(db,.ThreadSlotWait { thread: thread.clone(), waiting: false },now)?
+        }
+    }
+    db.commit()?
+}
+
+priv fn drain_one(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.link.LinkError } {
+    if !run.agents || run.active >= 16 || run.draining.is_some() { return }
+    if run.state.limit is .Some(maximum) && db.integer("SELECT count(DISTINCT thread) FROM runs WHERE status='running'",[])?.to_u64() >= maximum { return }
+    let ticket = next_ticket(db)?
+    let threads = if ticket is .Some(id) {
+        db.strings("SELECT thread FROM queue WHERE id=?1",[.Text(id.clone())])?
+    } else {
+        db.strings("SELECT DISTINCT thread FROM queue",[])?
+    }
+    for owner in threads {
+        let thread = ftll.protocol.ThreadId { value: owner.clone() }
+        if run.state.inflight.contains(thread) || run.delivering.contains(thread) { continue }
+        let .Some(id) = due_message(db,thread)? else { continue }
+        let command = ftll.protocol.Command.Core(.QueueSendNow { thread: thread.clone(), id: id.clone() })
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "" }, command: move command }
+        let plan = plan_call(db,call) catch {
+            ftll.protocol.RpcError { code, message } => {
+                drain_failed(db,thread,id,ftll.protocol.RpcError { code, message: message.clone() },now)?
+                continue
+            }
+            e => fail e
+        }
+        if queue.try_send(.Drain(thread.clone(),id.clone(),move plan)) is .Err(_) { fail ftll.link.LinkError.Closed }
+        run.draining = .Some(thread.clone())
+        run.active += 1
+        return
+    }
+}
+
+priv fn take_due(db: ftll.store.Db, message: PreparedMessage, id: ftll.protocol.QueuedId, limit: Option<u64>, now: i64) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if due_message(db,message.thread.id)? != .Some(id.clone()) {
+        db.commit()?
+        return false
+    }
+    let reply = admit(db,message,.Steer,now,limit)?
+    db.commit()?
+    reply is .Core(.MessageSent { .. })
+}

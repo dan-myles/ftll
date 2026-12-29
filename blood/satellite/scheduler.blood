@@ -12,6 +12,8 @@ priv struct Scheduler {
     pending: Map<ftll.protocol.RequestId,WaitingCall> = Map.new()
     waiting: std.VecDeque<ftll.protocol.RequestId> = std.VecDeque.new()
     delivering: Set<ftll.protocol.ThreadId> = Set.new()
+    agents: bool = false
+    draining: Option<ftll.protocol.ThreadId> = .None
     active: u64 = 0
 }
 
@@ -71,7 +73,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         if run.active >= 16 { return }
         let .Some(request) = run.waiting.pop_front() else { break }
         let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }
-        if run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
+        if run.draining == .Some(pending.thread.clone()) || run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
             run.waiting.push_back(move request)
             continue
         }
@@ -136,6 +138,24 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
 priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
+        .Drained(thread,id,result) => {
+            run.active -= 1
+            run.draining = .None
+            match result {
+                .Err(error) => drain_failed(db,thread,id,error,now)?
+                .Ok(.Message(message,_)) => {
+                    let ready = take_due(db,message,id,run.state.limit,now) catch {
+                        ftll.protocol.RpcError { code, message: reason } => {
+                            drain_failed(db,thread,id,ftll.protocol.RpcError { code, message: reason.clone() },now)?
+                            false
+                        }
+                        e => fail e
+                    }
+                    if ready { dispatch_send(mut run,db,message,queue)? }
+                }
+                _ => fail ftll.store.Error.Invalid
+            }
+        }
         .Prepared(request,result) => {
             run.active -= 1
             let .Some(pending) = run.pending.get_view(request) else { fail ftll.store.Error.Invalid }

@@ -170,3 +170,30 @@ test "a queued send rechecks edits and consumes its slot and message exactly onc
         assert sent.len() == 1 && sent[0].text == "edited"
     }
 }
+
+test "queue recovery claims a completed run's next prompt once and holds on failure" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "first" },send,.Queue,2,.None)?
+        let next = prepared(db)?
+        next.message = "msg2"
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "second" },next,.Queue,3,.None)?
+        assert due_message(db,thread)?.is_none()
+        finish_run(db,thread,send.run.id,.Completed,4)?
+        let .Some(id) = due_message(db,thread)? else { fail ftll.store.Error.Invalid }
+        next.source = .Some(read_queue(db,thread,id)?)
+        assert take_due(db,next,id,.None,5)?
+        assert !take_due(db,next,id,.None,6)?
+        let more = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "third" },more,.Queue,7,.None)?
+        finish_run(db,thread,next.run.id,.Failed { message: "failed" },8)?
+        assert due_message(db,thread)?.is_none()
+        assert read_queue(db,thread,more.queued)?.text == "Hello"
+    }
+}

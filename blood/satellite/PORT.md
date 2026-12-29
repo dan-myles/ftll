@@ -32,9 +32,9 @@ typed data for transfer landing when needed.
 | src/projects.rs | projects.blood |
 | src/threads.rs | threads.blood |
 | src/queue.rs | threads.blood and queue.blood |
-| src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. Missing independent run scheduling and delivery ordering across concurrent steers. |
-| src/orchestrator/slots.rs | admission.blood reads the next durable ticket. Missing drain scheduling. |
-| src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Missing retries, send now and slash commands. |
+| src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. The delivery gate stays held until the backend finishes a send. Missing independent run scheduling. |
+| src/orchestrator/slots.rs | admission.blood reads the next durable ticket. drain.blood rechecks the oldest ticket or completed queue head before admitting a run. The no-agent role leaves queues untouched. |
+| src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Send now rechecks queued text and attachments. Missing retries, returning linked items, pinned logins and slash commands. |
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. dispatch.blood attaches question files before dispatch. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
