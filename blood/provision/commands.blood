@@ -115,3 +115,34 @@ pub fn contribute(db: ftll.store.Db, mut snapshot: ftll.protocol.machine.Fleet, 
     let .Status { providers,machines,.. } = status(db,now,[])? else { fail refuse("Missing provider status.") }
     snapshot.rent = .Some(ftll.protocol.provision.Rent { provider: providers[0].clone(),machines: machines.clone() })
 }
+
+// Without a provider transport the Construct can still read the shared ledger
+// and change admission limits. Never accept a request that cannot be driven.
+pub fn serve_work(dir: str, work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
+    local_work(dir,work) catch {
+        ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+        _ => fail refuse("Rental ledger unavailable.")
+    }
+}
+
+priv fn local_work(dir: str, work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    if work is .Job { name: "reconcile" } {
+        if db.integer("SELECT count(*) FROM provision_intents WHERE provider_state!='deleted'",[])? == 0 { return "" }
+        fail refuse("Boat is unavailable. Check active rentals at the provider.")
+    }
+    let .Command { json,.. } = work else { fail refuse("Unknown rental operation.") }
+    let cmd = std.json.decode<ftll.protocol.provision.Command>(json) catch { _ => fail refuse("Invalid rental request.") }
+    match cmd {
+        .Status => ()
+        .SetGuard { provider,guard } => {
+            if provider != "boat" { fail refuse("Unknown provider.") }
+            set_guard(db,guard)?
+        }
+        _ => fail refuse("Boat is unavailable. Check active rentals at the provider.")
+    }
+    std.json.encode(status(db,std.time.wall_ns()/1000000,[])?)
+}

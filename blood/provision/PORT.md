@@ -50,3 +50,8 @@ injects lost replies, slow or stuck starts, and failures by operation.
 Use `ftll.provision.register` to keep the shared schema at Rust version 3.
 The separate `provision_poll` subject takes ownership of the original Blood
 table in place only when the old version and exact table definition match.
+
+The CLI adapter `serve_work` reads status and writes guards. It refuses
+provider operations and reports outstanding rentals on reconciliation when
+the provider transport is unavailable. Existing rentals still need an active
+provider controller to enforce their deadlines.
