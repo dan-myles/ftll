@@ -20,3 +20,28 @@ The role names match Rust with the module as prefix, for example `SPACE_X2`, `SI
 `RADIUS_CARD`, `FONT_BODY`, `TEXT_REPLY`, `BRAND_PAGE_TITLE`. Springs like `PRESS` and `GLIDE` are
 `motion.Spring` values. The macOS font loader takes a file per weight. The fixed faces are instances
 of the adjacent OFL variable fonts at each role's weight.
+
+## Controls
+
+Pass a stable key within the current parent. Actions carry the caller's message type.
+Rows and chips are content. Attach `v.on_click` immediately after them to make them actionable.
+
+```blood
+ftll.design.label(mut v, t, "heading", "Threads", ftll.design.FONT_HEADING, t.ink)
+ftll.design.button(mut v, t, "new", "New thread", Msg.New, ftll.design.Button { tone: .Primary })
+ftll.design.row(mut v, t, "thread", name, ftll.design.Row { status: .Some(.Running), meta: "1m" })
+v.on_click(Msg.Open)
+ftll.design.field(mut v, t, "query", "Search", query, { move text => Msg.Query(move text) })
+ftll.design.chip(mut v, t, "branch", branch, .Rest, ftll.design.GLYPH_GIT_BRANCH)
+ftll.design.icon(mut v, "search", ftll.design.GLYPH_SEARCH, t.ink3)
+ftll.design.mark(mut v, t, "status", .Waiting)
+ftll.design.switch(mut v, t, "alerts", "Notifications", enabled, Msg.Toggle)
+ftll.design.tabs(mut v, t, "views", labels, selected) { i => Msg.Select(i) }
+ftll.design.segmented(mut v, t, "mode", modes, mode, width) { i => Msg.Mode(i) }
+ftll.design.card(mut v, t, "panel") { mut v => ftll.design.rule(mut v, t, "divider") }
+```
+
+`room(width, sidebar_width)` returns sidebar visibility and the docked panel width.
+A missing width means the panel floats. The icon face uses the original 24-unit Lucide
+and 20-unit rail outlines plus all seven 5×5 status bitmaps. Use the glyph constants in
+`icons.blood` only with `icon`, a row or a button.
