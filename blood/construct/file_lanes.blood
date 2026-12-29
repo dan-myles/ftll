@@ -45,24 +45,7 @@ priv fn file_request(mut session: Session, dir: str, id: u64, bytes: Vec<u8>, mu
             frames.push(.Reply(id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Blob { ticket, size }))))
         }
         .BlobPut { blob, size, ticket } => {
-            let deadline = file_deadline(size, now)?
-            if ticket.kind != .Blob { fail bad_request() }
-            if ticket.size is .Some(n) && n != size { fail bad_request() }
-            let lane = ticket.lane.value
-            let accept = session.lanes.accept(ticket, now) catch { _ => fail bad_request() }
-            errdefer session.lanes.reset(lane)
-            if store.has(blob) {
-                session.lanes.reset(lane)
-                frames.push(move accept)
-                frames.push(.LaneReset(lane, "Already stored"))
-                frames.push(accepted(id))
-                return true
-            }
-            let path = store.staged_file(blob.as_str()) catch { ftll.blobs.Error.Invalid | ftll.blobs.Error.TooLarge | ftll.blobs.Error.WrongSize | ftll.blobs.Error.WrongDigest | ftll.blobs.Error.Missing | ftll.blobs.Error.Closed | ftll.blobs.Error.TimedOut => fail bad_request(), _ => ? }
-            let fd = std.sys.Fs.open(path, .ReadWriteCreateNew)?
-            defer std.sys.Fs.close_quiet(move fd)
-            session.files.push(FileLane { lane, path, size, request: id, upload: .Some(blob.clone()), digest: std.crypto.Sha256.new(), deadline })
-            frames.push(move accept)
+            receive_file(mut session,dir,id,blob,size,ticket,mut frames)?
         }
         _ => fail bad_request()
     }
@@ -182,4 +165,28 @@ priv fn file_step(mut session: Session, dir: str, input: Input, mut frames: Vec<
         }
         i += 1
     }
+}
+
+priv fn receive_file(mut session: Session, dir: str, id: u64, blob: ftll.protocol.BlobId, size: u64, ticket: ftll.protocol.LaneTicket, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Rejected, std.sys.IoError } {
+    if session.files.len() >= 32 { fail Rejected { code: "conflict", message: "Too many file transfers" } }
+    let now = std.sys.Clock.now() / 1000000
+    let store = blobs(dir)
+    let deadline = file_deadline(size, now)?
+    if ticket.kind != .Blob { fail bad_request() }
+    if ticket.size is .Some(n) && n != size { fail bad_request() }
+    let lane = ticket.lane.value
+    let accept = session.lanes.accept(ticket, now) catch { _ => fail bad_request() }
+    errdefer session.lanes.reset(lane)
+    if store.has(blob) {
+        session.lanes.reset(lane)
+        frames.push(move accept)
+        frames.push(.LaneReset(lane, "Already stored"))
+        frames.push(accepted(id))
+        return
+    }
+    let path = store.staged_file(blob.as_str()) catch { ftll.blobs.Error.Invalid | ftll.blobs.Error.TooLarge | ftll.blobs.Error.WrongSize | ftll.blobs.Error.WrongDigest | ftll.blobs.Error.Missing | ftll.blobs.Error.Closed | ftll.blobs.Error.TimedOut => fail bad_request(), _ => ? }
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    session.files.push(FileLane { lane, path, size, request: id, upload: .Some(blob.clone()), digest: std.crypto.Sha256.new(), deadline })
+    frames.push(move accept)
 }
