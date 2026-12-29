@@ -11,12 +11,12 @@ Run machine operations on blocking workers. Setup takes installer bytes and chec
 | build/secret.rs | secret.blood merges streams, withholds over 1 MiB, and scrubs before returning output. Satellite core: obtain the environment, abort PrivateRun on every exit and append only CleanOutput to the log. |
 | build/mod.rs | Satellite core: slot assignment, cancellation, transfer, build records and routing. |
 | devices/mod.rs | Satellite core: lease ownership, subscription routing and recovery. Simlock.catalog returns raw JSON as in Rust. |
-| devices/screen.rs | screen.blood opens streams and decodes input frames. Missing WebSocket transmission. Satellite core: lane relay. |
-| devices/setup.rs | Missing Simlock setup and verification. |
+| devices/screen.rs | screen.blood opens streams and decodes input frames. Simlock.input opens the loopback WebSocket. Inputs.forward sends masked binary frames. Satellite core: lane relay. |
+| devices/setup.rs | setup.blood verifies the installed version, configures services and checks health and lease access. Satellite core: consent and private credential storage. |
 | devices/simlock.rs | simlock.blood restricts calls to loopback, manages leases and reads bounded tool output from SSE. |
 | baku/auto.rs | baku.blood checks automatic installation eligibility. Satellite core: schedule and consent. |
 | baku/mod.rs | fleet.blood and baku.blood locate the binary and detect version and GPU. |
-| baku/setup.rs | baku.blood verifies and runs a supplied installer and checks the installed version. Missing download. |
+| baku/setup.rs | baku.blood verifies and runs a supplied installer and checks the installed version. setup_baku downloads with one deadline and a byte cap. Satellite core: supply audited HTTPS. |
 | baku/scene.rs | baku.blood derives session names. Missing scene open, commands and teardown. Satellite core: owner records. |
 | baku/settle.rs | baku.blood evaluates idle and archived threads. Satellite core: enumerate threads and schedule settlement. |
 | baku/stage.rs | baku.blood updates viewport state. Missing take capture, rendering and encoding. Satellite core: stage lanes. |

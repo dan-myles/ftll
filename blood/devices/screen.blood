@@ -28,3 +28,35 @@ pub fn Inputs.next(mut inputs: Inputs, bytes: [u8], mut at: u64) -> Option<Vec<u
     }
     .None
 }
+
+// Open lazily on the first valid input. An unavailable input endpoint must
+// leave the independent picture stream running.
+pub fn Simlock.input(client: Simlock, id: str) -> http.WsConn
+    needs { Network, std.sys.Random, std.sys.TlsRoots } fails { DeviceError } {
+    segment(id)?
+    let headers: Vec<(str, str)> = []
+    if client.token is .Some(value) {
+        if value.contains("\r") || value.contains("\n") || value.contains("\0") { fail .Invalid }
+        headers.push(("Authorization", "Bearer $value"))
+    }
+    let base = std.text.strip_prefix(client.base, "http://") catch { _ => fail .Invalid }
+    http.WsConn.connect("ws://$base/leases/$id/input", headers, .None, http.WsDialConfig {
+        allow_insecure: true, allow_private_ips: true, connect_timeout_ms: 30000,
+    }) catch { _ => fail .Transport }
+}
+
+pub fn send_input(mut socket: http.WsConn, input: ftll.protocol.fleet.Input)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { DeviceError } {
+    let bytes = input.simlock()
+    if bytes.len() > ftll.protocol.fleet.MAX_INPUT { fail .Invalid }
+    socket.send_binary(bytes, std.perf.now_ns() + 30000000000) catch { _ => fail .Transport }
+}
+
+pub fn Inputs.forward(mut inputs: Inputs, mut socket: http.WsConn, bytes: [u8])
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { DeviceError } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        let .Some(message) = inputs.next(bytes, mut at)? else { break }
+        socket.send_binary(message, std.perf.now_ns() + 30000000000) catch { _ => fail .Transport }
+    }
+}

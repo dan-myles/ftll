@@ -1,8 +1,8 @@
 namespace ftll.devices
 
-pub const BAKU_INSTALLER: str = "https://github.com/anomalyco/baku/releases/download/v0.6.1/install.sh"
-pub const BAKU_VERSION: str = "0.6.1"
-priv const PIN: str = "7c192c89b04358efd33bfaaa131deefee0cec7ca9c8aee64cc4dd294784459f8"
+pub const BAKU_INSTALLER: str = ftll.protocol.fleet.BAKU_INSTALLER
+pub const BAKU_VERSION: str = ftll.protocol.fleet.BAKU_VERSION
+priv const PIN: str = ftll.protocol.fleet.BAKU_INSTALLER_SHA256
 
 @derive(Copy)
 pub enum SetupError { Oversize, WrongDigest, Failed, WrongVersion }
@@ -117,4 +117,30 @@ pub fn Viewport.apply(mut view: Viewport, message: ftll.protocol.SceneUp) {
             else { view.pending = .Some(.Draft) }
         },
     }
+}
+
+// The host supplies its audited HTTPS transport. Redirects share one deadline
+// and the same public-address policy. install verifies the release digest.
+pub fn setup_baku(data: str, approved: bool) -> Vec<str>
+    needs { Network, http.Tls, std.sys.Fs, std.sys.Env, std.sys.Process } fails { SetupError, std.sys.IoError } {
+    if !approved { fail .Failed }
+    if installed(data) == .Some(BAKU_VERSION) { return install_baku(data, [])? }
+    let deadline = std.perf.now_ns() + 60000000000
+    let url = BAKU_INSTALLER.clone()
+    for _ in 0..11 {
+        let now = std.perf.now_ns()
+        if now >= deadline || !url.starts_with("https://") { fail .Failed }
+        let remaining = std.num.max(1, (deadline - now) / 1000000)
+        let request = http.ClientRequest.new(.Get, url).with_timeout(http.ClientTimeout { total_ms: remaining })
+        let stream = http.HttpStream.open(request, http.StreamConfig { max_body_bytes: .Some(1048576) }) catch { _ => fail .Failed }
+        defer http.HttpStream.close(move stream)
+        if stream.is_ok() {
+            let script = stream.read_all_bytes() catch { _ => fail .Failed }
+            return install_baku(data, script)?
+        }
+        match stream.status() { 301 | 302 | 303 | 307 | 308 => {}, _ => fail .Failed }
+        let .Some(location) = stream.header("location") else { fail .Failed }
+        url = location.clone()
+    }
+    fail .Failed
 }

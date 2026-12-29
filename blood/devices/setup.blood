@@ -1,0 +1,76 @@
+namespace ftll.devices
+
+priv fn tool(program: str, args: Vec<str>, seconds: u64) -> str needs { std.sys.Process } fails { DeviceError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = seconds * 1000000000
+    let output = std.sys.run_bytes(cmd, 1048576) catch { _ => fail .Failed }
+    defer output.stdout.zeroize()
+    defer output.stderr.zeroize()
+    if output.timed_out { fail .Timeout }
+    if output.truncated || output.status != (.Code { code: 0 }) { fail .Failed }
+    std.text.from_utf8_lossy(output.stdout)
+}
+
+priv fn version_ok(bin: str) -> bool needs { std.sys.Process } {
+    let words = std.text.split_whitespace(tool(bin, ["--version"], 60) ?? "")
+    !words.is_empty() && words[words.len() - 1] == ftll.protocol.fleet.SIMLOCK_VERSION
+}
+
+pub struct DeviceSetup {
+    pub url: str,
+    pub notes: Vec<str>,
+    pub replacement: Option<ftll.protocol.credential.Secret> = .None,
+}
+
+// Core owns consent and private credential storage. No command output appears in errors.
+pub fn setup_simlock(approved: bool, saved: Option<ftll.protocol.credential.Secret>) -> DeviceSetup
+    needs { Network, std.sys.Process, std.sys.Env } fails { DeviceError } {
+    if !approved { fail .Refused(403) }
+    let bin = std.sys.Env.var("FTLL_SIMLOCK_BIN") ?? "simlock"
+    let version = ftll.protocol.fleet.SIMLOCK_VERSION
+    let notes: Vec<str> = []
+    if version_ok(bin) { notes.push("Simlock $version is installed") }
+    else {
+        let npm = std.sys.Env.var("FTLL_NPM") ?? "npm"
+        let _ = tool(npm, ["install", "--global", "simlock@$version"], 300)?
+        if !version_ok(bin) { fail .Failed }
+        notes.push("Installed Simlock $version")
+    }
+    for key in ["capabilities.stream.enabled", "capabilities.input.enabled", "http.enabled"] {
+        let _ = tool(bin, ["config", "set", key.clone(), "true"], 60)?
+    }
+    notes.push("Turned on the screen stream, input and loopback HTTP")
+    if std.sys.Env.var("FTLL_SIMLOCK_SERVICE") != .Some("0") {
+        let _ = tool(bin, ["daemon", "install"], 60)?
+        notes.push("Simlock starts at login")
+    }
+    let _ = tool(bin, ["daemon", "restart"], 60)?
+    let raw = tool(bin, ["config", "get", "http"], 60) ?? ""
+    let cfg = std.json.Value.parse(raw) ?? std.json.Value.Null
+    let host = field(cfg, "host").as_str() ?? "127.0.0.1"
+    let port = field(cfg, "port").as_u64() ?? 4701
+    let url = "http://$host:$port"
+    let client = Simlock.new(url, .None)?
+    let until = std.perf.now_ns() + 30000000000
+    loop {
+        if (try call(client, .Get, "healthz", "", "", 2000)).is_ok() { break }
+        if std.perf.now_ns() >= until { fail .Timeout }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+    notes.push("Simlock answers at $url")
+    if saved is .Some(secret) {
+        let existing = Simlock.new(url, .Some(secret.expose().to_owned()))?
+        if (try existing.held()).is_ok() {
+            notes.push("Kept FTLL's Simlock token")
+            return DeviceSetup { url, notes }
+        }
+    }
+    let reply = tool(bin, ["token", "create", "--role", "operator", "--label", "ftll"], 60)?
+    defer reply.zeroize()
+    let value = std.json.Value.parse(reply) catch { _ => fail .Failed }
+    let text = string(value, "secret")
+    if text.is_empty() || text.contains("\r") || text.contains("\n") { fail .Failed }
+    notes.push("Made FTLL a Simlock operator token")
+    DeviceSetup { url, notes, replacement: .Some(ftll.protocol.credential.Secret.new(move text)) }
+}
