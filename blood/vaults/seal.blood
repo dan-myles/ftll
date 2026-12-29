@@ -1,6 +1,6 @@
 namespace ftll.vaults
 
-pub extern service Aes {
+pub shareable extern service Aes {
     priv fn init() -> i32 = "sodium_init"
     priv fn available() -> i32 = "crypto_aead_aes256gcm_is_available"
     priv fn random(mut bytes: [u8]) = "randombytes_buf"

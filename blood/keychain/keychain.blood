@@ -1,6 +1,6 @@
 namespace ftll.keychain
 
-pub extern service Security {
+pub shareable extern service Security {
     @target(os: "macos") priv fn set(account: std.ffi.CStr, bytes: [u8]) -> i32 = "ftll_item_set"
     @target(os: "macos") priv fn get(account: std.ffi.CStr, mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_get"
     @target(os: "macos") priv fn delete(account: std.ffi.CStr) -> i32 = "ftll_item_delete"
