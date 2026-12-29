@@ -5,6 +5,7 @@ pub struct Preferences {
     connection: Connection = Connection {}
     services: SettingsServices = SettingsServices {}
     vault: VaultEditor = VaultEditor {}
+    allowance: Vec<ftll.protocol.credential.Usage> = []
     accounts: Vec<ftll.protocol.credential.Account> = []
     secrets: Vec<ftll.protocol.secret.Info> = []
     setup: Onboarding = Onboarding {}
@@ -56,6 +57,7 @@ pub enum PreferenceReply {
     Backup(ftll.protocol.backup.Status)
     Update(ftll.protocol.UpdateStatus)
     Servers(Vec<ftll.protocol.config.Catalogued>)
+    Allowance(Vec<ftll.protocol.credential.Usage>)
     Accounts(Vec<ftll.protocol.credential.Account>)
     Secrets(Vec<ftll.protocol.secret.Info>)
     Setup(ftll.protocol.setup.Reply)

@@ -37,7 +37,7 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
 priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View<Msg>) {
     let t = ftll.design.setup_theme(theme)
     let ob = p.setup
-    setup_keys(ob, mut v)
+    if p.vault.open { v.key(.Escape, ui.Mods {}, vault_msg(.Cancel)) } else { setup_keys(ob, mut v) }
     let width = v.width()
     let height = v.height()
     let column = if ob.step == .Import || ob.step == .Project || ob.step == .Tools { ftll.design.SIZE_MEASURE_MIN }
@@ -122,8 +122,9 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 } else { setup_copy(t, mut v, "Checking OpenCode", ""); primary = "Check again" }
             }
             .Accounts => {
-                setup_copy(t, mut v, "Add an account.", "You can sign in or add an API key later in Settings.")
-                primary = "Use free models"
+                setup_copy(t, mut v, if p.accounts.is_empty() { "Add an account." } else { "Your accounts." }, "Choose a default for each provider. You can change it in Settings.")
+                vault_view(p, t, mut v)
+                if p.accounts.is_empty() { primary = "Use free models" }
             }
             .Import => {
                 if ob.imported is .Some(receipt) {
@@ -164,8 +165,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 } else if !ob.joined.is_empty() {
                     setup_copy(t, mut v, "${ob.joined} joined.", "Your construct can now send work to this machine.")
                 } else {
-                    setup_copy(t, mut v, "Add another machine.", "Enable local network access and create a one-use link for another machine.")
-                    ftll.design.button(mut v, t, "pair", "Pair a machine", setup_msg(.AddMachine))
+                    setup_copy(t, mut v, "Add another machine.", if ob.lan { "Create a one-use link for another machine." } else { "Enable local network access to pair another machine." })
+                    ftll.design.button(mut v, t, "pair", if ob.lan { "Pair a machine" } else { "Enable local network access" }, setup_msg(.AddMachine))
                     primary = "Only ${p.construct}, for now"
                 }
             }
@@ -177,6 +178,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
                 } else {
                     if ob.here {
                         setup_copy(t, mut v, "FTLL is ready.", "")
+                        for a in p.accounts { ftll.design.row(mut v, t, a.id.value, a.label, ftll.design.Row { detail: a.integration.clone(), status: .Some(.Done) }) }
                         for i in 0..ob.facts.len() { ftll.design.row(mut v, t, "fact-$i", ob.facts[i].text, ftll.design.Row { status: .Some(.Done) }) }
                     } else { setup_copy(t, mut v, "You’re in.", "Connected to your construct on ${p.construct}. FTLL is experimental. Take a quick tour to see where agents run and how to follow their work.") }
                     primary = "Open FTLL"
@@ -185,6 +187,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         }
     }
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    if p.vault.open { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {

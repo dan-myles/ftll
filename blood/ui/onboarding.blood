@@ -7,6 +7,7 @@ pub struct Onboarding {
     pairing: bool = false
     nearby: Vec<str> = []
     phrase: str = ""
+    lan: bool = false
     waiting: bool = false
     joined: str = ""
     selected: u64 = 0
@@ -134,7 +135,11 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
             let harness = report.harness.clone() ?? "OpenCode"
             settle_step(mut p, "$harness is ready")?
         }
-        .Accounts => settle_step(mut p, "No account yet")?
+        .Accounts => {
+            if p.vault.open { return }
+            let text = if p.accounts.is_empty() { "Using free models" } else { "${p.accounts.len()} accounts connected" }
+            settle_step(mut p, move text)?
+        }
         .Import => {
             if p.setup.imported is .Some(receipt) {
                 let text = "Brought ${receipt.items.len()} items from ${p.construct}"
@@ -198,13 +203,17 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
     p.error = ""
     if !p.setup.busy.is_empty() && !(action is .Back) { return }
     match move action {
-        .Begin => p.setup = Onboarding { open: true }
+        .Begin => { clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
         .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
         .AddMachine => {
             if p.setup.step != .Machines || !p.setup.here || p.setup.waiting { return }
-            let result = try setup_request(p, .Machine(.Reach { reach: .Lan }))
-            if !(result is .Ok(.Completed)) { p.error = "Could not enable local network access."; return }
+            if !p.setup.lan {
+                let result = try setup_request(p, .Machine(.Reach { reach: .Lan }))
+                if !(result is .Ok(.Completed)) { p.error = "Could not enable local network access."; return }
+                p.setup.lan = true
+                return
+            }
             let pair = try setup_request(p, .Machine(.DevicePair { role: .Satellite }))
             if pair is .Ok(.Joining) { p.setup.waiting = true }
             else { p.error = "Could not create a pairing link." }
@@ -218,6 +227,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Start => p.setup.start = !p.setup.start
         .Tour => p.setup.tour = .Some(0)
         .Back => {
+            if p.vault.open || !p.vault.removing.is_empty() { clear_vault(mut p.vault); return }
             p.setup.busy = ""
             if p.setup.tour is .Some(i) { p.setup.tour = if i > 0 { .Some(i - 1) } else { .None } }
             else if !p.setup.phrase.is_empty() {

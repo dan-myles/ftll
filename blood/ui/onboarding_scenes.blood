@@ -100,7 +100,17 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 if name != "ob-agent-checking" { ob.report = .Some(example_report(name)) }
                 if name == "ob-agent-fixing" { ob.busy = "Installing OpenCode" }
             }
-            "ob-accounts" => ob.step = .Accounts
+            "ob-accounts" | "ob-accounts-key" | "ob-accounts-choose" | "ob-accounts-more" | "ob-account-usage" => {
+                ob.step = .Accounts
+                if name == "ob-accounts-key" || name == "ob-accounts-more" {
+                    provide { Scripted } { vault_update(mut app.preferences, .Add) }
+                    if name == "ob-accounts-key" { app.preferences.vault.name = "openai" }
+                }
+                if name != "ob-accounts" && name != "ob-accounts-key" {
+                    app.preferences.accounts = [sample_account("work", "openai", "Work", .Oauth, true), sample_account("personal", "openai", "Personal", .Oauth, false)]
+                    if name == "ob-account-usage" { app.preferences.allowance = sample_allowance(app.preferences.accounts) }
+                }
+            }
             "ob-import" | "ob-import-done" | "ob-import-copying" | "ob-import-empty" => {
                 ob.step = .Import
                 if name != "ob-import-empty" { ob.found = example_scan().found }
@@ -113,10 +123,16 @@ priv fn onboarding_scene(name: str, dark: bool) -> Option<App> {
                 if name == "ob-tools-installing" { ob.busy = "Installing Executor…" }
             }
             "ob-project" | "ob-project-chosen" => { ob.step = .Project; if name == "ob-project-chosen" { ob.repo = "dan-myles/ftll" } }
-            "ob-machines" | "ob-machines-pairing" | "ob-machines-joined" => {
+            "ob-machines-lan" | "ob-machines" | "ob-machines-pairing" | "ob-machines-joined" => {
                 ob.step = .Machines
+                ob.lan = name != "ob-machines"
                 ob.waiting = name == "ob-machines-pairing"
                 if name == "ob-machines-joined" { ob.joined = "forge" }
+            }
+            "ob-done-one" | "ob-done-free" | "ob-done-both" => {
+                ob.step = .Done
+                if name == "ob-done-both" { app.preferences.accounts.push(sample_account("claude", "anthropic", "Personal", .Oauth, true)) }
+                if name != "ob-done-free" { app.preferences.accounts.push(sample_account("work", "openai", "Work", .Oauth, true)) }
             }
             "ob-done" | "ob-done-login" | "ob-done-installing" | "ob-paired" => {
                 ob.step = .Done

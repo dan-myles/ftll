@@ -72,7 +72,7 @@ priv fn sample_secret(name: str, label: str, owner: str) -> ftll.protocol.secret
 
 priv fn vault_scene(mut p: Preferences, name: str) -> bool {
     match name {
-        "settings-accounts" | "settings-accounts-empty" | "settings-accounts-key" => {
+        "settings-account-usage" | "settings-accounts" | "settings-accounts-empty" | "settings-accounts-key" => {
             p.page = .Accounts
             if name != "settings-accounts-empty" {
                 p.accounts = [
@@ -94,6 +94,7 @@ priv fn vault_scene(mut p: Preferences, name: str) -> bool {
         _ => return false
     }
     p.refresh_rows()
+    if name == "settings-account-usage" { p.allowance = sample_allowance(p.accounts) }
     if name == "settings-accounts-key" || name == "settings-secrets-add" {
         provide { Scripted } { vault_update(mut p, .Add) }
     }
@@ -105,7 +106,7 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
     let missing = Unavailable { reason: "This entry changed. Refresh and try again." }
     match request {
         .StoreValue(value) if !editor.open || value.is_empty() => fail missing
-        .StoreValue(_) if p.page == .Accounts => {
+        .StoreValue(_) if editing_account(p) => {
             let accounts = p.accounts.clone()
             let active = for a in accounts { if a.integration == editor.name { break false } } else { true }
             let id = "account-${accounts.len()}"
@@ -131,6 +132,7 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
             if secrets.len() == p.secrets.len() { fail missing }
             .Secrets(move secrets)
         }
+        .Account(.Usage) => .Allowance(sample_allowance(p.accounts))
         .Account(.Remove { id }) => {
             let accounts = p.accounts.clone()
             accounts.retain { a => a.id != id }
@@ -145,4 +147,11 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
         }
         _ => fail missing
     }
+}
+
+priv fn sample_allowance(accounts: Vec<ftll.protocol.credential.Account>) -> Vec<ftll.protocol.credential.Usage> {
+    [ftll.protocol.credential.Usage { id: a.id.clone(), version: a.version, meters: [
+        ftll.protocol.credential.Meter { window: .Rolling, reading: .Allowance { percent: 42, limited: false } },
+        ftll.protocol.credential.Meter { window: .Weekly, reading: .Allowance { percent: 19, limited: false } }
+    ] } for a in accounts if a.kind == .Oauth]
 }
