@@ -468,6 +468,9 @@ pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { u
         if app.transcript.messages[0].blocks[0].files[0].image {
             let wide = header_pixels()
             app.transcript.messages[0].blocks[0].files[0].preview = .Some(window.upload_image(wide, 128, 128))
+            if app.sent.viewer.key is .Some(key) && key.position == 0 && app.transcript.messages[0].blocks[0].files[0].preview is .Some(first) {
+                app.sent.viewer.art = .Some(ftll.design.Art { id: first, aspect: 1.0 })
+            }
         }
         return true
     }

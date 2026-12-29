@@ -602,7 +602,7 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 v.spacer("inset", .Fixed(ftll.design.SPACE_X3), .Hug)
                 ftll.design.mark(mut v, t, "status", standing)
                 v.spacer("gap", .Fixed(ftll.design.SPACE_X2), .Hug)
-                ftll.design.label(mut v, t, "standing", t.word(word), ftll.design.TEXT_UI, t.ink2)
+                ftll.design.label(mut v, t, "standing", t.word(word), ftll.design.TEXT_UI, t.ink3)
             }
         }
         v.spacer("space", .Fill, .Hug)
@@ -645,11 +645,20 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     if route.path == "artifacts" && !app.hub.studio.slug.is_empty() {
         v.key(.Escape, ui.Mods {}, .Hub(.Studio(false)))
+        if app.hub.studio.failed {
+            v.col("studio-retry", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
+                ftll.design.label(mut v, t, "failed", t.word("Could not open Studio"), ftll.design.FONT_HEADING, t.ink)
+                ftll.design.button(mut v, t, "retry", t.word("Retry"), .Hub(.Studio(true)), ftll.design.Button { tone: .Primary })
+                ftll.design.button(mut v, t, "close", t.word("Close Studio"), .Hub(.Studio(false)))
+            }
+            return
+        }
         let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X6 }
-        v.col("studio-header", ui.Box { pad: ui.Insets.xy(pad, ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.col("studio-header", ui.Box { pad: ui.Insets.xy(pad, ftll.design.SPACE_X6), gap: ftll.design.SPACE_X2 }) { mut v =>
             v.row("title", ui.Box { align: .Center }) { mut v =>
                 ftll.design.label(mut v, t, "name", app.hub.reader.title, ftll.design.FONT_HEADING, t.ink)
                 v.spacer("space", .Fill, .Hug)
+                icon_button(mut v, t, "expand", ftll.design.GLYPH_MAXIMIZE_2, if app.hub.reader.expanded { t.word("Restore") } else { t.word("Expand") }, .Hub(.Reader(.Expand)))
                 icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close Studio"), .Hub(.Studio(false)))
             }
             v.row("status", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
@@ -658,23 +667,24 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
                 v.rect("lamp",ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(ink) }) })
                 let state = if active { t.word("Live") } else { t.word("Loading…") }
                 if app.hub.reader.at > 0 { state.push(" · ${hub_age(app.theme, app.now_ms,app.hub.reader.at)}") }
-                ftll.design.label(mut v,t,"state",state,ftll.design.TEXT_UI,t.ink2)
+                ftll.design.label(mut v,t,"state",state,ftll.design.TEXT_UI,t.ink3)
             }
             let revision = app.hub.reader.version
             let latest = std.num.max(revision, app.hub.reader.latest)
             v.row("history", ui.Box { h: .Fixed(ftll.design.SIZE_ITEM), align: .Center, gap: ftll.design.SPACE_X4 }) { mut v =>
-                ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión $revision de $latest" } else { "Revision $revision of $latest" }, ftll.design.TEXT_CAPTION, t.ink2)
-                if app.hub.reader.pinned { ftll.design.label(mut v, t, "pin", t.word("Pinned"), ftll.design.FONT_META_SMALL, t.ink2) }
+                ftll.design.label(mut v, t, "revision", if t.language == .Spanish { "Revisión $revision de $latest" } else { "Revision $revision of $latest" }, ftll.design.TEXT_CAPTION, t.ink3)
+                if app.hub.reader.pinned { ftll.design.label(mut v, t, "pin", t.word("Pinned"), ftll.design.FONT_META_SMALL, t.ink3) }
             }
             ftll.design.rule(mut v, t, "line")
         }
         if app.hub.studio.monitor {
             v.col("example", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-                v.col("frame", ui.Box { max_w: ftll.design.SIZE_MEASURE + ftll.design.SPACE_X2, style: v.style(ui.Style { bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
-                    sample_monitor(mut v, t)
+                v.col("frame", ui.Box { max_w: if app.hub.reader.expanded { v.width() } else { 768.0 }, style: v.style(ui.Style { bg: .Some(t.raised), border_w: 1.0, border: .Some(t.line), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+                    sample_monitor(mut v, t, if app.hub.reader.expanded { 480.0 } else { app.hub.studio.height })
                 }
             }
-        } else { v.rect("studio", ui.Box { h: .Fill, max_h: app.hub.studio.height }) }
+        } else { v.rect("studio", ui.Box { h: .Fill, max_h: if app.hub.reader.expanded { v.height() } else { app.hub.studio.height } }) }
+        if app.hub.reader.expanded { return }
         v.col("permissions", ui.Box { pad: ui.Insets.xy(pad,ftll.design.SPACE_X4), gap: ftll.design.SPACE_X2 }) { mut v =>
             if !app.hub.studio.missing.is_empty() {
                 let names = std.text.join(app.hub.studio.missing, ", ")
@@ -747,7 +757,7 @@ priv fn hub_overview(app: App, mut v: ui.View<Msg>, path: str) {
             v.row("heading", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
                 v.col("goal", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1 }) { mut v =>
                     ftll.design.paragraph(mut v, t, "title", goal, t.ink, ftll.design.FONT_DISPLAY)
-                    ftll.design.label(mut v, t, "count", facts, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "count", facts, ftll.design.TEXT_UI, t.ink3)
                 }
                 if wide && hub.enabled {
                     ftll.design.button(mut v, t, "pause", if hub.paused { t.word("Resume") } else { t.word("Pause") }, .Hub(.Pause(!hub.paused, hub.pause_revision)))

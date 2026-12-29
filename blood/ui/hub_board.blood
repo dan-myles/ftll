@@ -302,7 +302,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                         v.row("header", ui.Box { h: .Fixed(BOARD_HEADER_HEIGHT), align: .Center }) { mut v =>
                             ftll.design.label(mut v, t, "name", names[lane], ftll.design.TEXT_HOME_SECTION, t.ink)
                             v.spacer("fill", .Fill, .Hug)
-                            ftll.design.label(mut v, t, "count", "${lanes[lane].len()}", ftll.design.TEXT_CAPTION, t.ink2)
+                            ftll.design.label(mut v, t, "count", "${lanes[lane].len()}", ftll.design.TEXT_FIGURE, t.ink3)
                         }
                         for index in 0..lanes[lane].len() {
                             let task = page.tasks[lanes[lane][index]]
@@ -312,14 +312,14 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
                             v.col("card-${task.seq}", ui.Box { h: .Fixed(BOARD_CARD_HEIGHT), gap: ftll.design.SPACE_X2, style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
                                 ftll.design.rule(mut v, t, "rule")
                                 v.row("number", ui.Box { align: .Center }) { mut v =>
-                                    ftll.design.label(mut v, t, "id", "#${task.seq}", ftll.design.TEXT_CAPTION, t.ink2)
+                                    ftll.design.label(mut v, t, "id", "#${task.seq}", ftll.design.TEXT_FIGURE, t.ink3)
                                     if task.review is .Some(review) && review.waiting == .Some(true) {
                                         v.spacer("fill", .Fill, .Hug)
                                         ftll.design.mark(mut v, t, "waiting", .Waiting)
                                     }
                                 }
                                 v.text_box("title", task.title, .Fill, .Fixed(48.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_READ), color: .Some(t.ink) }))
-                                ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_CAPTION, t.ink2)
+                                ftll.design.label(mut v, t, "meta", meta, ftll.design.TEXT_CAPTION, t.ink3)
                             }
                             v.on_click(.Hub(.Board(.Open(.Some(task.seq)))))
                             v.describe_click_label(if t.language == .Spanish { "Abrir tarea ${task.seq}, ${task.title}" } else { "Open task ${task.seq}, ${task.title}" })
@@ -340,6 +340,7 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
 priv fn hub_overlay(app: App, mut v: ui.View<Msg>) {
     let .Some(route) = app.nav.page else { return }
     if route.area != .Hub { return }
+    if route.path == "memory" && app.hub.memory.adding { habit_sheet(app, mut v); return }
     if route.path == "memory" && app.hub.memory.latest is .Some((revision, text)) {
         memory_conflict(app, mut v, revision, text)
         return
@@ -429,7 +430,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "title", t.word("Board"), ftll.design.BRAND_PAGE_TITLE, t.ink)
             v.describe_heading()
-            ftll.design.label(mut v, t, "project", app.hub.name, ftll.design.FONT_BODY, t.ink2)
+            ftll.design.label(mut v, t, "project", app.hub.name, ftll.design.FONT_BODY, t.ink3)
         }
         ftll.design.button(mut v, t, "new", if tasks { t.word("New task") } else { t.word("New post") }, .Hub(.Board(.New)), ftll.design.Button { tone: .Primary })
     }
@@ -448,7 +449,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                 let state = if waiting { t.word("Waiting for your grant") } else { t.word(task.status.words()) }
                 let facts = "$state · $priority · ${detail.creator}"
                 if !task.labels.is_empty() { facts.push(" · ${std.text.join(task.labels, ", ")}") }
-                ftll.design.paragraph(mut v, t, "status", facts, t.ink2, ftll.design.TEXT_UI)
+                ftll.design.paragraph(mut v, t, "status", facts, t.ink3, ftll.design.TEXT_UI)
             }
             ftll.design.rule(mut v, t, "detail-line")
             if waiting && task.review is .Some(review) {
@@ -461,7 +462,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                 }
                 v.col("facts", ui.Box {}) { mut v =>
                     if task.lease is .Some(lease) {
-                        board_property(mut v, t, "holder", t.word("Holder"), lease.title)
+                        board_property(mut v, t, "holder", t.word("Holder"), "${lease.title} · ${turn_time(lease.until,app.zone_seconds)}")
                         v.on_click(.WatchThread(lease.thread.clone()))
                     }
                     board_property(mut v, t, "project", t.word("Project"), app.hub.name)
@@ -483,7 +484,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             } else {
                 ftll.design.paragraph(mut v, t, "body", detail.body, t.ink)
                 if task.lease is .Some(lease) {
-                    ftll.design.row(mut v, t, "worker", lease.title, ftll.design.Row { detail: lease.machine.value.clone() })
+                    ftll.design.row(mut v, t, "worker", lease.title, ftll.design.Row { detail: lease.machine.value.clone(), meta: turn_time(lease.until,app.zone_seconds) })
                     v.on_click(.WatchThread(lease.thread.clone()))
                 }
                 if detail.result is .Some(result) { ftll.design.paragraph(mut v, t, "result", result, t.ink2) }
@@ -535,14 +536,14 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
     }
     if tasks {
         v.col("facets", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            let status: Vec<BoardFacet> = [BoardFacet { text: if t.language == .Spanish { "Todas ${board_count(page.total)}" } else { "All ${board_count(page.total)}" }, on: q.status.is_none(), action: .Status(.None) }]
+            let status: Vec<BoardFacet> = [BoardFacet { text: if t.language == .Spanish { "Todas" } else { "All" }, count: board_count(page.total), on: q.status.is_none(), action: .Status(.None) }]
             for pair in page.counts {
-                status.push(BoardFacet { text: "${pair.first.words()} ${board_count(pair.second)}", on: q.status == .Some(pair.first), action: .Status(.Some(pair.first)) })
+                status.push(BoardFacet { text: t.word(pair.first.words()), count: board_count(pair.second), on: q.status == .Some(pair.first), action: .Status(.Some(pair.first)) })
             }
             board_facets(app, mut v, "status", status)
             let labels: Vec<BoardFacet> = []
             for label in page.labels {
-                labels.push(BoardFacet { text: "${label.label} ${board_count(label.count)}", on: q.labels.contains(label.label), action: .Label(label.label.clone()) })
+                labels.push(BoardFacet { text: label.label.clone(), count: board_count(label.count), on: q.labels.contains(label.label), action: .Label(label.label.clone()) })
             }
             board_facets(app, mut v, "labels", labels)
         }
@@ -568,7 +569,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
                     let facts = "${post.author} · #${post.channel}"
                     if post.task is .Some(seq) { facts.push(" · #$seq") }
                     facts.push(" · ${hub_age(app.theme, app.now_ms, post.at_)}")
-                    ftll.design.label(mut v, t, "author", facts, ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "author", facts, ftll.design.TEXT_UI, t.ink3)
                 }
                 if post.waiting == .Some(true) { ftll.design.mark(mut v, t, "waiting", .Waiting) }
                 ftll.design.button(mut v, t, "reply", t.word("Reply"), .Hub(.Board(.Compose(.Some(post.id)))))
@@ -592,6 +593,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
 
 priv struct BoardFacet {
     text: str
+    count: str = ""
     on: bool
     action: BoardAction
 }
@@ -617,6 +619,9 @@ priv fn board_facets(app: App, mut v: ui.View<Msg>, key: str, items: [BoardFacet
         let used: f32 = if start == 0 && key == "labels" { v.measure_text(t.word("Labels"), t.font(ftll.design.TEXT_CAPTION)) + ftll.design.SPACE_X2 } else { 0.0 }
         while end < items.len() {
             let width = v.measure_text(items[end].text, t.font(ftll.design.TEXT_UI)) + 3.0 * ftll.design.SPACE_X2
+            if !items[end].count.is_empty() {
+                width += ftll.design.SPACE_X2 + v.measure_text(items[end].count, t.font(ftll.design.TEXT_FIGURE))
+            }
             if end > start && used + width > maximum { break }
             used += width
             end += 1
@@ -626,8 +631,9 @@ priv fn board_facets(app: App, mut v: ui.View<Msg>, key: str, items: [BoardFacet
             for i in start..end {
                 let facet = items[i]
                 let style = ui.Style { radius: ftll.design.RADIUS_CHIP, border_w: 1.0, border: .Some(if facet.on { t.ink3 } else { t.line }), ..t.interactive(if facet.on { t.hover } else { ui.Color.clear() }, .Rest) }
-                v.row("facet-$i", ui.Box { w: .Hug, min_h: 29.0, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), style: v.style(style) }) { mut v =>
+                v.row("facet-$i", ui.Box { w: .Hug, min_h: 29.0, gap: ftll.design.SPACE_X2, align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0), style: v.style(style) }) { mut v =>
                     ftll.design.label(mut v, t, "value", facet.text, ftll.design.TEXT_UI, if facet.on { t.ink } else { t.ink2 })
+                    if !facet.count.is_empty() { ftll.design.label(mut v,t,"count",facet.count,ftll.design.TEXT_FIGURE,t.ink3) }
                 }
                 v.on_click(.Hub(.Board(facet.action.clone())))
                 if key == "labels" { v.describe_click_label(if facet.on { if t.language == .Spanish { "Quitar filtro ${facet.text}" } else { "Remove ${facet.text} filter" } } else { if t.language == .Spanish { "Filtrar por ${facet.text}" } else { "Filter by ${facet.text}" } }) }

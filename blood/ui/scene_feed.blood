@@ -10,6 +10,10 @@ pub struct SceneFeed {
 }
 
 priv fn motion_scene(name: str, dark: bool) -> Option<App> {
+    if side_playback(name,dark) is .Some(sample) { return .Some(move sample) }
+    if hub_playback(name,dark) is .Some(sample) { return .Some(move sample) }
+    if swarm_playback(name,dark) is .Some(sample) { return .Some(move sample) }
+    if conversation_playback(name,dark) is .Some(sample) { return .Some(move sample) }
     let times: Vec<i64> = []
     let base = match name {
         "motion-side" => {
@@ -134,6 +138,13 @@ priv fn feed_side(mut app: App, ms: i64) {
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
         "motion-issues" => feed_issues(mut app, step)
+        "motion-import" | "motion-publish" | "motion-relocate" => side_beat(mut app, step)
+        "motion-drive-history" | "motion-swarm" | "motion-swarms" | "motion-swarm-filters" => swarm_beat(mut app,step)
+        "motion-capacity" | "motion-delivery" | "motion-details" | "motion-frame" | "motion-image-retry" | "motion-images" |
+        "motion-inbox" | "motion-prompt-link" | "motion-queue-changes" | "motion-reading" | "motion-retry-limit" |
+        "motion-retry-thread" | "motion-terminal-tabs" => conversation_beat(mut app,step)
+        "motion-board" | "motion-board-review" | "motion-artifacts-retry" | "motion-studio" | "motion-home" |
+        "motion-recent" | "motion-dream" | "motion-dream-progress" | "motion-memory-compare" => hub_beat(mut app, step)
         "motion-fleet-map" => fleet_event(mut app.machines,step)
         "motion-batch" | "motion-batch-view" | "motion-batch-catch-up" => feed_batch(mut app, step)
         "motion-named-swarm" => feed_named_swarm(mut app, step)

@@ -7,7 +7,7 @@ priv fn hub_activity(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.proje
         ftll.design.heading(mut v, t, "usage-title", t.word("Last 24 hours"))
         let wakes = t.count(m.wakes_day.to_u64(), "wake", "wakes")
         ftll.design.paragraph(mut v, t, "counts", if t.language == .Spanish { "$wakes · Finalizados: ${m.finished_day} · Fallidos: ${m.failed_day}" } else { "$wakes · ${m.finished_day} finished · ${m.failed_day} failed" }, t.ink)
-        ftll.design.paragraph(mut v, t, "tasks", if t.language == .Spanish { "Tablero · Abiertas: ${m.tasks_open} · Hechas: ${m.tasks_done}" } else { "Board · ${m.tasks_open} open · ${m.tasks_done} done" }, t.ink2)
+        ftll.design.paragraph(mut v, t, "tasks", if t.language == .Spanish { "Tablero · Abiertas: ${m.tasks_open} · Hechas: ${m.tasks_done}" } else { "Board · ${m.tasks_open} open · ${m.tasks_done} done" }, t.ink3)
         ftll.design.label(mut v, t, "spend", t.word("Spend by role"), ftll.design.TEXT_UI_STRONG, t.ink)
         if m.usage.is_empty() { ftll.design.paragraph(mut v, t, "none", t.word("No recorded spend."), t.ink2) }
         for i in 0..m.usage.len() {
@@ -38,7 +38,7 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
             v.row("agents", ui.Box { align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X2) }) { mut v =>
                 ftll.design.icon(mut v, "icon", ftll.design.GLYPH_BOT, t.ink2)
                 ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.TEXT_UI_STRONG, t.ink)
-                ftll.design.label(mut v, t, "count", "${hub.workers.len()}", ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.label(mut v, t, "count", "${hub.workers.len()}", ftll.design.TEXT_CAPTION, t.ink3)
             }
         } else if wide { ftll.design.label(mut v, t, "heading", t.word("Agents"), ftll.design.BRAND_SECTION, t.ink) }
         else { ftll.design.heading(mut v, t, "heading", t.word("Agents"), "${hub.workers.len()}") }
@@ -82,10 +82,10 @@ priv fn hub_workers(app: App, mut v: ui.View<Msg>, hub: ftll.protocol.hub.projec
                         let title = t.font(ftll.design.TEXT_READ_STRONG)
                         let caption = t.font(ftll.design.TEXT_UI)
                         v.text_box("title", worker.title, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
-                        v.text_box("detail", std.text.join(facts, " · "), .Fill, .Fixed(caption.line_height), v.style(ui.Style { font: caption, color: .Some(t.ink2) }))
+                        v.text_box("detail", std.text.join(facts, " · "), .Fill, .Fixed(caption.line_height), v.style(ui.Style { font: caption, color: .Some(t.ink3) }))
                     }
                     ftll.design.mark(mut v, t, "status", status)
-                    ftll.design.label(mut v, t, "word", word, ftll.design.TEXT_UI, if status == .Waiting { t.signal } else if status == .Running { t.palette.live } else { t.ink2 })
+                    ftll.design.label(mut v, t, "word", word, ftll.design.TEXT_UI, if status == .Waiting { t.signal } else if status == .Running { t.palette.live } else { t.ink3 })
                 }
             } else {
                 ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { status: .Some(hub_status(worker.status)), detail: machine })

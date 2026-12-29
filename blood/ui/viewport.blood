@@ -181,7 +181,17 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         }
         if line.kind == .Footer {
             if !app.transcript.messages[i].author {
-                edit_choices(app, mut v, i)
+                let m = app.transcript.messages[i]
+                if m.work_end > i + 1 {
+                    v.row("work",ui.Box { h: .Fill, align: .Center }) { mut v =>
+                        let closed = app.transcript.messages[i+1].work_owner.is_some()
+                        let glyph = if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }
+                        let duration = elapsed_work(m.work_ms)
+                        let label = if theme.language == .Spanish { "Trabajó durante $duration" } else { "Worked for $duration" }
+                        ftll.design.button(mut v,theme,"toggle",label,.ToggleWork(i,app.transcript.revision),ftll.design.Button { tone: .Quiet, glyph })
+                        edit_choices(app, mut v, i)
+                    }
+                } else { edit_choices(app, mut v, i) }
                 return
             }
             v.row("actions", ui.Box { h: .Fill, align: .Center }) { mut v =>

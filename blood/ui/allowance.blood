@@ -120,7 +120,9 @@ priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
         let action = if cancel { if es { "Cancelar reintento" } else { "Cancel retry" } }
             else if es { "Reanudar a las $when" } else { "Resume at $when" }
         ftll.design.rule(mut v, t, "limit-rule")
-        v.row("limit", ui.Box { h: .Fixed(allowance_height(app) - ftll.design.SPACE_X3 - 2.0), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+        let progress = ftll.design.float_progress(mut v,t,"resume",cancel)
+        let opacity = if cancel { 0.6 + 0.4 * progress } else { 1.0 - 0.4 * progress }
+        v.row("limit", ui.Box { style: v.style(ui.Style { opacity, group_opacity: true }), h: .Fixed(allowance_height(app) - ftll.design.SPACE_X3 - 2.0), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
             ftll.design.icon(mut v, "clock", ftll.design.GLYPH_CLOCK, t.ink2)
             v.col("words", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                 ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_UI_STRONG, t.ink)

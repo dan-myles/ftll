@@ -129,6 +129,10 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.heading(mut v, t, "header", t.word("Artifacts"), app.hub.name)
         ftll.design.button(mut v, t, "archive", if reader.archived { t.word("Active") } else { t.word("Archived") }, .Hub(.Reader(.Archived)))
         if reader.request != 0 { ftll.design.label(mut v, t, "loading", t.word("Loading artifacts…"), ftll.design.TEXT_UI, t.ink2); return }
+        if reader.list.is_empty() && !app.hub.problem.is_empty() {
+            ftll.design.button(mut v, t, "retry", t.word("Retry"), .Navigate(Route { area: .Hub, path: "artifacts" }))
+            return
+        }
         if reader.list.is_empty() { ftll.design.label(mut v, t, "empty", t.word("No artifacts yet"), ftll.design.FONT_BODY, t.ink2) }
         let start = if reader.start < reader.list.len() { reader.start } else { 0 }
         let stop = std.num.min(start + 40, reader.list.len())
@@ -220,7 +224,7 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     v.row("comments", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.icon(mut v,"mark",ftll.design.GLYPH_MESSAGES_SQUARE,t.ink2)
         ftll.design.label(mut v,t,"title",t.word("Comments"),ftll.design.TEXT_UI_STRONG,t.ink)
-        ftll.design.label(mut v,t,"count","$count",ftll.design.FONT_META_SMALL,t.ink2)
+        ftll.design.label(mut v,t,"count","$count",ftll.design.FONT_META_SMALL,t.ink3)
     }
     if reader.parent is .Some(parent) {
         ftll.design.button(mut v, t, "cancel", if t.language == .Spanish { "Cancelar respuesta a #$parent" } else { "Cancel reply to #$parent" }, .Hub(.Reader(.Reply(.None))))

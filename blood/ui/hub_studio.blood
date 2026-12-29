@@ -11,6 +11,7 @@ priv struct StudioPage {
     cdns: Vec<str> = []
     missing: Vec<str> = []
     topics: Vec<str> = []
+    failed: bool = false
     monitor: bool = false
     sources: bool = false
     height: f32 = 420.0
@@ -81,7 +82,7 @@ priv fn studio_topics(html: str) -> Vec<str> {
 
 pub fn hub_studio(app: App) -> Option<StudioSlot> {
     let page = app.hub.studio
-    if page.monitor || app.hub.choosing || page.slug.is_empty() { return .None }
+    if page.failed || page.monitor || app.hub.choosing || page.slug.is_empty() { return .None }
     let .Some(route) = app.nav.page else { return .None }
     if route.area != .Hub || route.path != "artifacts" || page.project != app.hub.project ||
         app.nav.sheet.is_some() || app.nav.panel.is_some() || app.preferences.open || app.palette.open || app.review.is_some() { return .None }

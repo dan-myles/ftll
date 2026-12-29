@@ -1,0 +1,174 @@
+namespace ftll.ui
+
+priv fn hub_playback(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-board" => { times = [350,1050]; "board" }
+        "motion-board-review" => { times = [300,450,1000,1600,2400,2550]; "board" }
+        "motion-artifacts-retry" => { times = [400,1000,1400,1800]; "hub-artifacts-empty" }
+        "motion-studio" => { times = [350,1000,1700]; "hub-artifacts-studio" }
+        "motion-home" => { times = [400,1100,1800,2500,3200,3900]; "home-review" }
+        "motion-recent" => { times = [400,1100,1700,1800]; "composer-idle" }
+        "motion-dream" | "motion-dream-progress" => { times = [600,1400,2200,3000,3800,4300]; "dreaming" }
+        "motion-memory-compare" => { times = [400,1100,1800,2500,3200,3900,4600,5300,6000]; "hub-memory-edit" }
+        _ => return .None
+    }
+    let app = scene(base, dark)?
+    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    match name {
+        "motion-recent" => { reset_thread(mut app); app.sample_header = false }
+        "motion-home" => if app.side.list.rows.len() > 1 {
+            let id = app.side.list.rows[1].data.id.value.clone()
+            feed_status(mut app,id,.Idle)
+        }
+        "motion-artifacts-retry" => app.hub.reader.request = 1
+        "motion-studio" => app.hub.studio.failed = true
+        "motion-dream" | "motion-dream-progress" => {
+            if name == "motion-dream" { app.nav.page = .Some(Route { area: .Hub, path: "memory" }) }
+            dream_beat(mut app, 0)
+        }
+        "motion-memory-compare" => { app.hub.memory.latest = .None; app.hub.memory.edit = false }
+        _ => ()
+    }
+    .Some(move app)
+}
+
+priv fn board_beat(mut app: App, step: u64) {
+    let .Some(page) = app.hub.board.page.clone() else { return }
+    let review = app.feed.name == "motion-board-review"
+    let seq: u64 = if review { 10402 } else { 10405 }
+    let i = for n in 0..page.tasks.len() { if page.tasks[n].seq == seq { break n } } else { return }
+    let lease = ftll.protocol.hub.board.Lease { title: "Lease wakeups", thread: ftll.protocol.ThreadId { value: "t-lease" },
+        machine: ftll.protocol.MachineId { value: "cedar" }, until: app.now_ms + (if step == 2 { 37 } else { 27 }) * 60000 }
+    if !review {
+        let was = page.tasks[i].status
+        let next: ftll.protocol.hub.board.TaskStatus = if step == 0 { .InProgress } else { .InReview }
+        for j in 0..page.counts.len() {
+            if page.counts[j].first == was && page.counts[j].second > 0 { page.counts[j].second -= 1 }
+            if page.counts[j].first == next { page.counts[j].second += 1 }
+        }
+        page.tasks[i].status = next
+        page.tasks[i].updated_at = app.now_ms
+        page.tasks[i].lease = if step == 0 { .Some(move lease) } else { .None }
+    } else {
+        if step == 0 || step == 4 {
+            app.hub.board.query.open = if step == 0 { .Some(seq) } else { .None }
+            return
+        }
+        page.view.open = app.hub.board.query.open
+        if step == 1 || step == 2 { page.tasks[i].lease = .Some(move lease) }
+        if step == 3 && page.tasks[i].review.clone() is .Some(r) {
+            r.waiting = .Some(false)
+            r.cap += 1
+            page.tasks[i].review = .Some(move r)
+        }
+        page.waiting = if step < 3 { 1 } else { 0 }
+        page.detail = if step == 5 { .None } else { .Some(ftll.protocol.hub.board.TaskDetail { task: page.tasks[i].clone(),
+            body: "Read a page at a time and preserve filters.", creator: "You" }) }
+    }
+    let feed = app.hub.board.feed
+    hub_area_receive(mut app, .Feed(feed, .Plain(.Board { value: move page })))
+}
+
+priv fn dream_beat(mut app: App, stage: u64) {
+    let hubs = app.hub.snapshot.clone()
+    if hubs.hubs.is_empty() || hubs.hubs[0].dream.runs.is_empty() { return }
+    let run = hubs.hubs[0].dream.runs[0].clone()
+    run.inputs = if stage == 0 { 0 } else { 7 }
+    run.steps = [ftll.protocol.hub.dream.Step { path: ftll.protocol.hub.dream.INPUTS, state: if stage == 0 { .Reading } else { .Done } }]
+    let paths = ["facts/build.md","facts/opencode.md","topics/hub.md","MEMORY.md"]
+    let revision: Vec<u64> = [3,2,1,4]
+    for i in 0..std.num.min(stage,paths.len()) {
+        let done = i+1 < stage
+        run.steps.push(ftll.protocol.hub.dream.Step { path: paths[i].clone(), state: if done { .Done } else { .Reading },
+            before: if done { revision[i] } else { 0 }, after: if done { revision[i]+1 } else { 0 },
+            writes: if !done { 0 } else if i == 0 { 2 } else { 1 } })
+    }
+    if stage == 6 {
+        run.state = .Finished
+        run.ended = .Some(app.now_ms)
+        run.summary = .Some("Folded this week's journal into facts. The build moved to cargo and the swarm's wake loop is documented in topics/hub.md.")
+    }
+    hubs.hubs[0].dream.runs[0] = move run
+    let feed = app.hub.feed
+    hub_area_receive(mut app, .Feed(feed, .Plain(.Hub { value: move hubs })))
+}
+
+priv fn memory_beat(mut app: App, step: u64) {
+    match step {
+        0 => memory_update(mut app,.Edit)
+        1 => if hub_area_scene("hub-memory-edit",app.theme.dark) is .Some(sample) && sample.hub.memory.latest is .Some((revision,text)) {
+            memory_compare(mut app.hub.memory,revision,text)
+        }
+        2 | 3 => memory_update(mut app,.ToggleFullText)
+        4 => memory_update(mut app,.KeepEditing)
+        5 => app.hub.memory.edit = false
+        6 => if hub_area_scene("hub-memory-habits",app.theme.dark) is .Some(sample) { app.hub.memory = sample.hub.memory.clone() }
+        _ => memory_update(mut app,.HabitSheet(step == 7))
+    }
+}
+
+priv fn hub_beat(mut app: App, step: u64) {
+    match app.feed.name {
+        "motion-board" | "motion-board-review" => board_beat(mut app, step)
+        "motion-dream" | "motion-dream-progress" => dream_beat(mut app, step+1)
+        "motion-memory-compare" => memory_beat(mut app, step)
+        "motion-studio" => if step == 0 { app.hub.studio.failed = false; app.hub.studio.height = 420.0 } else { reader_action(mut app, .Expand) }
+        "motion-artifacts-retry" => match step {
+            0 => hub_area_receive(mut app,.Failed(1,"Timed out."))
+            1 => { app.hub.problem = .None; app.hub.reader.request = 2 }
+            2 => {
+                if hub_area_scene("hub-artifacts-picker",app.theme.dark) is .Some(sample) {
+                    app.hub.reader.list = sample.hub.reader.list.clone()
+                    app.hub.reader.request = 0
+                }
+            }
+            _ => artifact_fixture(mut app,"hub-artifacts")
+        }
+        _ => home_beat(mut app,step)
+    }
+}
+
+priv fn home_beat(mut app: App, step: u64) {
+    let recent = app.feed.name == "motion-recent"
+    if recent && step < 2 {
+        app.draft = if step == 0 { "Check the layout" } else { "" }
+        sync_draft(mut app)
+        return
+    }
+    if step == (if recent { 3 } else { 5 }) {
+        reset_thread(mut app)
+        app.sample_header = false
+        app.nav.page = .None
+        app.thread = ftll.protocol.ThreadId { value: "t-hill" }
+        app.project = "ftll"
+        app.now_ms = SAMPLE_TIME + 402000
+        app.hub.snapshot.captains.clear()
+        restore_hill(mut app,SAMPLE_TIME,"hill")
+        app.transcript.follow = false
+        app.transcript.scroll = 0
+        toggle_work(mut app.transcript,0)
+        return
+    }
+    if recent {
+        let project = app.project_id.clone()
+        let now = app.now_ms
+        feed_record(mut app,.ThreadCreated { thread: ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-hill" },
+            project, title: "Hill-climb the app against the reference", status: .Idle, backend: "opencode",
+            created_at: now, updated_at: now, sidebar: ftll.protocol.ThreadSidebar { unread: true, finished: 1 } } })
+        return
+    }
+    if step == 0 { app.files.inbox.rows.truncate(1) }
+    else if step == 1 { app.files.inbox.rows.clear() }
+    else if step < 4 {
+        if app.side.list.rows.len() > 1 {
+            let id = app.side.list.rows[1].data.id.value.clone()
+            feed_status(mut app,id,if step == 2 { .Running } else { .Idle })
+            app.hub.home = home_summary(app.side.list,app.hub.snapshot)
+        }
+    } else {
+        app.files.inbox.rows.push(Ticket { revision: 3, source: "scene", identity: "dream", project: .Some(app.project_id.clone()),
+            title: "Review the dream", meta: "Which changes should the swarm keep?", detail: "", ask: .Questions([]) })
+    }
+    app.side.list.waiting = app.files.inbox.rows.len()
+}

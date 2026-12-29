@@ -1,0 +1,80 @@
+namespace ftll.ui
+
+priv fn swarm_playback(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-drive-history" => { times = [400,900,1600,2100,2800,3500,4200,4900]; "named-swarm-drive" }
+        "motion-swarm" => { times = [300,1000,1700,2400,3100]; "named-swarm" }
+        "motion-swarms" => { times = [300,950,1600,2150,2700,3300,4000]; "swarms" }
+        "motion-swarm-filters" => { times = [400,1100,1800,2500,3200,3900,4600,5300]; "swarms" }
+        _ => return .None
+    }
+    let app = swarm_scene(base,dark)?
+    app.feed = SceneFeed { name: name.clone(), thread: app.thread.value.clone(), times: move times }
+    if name == "motion-swarms" {
+        app.construct.hubs.captains.clear()
+        app.hub.snapshot = app.construct.hubs.clone()
+        side_hubs(mut app.side, app.hub.snapshot)
+    }
+    .Some(move app)
+}
+
+priv fn drive_beat(mut app: App, step: u64) {
+    let captain = app.construct.drive.captain.clone()
+    let path = ftll.protocol.captain.CREW
+    match step {
+        0 => app.construct.drive.request = 1
+        1 => {
+            let revisions: Vec<ftll.protocol.captain.DriveRevision> = []
+            for i in 0..3 {
+                revisions.push(ftll.protocol.captain.DriveRevision { revision: 3-i, actor: .User, at_: app.now_ms-(i.to_i64()+1)*60000, bytes: 120 })
+            }
+            drive_receive(mut app,1,.History { captain, path, revisions })
+        }
+        2 => { app.construct.drive.request = 2; app.construct.drive.historical = true }
+        3 => drive_receive(mut app,2,.File { captain, path, revision: 2, text: "## Before changing a shortcut\n\nCheck the keybindings table for conflicts on macOS and Linux." })
+        4 => {
+            app.construct.drive.history_open = true
+            app.construct.drive.historical = false
+            app.construct.drive.revision = app.construct.drive.latest
+            app.construct.drive.text = app.construct.drive.current.clone()
+            app.construct.drive.saved = app.construct.drive.current.clone()
+        }
+        5 => app.construct.drive.history_open = false
+        6 => app.construct.drive.path = ""
+        _ => app.construct.drive.path = path
+    }
+}
+
+priv fn swarm_beat(mut app: App, step: u64) {
+    match app.feed.name {
+        "motion-drive-history" => drive_beat(mut app,step)
+        "motion-swarm" => {
+            app.construct.swarm.tab = match step { 0 => 1, 1 | 3 => 2, _ => 0 }
+            if step == 1 && swarm_scene("named-swarm-drive",app.theme.dark) is .Some(sample) { app.construct.drive = move sample.construct.drive }
+            if step == 0 && hub_area_scene("board",app.theme.dark) is .Some(sample) { app.construct.swarm.board = move sample.hub.board.page }
+        }
+        "motion-swarm-filters" => {
+            if step < 4 { app.construct.swarm.filter = (step+1)%4 }
+            else {
+                app.construct.swarm.creating = step < 7
+                app.construct.swarm.placement = step == 5
+            }
+        }
+        _ => {
+            if step == 0 && swarm_scene("swarms",app.theme.dark) is .Some(sample) { app.construct.hubs = move sample.construct.hubs }
+            if step >= 1 && step <= 4 && batch_scene("motion-batch",app.theme.dark) is .Some(sample) {
+                let batches = move sample.hub.snapshot.batches
+                let ms: i64 = match step { 1 => 500, 2 => 1700, 3 => 2900, _ => 4500 }
+                if !batches.is_empty() {
+                    batches[0].project = app.project_id.clone()
+                    let _ = batch_sample(mut batches[0],ms*63,false)
+                }
+                app.construct.hubs.batches = move batches
+            }
+            app.hub.snapshot = app.construct.hubs.clone()
+            side_hubs(mut app.side,app.hub.snapshot)
+            app.construct.swarm.creating = step == 5
+        }
+    }
+}

@@ -19,7 +19,8 @@ priv fn side_rail(app: App, mut v: ui.View<Msg>) {
                 for i in 0..6 {
                     if i == 5 { v.rect("rule", ui.Box { w: .Fixed(ftll.design.SPACE_X6), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
                     let selected = i == active
-                    let fill = if selected { ftll.design.surface_tint(t.palette.copper.with_alpha(0.20), t.panel) } else { ui.Color.clear() }
+                    let working = i == 0 && app.hub.snapshot.chief is .Some(chief) && chief.state == .Working
+                    let fill = if working { ftll.design.surface_tint(t.live.with_alpha(0.18), t.panel) } else if selected { ftll.design.surface_tint(t.palette.copper.with_alpha(0.20), t.panel) } else { ui.Color.clear() }
                     let key = v.style(ui.Style { radius: ftll.design.CODE_KEY_RADIUS, border_w: if selected { 1.0 } else { 0.0 },
                         border: .Some(t.palette.copper.with_alpha(0.4)), ..t.interactive(fill, .Rest) })
                     v.row_ix(i, ui.Box { w: .Fixed(ftll.design.CODE_KEY), h: .Fixed(if i == 5 { ftll.design.SIZE_THREAD } else { ftll.design.CODE_KEY }), align: .Center, justify: .Center, style: key }) { mut v =>
@@ -137,13 +138,13 @@ priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
     for entry in swarm_order(app) {
         let hub = hubs.hubs[entry.hub]
         let p = entry.project
-        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink2); heading = true }
+        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink3); heading = true }
         let paused = hub.paused || (hub.alert is .Some(alert) && alert.kind.stops())
         side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, paused)
     }
     for captain in hubs.captains {
         if captain.archived == .Some(true) { continue }
-        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink2); heading = true }
+        if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink3); heading = true }
         side_swarm(app, mut v, captain.id.value, captain.name, captain.settings.goal, captain.state, captain.thread, captain.crew, 0, false)
     }
 }
@@ -168,7 +169,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
             v.scroll("swarms", ui.Box { h: .Fixed(height) }) { mut v => side_swarms(app, mut v) }
         }
         v.row("projects", ui.Box { h: .Fixed(58.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
-            ftll.design.label(mut v, t, "title", if s.order == .Project { t.word("Projects") } else { t.word("Threads") }, ftll.design.TEXT_SECTION, t.ink2)
+            ftll.design.label(mut v, t, "title", if s.order == .Project { t.word("Projects") } else { t.word("Threads") }, ftll.design.TEXT_SECTION, t.ink3)
             v.on_click(.Side(.Projects))
             v.describe_click_label(t.word("Browse projects"))
             v.spacer("fill", .Fill, .Hug)
@@ -216,7 +217,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
                     if (hit.field == .PullRequest || hit.field == .Branch) && hit.snippet is .Some(text) { marked_line(mut v, t, "match", text, hit.marks, false) }
                     else if hit.title_marks.is_empty() { side_title(mut v, t, hit.title, true, 205.0) }
                     else { marked_line(mut v, t, "title", hit.title, hit.title_marks, false) }
-                    ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink2)
+                    ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink3)
                 }
                 v.on_click(.Side(.Hit(app.side.search_generation, i)))
                 v.describe_click_label(hit.title)
@@ -253,13 +254,13 @@ priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
             v.on_key(.Enter, ui.Mods {}, .Side(.Hit(side.search_generation, side.cursor)))
         } else { v.on_key(.Enter, ui.Mods {}, .Side(.Search)) }
         if !side.filter_text.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .Side(.Query(""))) }
-        ftll.design.label(mut v, t, "escape", "Esc", ftll.design.TEXT_LIST_META, t.ink2)
+        ftll.design.label(mut v, t, "escape", "Esc", ftll.design.TEXT_LIST_META, t.ink3)
         v.on_click(.Side(.Page(.Threads)))
         v.describe_click_label(t.word("Threads"))
         v.key(.Escape, ui.Mods {}, .Side(.Page(.Threads)))
     }
     v.row("scope", ui.Box { h: .Fixed(45.0), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-        ftll.design.label(mut v, t, "all", t.word("Across all machines"), ftll.design.TEXT_SECTION, t.ink2)
+        ftll.design.label(mut v, t, "all", t.word("Across all machines"), ftll.design.TEXT_SECTION, t.ink3)
     }
 }
 

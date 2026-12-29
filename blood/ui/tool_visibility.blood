@@ -17,7 +17,7 @@ priv fn hidden_call(mode: ToolVisibility, line: Line) -> bool {
 }
 
 priv fn hidden_message(mode: ToolVisibility, m: Message) -> bool {
-    if m.folded || (mode == .All && m.folded_by.is_some()) { return true }
+    if m.work_owner.is_some() || m.folded || (mode == .All && m.folded_by.is_some()) { return true }
     if m.blocks.is_empty() { return false }
     let k = if m.blocks[0].fold_end > 0 && m.blocks.len() > 1 { 1 } else { 0 }
     hidden_call(mode,m.blocks[k])

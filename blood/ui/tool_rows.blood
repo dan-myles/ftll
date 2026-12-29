@@ -171,6 +171,19 @@ priv fn fold_calls(mut t: Transcript, row: u64) {
     t.revision += 1
 }
 
+// Work can contain a folded tool group. Keep its disclosure state independent.
+priv fn toggle_work(mut t: Transcript, row: u64) {
+    if row >= t.messages.len() { return }
+    let end = t.messages[row].work_end
+    if end <= row + 1 || end >= t.messages.len() { return }
+    let close = t.messages[row+1].work_owner.is_none()
+    for i in row+1..end {
+        t.messages[i].work_owner = if close { .Some(row) } else { .None }
+        sync_height(mut t,i)
+    }
+    t.revision += 1
+}
+
 priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     let end = t.messages.len()
     let first = end
@@ -226,6 +239,18 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
         })
         t.messages[row].push(move original)
         fold_calls(mut t, row)
+    }
+    if reply < end && reply > first + 1 && !t.messages[first].author && t.messages[first].source_item.is_some() {
+        let work = for j in first+1..reply {
+            if t.messages[j].blocks.is_empty() { break false }
+            let line = t.messages[j].blocks[0]
+            if line.kind != .Thought && line.call.is_none() { break false }
+            if line.call is .Some(call) && call.failed { break false }
+        } else { true }
+        if work {
+            t.messages[first].work_end = reply
+            t.messages[first].work_ms = ms
+        }
     }
     if reply < end && !files.is_empty() {
         let label = if files.len() == 1 { "1 file changed" } else { "${files.len()} files changed" }

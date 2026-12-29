@@ -120,7 +120,10 @@ priv fn failure_view(app: App, mut v: ui.View<Msg>, i: u64, kind: FailureKind) {
     let expanded = app.transcript.messages[i].blocks[0].expanded
     let (heading,hint,action,msg) = failure_action(app,kind,app.transcript.messages[i].blocks[1].text)
     ftll.design.rule(mut v,t,"top")
-    v.row("action",ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+    let scheduled = kind == .Limit && resume_time(app).is_some()
+    let progress = ftll.design.float_progress(mut v,t,"resume",scheduled)
+    let opacity = if scheduled { 0.6 + 0.4 * progress } else { 1.0 - 0.4 * progress }
+    v.row("action",ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X3, style: v.style(ui.Style { opacity, group_opacity: true }) }) { mut v =>
         ftll.design.lamp(mut v,t,"error",if kind == .Limit && resume_time(app).is_some() { .Live } else { .Signal },7.0)
         v.col("copy",ui.Box { w: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
             let f = t.font(ftll.design.TEXT_UI_STRONG)

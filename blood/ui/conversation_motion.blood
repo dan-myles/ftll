@@ -1,0 +1,213 @@
+namespace ftll.ui
+
+priv fn conversation_playback(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-capacity" => { times = [400,1100,1800,2500,3200]; "state-limited-unknown" }
+        "motion-delivery" => { times = [400,1100,1800,2500]; "composer-undelivered" }
+        "motion-details" => { times = [400,1100,1800,2500,3200,3900]; "thread-details" }
+        "motion-frame" => { times = [350,1050,1750,2550,2650,3450]; "hill" }
+        "motion-image-retry" => { times = [400,1100,1800]; "sent-image-loading" }
+        "motion-images" => { times = [400,1100,1800,2500,3200,3900,4600]; "sent-images" }
+        "motion-inbox" => { times = [300,1400]; "inbox-queue" }
+        "motion-prompt-link" => { times = [300,650,950,1250,1450,1550]; "hill" }
+        "motion-queue-changes" => { times = [400,1100,1800,2500,3200,3900,4000,4020,4100,4120,4800,5500]; "composer-queue-paused" }
+        "motion-reading" => { times = [400,1600,2200,3400,4000,4600,5200,5900,6600,7300]; "" }
+        "motion-retry-limit" => { times = [400,1100]; "composer-limits" }
+        "motion-retry-thread" => { times = [400,1100,1800]; "state-thread-loading" }
+        "motion-terminal-tabs" => { times = [500]; "composer-idle" }
+        _ => return .None
+    }
+    let app = if base.is_empty() { reading_sample(dark) } else { scene(base,dark)? }
+    app.feed = SceneFeed { name: name.clone(), thread: app.thread.value.clone(), times: move times }
+    match name {
+        "motion-frame" => {
+            app.hub.snapshot.captains.clear()
+            side_hubs(mut app.side,app.hub.snapshot)
+            app.hub.snapshot.chief = .Some(ftll.protocol.chief.Presence { state: .Idle, drive_revision: 0, audit_revision: 0 })
+            app.side.tabs.truncate(3)
+            app.side.tab_start = 0
+        }
+        "motion-details" => {
+            app.nav.panel = .None
+            details_pr(mut app,true)
+            app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 14400 })
+        }
+        "motion-terminal-tabs" => {
+            let dock = TerminalDock { listed: true, selected: 2, next: 4 }
+            for title in ["Build","Tests","Logs"] {
+                let slot = dock.panes.len()+1
+                let pane = new_pane(dark)
+                feed(mut pane,"dan@iris ~/Developer/ftll\r\n$ ")
+                dock.panes.push(ShellPane { slot, tab: slot, title: title.clone(), state: move pane })
+            }
+            app.terminal = .Some(move dock)
+        }
+        _ => ()
+    }
+    .Some(move app)
+}
+
+priv fn reading_sample(dark: bool) -> App {
+    let app = App { theme: ftll.design.theme(dark) }
+    let s = sample_snapshot("Resume the decoder")
+    sample_run(mut s,.Completed)
+    sample_item(mut s,.UserMessage { text: "Check how the decoder resumes after a reconnect." })
+    sample_item(mut s,.Reasoning { text: "The test should cover the last received event.", streaming: false })
+    sample_item(mut s,.CommandExecution { command: "cargo test resume", output: .Some("test reconnect ... ok"), exit_code: .Some(0) })
+    sample_reply(mut s,"The decoder picks up at the next event.")
+    sample_restore(mut app,s)
+    move app
+}
+
+priv fn reading_beat(mut app: App, step: u64) {
+    match step {
+        0 | 1 | 2 | 3 => {
+            let row: u64 = if step < 2 { 1 } else { 2 }
+            if row < app.transcript.messages.len() && !app.transcript.messages[row].blocks.is_empty() {
+                toggle_detail(mut app.transcript,Point { row })
+            }
+        }
+        4 => app.find.open = true
+        5 => app.find.query = "reconnect"
+        6 | 7 => {
+            search(mut app.find,app.transcript,false)
+            if current(app.find) is .Some(point) { find_reveal(mut app,point) }
+        }
+        8 => app.find = Find {}
+        _ => toggle_work(mut app.transcript,0)
+    }
+}
+
+priv fn queue_beat(mut app: App, step: u64) {
+    let thread = app.thread.clone()
+    let next = ftll.protocol.QueuedMessage { id: ftll.protocol.QueuedId { value: "q3" }, text: "Check the migration on an empty database." }
+    match step {
+        0 | 3 => app.clearing = [row.id.clone() for row in app.composer.queue]
+        1 => app.clearing.clear()
+        2 => apply(mut app,.Core(.QueueMoved { thread, id: ftll.protocol.QueuedId { value: "q2" }, to: 0 }))
+        4 => apply(mut app,.Core(.QueueAdded { thread, message: move next }))
+        5 => app.clear_request = .Some(1)
+        6 | 8 | 10 => {
+            let id = ftll.protocol.QueuedId { value: if step == 6 { "q1" } else if step == 8 { "q2" } else { "q3" } }
+            apply(mut app,.Core(.QueueRemoved { thread, id }))
+        }
+        7 => app.clear_request = .Some(2)
+        9 => { app.clear_request = .None; app.clearing.clear() }
+        _ => {
+            next.returned = .Some(true)
+            next.item = .Some(ftll.protocol.TurnItemId { value: "i0" })
+            apply(mut app,.Core(.QueueReturned { thread, message: move next }))
+        }
+    }
+}
+
+priv fn capacity_beat(mut app: App, step: u64) {
+    let limit = app.feed.name == "motion-retry-limit"
+    if !limit && step < 3 {
+        if step == 1 {
+            if scene("state-limited",app.theme.dark) is .Some(sample) { app.allowance = move sample.allowance }
+        } else if app.transcript.recovery is .Some(i) {
+            disclose(mut app.transcript.messages[i],0)
+            sync_height(mut app.transcript,i)
+        }
+        return
+    }
+    let .Some(at) = app.allowance.clock_at else { return }
+    let resume: Option<ftll.protocol.ResumeAt> = if step == 0 || step == 3 { .Some(ftll.protocol.ResumeAt { after: 1, at }) } else { .None }
+    let event = ftll.protocol.CoreEvent.ThreadResumeSet { thread: app.thread.clone(), resume }
+    feed_record(mut app,event.clone())
+    apply(mut app,.Core(move event))
+}
+
+priv fn details_pr(mut app: App, show: bool) {
+    if app.construct.details.clone() is .Some(thread) {
+        thread.pr = if show { .Some(ftll.protocol.ThreadPr { number: 42, url: "", state: .Open, checks: .Passing, review: .None }) } else { .None }
+        if app.git.thread == thread.id.value { app.git.workspace.linked = thread.pr.clone() }
+        app.construct.details = .Some(move thread)
+    }
+}
+
+priv fn image_beat(mut app: App, step: u64) {
+    if app.transcript.messages.is_empty() || app.transcript.messages[0].blocks.is_empty() || app.transcript.messages[0].blocks[0].files.len() < 2 { return }
+    if app.feed.name == "motion-image-retry" {
+        app.transcript.messages[0].blocks[0].files[1].missing = step == 0
+        app.sample_header = step == 2
+        return
+    }
+    if step == 6 { app.sent.viewer = MessageImage {}; app.nav.sheet = .None; return }
+    let position: u32 = if step < 2 { 0 } else { 1 }
+    let file = app.transcript.messages[0].blocks[0].files[position.to_u64()]
+    let zoom: f32 = match step { 0 | 2 => 0.0, 4 => 2.0, 5 => 4.0, _ => 1.0 }
+    app.sent.viewer = MessageImage { key: .Some(SentImage { item: file.item.clone(), position }), name: file.name.clone(), width: 128, height: 128, zoom,
+        art: if file.preview is .Some(id) { .Some(ftll.design.Art { id, aspect: 1.0 }) } else { .None } }
+    app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "image" })
+}
+
+priv fn prompt_beat(mut app: App, step: u64) {
+    let prompt = "Check the home page on a narrow screen."
+    let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-linked" }, project: ftll.protocol.ProjectId { value: "p-site" },
+        title: "New thread", backend: "opencode", status: .Idle, created_at: 0, updated_at: 0 }
+    match step {
+        0 => follow_link(mut app,"ftll://new?project=p-site&prompt=Check+the+home+page+on+a+narrow+screen.")
+        1 => app.creating = .Some(Creation { serial: 1, project: thread.project.clone(), prompt })
+        2 => app.nav.page = .None
+        3 => feed_record(mut app,.ThreadCreated { thread })
+        4 => {
+            app.sample_header = false
+            let _ = created(mut app,thread)
+            app.feed.thread = app.thread.value.clone()
+        }
+        _ => restore(mut app,ftll.protocol.ThreadSnapshot { seq: ftll.protocol.Seq { value: 10 }, thread, runs: [], items: [] })
+    }
+}
+
+priv fn conversation_beat(mut app: App, step: u64) {
+    match app.feed.name {
+        "motion-capacity" | "motion-retry-limit" => capacity_beat(mut app,step)
+        "motion-reading" => reading_beat(mut app,step)
+        "motion-queue-changes" => queue_beat(mut app,step)
+        "motion-images" | "motion-image-retry" => image_beat(mut app,step)
+        "motion-prompt-link" => prompt_beat(mut app,step)
+        "motion-terminal-tabs" => {
+            if std.mem.replace(mut app.terminal,.None) is .Some(dock) {
+                if !dock.panes.is_empty() { pane_frame(mut app,mut dock.panes[0],.Closed) }
+                app.terminal = .Some(move dock)
+            }
+        }
+        "motion-delivery" => {
+            let thread = app.thread.clone()
+            let item = ftll.protocol.TurnItemId { value: "i0" }
+            let change: ftll.protocol.CoreEvent = match step {
+                1 => .DeliveryFailed { thread, item, error: "The agent is busy.", refused: true }
+                3 => .DeliveryCleared { thread, item }
+                _ => .DeliveryRetrying { thread, item }
+            }
+            apply(mut app,.Core(move change))
+        }
+        "motion-frame" => {
+            if step < 2 { app.hub.snapshot.chief = .Some(ftll.protocol.chief.Presence { state: if step == 0 { .Working } else { .Idle }, drive_revision: 0, audit_revision: 0 }) }
+            else if step == 2 || step == 5 { app.sidebar = step == 5 }
+            else {
+                let cmds = ui.Cmds.new<Msg>()
+                side_close_tab(mut app,if step == 3 { 2 } else { 0 },mut cmds)
+            }
+        }
+        "motion-inbox" => {
+            let entries: Vec<ftll.protocol.QueueEntry> = [ftll.protocol.QueueEntry { key: "dream", kind: .Question, at: 0, title: "What should the swarm remember?", options: ["Save the habit","Keep reviewing"] }]
+            if step == 0 { entries.push(ftll.protocol.QueueEntry { key: "first", at: 0, kind: .Approval, title: "Run this command?" }) }
+            entries.push(ftll.protocol.QueueEntry { key: "second", at: 1, title: "Which lands first?", kind: .Question, options: ["Protocol","Client"], other: .Some(true) })
+            entries.push(ftll.protocol.QueueEntry { key: "third", at: 2, title: "Offline, 2 messages waiting", kind: .Notice })
+            refresh_inbox(mut app.files.inbox,mut app.files.revision,entries)
+        }
+        "motion-details" => match step {
+            0 => app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
+            1 => app.model = "DeepSeek V4.1 Flash Free"
+            2 => app.composer.usage = .Some(ftll.protocol.Usage { context_tokens: 58368 })
+            3 | 4 => details_pr(mut app,step == 4)
+            _ => app.nav.panel = .None
+        }
+        "motion-retry-thread" => app.problem = match step { 0 => .Local("Can’t reach studio."), 1 => .None, _ => .Local("The thread is no longer available on studio.") }
+        _ => ()
+    }
+}

@@ -49,6 +49,7 @@ priv fn find_step(mut app: App, back: bool) needs { ui.WindowHost } {
 }
 
 priv fn find_reveal(mut app: App, p: Point) {
+    if app.transcript.messages[p.row].work_owner is .Some(row) { toggle_work(mut app.transcript,row) }
     if app.transcript.tools != .All && (hidden_message(app.transcript.tools,app.transcript.messages[p.row]) ||
         hidden_call(app.transcript.tools,app.transcript.messages[p.row].blocks[p.block])) {
         filter_calls(mut app.transcript,.All)

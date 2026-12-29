@@ -235,7 +235,8 @@ priv fn pane_frame(mut app: App, mut pane: ShellPane, frame: ftll.protocol.Termi
             pane.exited = true
             pane.title = if code is .Some(n) { "Exited ($n)" } else { "Exited" }
         }
-        .Resized | .Closed => ()
+        .Closed => if !pane.exited { pane.exited = true; pane.title = app.theme.word("Closed") }
+        .Resized => ()
     }
     pane_actions(mut app, mut pane, move actions, false)
 }

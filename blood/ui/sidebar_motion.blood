@@ -1,0 +1,72 @@
+namespace ftll.ui
+
+priv fn side_playback(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = match name {
+        "motion-import" => [300, 950, 1080, 1650]
+        "motion-publish" => [400, 1200, 1500, 2100, 2700]
+        "motion-relocate" => [300, 800, 1300, 1800, 1900]
+        _ => return .None
+    }
+    let app = scene(if name == "motion-publish" { "publish" } else { "composer-idle" }, dark)?
+    if name == "motion-relocate" { side_location_scene(mut app, "projects"); app.headless = false }
+    if name == "motion-publish" { app.side.publish = SidePublish { owners: .Some(1), branch: "main" } }
+    if name == "motion-import" {
+        app.side.session = SideImport { reading: .Some(1), selected: app.thread.clone(), project: app.project_id.clone() }
+    }
+    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    .Some(move app)
+}
+
+priv fn side_beat(mut app: App, step: u64) {
+    if app.feed.name == "motion-import" {
+        if step == 0 {
+            let .Some(sample) = side_list_scene("import-conversation", app.theme.dark) else { return }
+            let messages = sample.side.session.messages.clone()
+            for i in 1..25 {
+                messages.push(ftll.protocol.TranscriptMessage { role: .Assistant, text: "Run $i resumed at the last saved cursor. Both clients saw the reply once." })
+            }
+            side_import_preview(mut app, 1, .Some(SessionPreview { agent: sample.side.session.agent.clone(), path: sample.side.session.path.clone(), shortened: false, messages: move messages }))
+        } else if app.side.menu == .Import {
+            if step == 3 { app.side.menu = .None; app.side.session = SideImport {} }
+            else { app.side.session.page = if step == 1 && app.side.session.pages.len() > 1 { 1 } else { 0 } }
+        }
+        return
+    }
+    if app.feed.name == "motion-publish" {
+        if !(app.side.menu is .Publish) { return }
+        match step {
+            0 => side_publish_reply(mut app, 1, .Repo(.PublishOwners { login: .Some("dan"), orgs: ["acme", "weather-labs"], why: .None }))
+            1 => app.side.publish.sending = .Some(2)
+            2 => {
+                let hooks = ftll.protocol.PushHooks { project: app.side.list.projects[0].id.clone(), destination: "origin/main", names: [".git/hooks/pre-push"], digest: "fixture" }
+                side_publish_reply(mut app, 2, .Core(.PushHooks { hooks: move hooks }))
+            }
+            3 => app.side.publish.sending = .Some(3)
+            _ => side_publish_reply(mut app, 3, .Repo(.Published { url: "https://github.com/dan/ftll" }))
+        }
+        return
+    }
+    let id = ftll.protocol.ThreadId { value: "t-proto" }
+    let moved = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-moved" }, project: ftll.protocol.ProjectId { value: "p-website" },
+        title: "Split the protocol into modules", status: .Idle, backend: "opencode", created_at: 0, updated_at: app.now_ms }
+    match step {
+        0 => {
+            app.side.list.selected.clear()
+            app.side.list.selected.insert(move id, true)
+            app.side.menu = .Move
+            app.side.menu_x = 140.0
+            app.side.menu_y = 240.0
+        }
+        1 => side_move_pick(mut app, 1)
+        2 => if app.side.relocate is .Some(selection) {
+            let pending = selection.clone()
+            pending.pending = .Some(1)
+            app.side.relocate = .Some(move pending)
+        }
+        3 => side_move_finish(mut app, 1, .Some(move moved))
+        _ => {
+            feed_record(mut app, .ThreadDeleted { thread: move id })
+            feed_record(mut app, .ThreadImported { thread: move moved, runs: [], items: [] })
+        }
+    }
+}

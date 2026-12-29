@@ -2,6 +2,7 @@ namespace ftll.ui
 
 priv struct ProjectMemory {
     section: u64 = 5
+    adding: bool = false
     habit: Option<u32> = .None
     new_path: str = ""
     request: u64 = 0
@@ -24,6 +25,7 @@ priv struct ProjectMemory {
 }
 
 pub enum MemoryAction {
+    HabitSheet(bool)
     Section(u64)
     NewPath(str)
     New
@@ -57,7 +59,13 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
     let memory = app.hub.memory
     if memory.request != 0 { return }
     let cmd: ftll.protocol.hub.memory.Command = match move action {
+        .HabitSheet(open) => {
+            app.hub.memory.adding = open
+            app.hub.memory.draft = ""
+            return
+        }
         .Section(i) => {
+            app.hub.memory.adding = false
             app.hub.memory.section = i
             app.hub.memory.habit = .None
             app.hub.memory.draft = ""
@@ -125,7 +133,11 @@ priv fn memory_update(mut app: App, move action: MemoryAction) {
         }
         .Save => .Write { project: move project, path: memory.path.clone(), expected_revision: memory.revision, text: std.text.join(memory.editor.file.lines, "\n") }
         .Draft(text) => { app.hub.memory.draft = move text; return }
-        .Add(habit) => if habit { .HabitAdd { project: move project, text: memory.draft.clone() } } else { .RequestOpen { project: move project, text: memory.draft.clone() } }
+        .Add(habit) => {
+            if memory.draft.trim().is_empty() { return }
+            if habit { .HabitAdd { project: move project, text: memory.draft.clone() } }
+            else { .RequestOpen { project: move project, text: memory.draft.clone() } }
+        }
         .Request(request, open) => .RequestSet { project: move project, request, open }
         .Habit(habit, change) => .Habit { project: move project, habit, action: change }
     }
@@ -205,7 +217,22 @@ priv fn memory_view(app: App, mut v: ui.View<Msg>) {
         return
     }
     memory_tabs(app, mut v, m.section)
-    if m.section == 3 || m.section == 6 {
+    for hub in app.hub.snapshot.hubs {
+        if hub.project != app.hub.project || hub.dream.runs.is_empty() { continue }
+        let run = hub.dream.runs[0]
+        if run.state.live() && !run.steps.is_empty() {
+            let latest = run.steps[run.steps.len()-1]
+            let label = if latest.path == ftll.protocol.hub.dream.INPUTS { t.word("Reading recent activity…") } else { latest.path.clone() }
+            let done: u64 = 0
+            for step in run.steps { if step.state == .Done { done += 1 } }
+            ftll.design.row(mut v,t,"dream",t.word("Dreaming"),ftll.design.Row { detail: label, status: .Some(.Running), meta: "$done / ${run.steps.len()}" })
+            v.on_click(.Navigate(Route { area: .Hub, path: "dreams" }))
+        }
+        break
+    }
+    if m.section == 3 && m.habit.is_none() {
+        ftll.design.button(mut v,t,"add-habit",t.word("Add habit"),.Hub(.Memory(.HabitSheet(true))))
+    } else if m.section == 3 || m.section == 6 {
         let requests = m.section == 6
         ftll.design.field(mut v, t, "draft", if requests { t.word("What should the swarm remember?") } else { t.word("Describe a habit") }, m.draft, |move text| .Hub(.Memory(.Draft(move text))))
         if m.habit.is_some() {
@@ -264,7 +291,7 @@ priv fn memory_tabs(app: App, mut v: ui.View<Msg>, section: u64) {
     v.row("memory-header", ui.Box { align: .Center }) { mut v =>
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
             ftll.design.label(mut v, t, "heading", labels[section], ftll.design.BRAND_PAGE_TITLE, t.ink)
-            ftll.design.label(mut v, t, "scope", if t.language == .Spanish { "Compartido con los agentes del enjambre." } else { "Shared with agents in this swarm." }, ftll.design.TEXT_UI, t.ink2)
+            ftll.design.label(mut v, t, "scope", if t.language == .Spanish { "Compartido con los agentes del enjambre." } else { "Shared with agents in this swarm." }, ftll.design.TEXT_UI, t.ink3)
         }
         if section == 4 && !app.hub.dream.editing {
             for hub in app.hub.snapshot.hubs {
@@ -325,7 +352,7 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
                 v.row("revision", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                     v.col("explain", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                         ftll.design.label(mut v, t, "newer", if t.language == .Spanish { "Última revisión $revision" } else { "Revision $revision is newer" }, ftll.design.TEXT_UI_STRONG, t.ink)
-                        ftll.design.paragraph(mut v, t, "hint", t.word("Review both versions before saving."), t.ink2, ftll.design.TEXT_UI)
+                        ftll.design.paragraph(mut v, t, "hint", t.word("Review both versions before saving."), t.ink3, ftll.design.TEXT_UI)
                     }
                     if !app.hub.memory.comparison.is_empty() {
                         ftll.design.button(mut v, t, "toggle", if full { t.word("Show changes") } else { t.word("Show full text") }, .Hub(.Memory(.ToggleFullText)))
@@ -337,7 +364,7 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
                     let copy = if !full && i < app.hub.memory.comparison.len() { app.hub.memory.comparison[i].clone() }
                         else if i == 0 { std.text.join(app.hub.memory.editor.file.lines, "\n") } else { text.clone() }
                     ftll.design.label(mut v, t, "label-$i", if i == 0 { t.word("Your changes") } else { t.word("Latest version") }, ftll.design.TEXT_UI_STRONG, t.ink)
-                    v.col("copy-$i", ui.Box { min_h: 96.0, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+                    v.col("copy-$i", ui.Box { min_h: 146.0, pad: ui.Insets.all(ftll.design.SPACE_X3), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
                         ftll.design.paragraph(mut v, t, "text", copy, t.ink, ftll.design.TEXT_UI)
                     }
                 }
@@ -348,6 +375,28 @@ priv fn memory_conflict(app: App, mut v: ui.View<Msg>, revision: u64, text: str)
                         ftll.design.button(mut v, t, "save", t.word("Save my version"), .Hub(.Memory(.Replace(revision))), ftll.design.Button { tone: .Primary })
                     }
                 }
+            }
+        }
+    }
+}
+
+priv fn habit_sheet(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let memory = app.hub.memory
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t,.Float) })
+    v.col("habit-sheet",ui.Box { h: .Fill, align: .Center, justify: .Center, style: layer }) { mut v =>
+        v.key(.Escape,ui.Mods {},.Hub(.Memory(.HabitSheet(false))))
+        v.col("form",ui.Box { w: .Fixed(std.num.min(552.0,v.width())), pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4, style: panel }) { mut v =>
+            ftll.design.label(mut v,t,"title",t.word("Add habit"),ftll.design.FONT_HEADING_STRONG,t.ink)
+            if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v,t,"error",app.hub.problem.text(t),t.failure) }
+            if memory.request != 0 { ftll.design.label(mut v,t,"saving",t.word("Saving…"),ftll.design.TEXT_UI,t.ink2); return }
+            ftll.design.field(mut v,t,"draft",t.word("Describe a habit"),memory.draft,|move text| .Hub(.Memory(.Draft(move text))),.Rest,44.0)
+            let ready = !memory.draft.trim().is_empty()
+            if ready { v.on_key(.Enter,ui.Mods {},.Hub(.Memory(.Add(true)))) }
+            v.row("actions",ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.Hub(.Memory(.HabitSheet(false))),ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v,t,"save",t.word("Add habit"),.Hub(.Memory(.Add(true))),ftll.design.Button { tone: .Primary, look: if ready { .Rest } else { .Disabled } })
             }
         }
     }

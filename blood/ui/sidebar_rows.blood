@@ -51,10 +51,10 @@ priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protoco
     v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         if row.resume_at is .Some(resume) && resume.after == row.sidebar.finished && (row.status == .Failed || row.status == .Interrupted) {
             let when = turn_time(resume.at,offset)
-            ftll.design.label(mut v,t,"resumes","${t.word("Resumes at")} $when",ftll.design.TEXT_LIST_META,t.ink2)
+            ftll.design.label(mut v,t,"resumes","${t.word("Resumes at")} $when",ftll.design.TEXT_LIST_META,t.ink3)
             return
         }
-        if limited { ftll.design.label(mut v,t,"paused",if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" },ftll.design.TEXT_LIST_META,t.ink2) }
+        if limited { ftll.design.label(mut v,t,"paused",if t.language == .Spanish { "En pausa por límite de uso" } else { "Paused at usage limit" },ftll.design.TEXT_LIST_META,t.ink3) }
         else if row.status is .Failed { ftll.design.label(mut v, t, "failed", t.word("Failed"), ftll.design.TEXT_LIST_META, t.failure) }
         if row.pr is .Some(pr) {
             let state: ftll.design.PrState = match pr.state { .Draft => .Draft, .Merged => .Merged, .Closed => .Closed, .Open => .Open }
@@ -108,7 +108,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                     side_title(mut v, t, thread.title, true, 157.0)
                     let detail = if row.moving is .Some(progress) && !progress.step.is_over() { side_transfer_text(progress) } else { "$project · $machine" }
                     v.text_box("location", detail, .Fill, .Fixed(17.0),
-                        v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
+                        v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink3) }))
                 }
                 if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
             }
@@ -125,7 +125,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                     if e.tall {
                         let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
                         if row.moving is .Some(progress) && progress.step != .Done {
-                            ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink2 })
+                            ftll.design.label(mut v, t, "transfer", side_transfer_text(progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink3 })
                         } else if !branch.is_empty() && thread.pr.is_none() && thread.resume_at.is_none() && thread.status != .Failed {
                             v.row("branch", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
                                 ftll.design.icon(mut v, "mark", ftll.design.GLYPH_GIT_BRANCH, t.palette.copper, ftll.design.ICON_SMALL)
@@ -204,9 +204,9 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
             gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
             if g.key != "working" { ftll.design.icon(mut v, "group", ftll.design.GLYPH_LIST_TREE, t.ink3, 14.0) }
-            ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_SECTION, t.ink2)
+            ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_SECTION, t.ink3)
             v.spacer("fill", .Fill, .Hug)
-            ftll.design.label(mut v, t, "count", "${g.rows.len()}", ftll.design.TEXT_LIST_META, if closed && g.waiting > 0 { t.signal } else { t.ink2 })
+            ftll.design.label(mut v, t, "count", "${g.rows.len()}", ftll.design.TEXT_LIST_META, if closed && g.waiting > 0 { t.signal } else { t.ink3 })
         }
         v.on_click(.Side(.Fold(g.key.clone())))
         return

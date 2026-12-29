@@ -154,7 +154,8 @@ priv fn draft_view(app: App, mut v: ui.View<Msg>, hint: str) {
     let e = app.prompt_editor
     let t = app.theme
     let clip = v.style(ui.Style { clip_children: true })
-    v.col("editor", ui.Box { h: .Fixed(e.height), style: clip }) { mut v =>
+    let height = ftll.design.control_height(mut v,t,"draft-height",e.height)
+    v.col("editor", ui.Box { h: .Fixed(height), style: clip }) { mut v =>
         draft_paint(e, mut v, t, hint)
         let clear = ui.Color.clear()
         let input = v.style(ui.Style {

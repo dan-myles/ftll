@@ -437,13 +437,14 @@ pub fn sample_artifact(mut app: App, move pixels: image.Image) {
 }
 
 // The Rune scene substitutes this chart for the live web view.
-priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme) {
-    let heights: Vec<f32> = [22.0,45.0,31.0,50.0,38.0,56.0,44.0,63.0,58.0,72.0,55.0,82.0,68.0,90.0,78.0]
-    v.col("monitor", ui.Box { pad: ui.Insets.all(12.0), gap: 14.0, h: .Fixed(286.0) }) { mut v =>
-        v.row("bars", ui.Box { h: .Fixed(152.0), gap: 10.0 }) { mut v =>
+priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme, height: f32) {
+    let bars = std.num.max(40.0,height - 134.0)
+    let heights: Vec<f32> = [23.0,42.0,33.0,51.0,39.0,58.0,46.0,52.0,70.0,56.0,80.0,63.0,72.0,88.0,76.0]
+    v.col("monitor", ui.Box { pad: ui.Insets.all(12.0), gap: 14.0, h: .Fixed(height) }) { mut v =>
+        v.row("bars", ui.Box { h: .Fixed(bars), gap: 10.0 }) { mut v =>
             for i in 0..heights.len() {
                 v.col("bar-$i", ui.Box { w: .Fill, h: .Fill, justify: .End, gap: 3.0 }) { mut v =>
-                    let h = heights[i] * 1.46
+                    let h = heights[i] * bars / 100.0
                     v.rect("failed", ui.Box { h: .Fixed(h * 0.26), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) })
                     v.rect("passed", ui.Box { h: .Fixed(h * 0.74), style: v.style(ui.Style { bg: .Some(t.palette.live) }) })
                 }

@@ -57,6 +57,9 @@ pub struct Message {
     background: bool = false
     folded: bool = false
     folded_by: Option<u64> = .None
+    work_owner: Option<u64> = .None
+    work_end: u64 = 0
+    work_ms: i64 = 0
     author: bool = false
     time: str = ""
     turn: Option<ftll.protocol.RunId> = .None

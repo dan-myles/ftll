@@ -151,7 +151,6 @@ pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
 }
 
 pub fn studio_failed(mut app: App) {
-    let cmds = ui.Cmds.new<Msg>()
-    hub_area_update(mut app, .Studio(false), mut cmds)
-    app.problem = .Local("Could not open Studio")
+    app.hub.studio.failed = true
+    app.hub.studio.ready = false
 }

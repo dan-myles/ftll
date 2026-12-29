@@ -7,6 +7,11 @@ priv fn hill_scene(name: str, dark: bool) -> Option<App> {
     let start: i64 = 1765000000000
     let app = App { theme: ftll.design.theme(dark), project: "ftll", now_ms: start + 402000, connection: "Connected",
         thread: ftll.protocol.ThreadId { value: "t-hill" }, sidebar: name != "hill-closed" }
+    restore_hill(mut app,start,name)
+    .Some(move app)
+}
+
+priv fn restore_hill(mut app: App, start: i64, name: str) {
     let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 40 }, projects: [], threads: [] }
     for (id, title) in [("p-ftll", "ftll"), ("p-kit", "rune-kit"), ("p-site", "website")] {
         shell.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: id.clone() }, name: title.clone(), path: "~/src/$title", created_at: 0 })
@@ -82,7 +87,6 @@ priv fn hill_scene(name: str, dark: bool) -> Option<App> {
         p.refresh_rows()
         app.preferences = move p
     }
-    .Some(move app)
 }
 
 priv fn hill_patch(mut snap: ftll.protocol.ThreadSnapshot, at: i64, path: str, lines: str, additions: u32, deletions: u32) {

@@ -307,6 +307,10 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
             }
         }
         // A late replacement must not leave an invisible or orphaned range.
+        if app.transcript.messages[row].work_owner is .Some(owner) { toggle_work(mut app.transcript,owner) }
+        if app.transcript.messages[row].work_end > 0 && app.transcript.messages[row+1].work_owner.is_some() {
+            toggle_work(mut app.transcript,row)
+        }
         if app.transcript.messages[row].folded_by is .Some(owner) { fold_calls(mut app.transcript, owner) }
         if app.transcript.messages[row].blocks[0].fold_end > 0 {
             if !app.transcript.messages[row].blocks[0].expanded { fold_calls(mut app.transcript, row) }
