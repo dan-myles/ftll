@@ -15,6 +15,8 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    FindPulls
+    ReadPull(PullJob)
     Rewind(Rewind,bool)
     Park(ParkJob)
     RetireFiles(MoveFiles)
@@ -50,6 +52,8 @@ priv enum Work {
 }
 
 priv enum Completion {
+    FoundPulls(Option<Vec<ftll.protocol.ThreadId>>)
+    ReadPull(PullJob,ftll.worktree.Refresh)
     Rewound(Rewind,bool,Option<bool>)
     ParkingDone(ParkJob,Parked)
     RetiredFiles(str)
@@ -103,7 +107,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<Constr
             remove_answers(std.path.join(data,QUESTION_FILES),thread) ?? ()
             .None
         }
-        .Rewind(_,_) | .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .FindPulls | .ReadPull(_) | .Rewind(_,_) | .Park(_) | .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -257,6 +261,23 @@ priv fn work_loop(worker: Worker)
         if job is .LookScenes(adopt) {
             let ok = worker.rpc is .Some(client) && look_scenes(worker,client,adopt)
             if worker.sender.send(.Done(.ScenesChecked(ok))).is_err() { return }
+            continue
+        }
+        if job is .FindPulls {
+            let ids: Option<Vec<ftll.protocol.ThreadId>> = try find_pulls(worker.data)
+            if worker.sender.send(.Done(.FoundPulls(move ids))).is_err() { return }
+            continue
+        }
+        if job is .ReadPull(plan) {
+            let result = poll_pull(worker,plan) catch {
+                ftll.worktree.ForgeError.RateLimited => ftll.worktree.Refresh.RateLimited
+                ftll.protocol.RpcError { .. } | std.sys.IoError { .. } |
+                ftll.worktree.Error.IgnoredEnvironment | ftll.worktree.Error.Invalid | ftll.worktree.Error.Timeout |
+                ftll.worktree.Error.TooLarge | ftll.worktree.Error.Failed(_) |
+                ftll.worktree.ForgeError.Invalid | ftll.worktree.ForgeError.Missing | ftll.worktree.ForgeError.Timeout |
+                ftll.worktree.ForgeError.Failed | ftll.worktree.ForgeError.TooLarge | ftll.worktree.ForgeError.Unsupported => ftll.worktree.Refresh.Failed
+            }
+            if worker.sender.send(.Done(.ReadPull(plan.clone(),move result))).is_err() { return }
             continue
         }
         if job is .Park(plan) {

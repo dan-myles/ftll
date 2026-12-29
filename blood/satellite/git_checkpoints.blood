@@ -25,10 +25,18 @@ priv fn capture_workspace(data: str, job: GitCapture, query: GitQuery) -> str
 
 priv fn observe_commits(mut run: Scheduler, db: ftll.store.Db, before: i64, now: u64)
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    let records = db.query("SELECT seq,json FROM events WHERE seq>?1 AND json_extract(json,'$.event') IN ('thread.created','thread.resume_set','run.started','run.finished','thread.status_changed','thread.deleted','item.upserted','thread.placed','thread.login_changed','thread.configured','thread.session_started','items.removed','queue.added','queue.returned') ORDER BY seq",[.Integer(before)])?
+    let records = db.query("SELECT seq,json FROM events WHERE seq>?1 AND json_extract(json,'$.event') IN ('thread.created','thread.pr_linked','thread.pr_updated','thread.pr_unlinked','thread.resume_set','run.started','run.finished','thread.status_changed','thread.deleted','item.upserted','thread.placed','thread.login_changed','thread.configured','thread.session_started','items.removed','queue.added','queue.returned') ORDER BY seq",[.Integer(before)])?
     for row in records {
         let seq = row[0].integer()?
         let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
+        if event is .ThreadDeleted { thread } | .ThreadPrUnlinked { thread } {
+            let _ = run.pulls.due.remove(thread)
+        }
+        if event is .ThreadPrLinked { thread,.. } | .ThreadPrUpdated { thread,.. } {
+            if !run.pulls.due.contains(thread) || event is .ThreadPrLinked { .. } {
+                run.pulls.due.insert(thread.clone(),PullDue {})
+            }
+        }
         if event is .ThreadDeleted { thread } {
             run.retired.push(thread.clone())
             let i = run.watches.active.len()

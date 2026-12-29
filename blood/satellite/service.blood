@@ -199,6 +199,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             let delay = expire_clones(run,db,queue,false,std.sys.Clock.wall().ns/1000000)?
             run.clone_scan = if delay == std.u64.MAX { delay } else { now+delay }
         }
+        schedule_pulls(mut run,db,queue,now)?
         scan_parking(mut run,db,queue,now)?
         sample_git(mut run.watches,db,queue,now)?
         sync_git(mut run.watches,git_lane,now)
@@ -221,6 +222,7 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
         }
         let wake = std.num.min(std.num.min(ports,run.idle.wake),std.num.min(run.activity.wake,run.busy.wake))
         wake = std.num.min(wake,run.watches.wake)
+        wake = std.num.min(wake,run.pulls.tick)
         wake = std.num.min(wake,run.parking.next)
         wake = std.num.min(wake,run.shelf_wake)
         wake = std.num.min(wake,run.clone_scan)

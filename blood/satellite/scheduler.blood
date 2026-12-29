@@ -10,6 +10,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    pulls: PullPoll = PullPoll {}
     rewinds: Map<ftll.protocol.ThreadId,Rewind> = Map.new()
     rewind_requests: Set<ftll.protocol.RequestId> = Set.new()
     rewind_due: u64 = std.u64.MAX
@@ -374,6 +375,13 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             let _ = save_clone(db,.Repo(.CloneList {}),report,now)?
         }
         .Sampled(thread,sample,roots) => emit_git(mut run.watches,listener,thread,sample,roots,now)?
+        .FoundPulls(ids) => {
+            run.pulls.scanning = false
+            if ids is .Some(found) {
+                for id in found { if !run.pulls.due.contains(id) { run.pulls.due.insert(id.clone(),PullDue {}) } }
+            } else { run.pulls.discover = std.sys.Clock.now()+60000000000 }
+        }
+        .ReadPull(job,result) => finish_pull(mut run,db,job,result,now)?
         .ParkingDone(job,result) => finish_parking(mut run,db,listener,job,result,now)?
         .GitChanged(roots) => {
             for sub in run.watches.active {

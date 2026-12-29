@@ -1,0 +1,165 @@
+namespace ftll.satellite
+
+@derive(Copy)
+priv struct PullDue {
+    at: u64 = 0
+    state: ftll.worktree.PollState = ftll.worktree.PollState {}
+}
+
+priv struct PullPoll {
+    tick: u64 = 0
+    discover: u64 = 0
+    paused: u64 = 0
+    scanning: bool = false
+    due: Map<ftll.protocol.ThreadId,PullDue> = Map.new()
+    reading: Set<ftll.protocol.ThreadId> = Set.new()
+}
+
+priv struct PullJob {
+    owner: ftll.protocol.Thread
+    project: ftll.protocol.Project
+}
+
+// Only the initial scan and discovery need the full table. The event stream
+// supplies subsequent changes and the writer only looks up due rows by ID.
+priv fn find_pulls(data: str) -> Vec<ftll.protocol.ThreadId>
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    let db = ftll.store.inspect_before("$data/$DATABASE",std.sys.Clock.now()+3000000000)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(250)?
+    let ids: Vec<ftll.protocol.ThreadId> = []
+    let since = std.sys.Clock.wall().ns/1000000-86400000
+    for linked in [true,false] {
+        for thread in pr_threads(db,since,linked)? { ids.push(thread.id.clone()) }
+    }
+    move ids
+}
+
+priv fn pull_job(db: ftll.store.Db, id: ftll.protocol.ThreadId, wall: i64) -> Option<PullJob>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let owner = changing(db,id)?
+    if owner.sidebar.shelf == .Archived { return .None }
+    if owner.workspace is .Some(ws) && (!ws.repositories.is_empty() || ws.parked.is_some()) { return .None }
+    if owner.pr is .Some(pr) {
+        if pr.state == .Merged { return .None }
+        if pr.state == .Closed && (pr_mark(db,id,"closed:${pr.number}:")? ?? 0) <= wall-86400000 { return .None }
+    } else if owner.updated_at < wall-86400000 { return .None }
+    let project = project_record(db,owner.project)?
+    if project.sidebar.archived || project.trust != .Trusted { return .None }
+    .Some(PullJob { owner: move owner, project: move project })
+}
+
+priv fn schedule_pulls(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: u64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    if run.pulls.tick > now { return }
+    run.pulls.tick = now+5000000000
+    if run.pulls.paused > now { return }
+    if run.pulls.discover <= now && !run.pulls.scanning && queue.try_send(.FindPulls) is .Ok(_) {
+        run.pulls.scanning = true
+        run.pulls.discover = now+900000000000
+    }
+    let wall = std.sys.Clock.wall().ns/1000000
+    let checked: u64 = 0
+    for id in run.pulls.due.keys() {
+        // Reserve most of the shared pool for interactive commands.
+        if run.pulls.reading.len() >= 5 || checked >= 50 { break }
+        if run.pulls.reading.contains(id) || run.state.inflight.contains(id) { continue }
+        let .Some(due) = run.pulls.due.get_view(id) else { continue }
+        if due.at > now { continue }
+        checked += 1
+        let job = pull_job(db,id,wall) catch { ftll.protocol.RpcError { .. } => .None, e => fail e }
+        let .Some(plan) = job else { let _ = run.pulls.due.remove(id); continue }
+        if queue.try_send(.ReadPull(plan.clone())) is .Err(_) { break }
+        let _ = run.pulls.reading.insert(id.clone())
+    }
+}
+
+priv fn poll_pull(worker: Worker, job: PullJob) -> ftll.worktree.Refresh
+    needs { std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { ftll.protocol.RpcError, ftll.worktree.ForgeError, ftll.worktree.Error, std.sys.IoError } {
+    let root = resolve_project(job.project.path)?
+    let dir = root.clone()
+    let worktree = false
+    if job.owner.workspace is .Some(ws) { dir = ws.path.clone(); worktree = ws.worktree }
+    ftll.worktree.validate_workspace(root,dir)?
+    let common = ftll.worktree.repository_lock_key(dir)?
+    let managed = ftll.worktree.upstream(dir,common.starts_with("${worker.data}/repos/"))?
+    let selector: ftll.protocol.PullSelector = if job.owner.pr is .Some(pr) { .Number(pr.number) } else {
+        let status = ftll.worktree.status(dir,worktree,std.sys.Clock.wall().ns/1000000)
+        let .Some(branch) = status.branch else { return .Missing }
+        let .Some(up) = status.upstream else { return .Missing }
+        let .Some(remote) = status.remote else { return .Missing }
+        let head = std.text.strip_prefix(up,"$remote/") ?? branch.clone()
+        if status.base is .Some(base) {
+            let parts = base.split("/")
+            if !parts.is_empty() && parts[parts.len()-1] == head { return .Missing }
+        }
+        .Branch(head)
+    }
+    let page = if managed {
+        let .Some(rpc) = worker.rpc else { return .Failed }
+        let reply = rpc.request<ftll.protocol.PullRead>(.Request(.RepoPullRead {
+            project: job.project.id.clone(), selector: selector.clone(), fresh: false }),60000)?
+        match reply {
+            .Limited => return .GatewayLimited
+            .Missing => return .Missing
+            .Found { view_, login } => {
+                let (viewed,_) = ftll.worktree.review_page(view_)?
+                viewed.me = login.clone()
+                move viewed
+            }
+        }
+    } else {
+        let lab = ftll.worktree.gitlab(dir)?
+        let n = match selector {
+            .Number(n) => n
+            .Branch(name) => lab.select_pull(name)? ?? 0
+            .Url(_) => return .Failed
+        }
+        if n == 0 { return .Missing }
+        let (viewed,same) = lab.pull(n)?
+        if !same && job.owner.pr.is_none() { return .Missing }
+        move viewed
+    }
+    if selector is .Branch(head) && (!page.row.state.is_open() || page.row.head != head) { return .Missing }
+    if selector is .Number(n) && page.row.number != n { return .Failed }
+    .Read(move page)
+}
+
+// Revalidate after network I/O. A newer link, manual unlink, transfer or
+// revocation wins. Internal polls have no request ID and create no receipts.
+priv fn finish_pull(mut run: Scheduler, db: ftll.store.Db, job: PullJob, result: ftll.worktree.Refresh, wall: i64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
+    let id = job.owner.id
+    let _ = run.pulls.reading.remove(id)
+    if run.state.inflight.contains(id) { return }
+    let .Some(current) = pull_job(db,id,wall) catch { ftll.protocol.RpcError { .. } => return, e => fail e } else { return }
+    if current.owner.pr != job.owner.pr || current.owner.workspace != job.owner.workspace ||
+        current.owner.project != job.owner.project || current.project.path != job.project.path || current.project.repo != job.project.repo { return }
+    let .Some(due) = run.pulls.due.remove(id) else { return }
+    let now = std.sys.Clock.now()
+    let wait = ftll.worktree.PollState.delay(mut due.state,result,wall,current.owner.updated_at)
+    if due.state.pause_local { run.pulls.paused = now+900000000000 }
+    if wait is .Some(seconds) && job.owner.pr.is_some() {
+        due.at = now+seconds*1000000000
+        run.pulls.due.insert(id.clone(),move due)
+    }
+    let .Read(page) = result else { return }
+    let saved = ForgeResult { previous: job.owner.pr.clone() }
+    if job.owner.pr is .Some(previous) {
+        let linked = linked_pull(page,previous.watch && page.row.state.is_open())
+        if previous.watch { saved.report = .Some(page.clone()) }
+        if linked != previous { saved.event = .Some(.ThreadPrUpdated { thread: id.clone(),pr: move linked }) }
+    } else {
+        if pr_mark(db,id,"ignore:${page.row.number}")?.is_some() { return }
+        saved.event = .Some(.ThreadPrLinked { thread: id.clone(),pr: linked_pull(page,false) })
+    }
+    if saved.report.is_none() && saved.event.is_none() { return }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    match apply_forge(db,.Core(.GitPrRefresh { thread: id.clone() }),saved,wall,run.settle_on_merge) {
+        .Ok(_) => db.commit()?
+        .Err(.Store(e)) => fail e
+        .Err(.Refused(_)) => db.rollback()
+    }
+}
