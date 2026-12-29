@@ -1,5 +1,31 @@
 namespace ftll.cli
 
+priv fn starts_at_login(label: str, plist: str) -> bool {
+    let .Ok(job) = try std.json.Value.parse(plist) else { return false }
+    if report_field(job,"Label") != label || job.get_view("Disabled").is_some() { return false }
+    let .Some(.Bool { value: true }) = job.get_view("RunAtLoad") else { return false }
+    match job.get_view("LimitLoadToSessionType") {
+        .None => true
+        .Some(.Str { value }) => value == "Aqua"
+        .Some(.List { items }) => {
+            for i in 0..items.len() { if items.get(i) is .Str { value: "Aqua" } { return true } }
+            false
+        }
+        _ => false
+    }
+}
+
+priv fn waiting_for_login(m: Manager) -> bool needs { std.sys.Process } {
+    if m.uid.is_empty() { return false }
+    let .Some(gui) = probe("launchctl",["print-disabled","gui/${m.uid}"]) else { return false }
+    if gui.timed_out || !(gui.status is .Code { code: 125 }) { return false }
+    if (checked("stat",["-f","%u","/dev/console"]) ?? "") != "0" { return false }
+    let .Ok(overrides) = try checked("launchctl",["print-disabled","user/${m.uid}"]) else { return false }
+    if overrides.contains("\"${m.label}\" => disabled") { return false }
+    let .Ok(plist) = try checked("plutil",["-convert","json","-o","-",m.file.clone()]) else { return false }
+    starts_at_login(m.label,plist)
+}
+
 priv fn service_checks(label: Option<str>,mut findings: Vec<ftll.protocol.machine.Finding>) -> Map<u32,str> needs { ServiceHost } {
     let labels: Vec<str> = []
     if label is .Some(name) { labels.push(name.clone()) } else {
@@ -16,18 +42,25 @@ priv fn service_checks(label: Option<str>,mut findings: Vec<ftll.protocol.machin
             if status.loaded { findings.push(finding(.Fail,"The service $name is loaded, but ${m.file} is gone. `ftll service uninstall --label $name` unloads it.")) }
             continue
         }
-        if status.pid == 0 {
+        let installed = installed_service(m)
+        let version: Option<str> = .None
+        if installed is .Some(agent) && probe(agent.binary,["--version"]) is .Some(out) && !out.timed_out && out.status is .Code { code: 0 } {
+            version = binary_version(out.stdout)
+        }
+        if !status.loaded && version.is_some() && waiting_for_login(m) {
+            findings.push(finding(.Note,"The service $name is not loaded. This is expected before desktop login. FTLL starts when you log in to this Mac's desktop as the service user."))
+        } else if status.pid == 0 {
             findings.push(finding(.Fail,"The service $name is installed but not running (${describe(status)}). `ftll service logs --label $name` shows why."))
         } else {
             let last = if status.last.is_empty() { "" } else { "; it last stopped with ${status.last}" }
             findings.push(finding(.Ok,"The service $name is running (pid ${status.pid}$last)."))
             running.insert(status.pid,name.clone())
         }
-        let .Some(service) = installed_service(m) else { findings.push(finding(.Fail,"Could not read the service file ${m.file}.")); continue }
+        let .Some(service) = installed else { findings.push(finding(.Fail,"Could not read the service file ${m.file}.")); continue }
         let binary = service.binary
         if !(std.sys.Fs.exists(binary) ?? false) {
             findings.push(finding(.Fail,"The service $name runs $binary, which doesn't exist. Reinstall it with `ftll service install`."))
-        } else if probe(binary,["--version"]) is .Some(out) && binary_version(out.stdout) is .Some(v) {
+        } else if version is .Some(v) {
             if v != ftll.link.VERSION { findings.push(finding(.Note,"The service $name runs ftll $v from $binary; this is ftll ${ftll.link.VERSION}.")) }
         } else { findings.push(finding(.Fail,"The service $name runs $binary, which did not report its version.")) }
         let text = std.sys.Fs.read_text(m.file) ?? ""
