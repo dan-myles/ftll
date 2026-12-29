@@ -12,6 +12,10 @@ priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.R
         if found.path != member.path || found.trust != member.trust { fail move_conflict("A member checkout changed during the move") }
     }
     if db.thread(thread.id.value)?.is_some() { fail move_conflict("The destination already has this thread") }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM sessions WHERE session=?1 AND backend=?2)",
+        [.Text(landing.session.session.value.clone()),.Text(landing.backend.clone())])? != 0 {
+        fail move_conflict("The destination session already belongs to another thread")
+    }
     for run in manifest.runs {
         if db.optional("SELECT id FROM runs WHERE id=?1",[.Text(run.id.value.clone())])?.is_some() { fail move_conflict("Run id already in use") }
     }
@@ -55,6 +59,11 @@ priv fn landed(db: ftll.store.Db, landing: Landing, now: i64) -> ftll.protocol.R
     let note = landing.session.note.clone()
     if carried == .Session { note = .None } else if note.is_none() { note = manifest.session_note.clone() }
     let detail: ftll.store.Value = if note is .Some(text) { .Text(text.clone()) } else { .Null }
+    // A previous visit to this machine may have left a receipt. It must
+    // never give a late abandon permission to delete the returning thread.
+    let _ = db.execute("INSERT OR IGNORE INTO meta(key,value) SELECT 'abandoned:' || transfer,thread FROM transfer_in WHERE thread=?1",
+        [.Text(thread.id.value.clone())])?
+    let _ = db.execute("DELETE FROM transfer_in WHERE thread=?1",[.Text(thread.id.value.clone())])?
     let _ = db.execute("INSERT INTO transfer_in(transfer,thread,carried,note) VALUES(?1,?2,?3,?4)",
         [.Text(manifest.transfer.clone()),.Text(thread.id.value.clone()),.Text(if carried == .Session { "session" } else { "brief" }),move detail])?
     .Transfer(.Imported { carried, note })

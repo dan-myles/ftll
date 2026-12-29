@@ -63,8 +63,11 @@ test "landing fails atomically, retries once and cannot outrun abandon" {
         let broken = MachineResult { reply: result.reply.clone(), landing: .Some(move arrival) }
         assert commit_transfer(dst,move_call("bad",command.clone()),broken,3)?.contains("Err")
         assert dst.thread("t1")?.is_none() && dst.last_seq()? == 1 && prior_landing(dst,"m")?.is_none()
+        dst.batch("INSERT INTO transfer_in(transfer,thread,carried) VALUES('old-visit','t1','session')")?
         let saved = commit_transfer(dst,move_call("retry",command.clone()),result,4)?
         assert saved.contains("imported")
+        let _ = commit_move(dst,move_call("stale",.Abandon { thread: thread.clone(), transfer: "old-visit" }),5)?
+        assert dst.thread("t1")?.is_some() && prior_landing(dst,"old-visit")?.is_none()
         let seq = dst.last_seq()?
         assert commit_transfer(dst,move_call("again",command.clone()),result,5)? == saved
         assert dst.last_seq()? == seq
