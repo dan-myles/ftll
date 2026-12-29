@@ -111,6 +111,8 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     defer stop.release()
     let stopped = std.sync.Channel.new<bool>(1)
     defer stopped.release()
+    // Give the UI a readable descriptor. Only the relay owns the writer,
+    // so each update is in the queue before its wake can reach the window.
     let writers = ftll.link.memory_listener()
     defer ftll.link.close_listener(move writers)
     let address = writers.sink()
@@ -127,6 +129,7 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
                 defer std.sys.Net.close_quiet(move output)
                 while (try incoming.recv()) is .Ok(update) {
                     if updates.send(move update).is_err() { break }
+                    // A full nonblocking socket already has a wake pending.
                     let _ = std.os.send(output, [1u8]) ?? 0
                 }
             }
@@ -327,7 +330,8 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
     let probe = args.contains("--desktop-probe")
     let profiling = live && std.sys.Env.var("FTLL_PROFILE_SHELL") == .Some("1")
     let target: Option<str> = if profiling { std.sys.Env.var("FTLL_PROFILE_THREAD") } else { .None }
-    let word = target.is_none()
+    let prefix: Option<str> = if target.is_some() { std.sys.Env.var("FTLL_PROFILE_PREFIX") } else { .None }
+    let word = false
     let draws: u64 = 0
     let reported: u64 = 0
     let wakes: u64 = 0
@@ -335,15 +339,16 @@ priv fn run_window(root: str, checkpoints: std.sync.Channel<DraftJob>, restored:
         draws += 1
         draw_page(id, state, mut v)
     }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds)) {
-        if profiling && draws != reported && desk.store.seq is .Some(seq) {
+        let rendered = profiling && draws != reported
+        if rendered && desk.store.seq is .Some(seq) {
             reported = draws
             std.sys.Stdio.eprintln("shell seq=${seq.value} projects=${desk.store.projects.len()} threads=${desk.store.threads.len()} draws=$draws wakes=$wakes")
         }
         if desk.pages.is_empty() { break }
-        if profiling && !word && target.is_none() && desk.pages[0].state.nav.page.is_none() {
+        if rendered && !word && target.is_none() && prefix is .Some(text) && desk.pages[0].state.nav.page.is_none() {
             for message in desk.pages[0].state.transcript.messages {
                 for block in message.blocks {
-                    if block.text.starts_with("ORCHID") {
+                    if block.text.starts_with(text) {
                         std.sys.Stdio.eprintln("profile word drawn")
                         word = true
                         break

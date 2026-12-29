@@ -45,6 +45,7 @@ scripts/blood-check.sh --full
 
 The script checks packages changed since the merge base with origin/main,
 including untracked files. Workspace or lock changes select all packages.
+See [Measuring FTLL on a Mac](BLOOD-SPEED.md) for release and edit timings.
 
 If `package.lock` conflicts during a rebase onto main, resolve the package
 manifests first, take main's lock and regenerate it.

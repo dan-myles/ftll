@@ -34,7 +34,7 @@ def send(client, header, obj):
     client.sendall(struct.pack(">I", len(frame)) + frame)
 
 
-def receive(client, stream):
+def receive(client, stream, include_ping=False):
     while True:
         size, = struct.unpack(">I", stream.read(4))
         if not 0 < size <= 16 * 1024 * 1024:
@@ -45,6 +45,8 @@ def receive(client, stream):
         if size != 9:
             raise ValueError("invalid ping")
         client.sendall(struct.pack(">IB", size, 8) + frame[1:])
+        if include_ping:
+            return 7, frame[1:]
 
 
 def request(client, stream, number, request_id, kind="command", **args):
@@ -130,7 +132,7 @@ def live_turn(client, stream, project):
             return
 
 
-def run(binary, opencode, satellite_binary, up):
+def run(binary, opencode, satellite_binary, up, workload=None):
     with ExitStack() as stack:
         home = stack.enter_context(tempfile.TemporaryDirectory())
         data = Path(home) / "data"
@@ -171,7 +173,8 @@ def run(binary, opencode, satellite_binary, up):
         send(client, b"\x01", hello)
         if stream.read(len(preamble)) != preamble or json.loads(receive(client, stream)[1])["type"] != "welcome":
             raise RuntimeError("construct handshake failed")
-        print("Construct accepted local client", flush=True)
+        if not workload:
+            print("Construct accepted local client", flush=True)
         send(client, struct.pack(">BQI", 2, 1, 60000),
              dict(id="probe", request=dict(kind="subscribe_fleet")))
         satellite = construct if up else launch(
@@ -187,6 +190,8 @@ def run(binary, opencode, satellite_binary, up):
                 if machine["name"] == "worker" and machine["status"] == "online":
                     if construct.poll() is not None or satellite.poll() is not None:
                         raise RuntimeError("role exited")
+                    if workload:
+                        return workload(client, stream, Path(home), machine["id"], construct, satellite, stack)
                     print("Construct reported the installed satellite online")
                     project = project_check(client, stream, home, machine["id"])
                     if opencode:

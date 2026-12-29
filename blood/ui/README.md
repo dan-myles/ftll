@@ -82,8 +82,9 @@ runner turn. It does not measure monitor presentation latency.
 The profile dispatches wheel, drag and resize events to a 2× headless window.
 It checks scroll movement, selection across messages and the changed viewport.
 The host suppresses resize events for programmatic size changes, so the profile
-posts one after setting the backing size. It counts the turn immediately after
-the final resize separately from the next 100 idle turns. Use FTLL_DESIGN_ASSETS
+posts one after setting the backing size. It then types during streaming and
+updates 40 titles per turn across a 400-thread sidebar. It counts the turn
+after the final update separately from the next 100 idle turns. Use FTLL_DESIGN_ASSETS
 to point a bundled desktop build at its design assets.
 
 The profiler reports elapsed and process CPU nanoseconds for the same turns.
