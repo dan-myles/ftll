@@ -26,7 +26,7 @@ priv fn saved(keys: ftll.keychain.Keychain, account: str) -> Option<str> needs {
     if ftll.link.is_token(token) { .Some(move token) } else { .None }
 }
 
-pub fn load(dir: str, keys: ftll.keychain.Keychain) -> Option<Remote> needs { std.sys.Random, ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+pub fn load(dir: str, keys: ftll.keychain.Keychain) -> Option<Remote> needs { ftll.keychain.Security, std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
     let .Some(record) = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("Cannot read the pairing record") } else { return .None }
     if record.role != .Client { return .None }
     if record.endpoint.is_some() {

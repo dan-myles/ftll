@@ -162,3 +162,8 @@ locations without loading any identity. It may only run device, never a
 connection. After pairing or changing role, close the previous connection
 channels, cancel the old task and pass launch() to a fresh worker with new
 channels. Reconnect only redials the same peer.
+
+For onboarding, ask_confirmed takes the same parameters as ask followed
+by a buffered Channel<bool>. Grant only after comparing the phrase. A
+different welcome name, a negative decision or a closed phrase channel
+prevents saving the pairing. Keep both channels open through completion.

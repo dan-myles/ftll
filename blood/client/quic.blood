@@ -63,6 +63,22 @@ pub fn ask(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.link.Nearby, nam
     ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
     std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
+    request_pairing(dir, keys, nearby, name, phrase, .None)?
+}
+
+// The UI compares the phrase locally while the Construct independently
+// approves this device. Neither decision alone can save a pairing.
+pub fn ask_confirmed(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.link.Nearby, name: str, phrase: std.sync.Channel<str>, confirm: std.sync.Channel<bool>) -> str needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
+    std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
+    request_pairing(dir, keys, nearby, name, phrase, .Some(confirm))?
+}
+
+priv fn request_pairing(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.link.Nearby, name: str, phrase: std.sync.Channel<str>, confirm: Option<view std.sync.Channel<bool>>) -> str needs {
+    ftll.keychain.Security, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.sys.Net,
+    std.sys.Dns, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
+} fails { ftll.link.LinkError } {
     let target = nearby.target()
     let record = pairing_record(target, name)
     let token = ftll.link.new_token() catch { _ => fail .Protocol("Cannot create device token") }
@@ -86,6 +102,20 @@ pub fn ask(dir: str, keys: ftll.keychain.Keychain, nearby: ftll.link.Nearby, nam
                 continue
             }
             _ => ?
+        }
+        if confirm is .Some(decision) {
+            if reply != nearby.name { fail .Protocol("The Construct name changed. Pair again") }
+            if !sent { fail .Protocol("No pairing phrase to confirm") }
+            loop {
+                if phrase.is_closed() { fail .Closed }
+                let now = std.sys.Clock.now()
+                if now >= until { fail .Protocol("Pairing confirmation expired") }
+                match decision.recv_timeout(std.num.min(until - now, 250000000)) {
+                    .Ok(true) => break
+                    .Err(.Timeout) => continue
+                    _ => fail .Closed
+                }
+            }
         }
         if phrase.is_closed() { fail .Closed }
         keep_identity(keys, record, token, secret)?

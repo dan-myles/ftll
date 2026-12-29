@@ -656,7 +656,7 @@ pub fn device_launch() -> Launch needs { std.sys.Env } fails { ftll.link.LinkErr
     Launch { dir, remote: .None, env }
 }
 
-pub fn launch() -> Launch needs { std.sys.Random, std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
+pub fn launch() -> Launch needs { std.sys.Env, std.sys.Fs, std.sys.Process, ftll.keychain.Security } fails { ftll.link.LinkError } {
     let config = device_launch()?
     let .Some(value) = choice(config.dir)? else { fail .Protocol("Choose this Mac’s role to connect") }
     if value.role == .Client {
