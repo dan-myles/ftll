@@ -15,6 +15,10 @@ priv fn account_visible(p: Preferences) -> bool {
     p.open && p.page == .Accounts && !p.searching && !p.directory
 }
 
+priv fn account_status_visible(p: Preferences) -> bool {
+    account_visible(p) || (p.setup.open && p.setup.here && p.setup.step == .Done && p.setup.tour.is_none() && !p.setup.login)
+}
+
 priv fn account_identity_changed(before: Vec<ftll.protocol.credential.Account>, after: Vec<ftll.protocol.credential.Account>) -> bool {
     if before.len() != after.len() { return true }
     for i in 0..before.len() {
@@ -33,8 +37,7 @@ priv fn account_usage(mut p: Preferences, now: u64) {
 }
 
 priv fn account_turn(mut p: Preferences, now: u64) {
-    let ready = p.setup.open && p.setup.here && p.setup.step == .Done && p.setup.tour.is_none() && !p.setup.login
-    if (!account_visible(p) && !ready) || !p.accounts_loaded || !(p.connection.phase is .Connected || p.connection.phase is .Back) { return }
+    if !account_status_visible(p) || !p.accounts_loaded || !(p.connection.phase is .Connected || p.connection.phase is .Back) { return }
     account_usage(mut p, now)
     if !p.account_refresh.applying && p.login.wait.is_none() && now >= p.account_refresh.signed_in_until { return }
     if now < p.account_refresh.list_due || p.remote.changing_account { return }
