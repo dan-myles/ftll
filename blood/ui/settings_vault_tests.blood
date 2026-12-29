@@ -23,3 +23,28 @@ test "secret entry wipes erased UTF-8, cancellation and both save outcomes" {
         assert p.vault.bytes.is_empty() && p.vault.ends.is_empty()
     }
 }
+
+test "access edits retain scope on creation and refuse a stale policy revision" {
+    provide { Scripted } {
+        let p = Preferences { page: .Secrets }
+        vault_update(mut p, .Add)
+        vault_update(mut p, .Name("EXAMPLE"))
+        vault_update(mut p, .Scope("Machines", "studio"))
+        vault_update(mut p, .Input("unused"))
+        vault_update(mut p, .Save)
+        vault_update(mut p, .Access("EXAMPLE"))
+        assert p.vault.access.scope.machines.contains("studio")
+        vault_update(mut p, .Scope("Projects", "test"))
+        vault_update(mut p, .SaveAccess)
+        assert p.secrets[0].revision == .Some(2)
+        vault_update(mut p, .Access("EXAMPLE"))
+        assert p.vault.access.scope.projects.contains("test")
+        vault_update(mut p, .Scope("Machines", "studio"))
+        p.secrets[0].revision = .Some(3)
+        vault_update(mut p, .SaveAccess)
+        assert !p.error.is_empty() && p.vault.open
+        vault_update(mut p, .Cancel)
+        vault_update(mut p, .Access("EXAMPLE"))
+        assert p.vault.access.scope.machines.contains("studio")
+    }
+}

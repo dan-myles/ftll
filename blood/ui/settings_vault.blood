@@ -11,6 +11,7 @@ pub struct VaultEditor {
     label: str = ""
     version: Option<u64> = .None
     removing: str = ""
+    access: Access = Access {}
     priv bytes: std.bytes.Bytes = std.bytes.Bytes.new()
     priv ends: Vec<u64> = []
 }
@@ -18,6 +19,9 @@ pub struct VaultEditor {
 pub enum VaultAction {
     Add
     Allowance
+    Access(str)
+    Scope(str, str)
+    SaveAccess
     Replace(str, u64)
     Name(str)
     Label(str)
@@ -37,6 +41,9 @@ priv fn clear_vault(mut editor: VaultEditor) {
 priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
     let reply = try Client.preferences(request, p)
     match move request { .StoreValue(secret) => secret.zeroize(), _ => () }
+    if reply is .Ok(.Secrets(_)) && p.vault.open && p.vault.version.is_none() {
+        p.policies.insert(p.vault.name.clone(), p.vault.access.scope.clone())
+    }
     clear_vault(mut p.vault)
     p.error = ""
     match move reply {
@@ -48,6 +55,13 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
 
 priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client } {
     match move event {
+        .Access(name) => access_policy(mut p, name, false)
+        .Scope(group, id) => {
+            if group == "Machines" { toggle_scope(mut p.vault.access.scope.machines, id) }
+            else if group == "Projects" { toggle_scope(mut p.vault.access.scope.projects, id) }
+            else if group == "Agents" { toggle_scope(mut p.vault.access.scope.kinds, id) }
+        }
+        .SaveAccess => { let name = p.vault.name.clone(); access_policy(mut p, name, true) }
         .Allowance => {
             let reply = Client.preferences(.Account(.Usage), p) catch { Unavailable { reason } => { p.error = move reason; return } }
             if reply is .Allowance(reports) { p.allowance = reports.clone(); p.error = "" }
@@ -87,7 +101,10 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             p.vault.bytes.truncate_zeroize(index)
         }
         .Save => {
-            if !p.vault.open { return }
+            if !p.vault.open || p.vault.access.revision.is_some() { return }
+            if !editing_account(p) {
+                p.vault.access.scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = move message; return } }
+            }
             let valid = if editing_account(p) { ftll.protocol.credential.is_provider_id(p.vault.name) && !p.vault.label.trim().is_empty() }
                 else { p.page == .Secrets && (p.vault.version.is_some() || ftll.protocol.config.is_secret_name(p.vault.name)) }
             if !valid || p.vault.bytes.is_empty() { p.error = "Complete the name and value."; return }
@@ -127,6 +144,11 @@ priv fn masked_input(move e: ui.InputEvent) -> ui.Reply<Msg> {
 priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let editor = p.vault
     let account = editing_account(p)
+    if editor.access.revision.is_some() {
+        ftll.design.label(mut v, t, "name", editor.name, ftll.design.FONT_LABEL, t.ink)
+        access_view(p, t, mut v)
+        return
+    }
     ftll.design.card(mut v, t, "edit") { mut v =>
         if editor.version.is_none() {
             let hint = if account { "Provider ID" } else { "Secret name" }
@@ -145,6 +167,7 @@ priv fn vault_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         v.button_box("masked", if dots.is_empty() { hint } else { dots }, .Fill, .Fixed(ftll.design.SIZE_FIELD), style, vault_msg(.Input("")))
         v.on_input { move e => masked_input(move e) }
         v.describe_label(hint)
+        if !account && editor.version.is_none() { access_view(p, t, mut v) }
         v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             ftll.design.button(mut v, t, "save", "Save", vault_msg(.Save), ftll.design.Button { tone: .Primary })
             ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
@@ -160,6 +183,11 @@ priv fn remove_value(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<M
 }
 
 priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if !editing_account(p) {
+        if !p.store.is_empty() { ftll.design.label(mut v, t, "store", p.store, ftll.design.FONT_BODY_STRONG, t.ink) }
+        if !p.previous_host.is_empty() { ftll.design.paragraph(mut v, t, "moved", "Previously stored on ${p.previous_host}.", t.ink2) }
+        if !p.blocked.is_empty() { ftll.design.paragraph(mut v, t, "locked", p.blocked, t.failure); return }
+    }
     if p.vault.open { vault_form(p, t, mut v); return }
     let account = editing_account(p)
     ftll.design.button(mut v, t, "add", if account { "Add API key" } else { "Add secret" }, vault_msg(.Add), ftll.design.Button { tone: .Primary })
@@ -182,6 +210,9 @@ priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             ftll.design.rule(mut v, t, "rule-${info.name}")
             v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.row(mut v, t, "name", info.label, ftll.design.Row { detail: "${info.owner} · ${info.scheme}" })
+                if ftll.protocol.config.is_secret_name(info.name) {
+                    ftll.design.button(mut v, t, "access", "Access", vault_msg(.Access(info.name.clone())))
+                }
                 ftll.design.button(mut v, t, "replace", "Replace", vault_msg(.Replace(info.name.clone(), info.version)))
                 remove_value(p.vault, t, mut v, info.name)
             }

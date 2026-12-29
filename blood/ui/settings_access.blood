@@ -1,0 +1,83 @@
+namespace ftll.ui
+
+pub struct Access {
+    revision: Option<u64> = .None
+    scope: ftll.protocol.secret.Scope = ftll.protocol.secret.Scope {}
+    recent: Vec<ftll.protocol.secret.Use> = []
+}
+
+priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client } {
+    if !ftll.protocol.config.is_secret_name(name) { return }
+    let request: ftll.protocol.secret.Command = if save {
+        let .Some(expect) = p.vault.access.revision else { return }
+        let scope = p.vault.access.scope.clone()
+        scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = move message; return } }
+        .SetScope { name: name.clone(), scope, expect }
+    } else { .Policy { name: name.clone() } }
+    let result = Client.preferences(.Policy(move request), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let .Policy(.Policy { name: id, revision: .Some(rev), scope: .Some(scope), recent }) = result else {
+        p.error = "Access policy unavailable."
+        return
+    }
+    if id != name || (save && rev <= (p.vault.access.revision ?? 0)) { p.error = "The policy changed. Open it again."; return }
+    clear_vault(mut p.vault)
+    p.error = ""
+    if save {
+        p.policies.insert(id.clone(), scope.clone())
+        for info in mut p.secrets { if info.name == id { info.revision = .Some(rev) } }
+        return
+    }
+    p.vault.open = true
+    p.vault.name = id.clone()
+    p.vault.access = Access { revision: .Some(rev), scope: scope.clone(), recent: recent.clone() }
+}
+
+priv fn toggle_scope(mut ids: Vec<str>, id: str) {
+    if ids.contains(id) { ids.retain { x => x != id } }
+    else { ids.push(id.clone()) }
+}
+
+priv fn access_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let access = p.vault.access
+    let scope = access.scope
+    ftll.design.paragraph(mut v, t, "scope", "Leave a group empty to allow all members of that group.", t.ink2)
+    access_group(p, t, mut v, "Projects", scope.projects)
+    access_group(p, t, mut v, "Machines", scope.machines)
+    access_group(p, t, mut v, "Agents", scope.kinds)
+    if access.revision.is_some() {
+        v.row("policy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "save", "Save access", vault_msg(.SaveAccess))
+            ftll.design.button(mut v, t, "cancel", "Cancel", vault_msg(.Cancel))
+        }
+        ftll.design.label(mut v, t, "recent", "Recent use", ftll.design.FONT_BODY_STRONG, t.ink)
+        if access.recent.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No recent use.", t.ink2) }
+        for i in 0..access.recent.len() {
+            let entry = access.recent[i]
+            ftll.design.row(mut v, t, "use-$i", entry.action, ftll.design.Row { detail: "${entry.kind} · ${entry.machine}" })
+        }
+    }
+}
+
+priv fn access_group(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, group: str, ids: Vec<str>) {
+    let options = ids.clone()
+    if group == "Agents" { options = ["commander", "pm", "captain", "worker"] }
+    else {
+        for level in p.targets {
+            let id = match level {
+                .Machine { machine } if group == "Machines" => machine.value.clone()
+                .Project { project } if group == "Projects" => project.value.clone()
+                _ => continue
+            }
+            if !options.contains(id) { options.push(move id) }
+        }
+    }
+    v.col(group, ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+        ftll.design.label(mut v, t, "heading", group, ftll.design.FONT_BODY_STRONG, t.ink)
+        for id in options {
+            v.row(id, ui.Box { align: .Center }) { mut v =>
+                ftll.design.row(mut v, t, "label", if id == "commander" { "Construct" } else { id })
+                ftll.design.switch(mut v, t, "allow", "$group · $id", ids.contains(id), vault_msg(.Scope(group.clone(), id.clone())))
+            }
+        }
+    }
+}

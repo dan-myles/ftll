@@ -4,6 +4,10 @@ pub struct Preferences {
     fleet: FleetPreferences = FleetPreferences {}
     connection: Connection = Connection {}
     services: SettingsServices = SettingsServices {}
+    store: str = ""
+    blocked: str = ""
+    previous_host: str = ""
+    policies: Map<str, ftll.protocol.secret.Scope> = Map.new()
     vault: VaultEditor = VaultEditor {}
     allowance: Vec<ftll.protocol.credential.Usage> = []
     accounts: Vec<ftll.protocol.credential.Account> = []
@@ -33,6 +37,7 @@ pub enum PreferenceRequest {
     Resend(ftll.protocol.RequestId, ftll.protocol.CoreCommand, ftll.protocol.placement.Delivery)
     Upgrade(str)
     Service(SettingsRequest)
+    Policy(ftll.protocol.secret.Command)
     StoreValue(ftll.protocol.credential.Secret)
     RemoveSecret(str, u64)
     Account(ftll.protocol.credential.Command)
@@ -59,6 +64,7 @@ pub enum PreferenceReply {
     Servers(Vec<ftll.protocol.config.Catalogued>)
     Allowance(Vec<ftll.protocol.credential.Usage>)
     Accounts(Vec<ftll.protocol.credential.Account>)
+    Policy(ftll.protocol.secret.Reply)
     Secrets(Vec<ftll.protocol.secret.Info>)
     Setup(ftll.protocol.setup.Reply)
     Connected(str)
