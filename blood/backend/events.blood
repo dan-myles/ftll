@@ -35,6 +35,7 @@ pub enum BackendEventKind {
     Renamed {
         title: str,
     },
+    SteerTaken { message: MessageRef },
     NotTaken {
         message: MessageRef,
         error: str,

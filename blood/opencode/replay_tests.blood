@@ -194,6 +194,26 @@ test "Only an untouched idle session may receive a missing initial prompt" {
     assert missing_send(t,snap).is_none()
 }
 
+test "a missing steer belongs only to the original active execution" {
+    let t = Tracker { root: "root", restricted: false, unconfirmed: .Some("later"),
+        restart_pending: true, run: .Some(ftll.protocol.RunId { value: "user" }), prompt: .Some("mine") }
+    t.queued.insert("later","payload")
+    let _ = t.steers.insert("later")
+    let snap = Snapshot { id: "root", title: "", seq: .Some(9), parent: .None, guarded: true,
+        active: true, history: [raw(r#"{"id":"mine","type":"user"}"#)?], inbox: [], forms: [], permissions: [] }
+    assert missing_steer(t,snap) == .Some(("later","payload"))
+    snap.guarded = false
+    assert missing_steer(t,snap).is_none()
+    snap.guarded = true
+    snap.inbox.push(raw(r#"{"id":"later"}"#)?)
+    assert missing_steer(t,snap).is_none()
+    snap.inbox.clear()
+    snap.history.push(raw(r#"{"id":"later","type":"user"}"#)?)
+    assert missing_steer(t,snap).is_none()
+    snap.history = [raw(r#"{"id":"end","type":"idle"}"#)?,raw(r#"{"id":"mine","type":"user"}"#)?]
+    assert missing_steer(t,snap).is_none()
+}
+
 test "A restored stop cannot wake an inbox or interrupt a later execution" {
     let state = State.new()
     let id = ftll.backend.SessionId { value: "root" }

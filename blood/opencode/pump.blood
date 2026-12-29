@@ -120,10 +120,12 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     if queued && t.mark is .Some(_) { open_before_prompt(mut t, root) }
     let steers = t.steers.clone()
     for id in steers.items_view() {
-        if has_prompt(root.inbox, id) { continue }
+        if has_prompt(root.inbox, id) || t.unconfirmed == .Some(id.clone()) { continue }
         let _ = t.steers.remove(id)
         let _ = t.queued.remove(id)
-        if !has_prompt(root.history, id) {
+        if has_prompt(root.history, id) {
+            emit(t,.SteerTaken { message: ftll.backend.MessageRef { value: id.clone() } })
+        } else {
             emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
                 error: "OpenCode stopped before the agent took the message", withdrawn: false })
         }
@@ -237,6 +239,23 @@ priv fn owns_execution(root: Snapshot, ids: Set<str>) -> bool {
     false
 }
 
+// History is newest first. A later idle marker or a different active
+// period means this steer no longer belongs to the current execution.
+priv fn missing_steer(t: Tracker, root: Snapshot) -> Option<(str,str)> {
+    let .Some(id) = t.unconfirmed else { return .None }
+    let .Some(first) = t.prompt else { return .None }
+    if !t.restart_pending || t.stopping || t.uncertain_stop || !t.steers.contains(id) ||
+        !root.guarded || root.seq.is_none() || !root.inbox.is_empty() || has_prompt(root.history,id) { return .None }
+    let owners: Set<str> = Set.new()
+    let _ = owners.insert(first.clone())
+    if !owns_execution(root,owners) { return .None }
+    for earlier in t.steers.items_view() {
+        if earlier != id && !has_prompt(root.history,earlier) { return .None }
+    }
+    let .Some(body) = t.queued.lookup(id) else { return .None }
+    .Some((id.clone(),move body))
+}
+
 priv fn clear_inbox(c: Client, batch: Vec<Snapshot>, ids: Set<str>, stopping: bool) -> bool
     needs { Network } fails { Error } {
     let root = batch[0]
@@ -321,7 +340,8 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                         s.tracked.insert(key.clone(),move t)
                         return true
                     }
-                    t.unconfirmed = .None
+                    if missing_steer(t,batch[0]) is .Some(send) { replay.push(send.clone()) }
+                    else { t.unconfirmed = .None }
                     map_history(mut s, mut t, batch)
                     if t.restart_pending && !t.stopping && !t.uncertain_stop {
                         for entry in batch[0].inbox {

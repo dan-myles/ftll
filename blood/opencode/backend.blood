@@ -94,11 +94,13 @@ priv fn State.restore_delivery(mut s: State, session: ftll.backend.SessionId, ru
     s.tracked.insert(session.value.clone(), move t)
 }
 
-// Only the initial prompt of an unacknowledged run can be absent from
-// both the inbox and history after a crash before the first POST.
+// A crash can precede the first POST of the initial prompt or a steer.
+// The pump checks ownership of the period before retrying either one.
 pub fn State.unconfirmed(mut s: State, session: ftll.backend.SessionId, message: ftll.backend.MessageRef) {
     if s.tracked.remove(session.value) is .Some(t) {
-        if t.prompt == .Some(message.value.clone()) { t.unconfirmed = t.prompt.clone() }
+        if t.prompt == .Some(message.value.clone()) || t.steers.contains(message.value) {
+            t.unconfirmed = .Some(message.value.clone())
+        }
         s.tracked.insert(session.value.clone(), move t)
     }
 }

@@ -66,6 +66,31 @@ priv fn report(session: str, run: ftll.protocol.RunId, move kind: ftll.backend.B
     ftll.backend.BackendEvent { session: ftll.backend.SessionId { value: session.clone() }, run: .Some(run.clone()), kind: move kind }
 }
 
+test "a recovered steer is acknowledged in its original run before completion" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "a" },send,.Queue,2,.None)?
+        db.batch("UPDATE outbox SET sent=1")?
+        let steer = prepared(db)?
+        steer.steer = true
+        steer.message = "later"
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "b" },steer,.Steer,3,.None)?
+        let binding = Binding { thread: thread.clone(), session: "s1" }
+        let pending = outstanding(db,binding)?
+        assert pending.len() == 2 && !pending[0].unconfirmed && pending[1].unconfirmed
+        let taken = report("s1",send.run.id,.SteerTaken { message: ftll.backend.MessageRef { value: "later" } })
+        apply_backend(db,thread,taken,4)?
+        assert !outstanding(db,binding)?[1].unconfirmed
+        finish_run(db,thread,send.run.id,.Completed,5)?
+        assert db.integer("SELECT count(*) FROM outbox",[])? == 0
+    }
+}
+
 test "automatic reads stay hidden, stale approvals release updates and restart restores the original send" {
     provide { std.sys.Host, ftll.store.Sqlite } {
         let db = ftll.store.open(":memory:",[satellite_subject()])?

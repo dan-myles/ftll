@@ -107,6 +107,10 @@ priv fn apply_backend(db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: 
             let usage = ftll.protocol.Usage { context_tokens }
             let _ = append_event(db,.ThreadUsage { thread: thread.clone(), usage },now)?
         }
+        .SteerTaken { message } => {
+            let _ = db.execute("UPDATE outbox SET sent=1 WHERE thread=?1 AND session=?2 AND message=?3 AND failed IS NULL AND discarded=0 AND queued IS NULL AND stopped=0",
+                [.Text(thread.value.clone()),.Text(event.session.value.clone()),.Text(message.value.clone())])?
+        }
         .NotTaken { message, error, withdrawn } => not_taken(db,thread,message.value,error,withdrawn,now)?
         .RequestRecovered { key } => recover_request(db,thread,key,event.run,now)?
         .PeriodLost { .. } => fail ftll.store.Error.Invalid

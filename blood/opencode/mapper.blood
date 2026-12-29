@@ -457,6 +457,7 @@ priv fn inbox_event(mut t: Tracker, id: str, cancelled: bool) needs { ftll.backe
     if !primary && !t.steers.remove(id) { return }
     if !cancelled {
         if primary { t.delivered = true }
+        else { emit(t,.SteerTaken { message: ftll.backend.MessageRef { value: id.clone() } }) }
         return
     }
     emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },

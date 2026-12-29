@@ -26,9 +26,11 @@ pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> nee
         } else { true }
         let size: Option<u64> = try ftll.files.check_message(send.text,send.attachments)
         let wake = send.login.is_none() && frozen && size.is_some()
-        let unconfirmed = restored.is_empty() && wake &&
-            db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 1 &&
-            db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND sent=0",[.Text(send.item.value.clone())])? == 1
+        // A thread admits only one delivery at a time. Only the last
+        // unacknowledged send can still be waiting for its first POST.
+        let unconfirmed = wake && (!restored.is_empty() ||
+            db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 1) &&
+            db.integer("SELECT count(*) FROM outbox o WHERE item=?1 AND sent=0 AND NOT EXISTS(SELECT 1 FROM outbox later WHERE later.thread=o.thread AND later.rowid>o.rowid)",[.Text(send.item.value.clone())])? == 1
         restored.push(RestoredSend { wake, unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })
     }
     move restored
