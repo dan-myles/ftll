@@ -1,7 +1,8 @@
 namespace ftll.cli
 
 priv fn listener_pid(port: u16) -> u32 needs { std.sys.Process } {
-    let .Some(out) = probe("lsof",["-nP","-iTCP:$port","-sTCP:LISTEN","-t"]) else { return 0 }
+    let program = if std.os.target() == .MacOs { "/usr/sbin/lsof" } else { "lsof" }
+    let .Some(out) = probe(program,["-nP","-iTCP:$port","-sTCP:LISTEN","-t"]) else { return 0 }
     for line in out.stdout.lines() {
         let pid = std.num.parse_u32(line.trim()) ?? 0
         if pid > 0 { return pid }
@@ -15,8 +16,7 @@ priv fn process_name(pid: u32) -> str needs { std.sys.Process } {
     if components.is_empty() { "" } else { components[components.len()-1].clone() }
 }
 
-priv fn handshake(local: Local) -> Option<str> needs { Client } {
-    let .Ok(fd) = try ftll.link.connect(std.sys.SocketAddr.localhost(local.port)) else { return .None }
+priv fn handshake(local: Local,move fd: std.os.Fd) -> Option<str> needs { Client } {
     let .Ok(stream) = try ftll.link.Stream.take(move fd) else { return .None }
     defer stream.close()
     let greeting = ftll.protocol.Hello { name: "ftll doctor",role: .Client,protocol: ftll.protocol.PROTOCOL_VERSION }
@@ -36,21 +36,30 @@ priv fn connection_checks(opts: Doctor, running: Map<u32,str>,mut findings: Vec<
     let port = opts.port
     let first = running.keys()
     let other = if first.is_empty() { "" } else { running.get_cloned(first[0]) ?? "" }
-    if (try std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})) is .Ok(fd) {
-        std.sys.Net.close_quiet(move fd)
-        if other.is_empty() { findings.push(finding(.Ok,"Port $port is free.")) }
-        else { findings.push(finding(.Note,"Port $port is free, though the service $other is running; it may still be starting, or listen elsewhere.")) }
-        return
-    }
+    // A loopback bind can succeed alongside a wildcard listener on macOS.
+    // Try the actual client connection before considering the port free.
+    let addr = std.sys.SocketAddr.localhost(port)
     let pid = listener_pid(port)
+    let dir = if std.sys.Fs.exists("${opts.root}/local.token") ?? false { opts.root.clone() } else { "${opts.root}/commander" }
+    let local = Local { dir: move dir,port }
+    let response: Option<str> = match move try ftll.link.connect(addr) {
+        .Ok(fd) => handshake(local,move fd)
+        .Err(_) => {
+            if pid == 0 && (try std.sys.Net.listen(addr,.{})) is .Ok(fd) {
+                std.sys.Net.close_quiet(move fd)
+                if other.is_empty() { findings.push(finding(.Ok,"Port $port is free.")) }
+                else { findings.push(finding(.Note,"Port $port is free, though the service $other is running; it may still be starting, or listen elsewhere.")) }
+                return
+            }
+            .None
+        }
+    }
     let who = if pid == 0 { "a process this user can't see" } else { "pid $pid" }
     if pid != 0 {
         let name = process_name(pid)
         if !name.is_empty() { who.push(", $name") }
     }
-    let dir = if std.sys.Fs.exists("${opts.root}/local.token") ?? false { opts.root.clone() } else { "${opts.root}/commander" }
-    let local = Local { dir: move dir,port }
-    let .Some(answer) = handshake(local) else {
+    let .Some(answer) = response else {
         findings.push(finding(.Fail,"Port $port is held by something that isn't FTLL ($who). Free it, or run FTLL with --port."))
         return
     }

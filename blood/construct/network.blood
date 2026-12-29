@@ -191,10 +191,9 @@ priv fn try_run_network(listener: Listener, welcome: ftll.protocol.Welcome, brid
                         let gone: Option<()> = try broadcast(listener,previous,true)
                         if gone.is_none() { network_error("could not withdraw the LAN announcement") }
                     }
-                    if choice != "loopback" {
-                        let sent: Option<()> = try broadcast(listener,endpoint,false)
-                        if sent.is_none() { network_error("could not announce the construct") }
-                    }
+                    let warning: Option<str> = if choice == "loopback" { .None } else { announce_nearby(listener,endpoint) }
+                    if warning != info.warning && warning is .Some(message) { network_error(message) }
+                    info.warning = move warning
                     announce_at = now+30000000000
                     refresh_info(mut info,config,choice,endpoint,servers)
                     let switch = mode != relay_mode(config,endpoint.host)
@@ -302,6 +301,32 @@ priv fn pair_target(listener: Listener,address: ftll.link.Endpoint,override_host
         }
     }
     ftll.link.IrohTarget { id: id.clone(),relay: hint,addrs }
+}
+
+priv fn nearby_warning(kind: std.sys.IoKind) -> str {
+    let message = "Nearby discovery failed (${kind.message()})."
+    let denied = kind == .Denied || kind == .NotPermitted
+    if std.os.target() == .MacOs && (denied || kind == .Other { code: std.os.EHOSTUNREACH }) {
+        message.push(" Check the LAN connection. Sign in to the Mac and allow FTLL under System Settings > Privacy & Security > Local Network.")
+    } else {
+        message.push(" Check that the LAN allows multicast DNS on UDP port 5353.")
+    }
+    message.push(" FTLL will retry in 30 seconds.")
+    move message
+}
+
+priv fn announce_nearby(listener: Listener,endpoint: ftll.link.Endpoint) -> Option<str>
+    needs { std.sys.Net,std.os.Libc,ftll.link.OpenSsl } {
+    broadcast(listener,endpoint,false) catch {
+        std.sys.IoError { kind,.. } => return .Some(nearby_warning(kind))
+        std.os.Errno { code } => return .Some(nearby_warning(std.sys.io_of(code,"").kind))
+        ftll.link.LinkError.Protocol(message) => return .Some("Nearby discovery failed ($message).")
+        e => {
+            let reason = if e is ftll.link.LinkError.Tls { "could not read the construct identity" } else { "could not prepare the announcement" }
+            return .Some("Nearby discovery failed ($reason).")
+        }
+    }
+    .None
 }
 
 priv fn broadcast(listener: Listener,endpoint: ftll.link.Endpoint,goodbye: bool)
