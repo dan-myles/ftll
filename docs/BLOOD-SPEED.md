@@ -33,7 +33,8 @@ Use `--only` to repeat one part and `--runs 1` for a quick investigation.
   visible project header in Rust. The Rust script includes extra frames.
   The burst pipelines 40 renames and waits for every reply and mirrored title.
   Then 40 concurrent sends run through the installed OpenCode against a
-  local provider that streams unique words. The provider supplies deterministic
+  local provider that streams unique words. Add `--machines 3` to distribute
+  projects round-robin across three local satellites with separate stores. The provider supplies deterministic
   text without remote inference. The command checks receipt of each word and
   completion of every turn. Use `--turns 1` for isolated latency or
   `--turns 0` to skip generation.
@@ -59,7 +60,7 @@ scripts/blood-speed.py --blood-only --only fleet --runs 1 --window --idle 86400 
 
 This is a developer measurement, separate from the workspace gate. Retain
 the JSON locally and pass `--baseline speed.jsonl` on the next run with the
-same window, turn and idle options. The summaries include median changes.
+same window, machine, turn and idle options. The summaries include median changes.
 The command flags CPU, instruction, p95, interrupt wakeup and draw counts
 when every sample exceeds the previous range. Investigate these warnings
 with repeated runs before drawing conclusions.

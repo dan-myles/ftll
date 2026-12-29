@@ -194,7 +194,7 @@ def swarm(side, client, stream, threads, sent, roles):
     return seen["watch-0"]
 
 
-def fleet(side, binary, desktop, idle, window=False, turns=40):
+def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1):
     def exercise(client, stream, home, machine, construct, satellite, stack):
         roles = {"construct": construct, "satellite": satellite}
         number = 10
@@ -213,11 +213,30 @@ def fleet(side, binary, desktop, idle, window=False, turns=40):
                 if push["subscription"] == subscription:
                     return push["item"]
 
+        workers = [machine]
+        for index in range(1, machines):
+            name = f"satellite-{index}"
+            root = home / name
+            root.mkdir()
+            host, port = client.getpeername()
+            child = subprocess.Popen(
+                [binary, "satellite", "--opencode-bin", wrapper, "--data-dir", home / "data" / name,
+                 "--port", "0", "--name", name, "--commander", f"{host}:{port}"],
+                env=isolated(root), cwd=root, start_new_session=True, stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            stack.callback(wire["stop"], child)
+            roles[name] = child
+            while len(workers) == index:
+                for entry in notice("probe")["machines"]:
+                    peer = entry["machine"]
+                    if peer["name"] == name and peer["status"] == "online":
+                        workers.append(peer["id"])
+                        break
         projects = []
         for i in range(50):
             path = home.resolve() / f"project-{i:02}"
             path.mkdir()
-            reply = call(command="placement.project_add", machine=machine, path=str(path))
+            reply = call(command="placement.project_add", machine=workers[i % machines], path=str(path))
             projects.append(reply["project"]["id"])
         wire["wait_for_mirror"](client, stream, 4, "project", projects[-1])
         threads = []
@@ -439,6 +458,8 @@ def main():
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--idle", type=int, default=10, help="idle seconds per role sample")
     parser.add_argument("--turns", type=int, choices=range(41), default=40, metavar="0..40")
+    parser.add_argument("--machines", type=int, choices=range(1, 6), default=1,
+                        metavar="1..5", help="local satellites to spread projects across")
     parser.add_argument("--window", action="store_true", help="also open a live Blood window during the burst and idle interval")
     parser.add_argument("--blood-only", action="store_true")
     parser.add_argument("--baseline", help="include median changes against an earlier JSONL run")
@@ -452,7 +473,7 @@ def main():
     if args.baseline:
         with open(args.baseline) as source:
             header = json.loads(next(source))
-            for option in ("idle", "turns", "window"):
+            for option in ("idle", "turns", "window", "machines"):
                 if header["options"][option] != getattr(args, option):
                     parser.error(f"baseline used a different --{option}")
             for line in source:
@@ -485,7 +506,7 @@ def main():
         for i in range(args.runs):
             for side in (sides if i % 2 == 0 else reversed(sides)):
                 if args.only in (None, "fleet"):
-                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns)
+                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle, args.window, args.turns, args.machines)
                 if args.only in (None, "scenes"):
                     for scene in ["demo", "sidebar", "board", "git-diff-large"]:
                         snap(side, bins[side] / "ftll-desktop", scene)
