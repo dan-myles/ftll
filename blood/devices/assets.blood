@@ -16,11 +16,11 @@ priv fn asset(path: str) -> bool {
     }
 }
 
-priv fn stage_assets(src: std.os.DirFd, dst: std.os.DirFd, model: str)
+priv fn stage_assets(src: std.os.DirFd, dst: std.os.DirFd, model: str, model_size: u64)
     needs { std.os.Libc } fails { std.os.Errno, SceneError } {
     let pending: Vec<str> = [""]
     let count: u64 = 0
-    let used: u64 = 0
+    let used = model_size
     let deadline = std.perf.now_ns() + 60000000000
     while !pending.is_empty() {
         let .Ok(base) = try pending.pop() else { break }
@@ -55,7 +55,7 @@ priv fn open_model(scene: Scene, root: std.os.DirFd, path: str) -> std.json.Valu
     defer dst.close_quiet()
     let (_, bytes) = collect(src, leaf, false, 0)?
     put(dst, leaf, 384, bytes, false)?
-    stage_assets(src, dst, leaf)?
+    stage_assets(src, dst, leaf, bytes.len())?
     let value = ba(scene.data, scene.session, "session.open", 600000, named("path", tmp.join(leaf)?))?
     let _ = tmp.keep()
     value

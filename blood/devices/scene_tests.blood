@@ -32,7 +32,9 @@ test "linked scene assets never stage an external symlink or dotfiles" {
         defer src.close_quiet()
         let dst = pin_cwd("$root/output")?
         defer dst.close_quiet()
-        stage_assets(src, dst, "model.blend")?
+        let full: Option<()> = try stage_assets(src, dst, "model.blend", ftll.protocol.MAX_ARTIFACTS_TOTAL)
+        assert full.is_none()
+        stage_assets(src, dst, "model.blend", 0)?
         assert std.sys.Fs.read_text("$root/output/textures/sky.png")? == "inside"
         assert dst.list_dir()?.len() == 1
     }
