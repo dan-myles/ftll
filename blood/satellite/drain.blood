@@ -62,7 +62,7 @@ priv fn drain_one(mut run: Scheduler, db: ftll.store.Db, queue: std.sync.Channel
 }
 
 priv fn take_due(db: ftll.store.Db, message: PreparedMessage, id: ftll.protocol.QueuedId, limit: Option<u64>, now: i64) -> bool
-    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    needs { std.sys.Random, std.sys.Clock, ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     if due_message(db,message.thread.id)? != .Some(id.clone()) {

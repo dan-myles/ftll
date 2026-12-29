@@ -216,3 +216,20 @@ test "A restored stop cannot wake an inbox or interrupt a later execution" {
     let .Ok(event) = events.try_recv() else { fail Error.Invalid }
     assert trace_event(event) == "u!"
 }
+
+test "only an idle, interrupted period for the exact prompt can restore a shown reply" {
+    let snap = Snapshot { id: "root", title: "Review", seq: .Some(4), parent: .None,
+        active: false, inbox: [], forms: [], permissions: [], history: [
+            raw(r#"{"type":"assistant","id":"reply"}"#)?,
+            raw(r#"{"type":"user","id":"mine"}"#)?,
+        ] }
+    assert lost_prompt(snap,"mine") && !lost_prompt(snap,"other")
+    snap.active = true
+    assert !lost_prompt(snap,"mine")
+    snap.active = false
+    snap.seq = .None
+    assert !lost_prompt(snap,"mine")
+    snap.seq = .Some(5)
+    snap.history[0] = raw(r#"{"type":"idle","id":"end"}"#)?
+    assert !lost_prompt(snap,"mine")
+}

@@ -134,6 +134,7 @@ pub struct PreparedMessage {
     priv idle: Option<ftll.protocol.RunId> = .None
     priv operation: Option<ftll.protocol.QueuedCommand> = .None
     priv retry: Option<bool> = .None
+    priv restored: Vec<ftll.backend.BackendEvent> = []
     priv stored_text: str = ""
     priv previous_message: Option<str> = .None
     priv thread: ftll.protocol.Thread

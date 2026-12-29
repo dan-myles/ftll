@@ -427,3 +427,37 @@ test "Only the last run can stop waiting children after a turn ends" {
         assert stale.is_none()
     }
 }
+
+test "retry restores an interrupted reply under its original run or leaves the outbox intact" {
+    provide { std.sys.Host, ftll.store.Sqlite, WithoutAgent } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        db.batch("CREATE TABLE transfer_out(thread TEXT PRIMARY KEY)")?
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let first = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "start" },first,.Queue,2,.None)?
+        let run = first.run.id
+        upsert_item(db,thread,.Some(run.clone()),"text:a:0",.Running,.AssistantMessage { text: "first", streaming: true },.None,3)?
+        let _ = append_event(db,.DeliveryFailed { thread: thread.clone(), item: first.item.clone(), error: "Disconnected", refused: false },4)?
+        finish_run(db,thread,run,.Interrupted { reason: "Disconnected" },4)?
+        let .Retry(plan) = retry_plan(db,thread,first.item,.None)? else { fail ftll.store.Error.Invalid }
+        assert plan.shown == .Some(run.clone())
+        let retry = prepare_retry(plan,.None,5)?
+        let body = ftll.protocol.TurnItemBody.AssistantMessage { text: "first second", streaming: false }
+        retry.restored.push(report("s1",run,.Item { key: "text:a:0", status: .Completed, body: move body, parent: .None }))
+        retry.restored.push(report("wrong",run,.Item { key: "text:b:0", status: .Completed, body: .AssistantMessage { text: "another", streaming: false }, parent: .None }))
+        let before = db.last_seq()?
+        assert commit_message(db,ftll.protocol.RequestId { value: "wrong" },retry,.Steer,5,.None)?.starts_with("{\"Err\":")
+        assert db.last_seq()? == before && db.integer("SELECT count(*) FROM outbox",[])? == 1
+        let _ = retry.restored.pop()?
+        let request = ftll.protocol.RequestId { value: "retry" }
+        let receipt = commit_message(db,request,retry,.Steer,6,.Some(0))?
+        assert receipt.starts_with("{\"Ok\":") && receipt == commit_message(db,request,retry,.Steer,7,.None)?
+        assert db.integer("SELECT count(*) FROM outbox",[])? == 0
+        assert db.integer("SELECT count(*) FROM runs",[])? == 1 && db.running_runs()?.is_empty()
+        assert db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 2
+        assert db.integer("SELECT count(*) FROM items WHERE json->>'$.body.text'='first second'",[])? == 1
+    }
+}

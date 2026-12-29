@@ -26,7 +26,7 @@ priv fn enqueue(db: ftll.store.Db, prepared: PreparedMessage, slot_wait: bool, n
 }
 
 priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.protocol.Delivery, now: i64, limit: Option<u64>)
-    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    -> ftll.protocol.Reply needs { std.sys.Random, std.sys.Clock, ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
     let id = prepared.thread.id
     let .Some(raw) = db.thread(id.value)? else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such thread" } }
     let thread = std.json.decode<ftll.protocol.Thread>(raw) catch { _ => fail ftll.store.Error.Invalid }
@@ -126,7 +126,7 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
     .Core(.MessageSent { run: move run, item: prepared.item.clone() })
 }
 
-pub fn commit_message(db: ftll.store.Db, request: ftll.protocol.RequestId, prepared: PreparedMessage, delivery: ftll.protocol.Delivery, now: i64, limit: Option<u64>) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn commit_message(db: ftll.store.Db, request: ftll.protocol.RequestId, prepared: PreparedMessage, delivery: ftll.protocol.Delivery, now: i64, limit: Option<u64>) -> str needs { std.sys.Random, std.sys.Clock, ftll.store.Sqlite } fails { ftll.store.Error } {
     transact(db,request,{ =>
         let reply = admit(db,prepared,delivery,now,limit) catch {
             ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))

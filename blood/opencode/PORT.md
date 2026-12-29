@@ -19,7 +19,7 @@
 | src/api.rs | http.blood, session.blood | Direct HTTP and Blood services replace Rust futures |
 | src/mapper.rs | mapper.blood, diagnostics.blood | Live text, tool, usage, request and execution events. Recovery, images, patches and todos in pump.blood and attachments.blood |
 | src/credentials.rs | credentials.blood | Credential operations and login confirmation. Managed key mirroring and bounded checks in probe.blood |
-| src/pump.rs | events.blood, recovery.blood | pump.blood reconnects and reconciles roots and descendants |
+| src/pump.rs | events.blood, recovery.blood | pump.blood reconnects and reconciles roots and descendants. interrupted.blood reads lost replies without posting or advancing the live cursor |
 | openapi/opencode-2.4.6.json | openapi/opencode-2.4.6.json | Pinned API copied intact for cutover |
 | src/coalesce.rs | coalesce.blood | Per-session delta batches, flushed at chunk boundaries or after 33 ms of processing |
 | src/config.rs | config.blood, config_tests.blood | Loadouts, settings, custom models and endpoints, vault substitution and Deadbolt commands |

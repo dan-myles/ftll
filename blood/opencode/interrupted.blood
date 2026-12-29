@@ -1,0 +1,46 @@
+namespace ftll.opencode
+
+// Only a stable, closed session with no idle marker since this exact prompt
+// proves the visible fragments belong to a lost period. Never post a prompt
+// or advance the live tracker's cursor while inspecting a manual retry.
+priv fn lost_prompt(snap: Snapshot, message: str) -> bool {
+    if snap.active || snap.seq.is_none() || snap.parent.is_some() || !snap.inbox.is_empty() ||
+        !snap.permissions.is_empty() || !snap.forms.is_empty() || snap.history.len() < 2 { return false }
+    let index = snap.history.len() - 1
+    let prompt = snap.history[index]
+    if string(prompt,"type") != "user" || string(prompt,"id") != message { return false }
+    for i in 0..index {
+        let entry = snap.history[i]
+        if string(entry,"type") != "assistant" || string(entry,"id").is_empty() { return false }
+    }
+    true
+}
+
+pub fn interrupted_reply(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
+    owner: ftll.protocol.RunId, message: str) -> Vec<ftll.backend.BackendEvent>
+    needs { Network } fails { ftll.backend.BackendError } {
+    let r = route(shared,session)?
+    let snap = snapshot(r.api,r.id,.Some(message.clone())) catch { e => fail backend_error(e) }
+    if !lost_prompt(snap,message) { fail .Refused("Could not confirm the interrupted message in OpenCode") }
+    load_redactions(shared,r.api) catch { e => fail backend_error(e) }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    let t = Tracker { root: r.id.clone(), restricted: r.restricted, run: .Some(owner.clone()) }
+    provide { ftll.backend.Events(move sink) } {
+        std.sync.Shared.with_mutex(shared) { mut state =>
+            t.secrets = std.mem.take(mut state.secrets)
+            let i = snap.history.len()-1
+            while i > 0 {
+                i -= 1
+                replay_part(mut t,r.id,snap.history[i],false)
+            }
+            state.secrets = std.mem.take(mut t.secrets)
+        }
+    }
+    let items: Vec<ftll.backend.BackendEvent> = []
+    while events.try_recv() is .Ok(event) {
+        if event.kind is .Item { .. } { items.push(move event) }
+    }
+    move items
+}

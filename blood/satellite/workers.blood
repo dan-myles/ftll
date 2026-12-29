@@ -179,6 +179,19 @@ priv fn dispose_worker(move worker: Worker) needs { std.sys.Fs, std.os.Libc } {
     std.sync.Sink.release(move sender)
 }
 
+priv fn restore_reply(worker: Worker, job: Retry, owner: ftll.protocol.RunId) -> Prepared
+    needs { std.sys.Fs, std.sys.Random, ftll.opencode.Network, ftll.backend.Backend, MachineServices } fails { ftll.protocol.RpcError } {
+    if job.thread.backend != ftll.backend.Backend.id() { fail unsupported_feature("This backend is unavailable") }
+    let .Some(shared) = worker.backend else { fail unsupported_feature("OpenCode is unavailable") }
+    let prepared = bind_message(.Message(prepare_retry(job,worker.limit,std.sys.Clock.wall().ns/1000000)?,.Steer))?
+    let .Message(message,delivery) = prepared else { fail move_conflict("Could not prepare the retry") }
+    let ready = message.clone()
+    ready.restored = ftll.opencode.interrupted_reply(shared,ftll.backend.SessionId { value: job.session.clone() },owner,job.message) catch {
+        e => fail backend_error(e)
+    }
+    .Message(move ready,delivery)
+}
+
 priv fn work_loop(worker: Worker)
     needs { std.sys.TlsRoots, ftll.keychain.Security, ftll.release.Verify, ftll.store.Sqlite, std.tasks.Tasks, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.os.Libc, ftll.backend.Backend, ftll.link.OpenSsl } {
     let leases = Vec.new_linear<ftll.files.EditorLease>()
@@ -264,6 +277,16 @@ priv fn work_loop(worker: Worker)
         if job is .Prepare(request,.Suggest(thread,session,project,current)) {
             let result = try suggestion(thread,session,project,current,worker.limit)
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.Retry(retry)) && retry.shown is .Some(owner) {
+            let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try restore_reply(worker,retry,owner) }
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
+        if job is .Drain(thread,id,.Retry(retry)) && retry.shown is .Some(owner) {
+            let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try restore_reply(worker,retry,owner) }
+            if worker.sender.send(.Done(.Drained(thread.clone(),id.clone(),move result))).is_err() { return }
             continue
         }
         if job is .Prepare(request,.Repair(plan)) {
