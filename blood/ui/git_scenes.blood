@@ -19,6 +19,11 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
         files.push(ftll.protocol.DiffFile { path: "docs/outbox.md", old_path: .Some("docs/old-outbox.md"), change: .Renamed, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1,3 +1,3 @@\n-# Outbox (draft)\n+# Outbox\n \n Answers go back to whoever asked.\n") })
         files.push(ftll.protocol.DiffFile { path: "assets/outbox-flow.png", change: .Added, additions: 0, deletions: 0, binary: true, patch: .None })
     }
+    if name == "git-commit-changes" || name == "git-review-comments" || name == "git-worktree-dirty" {
+        files.clear()
+        files.push(ftll.protocol.DiffFile { path: "git/panel.rs", change: .Modified, additions: 2, deletions: 1, binary: false, patch: .Some("@@ -121,7 +121,8 @@\n // Restore both panes together\n fn restore_anchor(view: &mut Diff) {\n     let line = view.active_line();\n     let top = view.top();\n     // Keep the active line visible.\n-    view.left.scroll_to(top);\n+    let anchor = top.min(line);\n+    view.scroll_to(anchor);\n }\n") })
+        files.push(ftll.protocol.DiffFile { path: "git/panel_tests.rs", change: .Modified, additions: if name == "git-worktree-dirty" { 36 } else { 3 }, deletions: if name == "git-worktree-dirty" { 11 } else { 1 }, binary: false, patch: .Some("@@ -1,3 +1,5 @@\n fn keep_anchor() {\n-    assert_eq!(view.left.top(), 4);\n+    view.resize(560.);\n+    assert_eq!(view.left.top(), 4);\n+    assert_eq!(view.right.top(), 4);\n }\n") })
+    }
     let scope: ftll.protocol.DiffKind = match name {
         "git-diff-branch" => .Branch
         "git-diff-turn" | "git-diff-split" => .Turn { run: ftll.protocol.RunId { value: "last" } }
@@ -30,7 +35,6 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     git_area_receive(mut app, .Reply(1, .Core(.Diff { diff: ftll.protocol.Diff { kind: move scope, from_: "before", to: "after", files: move files } })))
     app.git.reader.split = name == "git-diff-split"
     app.git.reader.finding = name == "git-diff-find"
-    if name == "git-review-comments" { app.git.reader.jump(5, 20.0) }
     git_action_scene(mut app, name)
     .Some(move app)
 }
@@ -59,15 +63,28 @@ priv fn git_action_scene(mut app: App, name: str) {
         "git-branch-picker" | "git-branch-create" | "git-branch-conflict" => {
             app.git.screen = .Branches
             if name == "git-branch-create" { app.git.workspace.branch = "feat/delivery" }
-            if name == "git-branch-conflict" { app.git.error = ftll.protocol.DIRTY_SWITCH }
+            if name == "git-branch-conflict" {
+                app.git.blocked_branch = "main"
+                git_present(mut app, "conflict")
+            }
         }
-        "git-commit-changes" | "git-actions-sheet" | "git-pr-create" => {
+        "git-review-comments" => {
+            app.draft = "Tighten these before we ship."
+            app.git.comments.push(GitComment { location: "git/panel.rs:127", body: "Can the anchor point into a folded line?" })
+            app.git.summary = "Please cover folded lines in the test."
+            git_present(mut app, "comments")
+        }
+        "git-commit-changes" => {
+            app.git.form.subject = "Keep the active diff line in view"
+            git_present(mut app, "commit")
+        }
+        "git-actions-sheet" | "git-pr-create" => {
             app.git.screen = .Actions
             if name == "git-pr-create" { app.git.form.action = .CommitPushPr; app.git.form.title = app.git.form.subject.clone() }
         }
         "git-worktree-bar" | "git-worktree-dirty" => {
             app.git.screen = .Worktrees
-            if name == "git-worktree-dirty" { app.git.error = ftll.protocol.DIRTY_WORKTREE }
+            if name == "git-worktree-dirty" { git_present(mut app, "dirty") }
         }
         "git-push-preview" | "git-push-hooks" | "git-hook-preview" => {
             app.git.screen = .Actions

@@ -2,6 +2,8 @@ namespace ftll.ui
 
 pub struct GitForm {
     action: ftll.protocol.GitAction = .Commit
+    details: bool = false
+    loading_files: bool = false
     subject: str = ""
     body: str = ""
     title: str = ""
@@ -46,6 +48,8 @@ pub enum GitField { Branch, From, Subject, Body, Title, Description, Base, Link 
 pub enum GitEdit {
     Text(GitField, str)
     Begin(ftll.protocol.GitAction)
+    Details
+    PushAfter(bool)
     Generate
     Draft
     Toggle(str)
@@ -89,7 +93,7 @@ priv fn git_action(mut app: App, choice: Option<ftll.protocol.HookChoice>) {
         if s.conflicted != 0 && action.commits() { app.git.error = "Resolve conflicts before committing"; return }
     }
     if action.commits() {
-        if !(app.git.scope is .Uncommitted) || form.subject.trim().is_empty() {
+        if form.loading_files || !(app.git.scope is .Uncommitted) || form.subject.trim().is_empty() {
             app.git.error = "Choose uncommitted changes and enter a subject"
             return
         }
@@ -161,11 +165,16 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.screen = .Actions
             if kind == .Push { git_send(mut app, .Core(.GitPushPreview { thread })) }
             else if kind.commits() {
+                app.git.form.loading_files = true
+                if !(app.git.scope is .Uncommitted) { app.git.reader = PatchReader { split: app.git.reader.split } }
                 app.git.scope = .Uncommitted
-                app.git.reader = PatchReader { split: app.git.reader.split }
+                if !kind.opens_pr() { git_present(mut app, "commit") }
+                else { app.git.reader = PatchReader { split: app.git.reader.split } }
                 git_send(mut app, .Core(.GitDiff { thread, diff: .Uncommitted }))
             }
         }
+        .Details => app.git.form.details = !app.git.form.details
+        .PushAfter(push) => app.git.form.action = if push { .CommitPush } else { .Commit }
         .Generate => git_send(mut app, .Core(.GitMessage { thread, action }))
         .Draft => app.git.form.draft = !app.git.form.draft
         .Toggle(path) => {
@@ -209,7 +218,9 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             }
             git_propose(mut app.git, "New thread", detail, .Core(.ThreadCreate { project, workspace: move workspace }))
         }
+        .Remove(true) if !git_dirty_sheet(app) => git_dirty(mut app)
         .Remove(force) => {
+            if force && (!app.git.error.is_empty() || app.git.reader.files.is_empty()) { return }
             let .Some(w) = app.git.workspace.checkout else { return }
             if !w.worktree || w.parked.is_some() { return }
             let detail = if force { "Delete ${w.path} including uncommitted changes. This cannot be undone." } else { "Remove ${w.path} if clean. Keep its branch." }
@@ -253,6 +264,12 @@ fn git_edit(mut app: App, move edit: GitEdit) {
 fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
     let sent = std.mem.replace(mut app.git.sent, .None)
     match reply {
+        .Core(.MessageSent { .. }) if sent is .Some(.Core(.MessageSend { .. })) => {
+            app.git.comments.clear()
+            app.git.summary = ""
+            git_dismiss(mut app)
+            app.git.result = "Review sent to thread"
+        }
         .Core(.GitRefs { refs, truncated }) => {
             app.git.workspace.truncated = truncated
             app.git.workspace.refs = refs.clone()
@@ -270,6 +287,8 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
                 app.git.error = "The hook request belongs to another workspace"
                 return
             }
+            git_dismiss(mut app)
+            app.git.screen = .Actions
             app.git.form.hooks = .Some(hooks.clone())
             app.git.form.script = ""
             if hooks.preview is .Some(p) { app.git.form.preview = .Some(p.clone()) }
@@ -280,6 +299,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             if done.commit is .Some(sha) { text.push("Committed $sha. ") }
             if done.pushed is .Some(dest) { text.push("Pushed to $dest. ") }
             if done.pr is .Some(pr) { text.push("PR #${pr.number} · ${pr.title}"); app.git.workspace.linked = .Some(pr.clone()) }
+            git_dismiss(mut app)
             app.git.form = GitForm {}
             app.git.screen = .Menu
             app.git.result = if text.is_empty() { "No changes reported" } else { move text }
@@ -301,6 +321,7 @@ fn git_action_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.result = "Created thread in the selected workspace"
         }
         .Core(.Accepted) if sent.is_some() => {
+            git_dismiss(mut app)
             app.git.result = "The machine accepted the request"
             app.git.screen = .Menu
         }

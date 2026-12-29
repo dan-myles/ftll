@@ -29,7 +29,7 @@ fn git_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, m
     ftll.design.button(mut v, t, key, title, .Git(move msg), ftll.design.Button { tone: .Quiet })
 }
 
-priv fn selected_patch(r: PatchReader) -> str {
+priv fn selected_patch(r: PatchReader, excerpt: bool = false) -> str {
     let .Some(a) = r.anchor else { return "" }
     if r.file >= r.files.len() || r.cursor >= r.index.lines.len() { return "" }
     let .Some(text) = r.files[r.file].patch else { return "" }
@@ -37,10 +37,17 @@ priv fn selected_patch(r: PatchReader) -> str {
     let first = true
     for i in std.num.min(a, r.cursor)..=std.num.max(a, r.cursor) {
         let l = r.index.lines[i]
-        if r.split && (if r.left { l.old == 0 } else { l.new == 0 }) { continue }
+        if (r.split || excerpt) && (if r.left { l.old == 0 } else { l.new == 0 }) { continue }
         if !first { result.push("\n") }
         first = false
+        if excerpt && result.len() + l.end - l.start > 4096 {
+            let end = std.num.min(l.end, l.start + 4096 - std.num.min(result.len(), 4096))
+            while end > l.start && !text.is_char_boundary(end) { end -= 1 }
+            result.push(text[l.start..end])
+            break
+        }
         result.push(text[l.start..l.end])
+        if excerpt && result.len() >= 4096 { break }
     }
     result
 }
@@ -55,8 +62,14 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
             let line = r.index.lines[r.cursor]
             let n = if r.left { line.old } else { line.new }
             if n == 0 { app.git.error = "End the selection on a line of code"; return }
-            if !app.draft.is_empty() { app.draft.push("\n\n") }
-            app.draft.push("${r.files[r.file].path}:$n\n```\n${selected_patch(r)}\n```\n${r.note}")
+            if app.git.comments.len() >= 50 { app.git.error = "Send the first 50 comments before adding more"; return }
+            let start = r.index.lines[r.anchor ?? r.cursor]
+            let a = if r.left { start.old } else { start.new }
+            let range = if a == 0 || a == n { "$n" } else { "${std.num.min(a,n)}–${std.num.max(a,n)}" }
+            let side = if r.left { " (old)" } else { "" }
+            let excerpt = selected_patch(r, true)
+            app.git.comments.push(GitComment { location: "${r.files[r.file].path}:$range$side", body: r.note.clone(), excerpt: move excerpt })
+            app.git.error = ""
             app.git.reader.note = ""
             app.git.reader.anchor = .None
         }
@@ -194,11 +207,13 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         }
     }
     patch_view(app, mut v)
-    if g.scope is .Uncommitted && !r.files.is_empty() {
+    if !g.comments.is_empty() || (g.scope is .Uncommitted && !r.files.is_empty()) {
         ftll.design.rule(mut v, t, "action-rule")
         v.row("footer", ui.Box { h: .Fixed(54.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X4, 0.0) }) { mut v =>
             v.spacer("space", .Fill, .Hug)
-            if r.added + r.removed > 0 { git_button(mut v, t, "review", "Review", .Read(.Review)) }
+            if !g.comments.is_empty() { git_button(mut v, t, "comments", "Review (${g.comments.len()})", .Read(.Review)) }
+            else if r.added + r.removed > 0 { git_button(mut v, t, "review", "Review", .Read(.Review)) }
+            if !(g.scope is .Uncommitted) { return }
             ftll.design.button(mut v, t, "commit", "Commit…", .Git(.Edit(.Begin(.Commit))), ftll.design.Button { tone: .Primary })
         }
     }
@@ -305,7 +320,7 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
             git_button(mut v, t, "copy", "Copy", .Read(.Copy))
             ftll.design.field(mut v, t, "note", "Comment on selection", r.note, |move q| .Git(.Read(.Note(move q))))
             if app.git.screen == .Pulls { git_button(mut v, t, "post", "Review…", .Review(.Line)) }
-            else { git_button(mut v, t, "draft", "Add to draft", .Read(.Draft)) }
+            else { git_button(mut v, t, "draft", "Add comment", .Read(.Draft)) }
         }
     }
 }

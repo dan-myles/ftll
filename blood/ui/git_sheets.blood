@@ -1,0 +1,250 @@
+namespace ftll.ui
+
+pub struct GitComment {
+    location: str
+    body: str
+    excerpt: str = ""
+}
+
+pub struct GitNotes {
+    thread: str
+    comments: Vec<GitComment>
+    summary: str
+}
+
+// A review can finish after another thread has taken over the reader.
+fn git_change_thread(mut app: App, split: bool) {
+    let saved = std.mem.replace(mut app.git.saved_comments, Map.new())
+    let sending = std.mem.replace(mut app.git.sending_comments, Map.new())
+    if !app.git.comments.is_empty() {
+        let notes = GitNotes { thread: app.git.thread.clone(), comments: std.mem.replace(mut app.git.comments, []),
+            summary: std.mem.replace(mut app.git.summary, "") }
+        if app.git.sent is .Some(.Core(.MessageSend { .. })) && app.git.screen != .Pulls && app.git.pending is .Some(id) {
+            sending.insert(id, move notes)
+        } else { saved.insert(app.git.thread.clone(), move notes) }
+    }
+    let previous = saved.remove(app.thread.value)
+    app.git = GitArea { reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone(),
+        saved_comments: move saved, sending_comments: move sending }
+    if previous is .Some(notes) {
+        app.git.comments = move notes.comments
+        app.git.summary = move notes.summary
+    }
+}
+
+fn git_comments_received(mut g: GitArea, id: u64, sent: bool) {
+    let .Some(notes) = g.sending_comments.remove(id) else { return }
+    if sent { return }
+    if notes.thread == g.thread {
+        if !notes.summary.is_empty() && !g.summary.is_empty() { notes.summary.push("\n\n") }
+        notes.summary.push(g.summary)
+        g.summary = move notes.summary
+        for note in notes.comments { g.comments.push(note.clone()) }
+        g.error = "Couldn’t send the review. Your comments are still here."
+    } else {
+        let key = notes.thread.clone()
+        if g.saved_comments.remove(key) is .Some(newer) {
+            for note in newer.comments { notes.comments.push(note.clone()) }
+            if !notes.summary.is_empty() && !newer.summary.is_empty() { notes.summary.push("\n\n") }
+            notes.summary.push(newer.summary)
+        }
+        g.saved_comments.insert(key, move notes)
+    }
+}
+
+fn git_modal(app: App) -> bool {
+    app.nav.sheet is .Some(s) && s.area == .Git
+}
+
+fn git_checkout_sheet(app: App) -> bool {
+    app.nav.sheet is .Some(s) && s.area == .Git && (s.path == "commit" || s.path == "dirty")
+}
+
+fn git_dirty_sheet(app: App) -> bool {
+    app.nav.sheet is .Some(s) && s.area == .Git && s.path == "dirty"
+}
+
+// Both user actions and machine replies can open the same sheet.
+fn git_present(mut app: App, path: str) {
+    app.git.screen = .Changes
+    app.git.reader.dragging = false
+    app.git.error = ""
+    app.nav.sheet = .Some(Route { area: .Git, place: .Sheet, path: path.clone() })
+}
+
+fn git_dismiss(mut app: App) {
+    if git_modal(app) { app.nav.sheet = .None }
+}
+
+fn git_dirty(mut app: App) {
+    git_present(mut app, "dirty")
+    git_load(mut app, .Uncommitted)
+}
+
+fn git_send_comments(mut app: App) {
+    for (_, previous) in app.git.sending_comments.entries() {
+        if previous.thread == app.git.thread { app.git.error = "Waiting for the previous review to send"; return }
+    }
+    if app.git.comments.is_empty() || !(app.nav.sheet is .Some(s) && s.area == .Git && s.path == "comments") { return }
+    let text = app.git.summary.trim().clone()
+    if !text.is_empty() { text.push("\n\n") }
+    text.push("Review comments on the diff:\n")
+    for c in app.git.comments {
+        text.push("\n- ${c.location}: ${c.body}\n")
+        if !c.excerpt.is_empty() { text.push("  ```\n${c.excerpt}\n  ```\n") }
+    }
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    if count > ftll.protocol.MAX_PROMPT_CHARS { app.git.error = "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters"; return }
+    let thread = app.thread.clone()
+    review_confirm(mut app, .Core(.MessageSend { thread, text }))
+}
+
+fn git_sheet(app: App, mut v: ui.View<Msg>) {
+    let .Some(route) = app.nav.sheet else { return }
+    let t = app.theme
+    let g = app.git
+    let path = route.path
+    let title = match path {
+        "commit" => "Commit changes"
+        "comments" => "Review comments"
+        "dirty" => "Keep local changes?"
+        _ => "Couldn’t switch branches"
+    }
+    let height: f32 = match path {
+        "conflict" => 266.0
+        "dirty" => 406.0
+        "comments" => 400.0
+        _ => if g.form.details { 458.0 } else { 396.0 }
+    }
+    if g.proposal.is_some() { height = 440.0 }
+    v.col("git-sheet", ui.Box { h: .Fixed(std.num.min(v.height(), height)), pad: ui.Insets.all(28.0), gap: ftll.design.SPACE_X4 }) { mut v =>
+        if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
+        ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_SHEET_TITLE, t.ink)
+        if g.pending.is_some() {
+            git_copy(mut v, t, "waiting", "Waiting for the machine…")
+            return
+        }
+        v.scroll("body", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2 }) { mut v =>
+            if !g.error.is_empty() { ftll.design.paragraph(mut v, t, "error", g.error, t.failure) }
+            match path {
+                "commit" => commit_contents(app, mut v)
+                "comments" => comment_contents(app, mut v)
+                "dirty" => dirty_contents(app, mut v)
+                _ => {
+                    let edits = if g.reader.files.len() == 1 { "local edits to ${g.reader.files[0].path}" }
+                        else if g.reader.files.is_empty() { "local edits" } else { "local edits in ${g.reader.files.len()} files" }
+                    ftll.design.paragraph(mut v, t, "reason", "You have $edits. Commit or stash them before switching to ${g.blocked_branch}.", t.ink)
+                    v.row("branch", git_bar()) { mut v =>
+                        ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
+                        ftll.design.label(mut v, t, "current", g.workspace.current, ftll.design.TEXT_CODE, t.ink)
+                    }
+                }
+            }
+        }
+        ftll.design.rule(mut v, t, "divider")
+        v.row("buttons", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            v.spacer("gap", .Fill, .Hug)
+            if path == "dirty" && g.error.is_empty() && !g.reader.files.is_empty() {
+                ftll.design.button(mut v, t, "discard", "Discard and delete", .Git(.Edit(.Remove(true))), ftll.design.Button { tone: .Destructive })
+            }
+            ftll.design.button(mut v, t, "cancel", "Cancel", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+            let primary = ftll.design.Button { tone: .Primary, hint: "↵" }
+            match path {
+                "dirty" => {
+                    v.key(.Enter, ui.Mods {}, .CloseArea(.Sheet))
+                    ftll.design.button(mut v, t, "keep", "Keep worktree", .CloseArea(.Sheet), primary)
+                }
+                "conflict" => {
+                    v.key(.Enter, ui.Mods {}, .Git(.Scope(.Uncommitted)))
+                    ftll.design.button(mut v, t, "review", "Review changes", .Git(.Scope(.Uncommitted)), primary)
+                }
+                "comments" => {
+                    v.key(.Enter, ui.Mods { cmd: true }, .Git(.SendComments))
+                    ftll.design.button(mut v, t, "send", "Send to thread", .Git(.SendComments), ftll.design.Button { hint: "⌘ ↵", ..primary })
+                }
+                _ => {
+                    v.key(.Enter, ui.Mods { cmd: true }, .Git(.Edit(.Review(.None))))
+                    ftll.design.button(mut v, t, "submit", g.form.action.label(), .Git(.Edit(.Review(.None))), ftll.design.Button { hint: "⌘ ↵", ..primary })
+                }
+            }
+        }
+    }
+}
+
+priv fn dirty_contents(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let files = app.git.reader.files
+    ftll.design.rule(mut v, t, "top")
+    let count = if files.len() == 1 { "1 file has" } else { "${files.len()} files have" }
+    if files.is_empty() {
+        if app.git.error.is_empty() { git_copy(mut v, t, "empty", "No edits to discard. Use Remove if clean in Worktrees.") }
+        return
+    }
+    v.row("warning", ui.Box { gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X2) }) { mut v =>
+        ftll.design.icon(mut v, "icon", ftll.design.GLYPH_ARCHIVE, t.signal_mark)
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.label(mut v, t, "count", "$count uncommitted changes", ftll.design.TEXT_READ_STRONG, t.ink)
+            git_copy(mut v, t, "risk", "Removing the worktree will discard these edits.")
+        }
+    }
+    for file in files {
+        ftll.design.rule(mut v, t, "line-${file.path}")
+        v.row(file.path, ui.Box { min_h: 50.0, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "path", file.path, t.ink, ftll.design.TEXT_READ_STRONG)
+            ftll.design.label(mut v, t, "added", "+${file.additions}", ftll.design.TEXT_CODE, t.ok)
+            ftll.design.label(mut v, t, "removed", "−${file.deletions}", ftll.design.TEXT_CODE, t.failure)
+        }
+    }
+}
+
+priv fn comment_contents(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let g = app.git
+    ftll.design.rule(mut v, t, "top")
+    for i in 0..g.comments.len() {
+        let note = g.comments[i]
+        v.col("note-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            v.row("header", ui.Box { align: .Center }) { mut v =>
+                ftll.design.paragraph(mut v, t, "where", "You · ${note.location}", t.ink, ftll.design.TEXT_READ_STRONG)
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Remove comment", .Git(.DropComment(i)))
+            }
+            ftll.design.paragraph(mut v, t, "body", note.body, t.ink, ftll.design.TEXT_UI)
+            if !note.excerpt.is_empty() { ftll.design.paragraph(mut v, t, "excerpt", note.excerpt, t.ink2, ftll.design.TEXT_CODE) }
+        }
+    }
+    v.spacer("space", .Fill, .Fixed(ftll.design.SPACE_X3))
+    ftll.design.label(mut v, t, "comment", "Comment", ftll.design.TEXT_READ_STRONG, t.ink)
+    let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line), border_w: 1.0, radius: ftll.design.RADIUS_CARD,
+        pad: ui.Insets.all(ftll.design.SPACE_X3), ..ftll.design.editor_style(t, g.summary) })
+    v.field("summary", "Optional comment", g.summary, ui.FieldSpec { style, h: .Fixed(96.0) }, |move text| .Git(.Summary(move text)))
+}
+
+priv fn commit_contents(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let f = app.git.form
+    v.row("heading", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "message", "Commit message", ftll.design.TEXT_READ_STRONG, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        git_button(mut v, t, "details", if f.details { "Hide details" } else { "Details" }, .Edit(.Details))
+        git_button(mut v, t, "generate", if f.subject.is_empty() { "Write message" } else { "Write again" }, .Edit(.Generate))
+    }
+    git_input(mut v, t, "subject", "Commit subject", f.subject, .Subject)
+    if f.details { git_input(mut v, t, "body", "Description", f.body, .Body) }
+    v.spacer("before", .Fill, .Fixed(ftll.design.SPACE_X1))
+    for file in app.git.reader.files {
+        let included = !f.excluded.contains(file.path)
+        v.row(file.path, ui.Box { min_h: 28.0, align: .Center, gap: ftll.design.SPACE_X2, style: v.style(ui.Style { hover_bg: .Some(t.hover) }) }) { mut v =>
+            v.row("box", ui.Box { w: .Fixed(15.0), h: .Fixed(15.0), align: .Center, justify: .Center,
+                style: v.style(ui.Style { radius: 3.0, bg: .Some(if included { t.action } else { t.well }), border: .Some(t.line), border_w: 1.0 }) }) { mut v =>
+                if included { ftll.design.icon(mut v, "tick", ftll.design.GLYPH_CHECK, t.on_action, 12.0) }
+            }
+            ftll.design.paragraph(mut v, t, "name", file.path, t.ink, ftll.design.TEXT_UI_STRONG)
+        }
+        v.on_click(.Git(.Edit(.Toggle(file.path.clone()))))
+    }
+    v.spacer("after", .Fill, .Fixed(ftll.design.SPACE_X1))
+    v.row("mode", ui.Box { style: v.style(ui.Style { bg: .Some(t.well), radius: ftll.design.RADIUS_CONTROL }) }) { mut v =>
+        ftll.design.segmented(mut v, t, "action", ["Commit", "Commit and push"], if f.action == .Commit { 0 } else { 1 }, 400.0, |i| .Git(.Edit(.PushAfter(i == 1))))
+    }
+}

@@ -4,6 +4,11 @@ namespace ftll.ui
 pub enum GitScreen { Changes, Plan, Scope, History, Branches, Worktrees, Actions, Menu, Restore, Pulls }
 
 pub struct GitArea {
+    saved_comments: Map<str, GitNotes> = Map.new()
+    sending_comments: Map<u64, GitNotes> = Map.new()
+    comments: Vec<GitComment> = []
+    summary: str = ""
+    blocked_branch: str = ""
     reviews: Reviews = Reviews {}
     fleet: u64 = 0
     admin: bool = false
@@ -35,6 +40,9 @@ pub enum GitMsg {
     Read(PatchMsg)
     Edit(GitEdit)
     Review(ReviewMsg)
+    Summary(str)
+    DropComment(u64)
+    SendComments
     Confirm
     Cancel
 }
@@ -57,9 +65,10 @@ priv fn git_load(mut app: App, move scope: ftll.protocol.DiffKind) {
 
 priv fn git_bind(mut app: App) {
     if app.git.thread != app.thread.value || app.git.project != app.project_id.value {
+        git_dismiss(mut app)
         pilot_leave(mut app)
         let split = device_selection(app.preferences, "diffs.layout") == "split"
-        app.git = GitArea { reader: PatchReader { split }, thread: app.thread.value.clone(), project: app.project_id.value.clone() }
+        git_change_thread(mut app, split)
     }
 }
 
@@ -70,12 +79,16 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             let page = n >= 2 || (app.nav.page is .Some(route) && route.area == .Git)
             cmds.send(.Navigate(Route { area: .Git, place: if page { .Page } else { .Panel }, path: if n == 2 { "pulls" } else if n == 3 { "issues" } else { "changes" } }))
         }
+        .Close(.Sheet) => {
+            app.git.proposal = .None
+            if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
+        }
         .Close(_) => {
             pilot_leave(mut app)
             app.git.reader.dragging = false
             app.git.proposal = .None
             app.git.reviews.verifying = .None
-            if app.git.sent.is_none() { app.git.pending = .None }
+            if app.git.sent.is_none() { app.git.pending = .None; app.git.form.loading_files = false }
         }
         _ if app.git.pending.is_some() => ()
         .Cancel => app.git.proposal = .None
@@ -84,6 +97,14 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             review_confirm(mut app, move proposal.command)
         }
         _ if app.git.proposal.is_some() => ()
+        .Summary(value) => app.git.summary = move value
+        .DropComment(i) => {
+            if i < app.git.comments.len() { let _ = app.git.comments.remove(i) catch { std.NotFound {} => return } }
+            if app.git.comments.is_empty() { git_dismiss(mut app) }
+        }
+        .SendComments => git_send_comments(mut app)
+        .Read(_) if git_modal(app) => ()
+        .Read(.Review) if app.git.screen == .Changes && !app.git.comments.is_empty() => git_present(mut app, "comments")
         .Edit(edit) => git_edit(mut app, move edit)
         .Review(action) => review_update(mut app, move action)
         .Open(route) if route.path == "pulls" || route.path == "issues" => {
@@ -103,7 +124,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
             }
         }
         .Open(_) => git_load(mut app, .Uncommitted)
-        .Scope(scope) => git_load(mut app, move scope)
+        .Scope(scope) => { git_dismiss(mut app); git_load(mut app, move scope) }
         .Show(screen) => {
             app.git.screen = screen
             app.git.error = ""
@@ -122,6 +143,7 @@ priv fn git_area_update(mut app: App, move msg: GitMsg, mut cmds: ui.Cmds<Msg>) 
 }
 
 priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if place == .Sheet { git_sheet(app, mut v); return }
     if app.git.screen == .Pulls { reviews_view(app, mut v, place); return }
     let t = app.theme
     let g = app.git
@@ -138,6 +160,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .CloseArea(place))
         }
         ftll.design.rule(mut v, t, "rule")
+        if git_modal(app) { git_changes(app, mut v); return }
         if !g.error.is_empty() { ftll.design.label(mut v, t, "error", g.error, ftll.design.TEXT_UI, t.failure) }
         if !g.result.is_empty() { ftll.design.label(mut v, t, "result", g.result, ftll.design.TEXT_UI, t.ink) }
         if g.pending.is_some() { ftll.design.label(mut v, t, "pending", "Waiting for the machine…", ftll.design.TEXT_UI, t.ink2); return }
@@ -165,6 +188,10 @@ priv fn git_area_scene(name: str, dark: bool) -> Option<App> {
 priv fn git_area_receive(mut app: App, input: AreaInput) {
     git_bind(mut app)
     match input {
+        .Reply(id, reply) if app.git.sending_comments.contains(id) => {
+            git_comments_received(mut app.git, id, reply is .Core(.MessageSent))
+        }
+        .Failed(id, _) if app.git.sending_comments.contains(id) => git_comments_received(mut app.git, id, false)
         .Feed(id, .Plain(.Fleet { value })) if id == app.git.fleet && id != 0 => {
             app.git.admin = value.admin
             if !value.admin && app.git.proposal is .Some(p) && p.command is .Autopilot(a) && (a is .Configure || a is .PauseAll) {
@@ -180,7 +207,8 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                     old.remote != status.remote || old.base != status.base || old.ahead != status.ahead || old.behind != status.behind ||
                     old.staged != status.staged || old.unstaged != status.unstaged || old.untracked != status.untracked || old.conflicted != status.conflicted) {
                     // Drop reads already in flight. A write still needs its machine receipt.
-                    if app.git.sent.is_none() && (app.git.screen == .Actions || app.git.screen == .Restore || app.git.proposal.is_some()) {
+                    if app.git.sent.is_none() && (git_checkout_sheet(app) || app.git.screen == .Actions || app.git.screen == .Restore || app.git.proposal.is_some()) {
+                        git_dismiss(mut app)
                         app.git.pending = .None
                         app.git.reader = PatchReader { split: app.git.reader.split }
                         app.git.screen = .Menu
@@ -219,9 +247,22 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             if app.git.screen == .Pulls && (app.git.sent is .Some(.Core(.GitPrLink { .. })) || app.git.sent is .Some(.Core(.MessageSend { .. }))) {
                 app.git.result = "The new thread still has the first message as a draft"
             }
-            app.git.sent = .None
+            if app.git.form.loading_files {
+                app.git.reader = PatchReader { split: app.git.reader.split }
+                app.git.form.loading_files = false
+            }
+            let sent = std.mem.replace(mut app.git.sent, .None)
             app.git.form.hooks = .None
             app.git.error = reason.clone()
+            if app.nav.sheet.is_none() && (app.git.screen == .Branches || app.git.screen == .Worktrees) {
+                if sent is .Some(.Core(.GitSwitch { branch, .. })) && reason.contains(ftll.protocol.DIRTY_SWITCH) {
+                    app.git.blocked_branch = branch.clone()
+                    git_present(mut app, "conflict")
+                    git_load(mut app, .Uncommitted)
+                } else if sent is .Some(.Core(.GitWorktreeRemove { force: false, .. })) && reason.contains(ftll.protocol.DIRTY_WORKTREE) {
+                    git_dirty(mut app)
+                }
+            }
         }
         .Bytes(id, bytes) if app.git.pending == .Some(id) => {
             app.git.pending = .None
@@ -233,7 +274,9 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
             match reply {
                 _ if app.git.screen == .Pulls => pulls_reply(mut app, reply)
                 .Core(.Diff { diff }) if diff.kind == app.git.scope => {
-                    app.git.reader.files = diff.files.clone()
+                    app.git.form.loading_files = false
+                    if app.git.reader.files == diff.files && diff.blob.is_none() { return }
+                    app.git.reader = PatchReader { split: app.git.reader.split, files: diff.files.clone() }
                     for f in diff.files {
                         app.git.reader.added += f.additions.to_u64()
                         app.git.reader.removed += f.deletions.to_u64()
@@ -277,6 +320,7 @@ priv fn git_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn git_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> bool {
+    if git_modal(app) && width > ftll.design.SIZE_PANEL { return false }
     let review = app.git.screen == .Pulls
     let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
     let font = ftll.design.code_font(app.theme, .Plain)
