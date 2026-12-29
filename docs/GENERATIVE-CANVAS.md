@@ -2,6 +2,25 @@
 
 See the [gallery](canvas/gallery/) for examples.
 
+## 1. Coordinates
+
+Positions are relative to the canvas or the enclosing group. Use points
+(`24`) or a share of the parent’s size (`40%`) for each coordinate.
+
+## 2. Layout
+
+### 2.1 Size
+
+Set `w` and `h` in points or percentages. Omit them to use the block’s defaults.
+
+### 2.2 Anchors
+
+`at=x,y` places the top left corner of a node. Set `pin` to move another
+point of the node there. Box pins are `tl t tr l c r bl b br`.
+Use `at=id:pin` to attach to an earlier node. For example,
+`at=east:42%+0,-28` places a label 28 points above the point 42% along
+the strand named `east`.
+
 ## 3. The language
 
 One statement per line. A statement is complete at its newline, and each complete line becomes
@@ -86,12 +105,9 @@ pull = strand from=10%,70% to=96%,30% wobble={sin(u*6.28 + t)*8} n=1200
 It has no assignment, loops, strings, calls of its own, or way to read or write anything else.
 The Construct checks an expression when its line compiles (at most 256 bytes and 64 operations);
 each app compiles it once into a flat instruction list and runs it per item per frame inside a
-frame budget (§7). An expression that divides by zero or overflows gives 0.
+frame budget of 400,000 operations. An expression that divides by zero or overflows gives 0.
 
-### 3.4 Notes from writing the gallery (G3)
-
-G3 wrote sixteen canvases against this contract (`docs/canvas/gallery/`) before the parser
-existed. What came of its review:
+### 3.4 Gallery examples
 
 | Point | Resolution |
 | --- | --- |
@@ -100,11 +116,11 @@ existed. What came of its review:
 | Binding in positional text | Allowed in any slot (§3.1); no string interpolation. |
 | Offsets `-24,0` | `go:b-24,0` and `east:42%-24,0` read as negative offsets. |
 | Component arguments | Non-parameters go to the group; no inherited tone (§3.2). |
-| Sources for disk, a host's queue, a move's progress, a swarm's spend; spark history | Added to `Source` (§4.3), no protocol bump; G2 reads them in `LiveData` and draws them. History comes through `Live::series`. |
-| Graph items as anchors (`at=tree:api`) | Name the item as the graph's child: `at=tree.api:c`. The compiler accepts it; G2's layout resolves the spot. |
+| Sources for disk, a host's queue, a move's progress, a swarm's spend; spark history | See the live bindings in §4.3. |
+| Graph items as anchors (`at=tree:api`) | Name the item as the graph's child: `at=tree.api:c`. |
 | A strand's child placed against its bounding box | Hang a strand's labels on its curve instead: `at=east:0%`, `east:100%`, `east:42%+0,-28`. |
 | `field hole=` | Dropped; text over a field sits on a `panel`. |
-| Labels over moving grain (coordinator) | Grain is knocked out under every block's words, padded 12 pt, by default. |
+| Labels over moving grain | Grain is knocked out under every block's words, padded 12 pt, by default. |
 | `flow=@machine:forge.threads` | `flow` is relative speed: 1 is calm (3.5 % of the length a second), a bound count multiplies it up to 6, 0 holds the strand still. |
 
 ### 3.5 Errors stay local
@@ -125,7 +141,7 @@ are tokens: `display title heading body label caption figure mono`.
 
 Built so far: `text label tag metric panel rect group field strand grains say decide open`
 (G1), `dial timeline slabs graph` and the shared chart painter (G2), and the decision blocks
-`option compare whatif deadline waiting decided calm` (G1, §4.4). A line naming a block that doesn't
+`option compare whatif deadline waiting decided calm` (§4.4). A line naming a block that doesn't
 exist yet is refused with the list of blocks that do.
 
 ### 4.1 Primitives
@@ -188,8 +204,6 @@ loaded) shows as blank text, as 0 in a number and as an idle strand. It never as
 machine for anything.
 
 ### 4.4 Decision blocks
-
-The forms G3 wrote the gallery in, adopted as they were.
 
 | Block | Line | What it is |
 | --- | --- | --- |
@@ -274,7 +288,7 @@ The rules, and where each is enforced:
    never the filled default. (`act::chip`; security test.)
 
 Iris uses `decide` for anything that changes the fleet: it files the decision with its own tools
-(`ftll_chief` decisions, CHIEF.md §7.2), then draws the chip. A `say` chip is a quick reply, not
+(`ftll_chief` decisions, see the queue actions above), then draws the chip. A `say` chip is a quick reply, not
 an approval.
 
 ### 5.4 The chat's place
@@ -288,3 +302,17 @@ mode is full screen: the canvas is the whole window and the rail floats over its
 conversation on the left starts 104 pt in, clear of it. Docked, the conversation lies on the field
 with no panel: who speaks in a gutter (Iris's mark or "You"), Iris's words in 21 pt, then the
 composer pill. Keyboard: ⌥⌘[ docks the conversation left.
+
+## 6. Motion
+
+The [renderer](../blood/canvas/motion.blood) requests frames while a node
+is arriving, changing or moving. Reduce Motion skips the transition and
+shows the full path.
+
+| Property | Effect |
+| --- | --- |
+| `delay` | Postpone the arrival by the given milliseconds. |
+| `enter=draw` | Reveal a new path or strand over 1.2 seconds. This is the default for both. |
+| `for` | Run continuous motion for 1 to 30 seconds, default 8 seconds. |
+| `while` | Use a live condition in place of the time limit. |
+| `flow` | Multiply the strand speed by a number from -6 to 6. Zero stops the flow. |

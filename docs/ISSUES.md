@@ -37,14 +37,14 @@ run in one transaction under the construct's lock, so two agents reporting at on
 and tells the agent to carry on with its task. If the fix already merged, a new report gets the
 PR link. Set `regression` only after reproducing the problem on a revision with that fix.
 
-**The nudge.** Every thread's per-turn context, next to F1's fleet line, carries one line: report
+**The nudge.** Every thread's per-turn context, next to the fleet summary, carries one line: report
 friction outside your task once with `ftll_issue`, with the workaround if you found one, then
 carry on.
 
 ## Secrets out, traces in
 
 Before anything is stored, every text field of a report or comment is scrubbed:
-1. **Known values.** Every secret the construct holds: those kept by reference (K2's store), the
+1. **Known values.** Every secret the construct holds: those kept by reference, the
    accounts' keys and tokens (BYOK), and the loadouts' secrets, each replaced by `[redacted]`
    wherever it appears. If the secret store holds references but won't answer (locked,
    unavailable, not authorised), the report is refused rather than stored unchecked. The agent is
@@ -57,7 +57,7 @@ Internal names, hosts and paths stay: they make a failure traceable.
 
 ## The people's side: `feedback.*`
 
-`issue.*` on the wire is already N3's GitHub issues, so these commands are `feedback.*`.
+`issue.*` on the wire is already reserved for GitHub issues, so these commands are `feedback.*`.
 - `feedback.list {query}` and `feedback.get {seq}` need `read`. A page carries the counts beside
   the list (open, closed, per status) and the side panel's figures: reports by model and by
   machine, how many open issues have a workaround, priority counts and tags.
