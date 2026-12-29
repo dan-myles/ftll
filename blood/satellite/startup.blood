@@ -14,6 +14,11 @@ pub fn start_role(mut config: Config, db: ftll.store.Db) -> Listener
         }
         config.doctor = .Some(DiagnosisCommand { program: move program,args: move flags })
     }
+    if config.doctor is .Some(doctor) && doctor.path.is_none() {
+        let command = doctor.clone()
+        command.path = std.sys.Env.var("PATH")
+        config.doctor = .Some(move command)
+    }
     let software = ftll.link.software()
     let machine = ftll.protocol.MachineId { value: config.machine.clone() }
     let info = registration(db,machine,software)?

@@ -50,9 +50,11 @@ priv fn repair_error(message: str) -> ftll.protocol.RpcError {
     ftll.protocol.RpcError { code: .Backend, message: message.clone() }
 }
 
-priv fn install_agent() needs { std.sys.Env, std.sys.Process } fails { ftll.protocol.RpcError } {
+priv fn install_agent() needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { ftll.protocol.RpcError } {
     let npm = std.sys.Env.var("FTLL_NPM") ?? "npm"
-    let cmd = std.sys.command(npm)
+    let cmd = std.sys.command(resolve_binary(npm))
+    // A desktop launch may only have found npm and node on the login PATH.
+    cmd.env = .Some(agent_env())
     cmd.args = ["install","--global","--no-fund","--no-audit","@opencode/cli@${ftll.opencode.OPENCODE_VERSION}"]
     cmd.timeout_ns = 300000000000
     let output = std.sys.run_bytes(cmd,65536) catch { _ => fail repair_error("Could not run npm. Install Node.js first.") }
@@ -100,4 +102,22 @@ priv fn repair_agent(worker: Worker, plan: Repair) -> Prepared
 priv fn uncertain_repair() -> str {
     let error = move_conflict("The satellite stopped during agent repair. Check the agent in Setup before trying again.")
     "{\"Err\":${std.json.encode(error)}}"
+}
+
+priv fn waits_for_boot(command: ftll.protocol.Command) -> bool {
+    match command {
+        .Setup(.Fix) | .Update(.Opencode) | .Account | .Config(.Apply) => true
+        .Core(.MessageSend | .ThreadCreate | .ScratchCreate | .ThreadMoveProject | .ThreadSideChat |
+            .ThreadFork | .ThreadConfigure | .ThreadSuggest | .ThreadRegenerateTitle | .ThreadCompact |
+            .ThreadClear | .ThreadRewind | .ThreadLogins | .ThreadLoginSet | .ModelList | .SlashCommandList |
+            .SlashCommandRun | .UsageLimits | .RunInterrupt | .QueueSendNow | .DeliveryRetry |
+            .ApprovalRespond | .QuestionRespond) => true
+        _ => false
+    }
+}
+
+priv fn enable_agents(mut run: Scheduler, queue: std.sync.Channel<Work>) needs { std.sys.Clock } {
+    run.agents = true
+    if !run.recovering.is_empty() { run.recovery_due = std.sys.Clock.now()+35000000000 }
+    if !run.probing { run.probing = queue.try_send(.ProbeBackend).is_ok() }
 }

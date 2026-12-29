@@ -52,6 +52,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    Booted(bool)
     FoundPulls(Option<Vec<ftll.protocol.ThreadId>>)
     ReadPull(PullJob,ftll.worktree.Refresh)
     Rewound(Rewind,bool,Option<bool>)
