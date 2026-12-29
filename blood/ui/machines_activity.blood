@@ -192,23 +192,24 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
     let available = if focus { v.height()-278.0 } else { v.height()-412.0 }
     let scale = std.num.min(std.num.max(160.0,available)/h,v.width()*(if focus { 0.55 } else { 0.26 })/w)
     let touching = app.machines.touching
+    let opening = phone.opening
     let frame = v.style(ui.Style { radius: std.num.min(21.0,w*scale*0.12), clip_children: true })
     v.col("phone", ui.Box { w: .Fixed(w*scale), h: .Fixed(h*scale), align: .Center, style: frame }) { mut v =>
         v.image("video", ui.Size.new(w*scale, h*scale), ui.ImageId.external(slot))
         if !focus { v.on_click(.Machines(.Watch(lease.id.clone()))); return }
         v.on_input { move event =>
-            if event.mods.cmd { return .Pass }
+            if event.mods.cmd && !(event.kind is .Up || event.kind is .Cancel || event.kind is .Blur) { return .Pass }
             let x = std.num.clamp(event.x/scale, 0.0, w)
             let y = std.num.clamp(event.y/scale, 0.0, h)
             match event.kind {
-                .Down { button: .Left, .. } => .Send(.Machines(.Input(.Touch { phase: .Begin, x, y })))
-                .Move if touching => .Send(.Machines(.Input(.Touch { phase: .Move, x, y })))
-                .Up | .Cancel | .Blur if touching => .Send(.Machines(.Input(.Touch { phase: .End, x, y })))
-                .Wheel { dx, dy, .. } => .Send(.Machines(.Input(.Scroll { dx: dx*w/400.0, dy: dy*w/400.0, x, y })))
-                .Text { text } => .Send(.Machines(.Type(text.clone())))
+                .Down { button: .Left, .. } => .Send(.Machines(.Input(opening,.Touch { phase: .Begin, x, y })))
+                .Move if touching => .Send(.Machines(.Input(opening,.Touch { phase: .Move, x, y })))
+                .Up | .Cancel | .Blur if touching => .Send(.Machines(.Input(opening,.Touch { phase: .End, x, y })))
+                .Wheel { dx, dy, .. } => .Send(.Machines(.Input(opening,.Scroll { dx: dx*w/400.0, dy: dy*w/400.0, x: w/2.0, y: h/2.0 })))
+                .Text { text } => .Send(.Machines(.Type(opening,text.clone())))
                 .Key { key, .. } => {
                     let .Some(usage) = phone_key(key) else { return .Pass }
-                    .Send(.Machines(.Tap(usage)))
+                    .Send(.Machines(.Tap(opening,usage,event.mods.shift)))
                 }
                 _ => .Pass
             }
@@ -216,10 +217,10 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
     }
     if !focus { return }
     v.row("hardware", ui.Box { justify: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        if lease.platform == .Android { machine_button(mut v, t, "back", "Back", .Input(.Button { button: .Back })) }
-        machine_button(mut v, t, "home", "Home", .Input(.Button { button: .Home }))
-        machine_button(mut v, t, "lock", "Lock", .Input(.Button { button: .Lock }))
-        machine_button(mut v, t, "rotate", "Rotate", .Input(.Orientation { orientation: if w > h { "portrait" } else { "landscape-left" } }))
+        if lease.platform == .Android { machine_button(mut v, t, "back", "Back", .Input(opening,.Button { button: .Back })) }
+        machine_button(mut v, t, "home", "Home", .Input(opening,.Button { button: .Home }))
+        machine_button(mut v, t, "lock", "Lock", .Input(opening,.Button { button: .Lock }))
+        machine_button(mut v, t, "rotate", "Rotate", .Input(opening,.Orientation { orientation: if w > h { "portrait" } else { "landscape-left" } }))
     }
 }
 

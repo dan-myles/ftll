@@ -174,6 +174,17 @@ priv fn machine_roles(t: ftll.design.Theme, m: ftll.protocol.machine.Machine, ho
     }
 }
 
+// The fleet relates a satellite registration to its machine by host name.
+// Never pick the first match when two machines share a name.
+priv fn unique_satellite(f: ftll.protocol.machine.Fleet, name: str) -> bool {
+    if name.is_empty() { return false }
+    let machines: u64 = 0
+    let devices: u64 = 0
+    for e in f.machines { if e.machine.name == name { machines += 1 } }
+    for d in f.devices { if d.role == .Satellite && d.status == .Active && d.name == name { devices += 1 } }
+    machines == 1 && devices == 1
+}
+
 priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
     let s = app.machines
     let .Some(f) = s.fleet else { return false }
@@ -192,6 +203,7 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
                 if d.id != device { continue }
                 if command is .Machine(.DeviceApprove { scopes, .. }) { return d.status == .Pending && scopes == .Some(d.scopes.clone()) }
                 if d.role == .Satellite && d.status == .Active {
+                    if !unique_satellite(f,d.name) { return false }
                     for e in f.machines {
                         if e.machine.name != d.name { continue }
                         if f.home == .Some(e.machine.id.clone()) { return false }

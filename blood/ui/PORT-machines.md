@@ -14,7 +14,7 @@ authoritative for roles, device access, leases, builds and rentals.
 | machines/connect.rs, reach.rs | connection, onboarding, settings_access | No in-page Construct switcher or nearby discovery |
 | machines/picker.rs, thread.rs, transfer/mod.rs | machines_view, machines_actions | Current thread to an online host with a checkout or clonable remote. Rechecks interruption and known workspace members on confirmation. New-thread placement and transcript move strip missing |
 | machines/update.rs | machines_actions, machines_view | Fleet and individual updates, participant state and retry. Refresh via Versions, per-target transition log |
-| fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. No artifact download or inline transcript inspector |
+| fleet/mod.rs, view.rs, inspector.rs | machines_activity, machines_view | Build status, progress, cancellation, logs and artifact paths. Host and current-thread filters. Like the reference, artifact rows show paths and sizes. No inline transcript inspector |
 | fleet/map/mod.rs, motion.rs, view.rs | machines_map, area_machines, desktop/machines_art | Staggered layout with eased zoom, measured traffic, device and satellite routes, RTT, link details, particle directions, pan, zoom and filters. Missing stable ring positions across changes, pinch zoom and burst pulses |
 | fleet/mirror.rs, watch.rs, keyboard.rs | machines_activity, area_machines, desktop/machines_video, ftll.video | Two independent H.264 previews, one focused lease with touch and key input. No MJPEG or clipboard paste. US keyboard only |
 | boat/mod.rs, list.rs, view.rs, sheets.rs | machines_rent, machines_actions, settings_boat | Separate rental, charge and deletion sheets. Checks running limits, monthly spending and setup state. Shows session cost when reported. No price estimate on the wire. Auto-stop choices include provider limits and 1, 2, 4 and 8 hours where permitted. No orphan recovery UI |
@@ -44,7 +44,9 @@ Construct. Both returned a satellite pairing link that rendered as a QR code.
 Only the Rust check queried update status. Identical flow reports can be
 suppressed, so the last rates stand until a new sample or disconnection.
 A separate headless probe checked quiet and hidden redraws, late frames,
-independent streams, focus, expiry, touches and HID input. Mock rental checks
+independent streams, focus, expiry, touches and HID input. The Blood satellite
+still needs to supply Simlock screen and input lanes for live mirrors. Mock rental checks
 covered cancellation, single submission, rejection, a changing monthly cap
 and a stopped machine restarting during deletion review. These probes are
-outside the test suite.
+outside the test suite. All six tests in the separate Blood provisioning package
+passed with isolated storage and mock transports.

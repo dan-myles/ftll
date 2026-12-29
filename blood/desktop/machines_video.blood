@@ -91,6 +91,9 @@ priv fn phone_turn(index: u64, mut desk: Desktop, mut runner: ui.app.Runner<u64,
         while queue.try_recv().is_ok() {}
         let _ = queue.try_send(PhoneData { lease: "" })
     }
+    // The decoder runs off the UI thread. Check back early after a submission
+    // without keeping an idle phone on a shorter timer.
+    if submitted && !snap { runner.set_idle_wait_ms(4) }
     previous = active.clone()
     let frame = if snap && submitted && !active.is_empty() {
         output.recv_timeout(15000000000) catch {

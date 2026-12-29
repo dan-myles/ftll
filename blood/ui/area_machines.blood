@@ -99,10 +99,10 @@ pub enum MachinesMsg {
     Pan(f32, f32)
     Inspect(ftll.protocol.flows.Peer)
     Filter(ftll.protocol.flows.FlowKind)
-    Tap(u32)
-    Type(str)
+    Tap(u64, u32, bool)
+    Type(u64, str)
     Watch(str)
-    Input(ftll.protocol.fleet.Input)
+    Input(u64, ftll.protocol.fleet.Input)
 }
 
 priv fn machine_request(mut app: App, move command: ftll.protocol.Command) {
@@ -134,6 +134,8 @@ priv fn machine_page(mut app: App, page: MachinePage) {
     }
     close_phones(mut app)
     app.machines.unavailable.clear()
+    app.machines.credentials.clear()
+    app.machines.report = .None
     app.machines.inspect = .None
     app.machines.active = true
     app.machines.change = .None
@@ -316,9 +318,10 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             else { app.machines.muted.push(kind) }
             refresh_motion(mut app.machines)
         }
-        .Tap(usage) => phone_tap(mut app, usage, false)
-        .Type(text) => phone_type(mut app, text)
-        .Input(input) => {
+        .Tap(opening,usage,shift) => if accepts_input(app,opening) { phone_tap(mut app,usage,shift) }
+        .Type(opening,text) => if accepts_input(app,opening) { phone_type(mut app,text) }
+        .Input(opening,input) => {
+            if !accepts_input(app,opening) { return }
             if input is .Touch { phase, .. } { app.machines.touching = phase != .End }
             let id = app.machines.lease.clone()
             if !id.is_empty() { area_input(mut app, id, move input) }
@@ -376,6 +379,12 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
                 app.machines.change = .None
                 app.machines.error = "The fleet changed. Review the action again."
             }
+            let selected = app.machines.selected.clone()
+            if !selected.is_empty() && !(for e in value.machines { if e.machine.id.value == selected && e.machine.status == .Online { break true } } else { false }) {
+                app.machines.report = .None
+                app.machines.credentials.clear()
+            }
+            if !value.admin { app.machines.credentials.clear() }
             app.machines.fleet = .Some(value.clone())
             refresh_motion(mut app.machines)
         }
@@ -416,7 +425,11 @@ pub fn machines_area_receive(mut app: App, input: AreaInput) {
         .Reply(id, reply) if id == s.pending => {
             app.machines.pending = 0
             match reply {
-                .Account(.Local { machine, credentials }) => app.machines.credentials.insert(machine.value.clone(), credentials.clone())
+                .Account(.Local { machine, credentials }) => {
+                    if app.machines.selected == machine.value && app.machines.fleet is .Some(f) && f.admin {
+                        app.machines.credentials.insert(machine.value.clone(), credentials.clone())
+                    }
+                }
                 .Core(.Diagnosis { diagnosis }) => app.machines.report = .Some(diagnosis.clone())
                 .Core(.Pairing { pairing }) => {
                     if app.machines.page == .Pair {
@@ -525,6 +538,20 @@ priv fn machines_area_window(mut app: App, mut window: ui.Window) -> bool needs 
             }
             return true
         }
+    }
+    false
+}
+
+// Pointer and keyboard events can be queued across a focus change. An input
+// belongs only to the decoder session that supplied the visible picture.
+priv fn accepts_input(app: App, opening: u64) -> bool {
+    let s = app.machines
+    if s.lease.is_empty() || s.fixture || app.connection == "Disconnected" || app.preferences.open || app.nav.sheet.is_some() { return false }
+    let .Some(fleet) = s.fleet else { return false }
+    let .Some(activity) = fleet.activity else { return false }
+    for phone in s.phones {
+        if phone.id != s.lease || opening != phone.opening || phone.slot.is_none() { continue }
+        for lease in activity.leases { if lease.id == phone.id { return lease.expires > app.now_ms } }
     }
     false
 }

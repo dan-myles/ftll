@@ -168,6 +168,9 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
         if f.admin { machine_button(mut v, t, "rename", "Rename", .Page(.Rename)) }
     }
     machine_health(app, entry, mut v)
+    if !home && m.last_mirrored is .Some(at) && at > 0 && at <= app.now_ms {
+        ftll.design.row(mut v,t,"mirror","Last mirrored",ftll.design.Row { meta: side_age(app.now_ms,at) })
+    }
     if !entry.history.is_empty() {
         let peak = 4u32
         for runs in entry.history { peak = std.num.max(peak, runs) }
@@ -196,6 +199,15 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     if entry.config is .Some(config) {
         let applied = if config.applied is .Some(rev) { "Applied ${rev.value}" } else { "No revision reported" }
         ftll.design.row(mut v, t, "revision", "Loadout", ftll.design.Row { detail: applied, meta: "Wanted ${config.wanted.value}" })
+        if config.took is .Some(took) {
+            let result = match took {
+                .Live => "Applied without restarting"
+                .Restarted => "Restarted the backend"
+                .RestartWaiting { runs } => "Waiting for $runs active runs before restarting"
+                .NoBackend => "No backend is running"
+            }
+            ftll.design.paragraph(mut v,t,"effect",result,t.ink2)
+        }
         if config.deadbolt is .Some(reason) { ftll.design.paragraph(mut v,t,"deadbolt",reason,t.failure) }
     }
     let route = if !online { "Offline" } else if m.route is .Some(r) { r.name() } else { "Online" }
@@ -208,7 +220,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     ftll.design.row(mut v, t, "version", "FTLL", ftll.design.Row { meta: m.software.clone() })
     if entry.host is .Some(h) {
         machine_roles(t, m, h, f.admin, mut v)
-        if !h.capabilities.is_empty() { ftll.design.heading(mut v, t, "tools", "Available tools") }
+        if !h.capabilities.is_empty() { ftll.design.heading(mut v, t, "tools", if online { "Tools" } else { "Last reported tools" }) }
         for c in h.capabilities {
             let state = match c.state { .Available => "Ready", .Unavailable => "Unavailable", .Installing => "Installing", .Off => "Off", .Failed => "Failed" }
             ftll.design.row(mut v, t, c.key, c.key, ftll.design.Row { detail: c.reason.clone() ?? c.version.clone() ?? "", meta: state, danger: c.state == .Failed })
@@ -255,6 +267,15 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     if home { return }
     if f.rent is .Some(rent) { for vm in rent.machines { if vm.machine == .Some(m.id.clone()) { return } } }
+    if !unique_satellite(f,m.name) {
+        for d in f.devices {
+            if d.role == .Satellite && d.name == m.name && d.status == .Active {
+                ftll.design.paragraph(mut v,t,"ambiguous","Multiple registrations share this host name. Check the machine identities before disconnecting.",t.failure)
+                break
+            }
+        }
+        return
+    }
     for d in f.devices {
         if d.role == .Satellite && d.name == m.name && d.status == .Active {
             ask_machine(mut v, t, "disconnect", "Disconnect", "Disconnect $name?", "Revoking this machine’s access stops its connection. Its threads will be unavailable until it pairs again. Files remain on the machine.", .Machine(.DeviceRevoke { device: d.id.clone() }))
