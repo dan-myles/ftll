@@ -61,6 +61,20 @@ on the new version, an unchanged pairing, no file fallback and no observed
 security window. A rollback still fails the job even if Rust reconnects.
 The runner has a GUI login session. This does not test startup before login.
 
+Both published Rust to Rust and Rust to Blood showed a security window
+and restored the original satellite binary when nobody answered. Allow
+time at the Mac for the first login after a build changes. Approval of one
+ad hoc build may not carry over to the next.
+
+The local Construct uses a token file. Its Vault opens `vault/key` on disk.
+Before binding it can still ask Keychain for an old secret that has never
+been imported or tried, or for the sealing key of unattempted legacy
+configuration rows. Both migrations record the attempt before the read.
+An unanswered prompt can prevent readiness and trigger rollback after
+60 seconds. The next startup skips that attempt. Check for secrets left
+behind after any interrupted migration. Account delivery can separately
+ask for the sealing key after the machine registers.
+
 ## Open Mac desktops
 
 Use a logged-in Mac. This interactive companion to published.py opens two
@@ -98,12 +112,10 @@ version and code signature, and the service's previous executable.
 
 On the December 22 Rust nightly the window with a login service can show
 “Can’t reach your construct” and “Missing credential”. Once the service
-replaces that shared app, quit and reopen it. A default paired Rust client
-can offer Restart to update but refuse it because update.app requires admin.
-Quit and install the verified Mac archive at the same location, then open
-it. Leave its pairing and scopes alone. Enter `manual` at the prompt to
-perform these steps on the test copies still running the old executable.
-Record every manual step separately from an in-app success.
+replaces that shared app, the rehearsal quits and reopens the local window.
+The paired Rust client can use Restart to update with read and operate
+once the Construct runs Blood. The earlier Rust Construct required admin.
+The rehearsal checks the paired app without reinstalling it by hand.
 
 ### Returning both Macs to Rust
 

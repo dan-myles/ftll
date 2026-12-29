@@ -221,6 +221,8 @@ def drill(stack, root, home, successor):
     if pid == first or not pid.isdigit():
         raise RuntimeError("Missing fresh satellite readiness")
     os.kill(int(pid), 0)
+    # A rollback takes longer than the idle observer's ping deadline.
+    client, stream, _, _ = connect(stack, port, data)
     if online(13) != (machine, OLD[1:] if restored else version):
         raise RuntimeError("Different machine or version")
     check_item(login, account)

@@ -58,22 +58,6 @@ class Releases(Handler):
         super().do_GET()
 
 
-def install_manual(builds, app, step, tag):
-    subprocess.run(["minisign", "-V", "-p", builds / "key.pub",
-                    "-m", builds / "SHA256SUMS", "-q"], check=True)
-    if (builds / "SHA256SUMS.minisig").read_text().splitlines()[2] != f"trusted comment: ftll {tag}":
-        raise RuntimeError("Wrong candidate tag")
-    archive = builds / str(step) / APP
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-    if f"{digest}  {APP}" not in (builds / "SHA256SUMS").read_text().splitlines():
-        raise RuntimeError("Invalid manual archive")
-    stage = app.parent / f"manual-{step}"
-    subprocess.run(["ditto", "-xk", archive, stage], check=True)
-    subprocess.run(["codesign", "--verify", "--deep", "--strict", stage / "FTLL.app"], check=True)
-    app.rename(app.parent / f"kept-{step}")
-    (stage / "FTLL.app").rename(app)
-
-
 def run(stack, home, args):
     server = stack.enter_context(ThreadingHTTPServer(("127.0.0.1", 0), Releases))
     server.files, server.visible, server.release = {}, False, dict(tag_name="unavailable")
@@ -192,18 +176,15 @@ def run(stack, home, args):
         if version != tag[1:] or identity != machine:
             raise RuntimeError("Wrong Construct after update")
         wire["wait_for_mirror"](client, stream, 8, "project", project)
-        action = input("Try Restart to update. For a managed Rust window or refusal enter manual, else Return. ")
-        if action == "manual":
-            for app, settings in windows:
-                if pids[app] not in processes(app / BIN / "ftll-desktop"):
-                    continue
-                stop(app / BIN / "ftll-desktop")
-                if app != service:
-                    install_manual(args.builds, app, step, tag)
-                previous = pids[app]
-                launch(app, settings)
-                pids[app] = previous
-            input("Check the reopened windows, then Return. ")
+        if step == 1 and local == service:
+            input("Use Restart to update on the paired Mac. Return to reopen the managed Rust window. ")
+            stop(local / BIN / "ftll-desktop")
+            previous = pids[local]
+            launch(local, local_env)
+            pids[local] = previous
+            input("Check the reopened window, then Return. ")
+        else:
+            input("Use Restart to update on both Macs, then Return. ")
         for app, settings in windows:
             exe = app / BIN / "ftll-desktop"
             expected = subprocess.check_output([binary, "--version"], env=env)
