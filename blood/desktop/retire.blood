@@ -4,6 +4,20 @@ namespace ftll.desktop
 // Retire them after all windows have had a chance to switch this turn.
 // Keep entries on backpressure so the next turn retries the detach.
 priv fn retire_threads(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>) {
+    let scripts: Map<ftll.client.Pane, bool> = Map.new()
+    for page in desk.pages {
+        if ftll.ui.script_terminal(page.state) is .Some(terminal) {
+            let pane = ftll.client.Pane { thread: page.state.thread.clone(), terminal }
+            if !desk.script_panes.contains(pane) {
+                let size = ftll.protocol.TerminalSize { rows: 32, cols: 75 }
+                if ops.try_send(.OpenTerminal(pane.clone(), size, .None)).is_ok() { desk.script_panes.insert(pane.clone(), true) }
+            }
+            scripts.insert(move pane, true)
+        }
+    }
+    for pane in desk.script_panes.keys() {
+        if !scripts.contains(pane) && ops.try_send(.DetachTerminal(pane.clone())).is_ok() { let _ = desk.script_panes.remove(pane) }
+    }
     for id in desk.terminals.keys() {
         let used = for page in desk.pages {
             if page.state.thread == id && page.state.terminal.is_some() { break true }

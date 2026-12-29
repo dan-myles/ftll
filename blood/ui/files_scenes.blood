@@ -51,7 +51,7 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name.starts_with("files-") { return workspace_scene(name, dark) }
-    let inbox = name == "inbox-decision" || name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
+    let inbox = name == "inbox-held" || name == "inbox-live" || name == "inbox-decision" || name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
         || name == "git-push-inbox" || name == "autopilot-decision" || name == "inbox-private"
     let question = name == "question" || name == "question-files" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
@@ -90,6 +90,11 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.page = .Some(Route { area: .Files, path: "inbox" })
         app.files.loaded = true
         app.recent.clear()
+        if name == "inbox-live" { return .Some(move app) }
+        if name == "inbox-held" {
+            app.now_ms = 64800000
+            app.files.overview.quiet_until = .Some(app.now_ms + 7 * 3600000)
+        }
         let first = if name == "inbox-decision" {
             let chart: ftll.protocol.Diagram = .Chart { title: "Build time in seconds", spec: r#"{"kind":"bar","x":{"categories":["Current","Proposed"]},"series":[{"name":"Build","values":[42,19]}],"height":160}"# }
             let card = ftll.protocol.Decision { question: "Use the new build cache?", context: "The proposed cache cuts local build time.",
@@ -139,11 +144,9 @@ pub fn files_scene_image(mut app: App, bytes: [u8]) {
 }
 
 priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
-    let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Stream replies into the transcript",
-        model: "Big pickle", thread: ftll.protocol.ThreadId { value: "thread" }, connection: "Connected" }
+    let app = scripted_scene("demo", dark)?
+    app.connection = "Connected"
     app.nav.panel = .Some(Route { area: .Files, place: .Panel, path: "files" })
-    item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
-    item(mut app, .AssistantMessage { streaming: false, text: "Deltas are joined on the daemon before they reach the app.\n\n1. The coalescer appends to the last delta for the same item.\n2. Anything else flushes the held delta first.\n3. The pump flushes every 33 ms." })
     app.files.browser.scope = .Some(browser_scope(app))
     if name == "files-image" { return .Some(move app) }
     if name == "files-markdown" {
@@ -227,17 +230,28 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         }
         return move app
     }
+    if name == "script-running" || name == "scripts-menu" {
+        if scripted_scene("demo", dark) is .Some(demo) { app = move demo }
+        app.connection = "Connected"
+        app.now_ms = 64800000
+    }
     let clone = name == "clone-dialog"
     app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: if clone { "clone" } else { "scripts" } })
-    let suite = ftll.protocol.RepoScript { id: "test", name: "Run tests", command: "cargo test --workspace" }
+    let suite = ftll.protocol.RepoScript { id: "desktop", name: "Run desktop", command: "cargo desktop" }
     let runs: Vec<ftll.protocol.ScriptRun> = []
     if name == "script-running" {
-        runs.push(ftll.protocol.ScriptRun { script: suite.id.clone(), name: suite.name.clone(), terminal: suite.terminal(), status: .Running, why: .User, started_at: 0 })
+        runs.push(ftll.protocol.ScriptRun { script: suite.id.clone(), name: suite.name.clone(), terminal: suite.terminal(), status: .Running, why: .User, started_at: 64782000 })
     }
-    app.files.scripts = ScriptPanel { thread: "thread", cloning: clone, run: .Some(ftll.protocol.RunId { value: "run" }), pending: .Some(1) }
+    app.files.scripts = ScriptPanel { thread: app.thread.value.clone(), cloning: clone, run: .Some(ftll.protocol.RunId { value: "run" }), pending: .Some(1) }
     script_reply(mut app, 1, .Repo(.Scripts { scripts: ftll.protocol.Scripts { trusted: true, runs,
-        config: .Some(ftll.protocol.RepoConfig { file: "ftll.json", scripts: [suite, ftll.protocol.RepoScript { id: "check", name: "Check workspace", command: "scripts/check.sh" }] })
+        config: .Some(ftll.protocol.RepoConfig { file: "ftll.json", scripts: [suite, ftll.protocol.RepoScript { id: "test", name: "Test workspace", command: "cargo test --workspace" }, ftll.protocol.RepoScript { id: "lint", name: "Lint", command: "cargo lint" }] })
     } }))
+    if name == "script-running" {
+        app.nav.sheet = .None
+        let pane = new_pane(dark)
+        feed(mut pane, "Compiling ftll-ui v0.1.0\r\nFinished dev profile in 15.8s\r\nRunning target/debug/ftll-desktop")
+        app.files.output.screen = .Some(move pane)
+    }
     if name == "restore-confirm" {
         app.files.scripts.pending = .Some(2)
         script_reply(mut app, 2, .Repo(.RestorePlan { plan: ftll.protocol.RestorePlan {

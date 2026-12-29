@@ -132,7 +132,7 @@ priv fn context_height(app: App) -> f32 {
     if !app.quote.is_empty() { n += 1 }
     if !app.problem.is_empty() { n += 1 }
     if app.editing.is_some() { n += 1 }
-    queue_height(app) + n.to_f32() * (ftll.design.SIZE_ROW + ftll.design.SPACE_X3)
+    script_height(app) + queue_height(app) + n.to_f32() * (ftll.design.SIZE_ROW + ftll.design.SPACE_X3)
 }
 
 priv fn context_row(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str, move remove: Msg) {

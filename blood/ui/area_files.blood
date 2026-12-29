@@ -8,6 +8,7 @@ pub struct FilesArea {
     one_password: bool = false
     permissions: ThreadPermissions = ThreadPermissions {}
     feedback: FeedbackPanel = FeedbackPanel {}
+    output: ScriptOutput = ScriptOutput {}
     scripts: ScriptPanel = ScriptPanel {}
     lookup: ThreadLookup = ThreadLookup {}
     image_job: Option<u64> = .None
@@ -231,6 +232,7 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.overview.brief = value.brief.clone()
             app.files.overview.digest = value.digest.clone()
             app.files.overview.pause = value.dnd_until
+            app.files.overview.quiet_until = if value.held is .Some(.Quiet { until }) { .Some(until) } else { .None }
             if value.brief.is_none() && value.digest.is_none() { app.files.overview.open = false }
             app.files.one_password = value.one_password_available
             if app.files.inbox.selected != .Some(app.files.private_reply.revision) { clear_private(mut app.files.private_reply) }

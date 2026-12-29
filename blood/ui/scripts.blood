@@ -26,6 +26,7 @@ priv struct ScriptPanel {
 
 pub enum ScriptAction {
     Refresh
+    Expand
     Run(str)
     Stop(str)
     Pull
@@ -59,12 +60,13 @@ priv fn script_request(mut app: App, move command: ftll.protocol.RepoCommand) {
 
 priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui.Cmds<Msg>) {
     if rev != app.files.scripts.revision || app.files.scripts.thread != app.thread.value { return }
+    if action is .Expand { app.files.output.expanded = !app.files.output.expanded; return }
     if action is .URL(text) { app.files.scripts.url = text.clone(); return }
     if action is .Parent(text) { app.files.scripts.parent = text.clone(); return }
     if action is .Filter(query) { app.files.scripts.filter = query.clone(); return }
     if action is .Poll {
         app.files.scripts.polling = false
-        if !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "scripts" || sheet.path == "clone")) { return }
+        if script_terminal(app).is_none() && !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && (sheet.path == "scripts" || sheet.path == "clone")) { return }
         if app.files.scripts.choosing || app.files.scripts.init || app.files.scripts.plan.is_some() || !app.files.scripts.note.is_empty() { return }
         let running = if app.files.scripts.cloning {
             for job in app.files.scripts.clones { if job.state == .Running { break true } } else { false }
@@ -161,6 +163,7 @@ priv fn script_action(mut app: App, rev: u64, action: ScriptAction, mut cmds: ui
         app.files.scripts.polling = true
         cmds.after(std.time.millis(1000), .Files(.Script(rev, .Poll)))
     }
+    if action is .Run { cmds.send(.CloseArea(.Sheet)) }
     script_request(mut app, move command)
 }
 
@@ -169,7 +172,10 @@ priv fn script_reply(mut app: App, id: u64, reply: ftll.protocol.Reply) {
     app.files.scripts.pending = .None
     if app.files.scripts.thread != app.thread.value { return }
     match reply {
-        .Repo(.Scripts { scripts }) => app.files.scripts.scripts = .Some(scripts.clone())
+        .Repo(.Scripts { scripts }) => {
+            script_output(mut app, scripts)
+            app.files.scripts.scripts = .Some(scripts.clone())
+        }
         .Repo(.ScriptRun { .. }) => { let thread = app.thread.clone(); script_request(mut app, .ScriptsList { thread }) }
         .Repo(.HostRepos { repos, why }) => {
             app.files.scripts.repos = repos.clone()

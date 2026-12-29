@@ -3,6 +3,7 @@ namespace ftll.ui
 priv struct Overview {
     brief: Option<ftll.protocol.QueueBrief> = .None
     digest: Option<ftll.protocol.QueueDigest> = .None
+    quiet_until: Option<i64> = .None
     pause: Option<i64> = .None
     open: bool = false
     pending: Option<u64> = .None

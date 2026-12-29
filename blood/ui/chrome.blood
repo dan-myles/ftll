@@ -207,6 +207,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
                 }
             }
             if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
+            running_script(app, mut v)
             queue_view(app, mut v)
             transport(app, mut v)
             offline_message(app, mut v)

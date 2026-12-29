@@ -27,6 +27,7 @@ priv struct Desktop {
     store: ftll.client.Store = ftll.client.Store {}
     abandoned: Vec<u64> = []
     threads: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    script_panes: Map<ftll.client.Pane, bool> = Map.new()
     terminals: Map<ftll.protocol.ThreadId, bool> = Map.new()
     watching: Map<ftll.client.Watch, Vec<u64>> = Map.new()
     pages: Vec<Page>

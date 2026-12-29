@@ -48,6 +48,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         desk.watching.clear()
         desk.threads.clear()
         desk.terminals.clear()
+        desk.script_panes.clear()
         for i in 0..desk.pages.len() {
             stop_synth(mut desk.pages[i])
             if desk.established {
@@ -166,6 +167,9 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.problem = ""
         }
         .Problem(reason) => app.problem = reason.clone()
+        .PaneOutput(pane, frame) => if pane.thread == app.thread {
+            ftll.ui.script_frame(mut app, pane.terminal, frame)
+        }
         .Terminal(thread, frame) => {
             if app.thread != thread { return }
             ftll.ui.terminal_frame(mut app, frame)

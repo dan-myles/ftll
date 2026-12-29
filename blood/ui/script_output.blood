@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+// Attach to the script's terminal without creating or closing a shell.
+priv struct ScriptOutput {
+    thread: str = ""
+    run: Option<ftll.protocol.ScriptRun> = .None
+    screen: Option<ui.terminal.PaneState> = .None
+    expanded: bool = false
+}
+
+priv fn script_output(mut app: App, scripts: ftll.protocol.Scripts) {
+    let latest: Option<ftll.protocol.ScriptRun> = .None
+    for run in scripts.runs {
+        if !(run.status is .Running) { continue }
+        if latest is .Some(current) && current.started_at >= run.started_at { continue }
+        latest = .Some(run.clone())
+    }
+    if app.files.output.thread == app.thread.value && app.files.output.run is .Some(old)
+        && latest is .Some(run) && old.terminal == run.terminal && old.started_at == run.started_at { return }
+    app.files.output = ScriptOutput { thread: app.thread.value.clone(), run: move latest }
+}
+
+pub fn script_terminal(app: App) -> Option<ftll.protocol.TerminalId> {
+    if app.files.output.thread == app.thread.value && app.files.output.run is .Some(run) {
+        return .Some(run.terminal.clone())
+    }
+    .None
+}
+
+pub fn script_frame(mut app: App, terminal: ftll.protocol.TerminalId, frame: ftll.protocol.TerminalFrame) {
+    if script_terminal(app) != .Some(terminal.clone()) { return }
+    let pane = std.mem.replace(mut app.files.output.screen, .None) ?? new_pane(app.theme.dark)
+    match frame {
+        .Output(bytes) => feed(mut pane, bytes)
+        .Reset { preamble, .. } => { pane = new_pane(app.theme.dark); feed(mut pane, preamble) }
+        .Resized(size) => if size.valid() { pane.term.resize(size.rows.to_u64(), size.cols.to_u64()) }
+        .Closed | .Exited => { app.files.output = ScriptOutput {}; return }
+    }
+    app.files.output.screen = .Some(move pane)
+}
+
+priv fn script_height(app: App) -> f32 {
+    if script_terminal(app).is_none() { return 0.0 }
+    let lines: f32 = if app.files.output.expanded { 10.0 } else { 4.0 }
+    ftll.design.SIZE_THREAD_TWO + 2.0 * ftll.design.SPACE_X3 + ftll.design.TEXT_CODE.line_height * lines
+}
+
+priv fn running_script(app: App, mut v: ui.View<Msg>) {
+    let output = app.files.output
+    if output.thread != app.thread.value { return }
+    let .Some(run) = output.run else { return }
+    let t = app.theme
+    let rev = app.files.scripts.revision
+    let seconds = if app.now_ms > run.started_at { (app.now_ms - run.started_at) / 1000 } else { 0 }
+    let minutes = seconds / 60
+    let remainder = seconds % 60
+    let mm = if minutes < 10 { "0$minutes" } else { "$minutes" }
+    let ss = if remainder < 10 { "0$remainder" } else { "$remainder" }
+    v.col("running-script", ui.Box { h: .Fixed(script_height(app)) }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.icon(mut v, "live", ftll.design.GLYPH_TERMINAL, t.live)
+            v.col("script", ui.Box { w: .Fill }) { mut v =>
+                ftll.design.label(mut v, t, "name", run.name, ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "elapsed", "$mm:$ss", ftll.design.TEXT_UI, t.ink2)
+            }
+            ftll.design.button(mut v, t, "stop", "Stop", .Files(.Script(rev, .Stop(run.script.clone()))))
+        }
+        let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.BRAND_RADIUS_FIELD, clip_children: true })
+        v.col("output", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X3), style }) { mut v =>
+            if app.files.scripts.scripts is .Some(data) && data.config is .Some(config) && config.script(run.script) is .Some(script) {
+                ftll.design.label(mut v, t, "command", "$ ${script.command}", ftll.design.TEXT_CODE, t.ink2)
+            }
+            if output.screen is .Some(screen) {
+                let rows = screen.term.size().rows
+                let lines: Vec<str> = []
+                for n in 0..rows {
+                    let line = screen.term.row_text(rows - 1 - n)
+                    if !line.trim().is_empty() { lines.push(move line) }
+                    if lines.len() == (if output.expanded { 9 } else { 3 }) { break }
+                }
+                for i in 0..lines.len() {
+                    ftll.design.label(mut v, t, "line-$i", lines[lines.len() - 1 - i], ftll.design.TEXT_CODE, t.ink)
+                }
+            }
+        }
+        v.on_click(.Files(.Script(rev, .Expand)))
+        v.describe_click_label(if output.expanded { "Collapse output" } else { "Show more output" })
+    }
+}
