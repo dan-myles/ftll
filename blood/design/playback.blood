@@ -87,7 +87,7 @@ priv fn play(mut sh: ui.Window, mut scene: ui.Scene<Event>, mut g: Gallery, byte
     }
 }
 
-// Rust's gallery scripts deliver a single keystroke 50 ms after mounting.
+// Gallery scripts deliver a single keystroke 50 ms after mounting.
 priv const KEY_NS: u64 = 50000000
 
 priv fn advance_gallery(mut g: Gallery, elapsed: u64) {

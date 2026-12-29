@@ -436,7 +436,7 @@ pub fn sample_artifact(mut app: App, move pixels: image.Image) {
     app.hub.reader.sample = .Some(move pixels)
 }
 
-// The Rune scene substitutes this chart for the live web view.
+// The scene substitutes this chart for the live web view.
 priv fn sample_monitor(mut v: ui.View<Msg>, t: ftll.design.Theme, height: f32) {
     let bars = std.num.max(40.0,height - 134.0)
     let heights: Vec<f32> = [23.0,42.0,33.0,51.0,39.0,58.0,46.0,52.0,70.0,56.0,80.0,63.0,72.0,88.0,76.0]

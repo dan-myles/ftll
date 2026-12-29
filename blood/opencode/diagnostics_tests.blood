@@ -1,6 +1,6 @@
 namespace ftll.opencode
 
-// The ordered display strings from Rust Session.live. Keep punctuation,
+// Keep the order of live diagnostics, punctuation,
 // Unicode and empty fallbacks intact, including the reason on the last event.
 priv fn displayed(e: ftll.backend.BackendEvent) -> Option<str> {
     match e.kind {

@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-// Rust stores an allowlist of library hosts per device. The open document
+// Each device has its own list of allowed library hosts. The open document
 // gets only the intersection with the URLs it actually names.
 priv const STUDIO_HOSTS: [str; 3] = ["cdnjs.cloudflare.com", "cdn.jsdelivr.net", "unpkg.com"]
 

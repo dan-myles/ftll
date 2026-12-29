@@ -1,6 +1,5 @@
 namespace ftll.opencode
 
-// Recorded by driving the Rust Session.live, interrupted and Mapper.expire.
 // Each token is one input. A cut repeats the durable prefix with the child's
 // read floor installed, as Session.side_event does after a snapshot.
 priv fn fixture_event(token: str, seq: u64) -> std.json.Value fails { Error } {
@@ -149,7 +148,7 @@ test "OpenCode run ownership and call attribution at every durable replay cut" {
         let tokens: Vec<str> = []
         for token in source.split(" ") { tokens.push(token.clone()) }
         for cut in 0..=tokens.len() {
-            // Until claimed there is no child floor. Rust upserts the repeated
+            // Until claimed there is no child floor. Replay upserts the repeated
             // durable item under the same key, then moves that key only once.
             let got = trace_cut(tokens, cut)?
             if source.starts_with("+ c.early expire") && cut == 2 { assert got == expected.replace(loose, "$loose $loose") }

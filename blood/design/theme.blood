@@ -158,7 +158,7 @@ pub struct Theme {
     pub flow_5: ui.Color
 }
 
-// Rune composites the design washes in encoded sRGB. Metal composites in
+// The design specifies washes in encoded sRGB. Metal composites in
 // linear light. Solve for a source colour that gives the same result on the
 // intended ground. Increase alpha only if the solution would leave the gamut.
 priv fn required_alpha(bg: f32, target: f32) -> f32 {

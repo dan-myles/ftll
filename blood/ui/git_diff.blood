@@ -213,7 +213,7 @@ fn PatchReader.find_rows(mut r: PatchReader) {
             if line.kind == .Hunk || line.kind == .Note { continue }
             let raw = s[line.start..line.end]
             let text = std.text.lower(raw)
-            // Keep offsets in the original UTF-8, as in Rune's line search.
+            // Keep offsets in the original UTF-8 during line searches.
             if text.len() != raw.len() { text = raw.clone() }
             let at: u64 = 0
             while at < text.len() {

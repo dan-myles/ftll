@@ -19,9 +19,9 @@ priv fn board_image(mut app: ftll.ui.App, board: Object) -> bool needs { Cocoa }
     false
 }
 
-// Match Rune's input and pixel budgets. ImageIO reads the first frame's
+// ImageIO reads the first frame's
 // dimensions before allocating the bitmap. FTLL's per-file limit is
-// tighter than Rune's 32 MiB encoded image limit.
+// tighter than the 32 MiB encoded image limit.
 priv const IMAGE_INPUT: u64 = 32 * 1024 * 1024
 priv const IMAGE_PIXELS: u64 = 64 * 1024 * 1024
 
