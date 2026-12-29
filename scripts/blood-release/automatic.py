@@ -183,7 +183,14 @@ def exercise(stack, home, builds, missing=False):
         server.visible = False
         if f"pid {new}" not in service("status"):
             raise RuntimeError("Ready PID does not match service")
-        client, stream, current, version = connect(stack, port, data)
+        def recovered():
+            try:
+                return connect(stack, port, data)
+            except ConnectionRefusedError:
+                return None
+        client, stream, current, version = wait_for("Recovered listener", recovered)
+        if ready.read_text().strip() != new or f"pid {new}" not in service("status"):
+            raise RuntimeError("The service restarted again after announcing readiness")
         if current != machine or version != nightly(min(number, 100))[1:]:
             raise RuntimeError("Wrong machine or version after restart")
         wire["wait_for_mirror"](client, stream, 9, "project", project)
