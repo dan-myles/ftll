@@ -160,7 +160,7 @@ priv fn inline_patch(mut m: Message, patch: str) {
     let start: u64 = if index.lines[0].kind == .Hunk && index.lines[0].gap == 0 { 1 } else { 0 }
     let fold = m.blocks.len() + 14
     for n in start..index.lines.len() {
-        if n == start + 14 { m.push(Line { text: "Show ${index.lines.len()-n} more lines", columns: index.lines.len()-n, kind: .Disclosure, expanded: true }) }
+        if n == start + 14 { m.push(Line { text: "Show ${index.lines.len()-n} more lines", columns: index.lines.len()-n, caption: .MoreLines, kind: .Disclosure, expanded: true }) }
         let row = index.lines[n]
         let old = if row.old == 0 { " " } else { "${row.old}" }
         let new = if row.new == 0 { " " } else { "${row.new}" }
