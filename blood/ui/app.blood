@@ -143,6 +143,9 @@ pub enum Msg {
     Dismiss
     Detach(u64)
     CopyAttachment(str)
+    ExpandImage(SentImage)
+    ScaleImage(bool, f32, f32)
+    SaveImage
     CopySent(ftll.protocol.TurnItemId, u32)
     Stop
     Terminal
@@ -329,7 +332,20 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .CopyAttachment(path) => {
             if app.attachments.contains(path) { app.attached.copying = schedule_picture(mut app, .Clipboard, .CopyFile(move path)) }
         }
+        .ExpandImage(key) => expand_image(mut app, key, mut cmds)
+        .ScaleImage(actual, x, y) => {
+            app.sent.viewer.actual = actual
+            app.sent.viewer.x = x
+            app.sent.viewer.y = y
+        }
+        .SaveImage => {
+            if app.sent.viewer.png is .Some(bytes) { let _ = schedule_picture(mut app, .Export, .Export("", bytes.clone())) }
+        }
         .CopySent(item, position) => {
+            if tool_uri(app, SentImage { item: item.clone(), position }) is .Some(uri) {
+                app.attached.copying = schedule_picture(mut app, .Clipboard, .DataImage(move uri))
+                return
+            }
             let command: ftll.protocol.CoreCommand = .AttachmentRead { thread: app.thread.clone(), item, position }
             if request(mut app, move command) { app.attached.copying = app.serial }
         }

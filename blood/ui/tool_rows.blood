@@ -170,11 +170,12 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     let i = first
     while i < end {
         if t.messages[i].reply.is_some() { reply = i }
-        if t.messages[i].blocks[0].fold_end != 0 || t.messages[i].blocks[0].call.is_none() { i += 1; continue }
+        if t.messages[i].blocks.len() != 1 || t.messages[i].blocks[0].fold_end != 0 || t.messages[i].blocks[0].call.is_none() { i += 1; continue }
         let row = i
         let failed = false
         let calls: u64 = 0
         while i < end {
+            if t.messages[i].blocks.len() != 1 { break }
             let .Some(call) = t.messages[i].blocks[0].call else { break }
             failed = failed || call.failed
             if call.operation { calls += 1 }

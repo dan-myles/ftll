@@ -5,6 +5,7 @@ pub enum PictureSource {
     Paste(bool, Vec<u8>)
     CopyFile(str)
     CopyBytes(Vec<u8>)
+    DataImage(str)
     File(str)
     Export(str, Vec<u8>)
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
@@ -18,6 +19,7 @@ pub enum PictureTarget {
     Paste
     Preview
     Sent
+    FullImage
     Clipboard
     File
     Export
@@ -52,7 +54,7 @@ pub struct PictureResult {
 pub fn render_picture(job: PictureJob) -> PictureResult {
     let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
     result.pixels = match job.source {
-        .Paste | .Inspect | .CopyFile | .CopyBytes => { result.problem = "Attachments need a desktop window"; .None }
+        .Paste | .Inspect | .CopyFile | .CopyBytes | .DataImage => { result.problem = "Attachments need a desktop window"; .None }
         .File(encoded) => {
             if encoded.len() <= (ftll.protocol.MAX_IMAGE + 2) / 3 * 4
                 && (try std.enc.base64_decode_vec(encoded, .Standard)) is .Ok(bytes) && bytes.len() <= ftll.protocol.MAX_IMAGE {
@@ -98,6 +100,15 @@ priv fn schedule_picture(mut app: App, target: PictureTarget, move source: Pictu
 
 pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window) needs { ui.WindowHost } {
     match result.target {
+        .FullImage if app.sent.viewer.serial == result.serial => {
+            app.sent.viewer.loading = false
+            if result.pixels is .Some(pixels) {
+                app.sent.viewer.width = pixels.w
+                app.sent.viewer.height = pixels.h
+                app.sent.viewer.art = ftll.design.upload(mut window, pixels)
+                app.sent.viewer.png = result.png.clone()
+            }
+        }
         .Sent if app.sent.serial == result.serial => {
             if std.mem.replace(mut app.sent.pending, .None) is .Some(key) {
                 let art: Option<ftll.design.Art> = if result.pixels is .Some(pixels) { ftll.design.upload(mut window, pixels) } else { .None }

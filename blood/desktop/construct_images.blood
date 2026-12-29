@@ -3,7 +3,7 @@ namespace ftll.desktop
 priv fn pictures(root: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) needs { PngWriter, std.sys.Fs, std.sys.Random } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
-        if job.target is .Sent || job.target is .Preview || job.target is .Paste || job.target is .Clipboard {
+        if job.target is .FullImage || job.target is .Sent || job.target is .Preview || job.target is .Paste || job.target is .Clipboard {
             if ready.send(attachment_picture(root, job)).is_err() { break }
         } else if job.source is .Export(path, bytes) {
             let problem = if save_png(path, bytes) { "" } else { "Could not save this PNG." }
@@ -50,7 +50,7 @@ priv fn lighthouse(mut app: ftll.ui.App) -> bool needs { std.sys.Fs } {
 // Only a path from the native save panel reaches the writer. Validate the
 // remote render before atomically replacing the chosen file.
 priv fn save_png(path: str, bytes: [u8]) -> bool needs { PngWriter } {
-    if path.is_empty() || (try image.png_decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 }, .Libpng)).is_err() { return false }
+    if path.is_empty() || (try image.png_decode(bytes, image.Caps { max_pixels: 32000000 }, .Libpng)).is_err() { return false }
     let pool = PngWriter.pool()
     defer PngWriter.drain(pool)
     provide { std.mem.Arena } {

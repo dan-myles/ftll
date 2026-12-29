@@ -7,6 +7,7 @@ pub struct SentImage {
 }
 
 pub struct SentPreviews {
+    viewer: MessageImage = MessageImage {}
     images: Map<SentImage, Option<ftll.design.Art>> = Map.new()
     pending: Option<SentImage> = .None
     serial: u64 = 0
@@ -23,9 +24,12 @@ pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost
         let end = t.scroll + ui.engine.height_units(t.height)
         while row < t.messages.len() && t.heights.top(row) < end {
             let blocks = t.messages[row].blocks
-            if !blocks.is_empty() && blocks[0].kind == .Files {
-                for i in 0..blocks[0].files.len() {
-                    let file = blocks[0].files[i]
+            // A 224 × 224 RGBA thumbnail takes at most 200704 bytes.
+            for block in blocks {
+                if block.kind != .Files { continue }
+                for i in 0..block.files.len() {
+                    if keys.len() >= 167 { break }
+                    let file = block.files[i]
                     if file.image { keys.push(SentImage { item: file.item.clone(), position: i.to_u32() }) }
                 }
             }
@@ -33,6 +37,10 @@ pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost
         }
     }
     let changed = app.sent.thread != app.thread.value
+    if changed || !(app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "image") {
+        if app.sent.viewer.art is .Some(art) { window.release_image(art.id) }
+        app.sent.viewer = MessageImage {}
+    }
     for key in app.sent.images.keys() {
         if (changed || !keys.contains(key)) && app.sent.images.remove(key) is .Some(.Some(art)) { window.release_image(art.id) }
     }
@@ -43,6 +51,11 @@ pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost
     if app.sent.pending.is_some() { return }
     for key in keys {
         if app.sent.images.contains(key) { continue }
+        if tool_uri(app, key) is .Some(uri) {
+            app.sent.serial = schedule_picture(mut app, .Sent, .DataImage(move uri))
+            app.sent.pending = .Some(key.clone())
+            return
+        }
         let command: ftll.protocol.CoreCommand = .AttachmentRead { thread: app.thread.clone(), item: key.item.clone(), position: key.position }
         app.serial += 1
         let context = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: app.items.len(), serial: app.serial }
@@ -54,6 +67,12 @@ pub fn visible_images(mut app: App, mut window: ui.Window) needs { ui.WindowHost
 }
 
 priv fn sent_result(mut app: App, serial: u64, reply: Option<view ftll.protocol.Reply>) -> bool {
+    if serial != 0 && app.sent.viewer.serial == serial {
+        if reply is .Some(.Core(.Attachment { attachment })) && attachment.mime.starts_with("image/") && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
+            app.sent.viewer.serial = schedule_picture(mut app, .FullImage, .CopyBytes(attachment.data.bytes.clone()))
+        } else { app.sent.viewer.loading = false }
+        return true
+    }
     if app.sent.serial != serial || app.sent.pending.is_none() { return false }
     if reply is .Some(.Core(.Attachment { attachment })) && attachment.mime.starts_with("image/") && attachment.data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
         app.sent.serial = schedule_picture(mut app, .Sent, .CopyBytes(attachment.data.bytes.clone()))

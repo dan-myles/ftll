@@ -1,0 +1,89 @@
+namespace ftll.ui
+
+priv struct MessageImage {
+    serial: u64 = 0
+    loading: bool = false
+    art: Option<ftll.design.Art> = .None
+    width: u32 = 0
+    height: u32 = 0
+    png: Option<Vec<u8>> = .None
+    actual: bool = false
+    x: f32 = 0.5
+    y: f32 = 0.5
+}
+
+priv fn tool_images(mut message: Message, item: ftll.protocol.TurnItemId, images: Vec<ftll.protocol.ImagePart>) {
+    let line = Line { text: "", kind: .Files }
+    for part in images {
+        if !part.mime.starts_with("image/") || !part.uri.starts_with("data:image/") || part.uri.len() > 4194304 { continue }
+        let name = part.name.clone() ?? "Tool image"
+        if !line.text.is_empty() { line.text.push("  ") }
+        line.text.push(name)
+        line.files.push(SentFile { item: item.clone(), name, image: true, uri: part.uri.clone() })
+    }
+    if !line.files.is_empty() { message.push(move line) }
+}
+
+priv fn tool_uri(app: App, key: SentImage) -> Option<str> {
+    let .Some(row) = app.items.lookup(key.item) else { return .None }
+    for block in app.transcript.messages[row].blocks {
+        if block.kind == .Files && key.position.to_u64() < block.files.len() {
+            let file = block.files[key.position.to_u64()]
+            if file.item == key.item && !file.uri.is_empty() { return .Some(file.uri.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn expand_image(mut app: App, key: SentImage, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    if app.sent.thread != app.thread.value || !app.sent.images.contains(key) || app.sent.viewer.serial != 0 { return }
+    let serial = if tool_uri(app, key) is .Some(uri) {
+        schedule_picture(mut app, .FullImage, .DataImage(move uri))
+    } else {
+        if !request(mut app, .AttachmentRead { thread: app.thread.clone(), item: key.item.clone(), position: key.position }) { return }
+        app.serial
+    }
+    app.sent.viewer = MessageImage { serial, loading: true }
+    cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "image" }))
+}
+
+priv fn message_image(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let viewer = app.sent.viewer
+    let width = std.num.min(v.width(), ftll.design.SIZE_PALETTE)
+    let height = (v.height() - 144.0).max(1.0)
+    v.col("image-viewer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.row("controls", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            if viewer.art.is_some() {
+                ftll.design.label(mut v, t, "size", "${viewer.width} × ${viewer.height}", ftll.design.TEXT_CAPTION, t.ink2)
+                ftll.design.button(mut v, t, "scale", if viewer.actual { "Fit" } else { "100%" }, .ScaleImage(!viewer.actual, 0.5, 0.5), ftll.design.Button { tone: .Quiet })
+                if viewer.png.is_some() { ftll.design.button(mut v, t, "save", "Save PNG", .SaveImage, ftll.design.Button { tone: .Quiet }) }
+            }
+            v.spacer("space", .Fill, .Hug)
+            ftll.design.button(mut v, t, "close", "Close", .CloseArea(.Sheet), ftll.design.Button { tone: .Quiet })
+        }
+        let .Some(art) = viewer.art else {
+            ftll.design.heading(mut v, t, "state", if viewer.loading { "Loading image…" } else { "Image unavailable" })
+            return
+        }
+        let actual = viewer.width.to_f32()
+        let w = std.num.min((width - 2.0 * ftll.design.SPACE_X4).max(1.0), height / art.aspect)
+        let fit = if viewer.actual { std.num.min(w, actual) } else { w }
+        let scale = if viewer.actual { actual / fit } else { 1.0 }
+        let x = viewer.x
+        let y = viewer.y
+        let aspect = art.aspect
+        v.col("stage", ui.Box { h: .Fixed(height), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(t.well), clip_children: true }) }) { mut v =>
+            v.image_styled("image", ui.Size.new(fit, fit * aspect), art.id, v.style(ui.Style { scale, anchor_x: x, anchor_y: y }))
+        }
+        if scale > 1.0 {
+            v.on_input { move event =>
+                if event.kind is .Wheel { dx, dy, .. } {
+                    return .Send(.ScaleImage(true, (x + dx / (actual - fit)).clamp(0.0, 1.0),
+                        (y + dy / ((actual - fit) * aspect)).clamp(0.0, 1.0)))
+                }
+                .Pass
+            }
+        }
+    }
+}

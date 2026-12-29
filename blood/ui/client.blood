@@ -260,6 +260,9 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         .TodoList { todos } => todo_message(todos)
         .Usage => return
     }
+    if item.body is .Tool { images, .. } && !images.is_empty() {
+        tool_images(mut message, item.id, images)
+    }
     message.author = !(item.body is .UserMessage || item.body is .Error || item.body is .SystemNotice || item.body is .Compaction)
     if message.author && item.started_at is .Some(ms) && ms > 0 { message.time = turn_time(ms, app.zone_seconds) }
     if item.parent.is_none() {

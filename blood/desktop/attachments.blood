@@ -47,6 +47,12 @@ priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.Pictur
                 _ => result.problem = "Unreadable or larger than 20 MB"
             }
         }
+        .DataImage(uri) => {
+            if uri.len() <= 4194304 && uri.starts_with("data:image/") && (try uri.split_once(";base64,")) is .Ok(parts)
+                && (try std.enc.base64_decode_vec(parts.after, .Standard)) is .Ok(bytes) {
+                attachment_pixels(mut result, bytes)
+            }
+        }
         .CopyBytes(bytes) => attachment_pixels(mut result, bytes)
         _ => result.problem = "Unknown attachment"
     }
@@ -56,6 +62,11 @@ priv fn attachment_picture(root: str, job: ftll.ui.PictureJob) -> ftll.ui.Pictur
 
 priv fn attachment_pixels(mut result: ftll.ui.PictureResult, bytes: [u8]) {
     let .Ok(pixels) = try image.decode(bytes, image.Caps { max_pixels: 32000000 }) else { return }
+    if result.target is .FullImage {
+        result.png = try image.png_encode(pixels)
+        result.pixels = .Some(move pixels)
+        return
+    }
     if result.target is .Clipboard {
         result.png = try image.png_encode(pixels)
         return
