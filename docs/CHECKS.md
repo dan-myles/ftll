@@ -2,7 +2,8 @@
 
 Run `scripts/check.sh` from the root. It uses a temporary home, data directory
 and file keychain. On macOS it checks the wire tags, runs Blood check, lint
-and tests, then builds both programs. On Linux it checks and tests the
+and tests, builds both programs and verifies a local OpenCode reply on each
+side of a service restart. On Linux it checks and tests the
 headless packages. Both paths run the text checks.
 
 For a narrower pass run `blood test ftll.gateway` or `scripts/blood-check.sh`.

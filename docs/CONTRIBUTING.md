@@ -1,7 +1,8 @@
 # Build FTLL
 
 Use Blood 0.0.26, Git and the Xcode command line tools on Apple silicon.
-Install OpenCode 2.4.6 on machines that run agents. Run from the checkout root.
+The full checks also need Python 3 and OpenCode 2.4.6 on PATH. OpenCode runs
+agents and the restart check. Run from the checkout root.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS=3
