@@ -71,7 +71,7 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
                 "visual" => ftll.tools.serve_visual(dir,work,tools)?
                 "provision" => ftll.provision.serve_work(dir,work)?
                 "config" => ftll.loadouts.serve(dir,work.clone(),live)?
-                "secrets" => ftll.loadouts.serve_secrets(dir,work.clone(),live)?
+                "secrets" => ftll.loadouts.serve_secrets(dir,config.name,work.clone(),live)?
                 "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
                 "setup" => ftll.imports.serve_setup(dir,config.name,work.clone(),live)?
                 "scheduler" => ftll.scheduler.serve_work(dir,work,live)?

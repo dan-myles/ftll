@@ -2,8 +2,8 @@
 
 | Rust commander | Blood | Remaining |
 | --- | --- | --- |
-| secrets.rs | secrets.blood, commands.blood | previous helper host |
-| secrets/delivery.rs | delivery.blood, revisions.blood | build integration. An interrupted rotation requires an explicit unconditional set |
+| secrets.rs | secrets.blood, commands.blood | Cross-version helper history verified in both directions. Overview reads preserve the previous host until use |
+| secrets/delivery.rs | delivery.blood, revisions.blood | Build delivery rechecks the active host, scope and cancellation under the receipt write lock. An interrupted rotation requires an explicit unconditional set |
 | secrets/tool.rs | agent.blood, tool.blood resolve thread identity, approve and dispatch once | approval polls while pending |
 | loadout/seal.rs | seal.blood, migrate.blood | registered in ftll.cli |
 

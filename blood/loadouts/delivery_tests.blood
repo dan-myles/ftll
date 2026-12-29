@@ -15,16 +15,28 @@ test "agent secret policy, claims and receipts survive retry without plaintext" 
         let first = ftll.vaults.change(db,vault,"create","KEY",.None,.Create { scope, value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
         let again = ftll.vaults.change(db,vault,"create","KEY",.None,.Remove,2)?
         assert first == again
-        let who = ftll.protocol.secret.Use { at_: 3,machine: "two",kind: "worker",action: "build" }
+        db.batch(r#"CREATE TABLE builds(id TEXT,host TEXT,thread TEXT,project TEXT,state TEXT,json TEXT);
+            INSERT INTO builds VALUES('task','one','t','p','running','{"cancelling":true}');"#)?
+        let who = ftll.protocol.secret.Use { at_: 3,machine: "one",kind: "worker",action: "build",
+            thread: .Some(ftll.protocol.ThreadId { value: "t" }),project: .Some(ftll.protocol.ProjectId { value: "p" }) }
         let vars: Map<str,str> = Map.new()
         vars.insert("TOKEN","secret:KEY")
-        let denied: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"run",vars)
+        let cancelled: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"build/task",vars)
+        assert cancelled.is_none()
+        db.batch("UPDATE builds SET json='{}'")?
+        who.machine = "two"
+        let moved: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"build/task",vars)
+        assert moved.is_none()
+        db.batch("UPDATE builds SET host='two'")?
+        let denied: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"build/task",vars)
         assert denied.is_none()
         who.machine = "one"
-        let env = ftll.vaults.dispatch(db,vault,who,"run",vars)?
+        db.batch("UPDATE builds SET host='one'")?
+        let env = ftll.vaults.dispatch(db,vault,who,"build/task",vars)?
         ftll.vaults.clear_environment(move env)
-        let duplicate: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"run",vars)
+        let duplicate: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"build/task",vars)
         assert duplicate.is_none()
+        who.action = "run"
         let _ = ftll.vaults.change(db,vault,"narrow","KEY",.Some(1),.Scope(ftll.protocol.secret.Scope { machines: ["two"] }),4)?
         let stale: Option<str> = try ftll.vaults.change(db,vault,"delete","KEY",.Some(1),.Remove,5)
         assert stale.is_none()

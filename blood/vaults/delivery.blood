@@ -44,6 +44,16 @@ pub fn dispatch(db: ftll.store.Db, vault: ftll.secrets.Vault, who: ftll.protocol
     let names: Set<str> = Set.new()
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
+    if who.action == "build" {
+        let .Some(thread) = who.thread else { fail ftll.secrets.Error.Denied }
+        let .Some(project) = who.project else { fail ftll.secrets.Error.Denied }
+        let .Ok(id) = try std.text.strip_prefix(request,"build/") else { fail ftll.secrets.Error.Denied }
+        let active = "SELECT EXISTS(SELECT 1 FROM builds WHERE id=?1 AND host=?2 AND thread=?3 AND project=?4
+            AND state IN ('syncing','running') AND coalesce(json_extract(json,'$.cancelling'),0)=0)"
+        if db.integer(active,[.Text(id.clone()),.Text(who.machine.clone()),.Text(thread.value.clone()),.Text(project.value.clone())])? != 1 {
+            fail ftll.secrets.Error.Denied
+        }
+    }
     if db.execute("INSERT OR IGNORE INTO secret_dispatch(request,at) VALUES (?1,?2)",[.Text(request.clone()),.Integer(who.at_)])? == 0 {
         fail ftll.secrets.Error.Conflict
     }

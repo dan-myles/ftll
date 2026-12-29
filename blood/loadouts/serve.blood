@@ -82,10 +82,10 @@ pub fn after_edit(dir: str, before: u64, link: Option<view ftll.construct.Live>)
     if pushed.is_none() { return }
 }
 
-pub fn serve_secrets(dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
+pub fn serve_secrets(dir: str, host: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { Host } fails { ftll.construct.Rejected } {
     let before = before_edit(dir)?
-    let reply = ftll.vaults.handle_at(dir,move work)?
+    let reply = ftll.vaults.handle_at(dir,host,move work)?
     after_edit(dir,before,link)?
     move reply
 }
