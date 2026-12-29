@@ -18,9 +18,9 @@ pub fn claim_automation(db: ftll.store.Db, fire: AutomationClaim, now: i64) -> b
     true
 }
 
-pub fn claim_change(db: ftll.store.Db, id: str, actor: str, origin: str, reason: str, context: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+pub fn claim_change(db: ftll.store.Db, id: str, actor: ftll.protocol.ThreadId, origin: str, reason: str, context: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let key = "$id/on/$origin"
-    if db.integer("SELECT EXISTS(SELECT 1 FROM automation_fires WHERE key=?1 OR (automation=?2 AND thread=?3))", [.Text(key.clone()),.Text(id.clone()),.Text(actor.clone())])? != 0 { return }
+    if db.integer("SELECT EXISTS(SELECT 1 FROM automation_fires WHERE key=?1 OR (automation=?2 AND thread=?3))", [.Text(key.clone()),.Text(id.clone()),.Text(actor.value.clone())])? != 0 { return }
     if db.integer("SELECT count(*) FROM automation_fires WHERE automation=? AND at>? AND key LIKE ?", [.Text(id.clone()),.Integer(std.i64.saturating_sub(now,3600000)),.Text("$id/on/%")])? >= 30 {
         let _ = db.execute("UPDATE automations SET paused=1,updated=? WHERE id=?", [.Integer(now),.Text(id.clone())])?
         append_event(db, now, std.json.encode(ftll.protocol.automation.Event.Paused { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, reason: "it fired 30 times in an hour" }))?
@@ -31,7 +31,7 @@ pub fn claim_change(db: ftll.store.Db, id: str, actor: str, origin: str, reason:
 
 priv fn board_fire(db: ftll.store.Db, change: BoardChange, index: u64, seq: u64, state: str, reason: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     if db.integer("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='automations')",[])? == 0 { return }
-    let actor = match change.actor { .Agent { thread,.. } => thread.value.clone(), _ => "" }
+    let actor = match change.actor { .Agent { thread,.. } => thread.clone(), _ => ftll.protocol.ThreadId { value: "" } }
     let origin = "board/${change.request}/$index"
     let context = "$reason (task #$seq on the Board)."
     for row in db.query("SELECT id,trigger FROM automations WHERE project=? AND kind='task_changed' AND paused=0",[.Text(change.project.value.clone())])? {

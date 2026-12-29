@@ -20,8 +20,8 @@ test "memory changes preserve open requests, refuse symlinks and reconcile inter
             _ => ?
         }
         assert denied
-        write_memory_disk(dir, "p", "MEMORY.md", "uncommitted")?
-        write_memory_disk(dir, "p", "topics/lost.md", "uncommitted")?
+        write_memory_disk(dir, MemoryComponent { name: "p" }, "MEMORY.md", "uncommitted")?
+        write_memory_disk(dir, MemoryComponent { name: "p" }, "topics/lost.md", "uncommitted")?
         reconcile_memory(db, dir)?
         assert std.sys.Fs.read_text("$root/MEMORY.md")? == original
         assert !std.sys.Fs.exists("$root/topics/lost.md")?

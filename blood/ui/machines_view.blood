@@ -296,7 +296,7 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
         v.row("client-${d.id.value}", ui.Box { align: .Center }) { mut v =>
             ftll.design.row(mut v, t, "name", d.name, ftll.design.Row { glyph: ftll.design.GLYPH_LAPTOP, detail: if d.links == 0 { t.word("Client · Offline") } else if d.links == 1 { t.word("Client · 1 link") } else { if t.language == .Spanish { "Cliente · Enlaces: ${d.links}" } else { "Client · ${d.links} links" } } })
             if f.admin && f.you != .Some(d.id.clone()) {
-                ask_machine(mut v, t, "disconnect", t.word("Disconnect"), if t.language == .Spanish { "¿Desconectar ${d.name}?" } else { "Disconnect ${d.name}?" }, t.word("This revokes access. The client must pair again to reconnect."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+                ask_machine(mut v, t, "disconnect", t.word("Disconnect"), MachineChange { title: if t.language == .Spanish { "¿Desconectar ${d.name}?" } else { "Disconnect ${d.name}?" }, detail: t.word("This revokes access. The client must pair again to reconnect."), command: .Machine(.DeviceRevoke { device: d.id.clone() }) })
             }
         }
     }
@@ -442,7 +442,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
                 let finding = report.findings[i]
                 ftll.design.paragraph(mut v, t, "result-$i", finding.sentence, if finding.verdict == .Fail { t.failure } else { t.ink2 })
                 if f.admin && finding.fix is .Some(.InstallOpencode { version }) {
-                    ask_machine(mut v, t, "fix-$i", t.word("Install OpenCode"), if t.language == .Spanish { "¿Instalar OpenCode $version?" } else { "Install OpenCode $version?" }, if t.language == .Spanish { "FTLL instalará esta versión en $name." } else { "FTLL will install this version on $name." }, .Update(.Opencode { machine: m.id.clone(), version: version.clone() }))
+                    ask_machine(mut v, t, "fix-$i", t.word("Install OpenCode"), MachineChange { title: if t.language == .Spanish { "¿Instalar OpenCode $version?" } else { "Install OpenCode $version?" }, detail: if t.language == .Spanish { "FTLL instalará esta versión en $name." } else { "FTLL will install this version on $name." }, command: .Update(.Opencode { machine: m.id.clone(), version: version.clone() }) })
                 }
             }
         }
@@ -453,16 +453,16 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     if !f.admin { return }
     if m.diverged.is_some() {
-        ask_machine(mut v, t, "remirror", t.word("Rebuild mirror"), if t.language == .Spanish { "¿Reconstruir la réplica de $name?" } else { "Rebuild the mirror for $name?" }, t.word("The Construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), .Machine(.Remirror { machine: m.id.clone() }))
+        ask_machine(mut v, t, "remirror", t.word("Rebuild mirror"), MachineChange { title: if t.language == .Spanish { "¿Reconstruir la réplica de $name?" } else { "Rebuild the mirror for $name?" }, detail: t.word("The Construct will replace its copy with the log on this machine. Any history found only in the mirror will be lost."), command: .Machine(.Remirror { machine: m.id.clone() }) })
     }
     if online && !home && f.software is .Some(software) && ftll.protocol.build_of(software) is .Some(wanted) && ftll.protocol.build_of(m.software) is .Some(have) && wanted != have {
-        ask_machine(mut v, t, "upgrade", t.word("Update machine"), if t.language == .Spanish { "¿Actualizar $name?" } else { "Update $name?" }, t.word("FTLL will copy the Construct’s build to this machine and restart its agent. Active connections may drop."), .Update(.Machine { machine: m.id.clone() }))
+        ask_machine(mut v, t, "upgrade", t.word("Update machine"), MachineChange { title: if t.language == .Spanish { "¿Actualizar $name?" } else { "Update $name?" }, detail: t.word("FTLL will copy the Construct’s build to this machine and restart its agent. Active connections may drop."), command: .Update(.Machine { machine: m.id.clone() }) })
     }
     if can_transfer(app, f, app.thread, m.id) && app.side.list.index.lookup(app.thread) is .Some(index) {
         let thread = app.side.list.rows[index].data
         let interrupt = thread.status.is_running() || app.run.is_some()
         let warning = if interrupt { t.word("This interrupts the current run before transferring the thread.") } else { t.word("The thread will pause while FTLL transfers it.") }
-        ask_machine(mut v, t, "move", t.word("Move current thread"), if t.language == .Spanish { "¿Mover «${thread.title}» a $name?" } else { "Move “${thread.title}” to $name?" }, if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, la nueva máquina continuará desde un resumen." } else { "$warning If the session cannot travel, the new machine continues from a brief." }, .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone(), interrupt }))
+        ask_machine(mut v, t, "move", t.word("Move current thread"), MachineChange { title: if t.language == .Spanish { "¿Mover «${thread.title}» a $name?" } else { "Move “${thread.title}” to $name?" }, detail: if t.language == .Spanish { "$warning Si la sesión no se puede trasladar, la nueva máquina continuará desde un resumen." } else { "$warning If the session cannot travel, the new machine continues from a brief." }, command: .Transfer(.Move { thread: thread.id.clone(), to: m.id.clone(), interrupt }) })
     }
     let heading = false
     for row in app.side.list.rows {
@@ -484,7 +484,7 @@ priv fn machine_details(app: App, f: ftll.protocol.machine.Fleet, entry: ftll.pr
     }
     for d in f.devices {
         if d.role == .Satellite && d.name == m.name && d.status == .Active {
-            ask_machine(mut v, t, "disconnect", t.word("Disconnect"), if t.language == .Spanish { "¿Desconectar $name?" } else { "Disconnect $name?" }, t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+            ask_machine(mut v, t, "disconnect", t.word("Disconnect"), MachineChange { title: if t.language == .Spanish { "¿Desconectar $name?" } else { "Disconnect $name?" }, detail: t.word("This machine must pair again to reconnect. Its threads stay readable here. Files remain on the machine."), command: .Machine(.DeviceRevoke { device: d.id.clone() }) })
             break
         }
     }

@@ -127,13 +127,13 @@ priv fn rental_view(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                         machine_button(mut v,t,"progress",t.word("View setup"),.SetupProgress(vm.id.clone()))
                     } else if vm.op.is_none() {
                         if state == "running" {
-                            ask_machine(mut v, t, "drain", t.word("Drain and stop"), if t.language == .Spanish { "¿Dejar que $name termine el trabajo?" } else { "Drain $name?" }, t.word("New work stops now. Charges continue until existing work finishes and the machine stops."), .Provision(.Drain { id: vm.id.clone(), then: .Stop }))
-                            ask_machine(mut v, t, "now", t.word("Stop now"), if t.language == .Spanish { "¿Detener $name ahora?" } else { "Stop $name now?" }, t.word("Running work will be interrupted. The disk is kept and may still incur charges."), .Provision(.Stop { id: vm.id.clone() }))
+                            ask_machine(mut v, t, "drain", t.word("Drain and stop"), MachineChange { title: if t.language == .Spanish { "¿Dejar que $name termine el trabajo?" } else { "Drain $name?" }, detail: t.word("New work stops now. Charges continue until existing work finishes and the machine stops."), command: .Provision(.Drain { id: vm.id.clone(), then: .Stop }) })
+                            ask_machine(mut v, t, "now", t.word("Stop now"), MachineChange { title: if t.language == .Spanish { "¿Detener $name ahora?" } else { "Stop $name now?" }, detail: t.word("Running work will be interrupted. The disk is kept and may still incur charges."), command: .Provision(.Stop { id: vm.id.clone() }) })
                         } else if state == "stopped" {
-                            ask_machine(mut v, t, "resume", t.word("Resume"), if t.language == .Spanish { "¿Reanudar $name?" } else { "Resume $name?" }, t.word("This starts the machine and resumes provider charges."), .Provision(.Resume { id: vm.id.clone() }))
+                            ask_machine(mut v, t, "resume", t.word("Resume"), MachineChange { title: if t.language == .Spanish { "¿Reanudar $name?" } else { "Resume $name?" }, detail: t.word("This starts the machine and resumes provider charges."), command: .Provision(.Resume { id: vm.id.clone() }) })
                             machine_button(mut v,t,"delete",t.word("Delete"),.Ask(delete_rental(vm)))
                         }
-                        if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), if t.language == .Spanish { "¿Reintentar la configuración de $name?" } else { "Retry setup for $name?" }, t.word("Retrying may restart billable work."), .Provision(.Retry { id: vm.id.clone() })) }
+                        if vm.error.is_some() { ask_machine(mut v, t, "retry", t.word("Retry"), MachineChange { title: if t.language == .Spanish { "¿Reintentar la configuración de $name?" } else { "Retry setup for $name?" }, detail: t.word("Retrying may restart billable work."), command: .Provision(.Retry { id: vm.id.clone() }) }) }
                     }
                 }
             }

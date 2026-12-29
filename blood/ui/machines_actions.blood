@@ -1,14 +1,14 @@
 namespace ftll.ui
 
-priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, title: str, detail: str, move command: ftll.protocol.Command) {
-    let action = match command {
+priv fn ask_machine(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, label: str, move change: MachineChange) {
+    change.action = match change.command {
         .Update(.Fleet { .. }) => t.word("Update fleet")
         .Machine(.DeviceApprove { .. }) => t.word("They match, let it in")
         .Build(.Cancel { .. }) => t.word("Cancel build")
         _ => label.clone()
     }
-    let tone: ftll.design.Tone = if command is .Machine(.DeviceApprove) { .Primary } else if key == "deny" { .Quiet } else { .Secondary }
-    ftll.design.button(mut v,t,key,label,.Machines(.Ask(MachineChange { action, title: title.clone(), detail: detail.clone(), command: move command })),ftll.design.Button { tone })
+    let tone: ftll.design.Tone = if change.command is .Machine(.DeviceApprove) { .Primary } else if key == "deny" { .Quiet } else { .Secondary }
+    ftll.design.button(mut v,t,key,label,.Machines(.Ask(move change)),ftll.design.Button { tone })
 }
 
 priv fn update_progress(t: ftll.design.Theme, progress: ftll.protocol.UpdateProgress) -> str {
@@ -190,7 +190,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                             }
                         }
                         if m.progress is .Failed && f.admin {
-                            ask_machine(mut v, t, "retry-$i", t.word("Retry"), if t.language == .Spanish { "¿Reintentar en ${m.name}?" } else { "Retry on ${m.name}?" }, if t.language == .Spanish { "Se reintentará la actualización a ${plan.version}. La máquina puede reiniciarse." } else { "This retries the update to ${plan.version}. The target may restart." }, .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }))
+                            ask_machine(mut v, t, "retry-$i", t.word("Retry"), MachineChange { title: if t.language == .Spanish { "¿Reintentar en ${m.name}?" } else { "Retry on ${m.name}?" }, detail: if t.language == .Spanish { "Se reintentará la actualización a ${plan.version}. La máquina puede reiniciarse." } else { "This retries the update to ${plan.version}. The target may restart." }, command: .Update(.Retry { version: plan.version.clone(), target: m.target.clone(), attempt: m.attempt }) })
                         }
                     }
                 }
@@ -200,7 +200,7 @@ priv fn machine_actions(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View
                 }
                 if status.available is .Some(update) && f.admin && status.fleet.is_none() && status.unsupported.is_none() {
                     ftll.design.paragraph(mut v, t, "notes", update.notes, t.ink2)
-                    ask_machine(mut v, t, "install", t.word("Review update"), if t.language == .Spanish { "¿Actualizar la flota a ${update.version}?" } else { "Update fleet to ${update.version}?" }, t.word("This updates the Construct and participating machines. Connections may drop as they restart."), .Update(.Fleet { version: update.version.clone() }))
+                    ask_machine(mut v, t, "install", t.word("Review update"), MachineChange { title: if t.language == .Spanish { "¿Actualizar la flota a ${update.version}?" } else { "Update fleet to ${update.version}?" }, detail: t.word("This updates the Construct and participating machines. Connections may drop as they restart."), command: .Update(.Fleet { version: update.version.clone() }) })
                 }
             }
         }
@@ -218,11 +218,11 @@ priv fn pending_machines(f: ftll.protocol.machine.Fleet, t: ftll.design.Theme, m
                 ftll.design.label(mut v,t,"name",d.name,ftll.design.TEXT_UI_STRONG,t.ink)
                 if v.width() > 860.0 { ftll.design.label(mut v,t,"role",if d.role == .Satellite { t.word("Wants to join as a machine") } else { t.word("Wants to connect as a client") },ftll.design.TEXT_UI,t.ink2) }
                 v.spacer("fill",.Fill,.Hug)
-                ask_machine(mut v, t, "deny", t.word("Deny"), if t.language == .Spanish { "¿Rechazar a ${d.name}?" } else { "Deny ${d.name}?" }, t.word("This cancels the pairing request."), .Machine(.DeviceRevoke { device: d.id.clone() }))
+                ask_machine(mut v, t, "deny", t.word("Deny"), MachineChange { title: if t.language == .Spanish { "¿Rechazar a ${d.name}?" } else { "Deny ${d.name}?" }, detail: t.word("This cancels the pairing request."), command: .Machine(.DeviceRevoke { device: d.id.clone() }) })
                 if d.phrase is .Some(words) && !words.is_empty() {
                     let scopes = [scope.name() for scope in d.scopes]
                     let access = if scopes.is_empty() { if d.role == .Satellite { t.word("This satellite will join your fleet.") } else { t.word("This client will connect to the Construct.") } } else { "Requested access · ${std.text.join(scopes,", ")}." }
-                    ask_machine(mut v, t, "allow", t.word("Compare phrase"), if t.language == .Spanish { "¿Permitir que se una ${d.name}?" } else { "Let ${d.name} join?" }, if t.language == .Spanish { "Compara estas seis palabras con las de ${d.name}. Aprueba solo si coinciden en este orden. $access" } else { "Compare these six words with ${d.name}. Only approve if they match in this order. $access" }, .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }))
+                    ask_machine(mut v, t, "allow", t.word("Compare phrase"), MachineChange { title: if t.language == .Spanish { "¿Permitir que se una ${d.name}?" } else { "Let ${d.name} join?" }, detail: if t.language == .Spanish { "Compara estas seis palabras con las de ${d.name}. Aprueba solo si coinciden en este orden. $access" } else { "Compare these six words with ${d.name}. Only approve if they match in this order. $access" }, command: .Machine(.DeviceApprove { device: d.id.clone(), scopes: .Some(d.scopes.clone()) }) })
                 }
             }
             if d.phrase is .Some(words) { ftll.design.phrase(mut v,t,"words",words) }

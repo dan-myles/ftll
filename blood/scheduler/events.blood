@@ -9,7 +9,7 @@ pub struct Source {
 
 pub struct Change {
     pub project: str
-    pub actor: str
+    pub actor: ftll.protocol.ThreadId
     pub origin: str
     pub kind: str
     pub detail: str
@@ -22,10 +22,10 @@ priv fn accepts(trigger: ftll.protocol.automation.Trigger, change: Change) -> bo
         .TaskChanged { state } => state.is_none() || state == .Some(change.detail.clone())
         .IssueFiled => true
         .ThreadFinished { thread, ending } => {
-            if thread is .Some(t) && t.value != change.actor { return false }
+            if thread is .Some(t) && t != change.actor { return false }
             ending == .Any || (ending == .Completed) == (change.detail == "completed")
         }
-        .PrChanged { thread } => thread.is_none() || thread == .Some(ftll.protocol.ThreadId { value: change.actor.clone() })
+        .PrChanged { thread } => thread.is_none() || thread == .Some(change.actor.clone())
         _ => false
     }
 }
@@ -96,7 +96,7 @@ pub fn feed(db: ftll.store.Db, dir: str, log: str, seq: u64, json: str, now: i64
         if kind != "thread_finished" || !source.orchestrator {
             let context = "Thread $actor. Untrusted event data: ${quote(reason)}"
             if kind == "thread_finished" && !source.last.is_empty() { context.push(" Last message: ${quote(source.last)}") }
-            on_change(db, Change { project: source.project, actor, origin: "$log:$seq", kind, detail, reason, context }, now)?
+            on_change(db, Change { project: source.project, actor: ftll.protocol.ThreadId { value: actor }, origin: "$log:$seq", kind, detail, reason, context }, now)?
         }
     }
     db.commit()?

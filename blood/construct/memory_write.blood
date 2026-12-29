@@ -226,7 +226,7 @@ priv fn apply_memory(db: ftll.store.Db, dir: str, request: str, command: ftll.pr
         let component = memory_component(project)?
         write_memory_disk(dir, component, change.path, change.text)?
         errdefer {
-            if change.revision == 0 { std.sys.Fs.remove("$dir/projects/$component/memory/${change.path}") ?? () }
+            if change.revision == 0 { std.sys.Fs.remove("$dir/projects/${component.name}/memory/${change.path}") ?? () }
             else { write_memory_disk(dir, component, change.path, change.previous) ?? () }
         }
         db.commit()?

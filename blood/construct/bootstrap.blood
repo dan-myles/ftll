@@ -151,7 +151,7 @@ pub fn bootstrap_project(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, i
     let written: u64 = 0
     errdefer {
         for i in 0..written {
-            if files[i].revision == 0 { std.sys.Fs.remove("$dir/projects/$component/memory/${files[i].path}") ?? () }
+            if files[i].revision == 0 { std.sys.Fs.remove("$dir/projects/${component.name}/memory/${files[i].path}") ?? () }
             else { write_memory_disk(dir, component, files[i].path, files[i].previous) ?? () }
         }
     }

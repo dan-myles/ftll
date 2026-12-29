@@ -64,7 +64,7 @@ priv fn activity_page(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<M
                     if c.reason is .Some(reason) { ftll.design.paragraph(mut v,t,"issue-${c.key}",reason,t.failure) }
                     if c.key != "simlock" && c.key != "baku" { continue }
                     let tool: ftll.protocol.fleet.Tool = if c.key == "simlock" { .Simlock } else { .Baku }
-                    ask_machine(mut v, t, c.key, if t.language == .Spanish { "Instalar ${c.key}" } else { "Install ${c.key}" }, if t.language == .Spanish { "¿Instalar ${c.key} en ${m.display_name()}?" } else { "Install ${c.key} on ${m.display_name()}?" }, t.word("FTLL will download and run the installer on this machine."), .Fleet(.Setup { machine: m.id.clone(), tool }))
+                    ask_machine(mut v, t, c.key, if t.language == .Spanish { "Instalar ${c.key}" } else { "Install ${c.key}" }, MachineChange { title: if t.language == .Spanish { "¿Instalar ${c.key} en ${m.display_name()}?" } else { "Install ${c.key} on ${m.display_name()}?" }, detail: t.word("FTLL will download and run the installer on this machine."), command: .Fleet(.Setup { machine: m.id.clone(), tool }) })
                 }
             }
         }
@@ -158,7 +158,7 @@ priv fn build_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.fl
             ftll.design.rule(mut v,t,"after-log")
             v.row("actions",ui.Box { justify: .End,gap: 8.0 }) { mut v =>
                 if !b.state.is_done() && !(b.cancelling ?? false) {
-                    ask_machine(mut v,t,"stop",t.word("Stop build"),t.word("Cancel this build?"),b.command,.Build(.Cancel { build: b.id.clone() }))
+                    ask_machine(mut v, t, "stop", t.word("Stop build"), MachineChange { title: t.word("Cancel this build?"), detail: b.command.clone(), command: .Build(.Cancel { build: b.id.clone() }) })
                 }
                 ftll.design.button(mut v,t,"open",if t.language == .Spanish { "Abrir registro completo" } else { "Open full log" },.Machines(.ExpandBuild(b.id.clone())),ftll.design.Button { tone: .Primary })
             }
@@ -209,7 +209,7 @@ priv fn device_list(app: App, f: ftll.protocol.machine.Fleet, a: ftll.protocol.f
 }
 
 priv fn release_device(mut v: ui.View<Msg>, t: ftll.design.Theme, lease: ftll.protocol.fleet.Lease) {
-    ask_machine(mut v,t,"release",t.word("Release"),if t.language == .Spanish { "¿Liberar ${lease.model}?" } else { "Release ${lease.model}?" },t.word("This ends the lease and disconnects the device from its thread."),.Fleet(.Release { lease: lease.id.clone() }))
+    ask_machine(mut v, t, "release", t.word("Release"), MachineChange { title: if t.language == .Spanish { "¿Liberar ${lease.model}?" } else { "Release ${lease.model}?" }, detail: t.word("This ends the lease and disconnects the device from its thread."), command: .Fleet(.Release { lease: lease.id.clone() }) })
 }
 
 priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protocol.fleet.Lease, focus: bool, mut v: ui.View<Msg>) {
