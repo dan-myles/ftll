@@ -31,6 +31,12 @@ priv fn outgoing(raw: str) -> Vec<ftll.protocol.OutgoingCommit> {
 }
 
 pub fn preview(dir: str) -> ftll.protocol.PushPreview needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    let (range, _) = reviewed_range(dir)?
+    range
+}
+
+priv fn reviewed_range(dir: str) -> (ftll.protocol.PushPreview, str)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let state = status(dir, false, 0)
     let .Some(source) = state.branch else { fail .Invalid }
     let .Some(name) = state.remote else { fail .Invalid }
@@ -52,11 +58,11 @@ pub fn preview(dir: str) -> ftll.protocol.PushPreview needs { std.sys.Process, s
     let range = if base.is_empty() { head.clone() } else { "$base..$head" }
     if base.is_empty() { base = read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim() }
     let n = count(read(dir, ["rev-list", "--count", range.clone(), "--"])?.trim())
-    let names = read(dir, ["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base, head, "--"])?
+    let names = read(dir, ["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base, head.clone(), "--"])?
     let files: u32 = 0
     for i in 0..names.len() { if names.byte(i) == 0 { files += 1 } }
     let commits = outgoing(read(dir, ["log", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--shortstat",
         "--diff-merges=first-parent", "--format=%x00%h%x00%an%x00%s%x00", "-20", range, "--"])?.clone())
     if commits.len() != std.num.min(n.to_u64(), 20) { fail .Invalid }
-    ftll.protocol.PushPreview { source: source.clone(), destination, count: n, files, commits, digest }
+    (ftll.protocol.PushPreview { source: source.clone(), destination, count: n, files, commits, digest }, head)
 }

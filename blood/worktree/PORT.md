@@ -1,6 +1,6 @@
 # Git services
 
-Run on blocking workers with a trusted repository directory. Pass canonical absolute paths only. Each process pins its working directory through spawn. Keep project identity stable across multi-command operations. Satellite core: own workspace locks, resolve projects, persist approvals and call authorize before combined actions.
+Run on blocking workers with a trusted repository directory. Pass canonical absolute paths only. Each process pins its working directory through spawn. Keep project identity stable across multi-command operations. Satellite core: own workspace locks, resolve projects, persist approvals and keep GitActionDone even when a later step fails.
 
 | Rust satellite source | Blood and remaining work |
 | --- | --- |
@@ -11,7 +11,7 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/checkpoint.rs | changes.blood captures a private index and history.blood pins a tree. Satellite core: checkpoints by event and run. |
 | git/selection.rs | selection.blood and changes.blood check literal paths and construct selected trees. Satellite core: validate selections against a current plan. |
 | git/restore.rs | restore.blood plans one checkout and restores or deletes paths. exchange.blood stages complete grouped worktrees, checks both snapshots and exchanges roots atomically. Reverse the pair for undo. Satellite core: journal and recovery. |
-| git/actions.rs | changes.blood and hooks.blood commit and push. Missing combined action orchestration. Satellite core: generated messages and approvals. |
+| git/actions.rs | actions.blood runs combined actions with approval before staging, revalidation after commit and pinned push previews. Satellite core: generate messages, store approvals and resume run_steps, transmit Publish and resolve or create Open requests through the selected forge before linking. |
 | git/hooks.rs | hooks.blood previews, fingerprints, validates and runs reviewed hooks. Satellite core: approval persistence. |
 | git/workspace.rs | run.blood and workspace.blood validate and manage worktrees with request markers. checkout_pr fetches GitHub and GitLab refs or verifies the Construct tip against the reviewed head. |
 | git/group.rs | group.blood validates grouped checkpoint identity. create_group.blood records request intent and validates nested linked checkouts on retry. Satellite core: ordered locks and ownership. |

@@ -66,5 +66,16 @@ test "push approvals bind the destination, current hook bytes and configured com
         assert read("$base/upstream", ["log", "-1", "--format=%s", "main"])?.trim() == "Remembered"
         std.sys.write_text(path, "#!/bin/sh\nexit 1\n")?
         assert !authorize(inspect(dir, id, .None, "origin/main")?, .None, remembered)?
+        let steps = Steps { action: .CommitPush, project: id.clone(), thread: ftll.protocol.ThreadId { value: "thread" },
+            managed: false, message: ftll.protocol.GitMessage { commit: .Some(ftll.protocol.CommitMessage { subject: "Reviewed" }) } }
+        std.sys.write_text("$dir/file", "pending")?
+        let done = ftll.protocol.GitActionDone {}
+        let before = revision(dir, "HEAD")?
+        let .Review(hooks) = run_steps(dir, steps, mut done)? else { assert false; return }
+        assert revision(dir, "HEAD")? == before && read(dir, ["diff", "--cached", "--name-only"])?.is_empty()
+        steps.approval = .Some(ftll.protocol.HookApproval { digest: hooks.digest.clone(), choice: .Skip })
+        assert run_steps(dir, steps, mut done)? is .Complete
+        assert done.pushed == .Some("origin/main") && done.commit.is_some()
+        assert revision(dir, "@{u}")? == revision(dir, "HEAD")?
     }
 }

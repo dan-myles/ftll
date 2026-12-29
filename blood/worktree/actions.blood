@@ -1,0 +1,111 @@
+namespace ftll.worktree
+
+pub struct Steps {
+    pub action: ftll.protocol.GitAction,
+    pub project: ftll.protocol.ProjectId,
+    pub thread: ftll.protocol.ThreadId,
+    pub message: ftll.protocol.GitMessage,
+    pub managed: bool,
+    pub selection: Option<Vec<str>> = .None,
+    pub reviewed: Option<str> = .None,
+    pub approval: Option<ftll.protocol.HookApproval> = .None,
+    pub remembered: Set<str> = Set.new(),
+}
+
+pub enum Next {
+    Review(ftll.protocol.PushHooks),
+    Publish(Publication, Option<NewPull>),
+    Open(NewPull),
+    Complete,
+}
+
+priv fn destination(state: ftll.protocol.GitStatus) -> (str, str) fails { Error } {
+    let .Some(remote_name) = state.remote else { fail .Invalid }
+    let .Some(source) = state.branch else { fail .Invalid }
+    let branch = std.text.strip_prefix(state.upstream ?? "", "$remote_name/") ?? source.clone()
+    if remote_name.starts_with("-") || !ftll.protocol.branch_ok(branch) ||
+        (state.upstream.is_some() && state.behind > 0) { fail .Invalid }
+    (remote_name.clone(), branch)
+}
+
+priv fn pull_text(state: ftll.protocol.GitStatus, remote_name: str, branch: str, text: ftll.protocol.PrText)
+    -> NewPull fails { Error } {
+    let default_base = state.base ?? ""
+    let base = text.base ?? (std.text.strip_prefix(default_base, "$remote_name/") ?? default_base.clone())
+    if base == branch || !ftll.protocol.branch_ok(base) || text.title.trim().is_empty() ||
+        text.title.len() > ftll.protocol.MAX_SUBJECT || text.body.len() > ftll.protocol.MAX_BODY ||
+        text.title.contains("\0") || text.body.contains("\0") { fail .Invalid }
+    NewPull { head: branch.clone(), base: base.clone(), title: text.title.clone(), body: text.body.clone(), draft: text.draft }
+}
+
+// Hold the repository lock through this call. Release it before asking for
+// consent, then retry with the approval. Keep done even when a later step fails.
+pub fn run_steps(dir: str, steps: Steps, mut done: ftll.protocol.GitActionDone) -> Next
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let action = steps.action
+    if action.commits() != steps.message.commit.is_some() || action.opens_pr() != steps.message.pr.is_some() ||
+        (steps.selection.is_some() && !action.commits()) || (steps.reviewed.is_some() && action != .Push) { fail .Invalid }
+    let state = status(dir, false, 0)
+    if !state.repo { fail .Invalid }
+    let thread: Option<ftll.protocol.ThreadId> = .Some(steps.thread.clone())
+    let pinned: Option<str> = .None
+    let request: Option<NewPull> = .None
+    let linked = false
+    let urls = ""
+    let target = ""
+    if action.pushes() {
+        let (name, branch) = destination(state)?
+        target = "$name/$branch"
+        linked = upstream(dir, steps.managed)?
+        urls = read(dir, ["remote", "get-url", "--push", "--all", "--", name.clone()])?
+        if steps.message.pr is .Some(text) { request = .Some(pull_text(state, name, branch, text)?) }
+        if steps.reviewed is .Some(digest) {
+            let (range, head) = reviewed_range(dir)?
+            if range.digest != digest || range.destination != target { fail .Invalid }
+            pinned = .Some(head)
+        }
+        if state.upstream.is_none() || state.ahead > 0 || (action.commits() && state.changed() > 0) {
+            let plan = inspect(dir, steps.project, thread, target)?
+            if !authorize(plan, steps.approval, steps.remembered)? {
+                if action == .Push { plan.hooks.preview = .Some(preview(dir)?) }
+                return .Review(plan.hooks)
+            }
+        }
+    }
+    if steps.message.commit is .Some(message) {
+        if state.conflicted > 0 { fail .Invalid }
+        if state.changed() == 0 {
+            if action == .Commit || steps.selection.is_some() { fail .Invalid }
+        } else {
+            done.commit = .Some(commit(dir, message.subject, message.body, steps.selection)?)
+            state = status(dir, false, 0)
+        }
+    }
+    if !action.pushes() { return .Complete }
+    let (name, branch) = destination(state)?
+    if target != "$name/$branch" || linked != upstream(dir, steps.managed)? ||
+        urls != read(dir, ["remote", "get-url", "--push", "--all", "--", name.clone()])? { fail .Invalid }
+    if state.upstream.is_none() || state.ahead > 0 {
+        if linked {
+            let publication = prepare_publication(dir, steps.project, thread, steps.approval, steps.remembered, pinned)?
+            return .Publish(move publication, move request)
+        }
+        let plan = inspect(dir, steps.project, thread, target)?
+        if !authorize(plan, steps.approval, steps.remembered)? { fail .Invalid }
+        let skip = if steps.approval is .Some(a) { a.choice == .Skip } else { false }
+        let args: Vec<str> = ["push", "--porcelain"]
+        if state.upstream.is_none() && pinned.is_none() { args.push("--set-upstream") }
+        let source = pinned ?? "HEAD"
+        args.push("--")
+        args.push(name.clone())
+        args.push("$source:refs/heads/$branch")
+        reviewed_git(dir, plan, skip, args)?
+        done.pushed = .Some(target.clone())
+        if state.upstream.is_none() && pinned.is_some() {
+            let .Some(local) = state.branch else { fail .Invalid }
+            let _ = read(dir, ["branch", "--set-upstream-to=$target", "--", local.clone()])?
+        }
+    } else if action == .Push { fail .Invalid }
+    if request is .Some(pr) { return .Open(pr.clone()) }
+    .Complete
+}
