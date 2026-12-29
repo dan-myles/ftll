@@ -10,6 +10,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    Stage(UpdateRequest)
     Blob(u64,u64,ftll.protocol.PlainRequest)
     ReportAccounts
     Detect
@@ -22,6 +23,8 @@ priv enum Work {
 }
 
 priv enum Completion {
+    Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
+    BuildEnded
     AccountsReported
     Detected(Vec<ftll.protocol.fleet.Label>)
     Drained(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Result<Prepared,ftll.protocol.RpcError>)
@@ -34,7 +37,7 @@ priv enum Completion {
 priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
-        .Blob(_,_,_) | .ReportAccounts => .None
+        .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
@@ -87,7 +90,7 @@ priv fn dispose_worker(move worker: Worker) {
 }
 
 priv fn work_loop(worker: Worker)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.os.Libc, ftll.backend.Backend, ftll.link.OpenSsl } {
+    needs { ftll.release.Verify, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Dns, std.os.Libc, ftll.backend.Backend, ftll.link.OpenSsl } {
     let leases = Vec.new_linear<ftll.files.EditorLease>()
     defer Vec.drain_with(move leases) { move lease => lease.close() }
     provide { std.sys.Env.Fixed(worker.env.clone()) } {
@@ -95,6 +98,11 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .Stage(update) {
+            let result = try stage_update(worker,update)
+            if worker.sender.send(.Done(.Staged(update.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Blob(slot,request,command) { blob_job(worker,slot,request,command); continue }
         if job is .Prepare(request,.Machine(call)) && call.command is .Config(.Apply { bundle }) {
             if (try fetch_skills(worker,bundle)) is .Err(error) {
@@ -112,7 +120,17 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
             continue
         }
+        if job is .Prepare(request,.Build(_,.Watch { build,after })) {
+            watch_build(worker,request,build,after) catch {
+                ftll.protocol.RpcError { code,message } => {
+                    let error = ftll.protocol.RpcError { code, message: message.clone() }
+                    if worker.sender.send(.Done(.Prepared(request.clone(),.Err(move error)))).is_err() { return }
+                }
+            }
+            continue
+        }
         if job is .Prepare(request,.Build(_,.Start { value })) {
+            defer { let _ = worker.sender.send(.Done(.BuildEnded)) }
             start_host_build(worker,request,value) catch {
                 ftll.protocol.RpcError { code, message } => {
                     let error = ftll.protocol.RpcError { code, message: message.clone() }
@@ -131,7 +149,7 @@ priv fn work_loop(worker: Worker)
 }
 
 priv fn start_session_worker(move worker: Worker)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl } {
+    needs { ftll.release.Verify, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl } {
     defer dispose_worker(move worker)
     if worker.backend is .Some(state) {
         let handle = state.share()
@@ -148,7 +166,7 @@ priv fn start_session_worker(move worker: Worker)
 }
 
 priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, count: u64, queue: std.sync.Channel<Work>, listener: Listener, limit: Option<ftll.protocol.RuntimeMode>)
-    -> Vec<std.sys.Thread<()>> needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl }
+    -> Vec<std.sys.Thread<()>> needs { ftll.release.Verify, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl }
     fails { std.sys.IoError } {
     let workers = Vec.new_linear<std.sys.Thread<()>>()
     errdefer {

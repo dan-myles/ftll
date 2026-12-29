@@ -25,7 +25,7 @@ priv fn run_server(shared: view std.sync.Shared<std.sync.Mutex<ftll.opencode.Sta
 
 pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move initial: ftll.opencode.State,
     move equipment: Equipment, move state: Orchestrator)
-    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+    needs { ftll.release.Verify, InstallMode, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
         ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl, std.tasks.Tasks }
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError, ftll.backend.BackendError, ftll.opencode.Error } {
     let .Some(program) = config.opencode else { fail ftll.opencode.Error.Invalid }

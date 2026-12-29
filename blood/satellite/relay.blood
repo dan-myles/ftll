@@ -134,7 +134,13 @@ priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: 
             match result {
                 .Frames(owner,frames,more) => {
                     if owner != slot { continue }
-                    for frame in frames { write_reply(mut link,stream,frame)? }
+                    for frame in frames {
+                        match frame {
+                            .Reply(id,_) | .Error(id,_) => std.sync.Shared.with_mutex(relay.calls) { mut calls => let _ = calls.incoming.remove(id) }
+                            _ => ()
+                        }
+                        write_reply(mut link,stream,frame)?
+                    }
                     if more && relay.jobs.try_send(.Refresh(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
                 }
                 .Stop(owner) => if owner == slot { fail ftll.link.LinkError.Closed }
@@ -152,12 +158,23 @@ priv fn relay_frames(relay: Relay, mut poll: std.sys.Poller, slot: u64, stream: 
         let write = link.flush_ready(stream)?
         match frame {
             .Wait(read) => if relay.results.len() == 0 { wait_link(mut poll,read,write,next)? }
-            .Ready(.Request(id,_,data)) => {
+            .Ready(.Request(id,timeout,data)) => {
+                let now = std.sys.Clock.now()
+                std.sync.Shared.with_mutex(relay.calls) { mut calls =>
+                    if calls.incoming.len() >= 1024 {
+                        let expired: Vec<u64> = []
+                        for key in calls.incoming.keys_view() {
+                            if (calls.incoming.lookup(key) ?? 0) <= now { expired.push(key) }
+                        }
+                        for key in expired { let _ = calls.incoming.remove(key) }
+                    }
+                    calls.incoming.insert(id,now+timeout.to_u64()*1000000)
+                }
                 if relay.jobs.try_send(.Request(slot,id,data.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
             }
             .Ready(.Reply(id,bytes)) => resolve_call(mut live,id,.Reply(id,bytes.clone()))?
             .Ready(.Error(id,bytes)) => resolve_call(mut live,id,.Error(id,bytes.clone()))?
-            .Ready(.Cancel(_)) => ()
+            .Ready(.Cancel(id)) => std.sync.Shared.with_mutex(relay.calls) { mut calls => let _ = calls.incoming.remove(id) }
             .Ready(event) if event is .LaneAccept(_,_) || event is .LaneCredit(_,_) || event is .LaneData(_,_) || event is .LaneEnd(_) || event is .LaneReset(_,_) => lane_event(mut bridge,event)
             .Ready(_) => fail ftll.link.LinkError.Protocol("Unexpected frame on construct link")
         }

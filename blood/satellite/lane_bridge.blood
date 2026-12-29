@@ -12,6 +12,7 @@ priv enum LaneAction {
     Accept(ftll.protocol.LaneTicket)
     Send(u64,Vec<u8>)
     Receive(u64)
+    Ready(u64)
     Finish(u64)
     Reset(u64)
     Answer(ftll.link.Frame)
@@ -88,6 +89,10 @@ priv fn lane_step(mut bridge: Bridge, action: LaneAction, mut link: ftll.link.Li
             }
             bridge.buffers.insert(id,move buffer)
             return .None
+        }
+        .Ready(id) => {
+            let .Some(buffer) = bridge.buffers.get_view(id) else { fail .LaneReset("Lane closed") }
+            if !buffer.ready { return .None }
         }
         .Finish(id) => {
             let .Some(buffer) = bridge.buffers.remove(id) else { fail .LaneReset("Lane closed") }

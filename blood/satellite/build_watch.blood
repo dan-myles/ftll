@@ -1,0 +1,58 @@
+namespace ftll.satellite
+
+priv fn watch_seat(data: str) -> std.os.Fd needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    for index in 0..8u64 {
+        let fd = host_lock("$data/builds/runs/.watch-$index") catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => continue
+            _ => fail ftll.protocol.RpcError.internal("Cannot reserve a build log reader")
+        }
+        return move fd
+    }
+    fail move_conflict("All build log readers are busy")
+}
+
+priv fn watch_build(worker: Worker, request: ftll.protocol.RequestId, build: str, after: u64)
+    needs { std.sys.Fs, std.sys.Clock } fails { ftll.protocol.RpcError } {
+    let _ = build_status(worker.data,build,false)?
+    let seat = watch_seat(worker.data)?
+    defer std.sys.Fs.close_quiet(move seat)
+    let .Some(client) = worker.rpc else { fail move_conflict("Build logs need an active construct link") }
+    let slot = current_slot(client)
+    let ticket = offer_lane(client,slot,.Tail,.None) catch { _ => fail move_conflict("Cannot open the build log") }
+    let id = ticket.lane.value
+    let result = Prepared.Build(.Watching { ticket })
+    if worker.sender.send(.Done(.Prepared(request.clone(),.Ok(move result)))).is_err() { return }
+    // From here the caller already has the ticket. Only the lane can fail.
+    let sent: Option<()> = try send_log(worker,client,slot,id,build,after)
+    if sent.is_none() { let _ = lane_call(client,slot,.Reset(id),lane_limit()) ?? .End }
+}
+
+priv fn send_log(worker: Worker, client: ConstructRpc, slot: u64, id: u64, build: str, after: u64)
+    needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, ftll.blobs.Error } {
+    let path = "${worker.data}/builds/runs"
+    let at = after
+    while !worker.receiver.is_closed() {
+        let _ = lane_call(client,slot,.Ready(id),lane_limit())?
+        // Sample completion before opening the file. Private builds publish
+        // scrubbed output with a rename and release the live lock afterwards.
+        let running = old_build_holds("$path/.live-$build")?
+        let file = std.sys.Fs.open("$path/$build/log",.ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move file)
+        let stat = std.sys.Fs.stat_fd(file)?
+        if stat.kind != .File { fail ftll.blobs.Error.Invalid }
+        while at < stat.len {
+            let chunk = std.bytes.Bytes.new()
+            let n = std.sys.Fs.read_at(file,at,std.num.min(ftll.protocol.DATA_CHUNK,stat.len-at),mut chunk)?
+            if n == 0 { fail ftll.blobs.Error.WrongSize }
+            lane_write(client,slot,id,chunk.view_of(),lane_limit())?
+            at += n
+        }
+        if !running {
+            let _ = lane_call(client,slot,.Finish(id),lane_limit())?
+            let _ = lane_call(client,slot,.Receive(id),lane_limit())?
+            return
+        }
+        std.time.sleep(std.time.millis(150))
+    }
+    fail ftll.blobs.Error.Closed
+}

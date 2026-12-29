@@ -1,0 +1,81 @@
+namespace ftll.satellite
+
+priv struct UpdateRequest {
+    slot: u64
+    id: u64
+    gate: UpdateGate
+    command: ftll.protocol.UpdateCommand
+}
+
+priv fn update_live(calls: view std.sync.Shared<std.sync.Mutex<Calls>>, slot: u64, id: u64)
+    -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(calls) { mut state => state.slot == slot && (state.incoming.lookup(id) ?? 0) > now }
+}
+
+priv fn start_update(mut run: Scheduler, listener: Listener, queue: std.sync.Channel<Work>, data: str, slot: u64, id: u64,
+    call: MachineCall, command: ftll.protocol.UpdateCommand)
+    needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { ftll.link.LinkError } {
+    if call.peer != .Commander || run.fleet.commander != .Some(slot) || !update_live(listener.calls,slot,id) { return }
+    let gate = UpdateGate { dir: data.clone(), exe: std.sys.Process.self_path() ?? "" }
+    let error = move_conflict("An update is already underway")
+    if !run.staging {
+        let begun: Option<()> = try gate.begin()
+        if begun.is_none() || gate.exe.is_empty() { error = move_conflict("Check the current installation and update-broken before updating") }
+        else {
+            let update = UpdateRequest { slot, id, gate, command: command.clone() }
+            if queue.try_send(.Stage(move update)) is .Ok(_) { run.staging = true; return }
+            error = move_conflict("Update workers are busy")
+        }
+    }
+    listener.deliver(.Frames(slot,[failure(id,error)],false))?
+}
+
+priv fn stage_update(worker: Worker, update: UpdateRequest) -> PreparedUpdate
+    needs { ftll.release.Verify, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Random } fails { ftll.protocol.RpcError } {
+    let .Some(client) = worker.rpc else { fail move_conflict("No update connection") }
+    if !update_live(client.calls,update.slot,update.id) { fail move_conflict("Update expired") }
+    match update.command {
+        .Apply { blob,size } => provide { BlobLink(client.share(),update.slot) } {
+            let blobs = ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" }
+            fetch_update(blobs,blob,size) catch { _ => fail move_conflict("The new binary did not arrive intact") }
+        }
+        .Release { tag,source } => {
+            update.gate.prepare_release(source,tag,false) catch { _ => fail move_conflict("Could not stage a newer signed release") }
+        }
+        _ => fail unsupported_feature("Unknown update")
+    }
+}
+
+// Only the writer can admit another turn or build. Once idle, it holds
+// admission closed through the swap, watchdog launch and final reply.
+priv fn finish_update(run: Scheduler, listener: Listener, db: ftll.store.Db, update: UpdateRequest,
+    result: Result<PreparedUpdate,ftll.protocol.RpcError>) -> bool
+    needs { ftll.release.Verify, InstallMode, std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.Env, ftll.link.OpenSsl, ftll.store.Sqlite }
+    fails { ftll.link.LinkError, ftll.store.Error } {
+    let slot = update.slot
+    let id = update.id
+    if !update_live(listener.calls,slot,id) { return false }
+    let frame = match result {
+        .Err(error) => failure(id,error)
+        .Ok(staged) => {
+            let gate = update.gate.clone()
+            gate.active = run.active+run.delivering.len()
+            if run.draining.is_some() || !gate.try_idle(db,run.builds,std.sys.Clock.wall().ns/1000000)? {
+                let code: ftll.protocol.ErrorCode = if update.command is .Release { .. } { .Expired } else { .Conflict }
+                failure(id,ftll.protocol.RpcError { code, message: "Work started during the update. Try again when idle." })
+            } else {
+                let args = std.os.args()
+                let installed: Option<()> = try gate.install(staged.clone(),args,!update_live(listener.calls,slot,id))
+                if installed.is_some() {
+                    listener.deliver(.Frames(slot,[answer(id,.Core(.Accepted))],false))?
+                    std.time.sleep(std.time.millis(300))
+                    return true
+                }
+                failure(id,move_conflict("Installation failed. Check the update log and backup."))
+            }
+        }
+    }
+    listener.deliver(.Frames(slot,[move frame],false))?
+    false
+}

@@ -30,7 +30,7 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
 }
 
 pub fn standalone(args: [str]) -> u8
-    needs { std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    needs { ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
     let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
     if config.opencode.is_some() {

@@ -8,6 +8,7 @@ priv linear struct Outgoing {
 
 priv linear struct Calls {
     slot: u64 = 0
+    incoming: Map<u64,u64> = Map.new()
     lanes: Vec<LaneJob>
     waiting: Vec<Outgoing>
 }
@@ -97,6 +98,7 @@ pub fn ConstructRpc.request<T: std.Json>(rpc: ConstructRpc, message: ftll.protoc
 priv fn disconnect_calls(calls: view std.sync.Shared<std.sync.Mutex<Calls>>) {
     let (pending,lanes) = std.sync.Shared.with_mutex(calls) { mut state =>
         state.slot = 0
+        state.incoming = Map.new()
         (std.mem.replace(mut state.waiting,Vec.new_linear<Outgoing>()),std.mem.replace(mut state.lanes,Vec.new_linear<LaneJob>()))
     }
     close_lane_jobs(move lanes)

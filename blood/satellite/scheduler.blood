@@ -7,6 +7,8 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    staging: bool = false
+    builds: u64 = 0
     account_scan: u64 = 0
     fleet: FleetCache = FleetCache {}
     state: Orchestrator
@@ -115,6 +117,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
             e => fail e
         }
+        if task is .Build(_,.Start { .. }) { run.builds += 1 }
         if queue.try_send(.Prepare(request.clone(),move task)) is .Err(_) { fail ftll.link.LinkError.Closed }
         run.active += 1
     }
@@ -155,6 +158,8 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
 priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queue: std.sync.Channel<Work>, done: Completion, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, MachineServices } fails { ftll.store.Error, ftll.link.LinkError } {
     match done {
+        .Staged(_,_) => fail ftll.store.Error.Invalid
+        .BuildEnded => run.builds -= 1
         .AccountsReported => run.account_scan = std.sys.Clock.now()+30000000000
         .Detected(labels) => detected(mut run,listener,labels)?
         .Drained(thread,id,result) => {
