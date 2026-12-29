@@ -1,0 +1,62 @@
+namespace ftll.opencode
+
+test "local servers using deadbolt start under deadbolt run" {
+    let route = ftll.protocol.config.Route {
+        alias: "openai", url: "https://api.openai.com/v1", token: "deadbolt://AI/OpenAI/key",
+        env: "OPENAI_API_KEY", base_env: .Some("OPENAI_BASE_URL"), header: .None,
+    }
+    let password = "deadbolt://work/db/password"
+    let token = "deadbolt://work/docs/token"
+    let env: Map<str, str> = Map.new()
+    env.insert("DB_PASSWORD", password.clone())
+    env.insert("DB_URL", "postgres://u:{$password}@h")
+    env.insert("LOG", "info")
+    let local = ftll.protocol.config.McpServer {
+        name: "db", disabled: false, broker: [route],
+        transport: .Local { command: ["db-mcp", "--ro"], env, cwd: .None },
+    }
+    let headers: Map<str, str> = Map.new()
+    headers.insert("Authorization", token.clone())
+    let remote = ftll.protocol.config.McpServer {
+        name: "docs", disabled: false, broker: [],
+        transport: .Remote { url: "https://docs.example/mcp", headers },
+    }
+    let available: Set<str> = Set.new()
+    let _ = available.insert(secret_variable(password))
+    let _ = available.insert(secret_variable(token))
+    let (db, refs) = mcp_config(local, "/opt/bin/deadbolt", available)?
+    let (docs, external) = mcp_config(remote, "/opt/bin/deadbolt", available)?
+    let expected: Vec<str> = [
+        "/opt/bin/deadbolt", "run", "--broker", "--route",
+        "openai=https://api.openai.com/v1,bearer=deadbolt://AI/OpenAI/key,env=OPENAI_API_KEY,base-env=OPENAI_BASE_URL",
+        "--env", "DB_PASSWORD=deadbolt://work/db/password", "--", "db-mcp", "--ro",
+    ]
+    assert strings(db, "command") == expected
+    let plain = field(db, "environment")
+    assert plain.get_view("DB_PASSWORD") is .None
+    assert string(plain, "LOG") == "info"
+    assert string(plain, "DB_URL") == "postgres://u:{env:${secret_variable(password)}}@h"
+    assert string(field(docs, "headers"), "Authorization") == "{env:${secret_variable(token)}}"
+    assert refs.wrapped.len() == 2 && refs.wrapped.contains(password) && refs.wrapped.contains("deadbolt://AI/OpenAI/key")
+    assert refs.resolved.len() == 1 && refs.resolved.contains(password)
+    assert external.resolved.len() == 1 && external.resolved.contains(token)
+    assert db.get_view("disabled") is .None
+}
+
+test "the file variable replaces one the user set" {
+    provide { std.sys.Env.Empty } {
+        let config = ServerConfig { home: "/data", port: 0, project_config: false }
+        config.env.insert(CONFIG_FILE.clone(), "/home/me/oc.json")
+        let original = config.with_config_file("/data/opencode/opencode.json")
+        assert original == .Some("/home/me/oc.json")
+        assert config.env.len() == 1 && config.env.lookup(CONFIG_FILE) == .Some("/data/opencode/opencode.json")
+        let secrets: Map<str, str> = Map.new()
+        secrets.insert("FTLL_SECRET_A", "1")
+        config.set_secrets(secrets)
+        secrets.clear()
+        secrets.insert("FTLL_SECRET_B", "2")
+        config.set_secrets(secrets)
+        assert config.env.len() == 2 && config.env.lookup("FTLL_SECRET_B") == .Some("2")
+        assert !config.env.contains("FTLL_SECRET_A")
+    }
+}

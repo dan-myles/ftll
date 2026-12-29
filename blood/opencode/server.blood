@@ -5,6 +5,7 @@ pub struct ServerConfig {
     pub home: str,
     pub port: u16,
     pub project_config: bool,
+    pub env: Map<str, str> = Map.new(),
 }
 
 pub linear struct Server {
@@ -32,6 +33,13 @@ pub fn start(config: ServerConfig) -> Server
     ]
     for key in ["PATH", "TMPDIR", "LANG", "USER", "SHELL"] {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
+    }
+    for key in config.env.keys_view() {
+        if !ftll.protocol.config.is_secret_name(key) { fail .Invalid }
+        if key == CONFIG_FILE || key == CONFIG_CONTENT || key.starts_with(SECRET_PREFIX) ||
+            key == "FTLL_EXECUTOR_URL" || key == "FTLL_EXECUTOR_TOKEN" {
+            env.push("$key=${config.env.lookup(key) ?? ""}")
+        } else { fail .Invalid }
     }
     if !config.project_config {
         env.push("OPENCODE_DISABLE_PROJECT_CONFIG=1")

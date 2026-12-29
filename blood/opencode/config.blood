@@ -1,0 +1,267 @@
+namespace ftll.opencode
+
+pub const CONFIG_FILE: str = "OPENCODE_CONFIG"
+pub const SECRET_PREFIX: str = "FTLL_SECRET_"
+
+pub fn ServerConfig.with_config_file(mut cfg: ServerConfig, path: str) -> Option<str> needs { std.sys.Env } {
+    let old = cfg.env.remove(CONFIG_FILE)
+    cfg.env.insert(CONFIG_FILE.clone(), path.clone())
+    let previous = if old is .Some(_) { old } else { std.sys.Env.var(CONFIG_FILE) }
+    if previous == .Some(path.clone()) { .None } else { previous }
+}
+
+pub fn ServerConfig.set_secrets(mut cfg: ServerConfig, secrets: Map<str, str>) {
+    for key in cfg.env.keys() {
+        if key.starts_with(SECRET_PREFIX) { let _ = cfg.env.remove(key) }
+    }
+    secrets.for_each { key, value =>
+        if key.starts_with(SECRET_PREFIX) { cfg.env.insert(key.clone(), value.clone()) }
+    }
+}
+
+@overflow(wrap)
+priv fn secret_variable(reference: str) -> str {
+    if !reference.starts_with("deadbolt://") { return "$SECRET_PREFIX$reference" }
+    let hash: u64 = 0xcbf29ce484222325
+    for i in 0..reference.len() {
+        hash = (hash ^ reference.byte(i).to_u64()) * 0x100000001b3
+    }
+    let encoded = std.bytes.Bytes.new()
+    encoded.push_hex(hash, 16, .Upper)
+    "${SECRET_PREFIX}DEADBOLT_${encoded.to_str() ?? ""}"
+}
+
+pub struct References {
+    pub wrapped: Set<str> = Set.new(),
+    pub resolved: Set<str> = Set.new(),
+    pub required: Set<str> = Set.new(),
+}
+
+priv fn reference(mut refs: References, value: str) -> Option<str> {
+    let key = if ftll.protocol.config.is_deadbolt_ref(value) {
+        let _ = refs.resolved.insert(value.clone())
+        secret_variable(value)
+    } else if value.starts_with("secret:") && ftll.protocol.config.is_secret_name(value[7..value.len()]) {
+        secret_variable(value[7..value.len()])
+    } else { return .None }
+    let _ = refs.required.insert(key.clone())
+    .Some("{env:$key}")
+}
+
+priv fn substitute(mut refs: References, value: str) -> str {
+    if reference(mut refs, value) is .Some(whole) { return whole }
+    let at: u64 = 0
+    let out = ""
+    while at < value.len() {
+        let left = value.find_from("{", at) ?? value.len()
+        let right = value.find_from("}", left) ?? value.len()
+        if right == value.len() { out.push(value[at..value.len()]); break }
+        out.push(value[at..left])
+        out.push(reference(mut refs, value[left + 1..right].clone()) ?? value[left..right + 1].clone())
+        at = right + 1
+    }
+    out
+}
+
+priv fn route_spec(r: ftll.protocol.config.Route) -> str {
+    let spec = "${r.alias}=${r.url}"
+    if r.header is .Some(h) { spec.push(",header=$h") }
+    spec.push(",bearer=${r.token},env=${r.env}")
+    if r.base_env is .Some(base) { spec.push(",base-env=$base") }
+    for method in r.methods { spec.push(",method=$method") }
+    for prefix in r.prefixes { spec.push(",prefix=$prefix") }
+    spec
+}
+
+priv fn local_command(mut refs: References, server: ftll.protocol.config.McpServer,
+    deadbolt: str, env: Map<str, str>, command: Vec<str>) -> (Vec<str>, Map<str, str>) {
+    let args: Vec<str> = [deadbolt.clone(), "run"]
+    if !server.broker.is_empty() {
+        args.push("--broker")
+        for route in server.broker {
+            args.push("--route")
+            args.push(route_spec(route))
+            let _ = refs.wrapped.insert(route.token.clone())
+        }
+    }
+    let plain: Map<str, str> = Map.new()
+    let names = env.keys()
+    names.sort()
+    for key in names {
+        let value = env.lookup(key) ?? ""
+        if ftll.protocol.config.is_deadbolt_ref(value) {
+            let _ = refs.wrapped.insert(value.clone())
+            args.push("--env")
+            args.push("$key=$value")
+        } else { plain.insert(key.clone(), substitute(mut refs, value)) }
+    }
+    if args.len() == 2 { return (command.clone(), plain) }
+    args.push("--")
+    for arg in command { args.push(arg.clone()) }
+    (args, plain)
+}
+
+priv fn mcp_config(server: ftll.protocol.config.McpServer, deadbolt: str, available: Set<str>)
+    -> (std.json.Value, References) fails { Error } {
+    let refs = References {}
+    let entry = std.json.object()
+    match server.transport {
+        .Local { command, env, cwd } => {
+            let (args, plain) = local_command(mut refs, server, deadbolt, env, command)
+            entry.push("type", .Str { value: "local" })
+            entry.push("command", raw(std.json.encode(args))?)
+            if plain.len() > 0 { entry.push("environment", raw(std.json.encode(plain))?) }
+            if cwd is .Some(dir) { entry.push("cwd", .Str { value: dir.clone() }) }
+        },
+        .Remote { url, headers } => {
+            entry.push("type", .Str { value: "remote" })
+            entry.push("url", .Str { value: url.clone() })
+            entry.push("oauth", .Bool { value: false })
+            let mapped: Map<str, str> = Map.new()
+            for key in headers.keys_view() {
+                mapped.insert(key.clone(), substitute(mut refs, headers.lookup(key) ?? ""))
+            }
+            if mapped.len() > 0 { entry.push("headers", raw(std.json.encode(mapped))?) }
+        },
+        .Executor => {
+            entry.push("type", .Str { value: "remote" })
+            entry.push("url", .Str { value: "{env:FTLL_EXECUTOR_URL}" })
+            entry.push("headers", raw(r#"{"Authorization":"Bearer {env:FTLL_EXECUTOR_TOKEN}"}"#)?)
+            entry.push("oauth", .Bool { value: false })
+            entry.push("codemode", .Bool { value: false })
+            entry.push("timeout", raw(r#"{"execution":1200000}"#)?)
+        },
+    }
+    let disabled = server.disabled
+    for variable in refs.required.items_view() {
+        if !available.contains(variable) { disabled = true }
+    }
+    if disabled { entry.push("disabled", .Bool { value: true }) }
+    (entry.finish(), refs)
+}
+
+priv fn properties(value: std.json.Value) -> Map<str, std.json.Value> {
+    let out: Map<str, std.json.Value> = Map.new()
+    if value is .Object { keys, values } {
+        for i in 0..keys.len() { out.insert(keys.get(i).clone(), values.get(i).clone()) }
+    }
+    out
+}
+
+priv fn put_at(mut root: Map<str, std.json.Value>, path: Vec<str>, move value: std.json.Value)
+    fails { Error } {
+    let next = move value
+    for i in 1..path.len() {
+        let parent = root.lookup(path[0]) ?? std.json.Value.Null
+        let depth = path.len() - i
+        for j in 1..depth { parent = field(parent, path[j]) }
+        let entries = properties(parent)
+        entries.insert(path[depth].clone(), move next)
+        next = raw(std.json.encode(entries))?
+    }
+    root.insert(path[0].clone(), move next)
+}
+
+priv fn append_config(mut root: Map<str, std.json.Value>, key: str, move entry: std.json.Value)
+    fails { Error } {
+    let list = array(root.lookup(key) ?? std.json.Value.Null) ?? []
+    list.push(move entry)
+    root.insert(key.clone(), raw(std.json.encode(list))?)
+}
+
+pub fn render(items: Vec<ftll.protocol.config.Item>, dir: str, base: std.json.Value,
+    available: Set<str>, deadbolt: str) -> (std.json.Value, References) fails { Error } {
+    let root = properties(base)
+    let refs = References {}
+    let skills = false
+    for item in items {
+        if item is .Setting(s) { root.insert(s.name.clone(), s.value.clone()) }
+    }
+    for item in items {
+        match item {
+            .Skill(_) => skills = true,
+            .Rule(rule) => append_config(mut root, "instructions", .Str { value: "$dir/rules/${rule.name}.md" })?,
+            .Agent(agent) => {
+                let entry = properties(raw(std.json.encode(agent))?)
+                let _ = entry.remove("name")
+                let _ = entry.remove("prompt")
+                entry.insert("system", .Str { value: agent.prompt.clone() })
+                put_at(mut root, ["agents", agent.name.clone()], raw(std.json.encode(entry))?)?
+            },
+            .Mcp(server) => {
+                let (entry, found) = mcp_config(server, deadbolt, available)?
+                for name in found.wrapped.items_view() { let _ = refs.wrapped.insert(name.clone()) }
+                for name in found.resolved.items_view() { let _ = refs.resolved.insert(name.clone()) }
+                for name in found.required.items_view() { let _ = refs.required.insert(name.clone()) }
+                put_at(mut root, ["mcp", "servers", server.name.clone()], move entry)?
+            },
+            .McpRef(_) => fail .Invalid,
+            .Setting(_) => (),
+        }
+    }
+    if skills { append_config(mut root, "skills", .Str { value: "$dir/skills" })? }
+    (raw(std.json.encode(root))?, refs)
+}
+
+pub fn apply_settings(config: std.json.Value, settings: ftll.protocol.settings.MachineSettings,
+    endpoints: Vec<ftll.protocol.credential.Endpoint>) -> std.json.Value fails { Error } {
+    let root = properties(config)
+    if settings.values.lookup("models.default") is .Some(model) && model.is_str() {
+        root.insert("model", model.clone())
+    }
+    if settings.values.lookup("models.text") is .Some(model) && model.is_str() {
+        for name in ["title", "summary"] {
+            put_at(mut root, ["agents", name.clone(), "model"], model.clone())?
+        }
+    }
+    let values = raw(std.json.encode(settings.values))?
+    for model in rows(values, "models.custom") {
+        let id = string(model, "id")
+        let provider = string(model, "provider")
+        if id.is_empty() || provider.is_empty() { continue }
+        let name = string(model, "name")
+        let label = if name.is_empty() { id.clone() } else { name }
+        put_at(mut root, ["providers", provider, "models", id], raw(one("name", .Str { value: label }))?)?
+    }
+    for provider in strings(values, "providers.disabled") {
+        let rule = Rule { action: "provider.use", resource: provider.clone(), effect: "deny" }
+        append_config(mut root, "policies", raw(std.json.encode(rule))?)?
+    }
+    for endpoint in endpoints {
+        let entry = std.json.object()
+        entry.push("name", .Str { value: endpoint.name.clone() })
+        entry.push("package", .Str { value: "@ai-sdk/openai-compatible" })
+        entry.push("settings", raw(one("baseURL", .Str { value: endpoint.base_url.clone() }))?)
+        let models = std.json.object()
+        for model in endpoint.models {
+            let label = if model.name.is_empty() { model.id.clone() } else { model.name.clone() }
+            models.push(model.id.clone(), raw(one("name", .Str { value: label }))?)
+        }
+        entry.push("models", models.finish())
+        put_at(mut root, ["providers", endpoint.id.clone()], entry.finish())?
+    }
+    raw(std.json.encode(root))?
+}
+
+pub const CONFIG_CONTENT: str = "OPENCODE_CONFIG_CONTENT"
+
+pub fn ServerConfig.with_server(mut cfg: ServerConfig, name: str, url: str, authorization: str, execution_ms: u64)
+    needs { std.sys.Env } fails { Error } {
+    let given = cfg.env.lookup(CONFIG_CONTENT) ?? (std.sys.Env.var(CONFIG_CONTENT) ?? "{}")
+    let root = properties(raw(given) ?? std.json.Value.Null)
+    let server = std.json.object()
+    server.push("type", .Str { value: "remote" })
+    server.push("url", .Str { value: url.clone() })
+    server.push("headers", raw(one("Authorization", .Str { value: authorization.clone() }))?)
+    server.push("oauth", .Bool { value: false })
+    server.push("codemode", .Bool { value: false })
+    server.push("timeout", raw(one("execution", std.json.Value.from_u64(execution_ms)))?)
+    put_at(mut root, ["mcp", "servers", name.clone()], server.finish())?
+    cfg.env.insert(CONFIG_CONTENT.clone(), std.json.encode(root))
+}
+
+pub fn ServerConfig.loadout(mut cfg: ServerConfig, file: str, secrets: Map<str, str>) -> Option<str>
+    needs { std.sys.Env } {
+    cfg.set_secrets(secrets)
+    cfg.with_config_file(file)
+}
