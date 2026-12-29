@@ -24,6 +24,7 @@ pub enum Preparation {
     Create(WorkspacePlan,ftll.protocol.Project, Option<str>, Option<str>, Vec<ftll.protocol.TranscriptMessage>, ftll.protocol.RuntimeMode)
     Send(ftll.protocol.Project, ftll.protocol.Thread, str, str, Vec<ftll.protocol.Attachment>, ftll.protocol.Delivery, Option<ftll.protocol.QueuedMessage>)
     Respond(PendingAnswer)
+    Repository(Option<str>,ftll.protocol.ReposCommand)
     Machine(MachineCall)
 }
 
@@ -158,6 +159,10 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Question(move pending,questions.clone(),files.clone())
         }
         .Build(command) => plan_build(db,command)?
+        .Repos(.Heads { repo }) | .Repos(.Receive { repo, .. }) => {
+            let .Repos(cmd) = call.command else { fail ftll.store.Error.Invalid }
+            .Repository(registered_copy(db,repo)?,cmd.clone())
+        }
         .Transfer(_) => .Machine(plan_move(db,call)?)
         _ => .Machine(call.clone())
     }
@@ -279,6 +284,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             answer.send() catch { e => fail backend_error(e) }
             .Answered(answer.clone())
         }
+        .Repository(path,cmd) => .Machine(repository(data,path,cmd)?)
         .Machine(call) => .Machine(prepare_machine(call)?)
     }
 }

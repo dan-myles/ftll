@@ -1,0 +1,48 @@
+namespace ftll.satellite
+
+priv fn registered_copy(db: ftll.store.Db, repo: ftll.protocol.RepoKey) -> Option<str>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let result: Option<str> = .None
+    for row in db.projects()? {
+        let p = std.json.decode<ftll.protocol.Project>(row) catch { _ => fail ftll.store.Error.Invalid }
+        if p.sidebar.scratch || p.repo != .Some(repo.clone()) { continue }
+        if result is .Some(path) && path != p.path { fail move_conflict("Multiple folders are registered for this repository") }
+        result = .Some(p.path.clone())
+    }
+    move result
+}
+
+// Blobs arrive over the authenticated lane before Receive. Never select a
+// destination from the command URL or create a missing registered checkout.
+priv fn repository(data: str, registered: Option<str>, command: ftll.protocol.ReposCommand) -> MachineResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let key = match command {
+        .Heads { repo } | .Receive { repo, .. } => repo.clone()
+        _ => fail unsupported_feature("Unknown repository request")
+    }
+    let parts = key.parts()
+    let parent = "$data/repos/${parts[0].replace(":","_")}/${parts[1]}"
+    let path = registered.clone() ?? "$parent/${parts[2]}"
+    let held = writer_lock(data,path) catch { _ => fail move_conflict("Cannot lock the repository") }
+    defer std.os.close_quiet(move held)
+    if registered.is_some() && !(std.sys.Fs.exists("$path/.git") ?? false) { fail move_conflict("The registered checkout is missing") }
+    if command is .Heads { .. } {
+        let heads = ftll.worktree.heads(path) catch { _ => fail move_conflict("Cannot read repository heads") }
+        return MachineResult { reply: .Repos(.Heads { heads: move heads }) }
+    }
+    let .Receive { url, bundle, default_branch, .. } = command else { fail move_conflict("Expected a Git bundle") }
+    let file: Option<str> = .None
+    if bundle is .Some(b) {
+        let store = ftll.blobs.Blobs { dir: "$data/$BLOBS" }
+        let .Ok(info) = try std.sys.Fs.lstat(store.path(b.blob)) else { fail move_conflict("Missing repository bundle") }
+        if info.kind != .File || info.len != b.size { fail move_conflict("Incomplete repository bundle") }
+        file = .Some(store.path(b.blob))
+    }
+    if registered.is_some() {
+        ftll.worktree.apply_bundle(path,key,url,file,default_branch,false) catch { _ => fail move_conflict("Cannot update the registered checkout") }
+    } else {
+        std.sys.Fs.make_dir_all(parent) catch { _ => fail move_conflict("Cannot create the repository folder") }
+        let _ = ftll.worktree.receive_bundle(parent,parts[2],key,url,file,default_branch) catch { _ => fail move_conflict("Cannot receive the Git bundle") }
+    }
+    MachineResult { reply: .Repos(.Checkout { path: move path }) }
+}
