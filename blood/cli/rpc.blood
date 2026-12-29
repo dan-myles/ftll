@@ -10,23 +10,35 @@ priv fn hello(role: ftll.protocol.Role, name: str, move auth: str) -> ftll.proto
         software: .Some("ftll ${ftll.link.VERSION}"), protocol: ftll.protocol.PROTOCOL_VERSION }
 }
 
-priv fn request(local: Local, name: str, move command: ftll.protocol.Command) -> Vec<u8>
-    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
-    fails { ftll.link.LinkError } {
+priv fn local_link(local: Local,name: str) -> (ftll.link.Stream,ftll.link.Link)
+    needs { std.sys.Fs,std.sys.Net,std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let .Some(token) = ftll.link.read_local_token("${local.dir}/local.token") catch {
         _ => fail .Protocol("could not read local.token")
     } else { fail .Protocol("no construct has run in ${local.dir} (there is no local.token). Start one with `ftll construct`, or pass --data-dir with its data folder") }
+    defer token.zeroize()
     let fd = ftll.link.connect(std.sys.SocketAddr.localhost(local.port)) catch {
         _ => fail .Protocol("no construct is answering on 127.0.0.1:${local.port}. Start one with `ftll construct`, or pass --port")
     }
     let stream = ftll.link.Stream.take(move fd)?
-    defer stream.close()
+    errdefer stream.close()
     let welcome = stream.dial(hello(.Client,name,"local:$token"))?
     if welcome.role != .Commander { fail .InvalidHandshake }
     let link = ftll.link.Link.new(true,ftll.protocol.MAX_FRAME,welcome.max_frame)?
+    (move stream,move link)
+}
+
+priv fn request_id() -> ftll.protocol.RequestId needs { std.sys.Random } fails { ftll.link.LinkError } {
     let nonce = ftll.link.new_code() catch { _ => fail .Protocol("Cannot generate request id") }
+    ftll.protocol.RequestId { value: "cli_${nonce[0..16]}" }
+}
+
+priv fn request(local: Local, name: str, move command: ftll.protocol.Command) -> Vec<u8>
+    needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError } {
+    let (stream,link) = local_link(local,name)?
+    defer stream.close()
     let taking_backup = command is .Backup(.Now)
-    let request = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: "cli_${nonce[0..16]}" }, request: .Command(move command) }
+    let request = ftll.protocol.ClientRequest { id: request_id()?, request: .Command(move command) }
     let payload = std.json.encode(request)
     defer payload.zeroize()
     let timeout: u32 = if taking_backup { 1800000 } else if name == "ftll accounts" { 90000 } else { 60000 }

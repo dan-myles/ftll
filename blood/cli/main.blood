@@ -20,7 +20,19 @@ pub fn main() -> u8 {
                     e => problem(e)
                 }
             }
-            "accounts" => {
+            "settings" | "secret" | "secrets" => {
+                let prefs = args[0] == "settings"
+                let usage = if prefs { SETTINGS_USAGE } else { SECRET_USAGE }
+                if prefs && !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(usage) }
+                try {
+                    let opts = parse(if prefs { "settings" } else { "secret" },rest)?
+                    if prefs { settings(opts)? } else { secrets(opts)? }
+                } catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
+                    e => problem(e)
+                }
+            }
+            "accounts" | "account" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(ACCOUNTS_USAGE) }
                 accounts(parse("accounts",rest)?) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ACCOUNTS_USAGE"); 2 }
@@ -29,6 +41,12 @@ pub fn main() -> u8 {
             }
             "devices" | "machines" => {
                 let device = args[0] == "devices"
+                if !device && !rest.is_empty() && rest[0] == "role" {
+                    return machine_role(parse("role",rest)?) catch {
+                        Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $ROLE_USAGE"); 2 }
+                        e => problem(e)
+                    }
+                }
                 let usage = if device { DEVICES_USAGE } else { MACHINES_USAGE }
                 fleet(parse(args[0],rest)?,device) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }

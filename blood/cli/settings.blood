@@ -1,0 +1,87 @@
+namespace ftll.cli
+
+priv const SETTINGS_USAGE: str = "ftll settings [get]\nftll settings set KEY VALUE [--machine M | --project P]\nftll settings reset KEY [--machine M | --project P]\n(each takes --port N, --data-dir D and --json)"
+priv const SECRET_USAGE: str = "ftll secret set NAME | list | rm NAME  (each takes --port N, --data-dir D and --json; set reads the value from stdin when it isn't a terminal)"
+
+priv fn settings_level(args: Args) -> ftll.protocol.settings.Level fails { Usage } {
+    only(args,["--machine","--project"])?
+    if args.flags.get_cloned("--machine") is .Some(name) {
+        if args.flags.contains("--project") { fail Usage { message: "--machine or --project, not both" } }
+        return .Machine { machine: ftll.protocol.MachineId { value: name.clone() } }
+    }
+    if args.flags.get_cloned("--project") is .Some(name) { return .Project { project: ftll.protocol.ProjectId { value: name.clone() } } }
+    .Global
+}
+
+priv fn settings(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    let cmd: ftll.protocol.settings.Command = if w.is_empty() || (w.len() == 1 && w[0] == "get") {
+        only(args,[])?
+        .Get
+    } else if w.len() == 3 && w[0] == "set" {
+        let value = std.json.Value.parse(w[2]) ?? .Str { value: w[2].clone() }
+        .Set { key: w[1].clone(),level: settings_level(args)?,value: .Some(move value),expect: .None }
+    } else if w.len() == 2 && w[0] == "reset" {
+        .Set { key: w[1].clone(),level: settings_level(args)?,value: .None,expect: .None }
+    } else { fail Usage { message: "unknown settings command" } }
+    let values = read_settings(args.local,"ftll settings",move cmd)?
+    if args.json { return pretty(std.json.encode(values)) }
+    if values.entries.is_empty() { return print_line("Nothing set: every setting has its default (revision ${values.rev}).") }
+    let rows: Vec<Vec<str>> = [["SETTING","SET FOR","VALUE"]]
+    for entry in values.entries {
+        let scope = match entry.level {
+            .Global => "everywhere"
+            .Machine { machine } => "machine ${machine.value}"
+            .Project { project } => "project ${project.value}"
+        }
+        rows.push([entry.key.clone(),move scope,std.json.encode(entry.value)])
+    }
+    print_line("${columns(rows)}\nRevision ${values.rev}.")
+}
+
+priv fn config_request(local: Local,name: str,move cmd: ftll.protocol.config.Command) -> ftll.protocol.config.Reply
+    needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(local,name,.Config(move cmd))?
+    defer bytes.zeroize()
+    std.json.decode_bytes<ftll.protocol.config.Reply>(bytes) catch { _ => fail .Protocol("Unexpected configuration reply") }
+}
+
+priv fn secrets(args: Args) -> u8 needs { Client,std.sys.Tty } fails { Usage,ftll.link.LinkError } {
+    only(args,[])?
+    let w = args.words
+    let name = if w.len() == 2 { w[1].clone() } else { "" }
+    let cmd: ftll.protocol.config.Command = if w.is_empty() || (w.len() == 1 && w[0] == "list") { .SecretList }
+        else if w.len() == 2 && w[0] == "set" {
+            if !ftll.protocol.config.is_secret_name(name) { fail Usage { message: "${std.json.encode(name)} can't name a secret: use letters, digits and '_', starting with a letter or '_'" } }
+            .SecretSet { name: name.clone(),value: ftll.protocol.config.SecretValue { value: input_value(name)? } }
+        } else if w.len() == 2 && (w[0] == "rm" || w[0] == "remove") { .SecretRemove { name: name.clone() } }
+        else { fail Usage { message: "unknown secret command ${std.json.encode(std.text.join(w," "))}" } }
+    let reply = config_request(args.local,"ftll secret",move cmd)?
+    if args.json { return pretty(std.json.encode(reply)) }
+    match reply {
+        .Secrets { secrets } => {
+            if secrets.is_empty() { return print_line("No secrets yet. Store one with `ftll secret set NAME`.") }
+            let lines: Vec<str> = []
+            for item in secrets {
+                let used = if item.used_by.is_empty() { "not used by any loadout" } else { "used by ${std.text.join(item.used_by,", ")}" }
+                let pad = if item.name.len() < 32 { " ".repeat(32-item.name.len()) } else { "" }
+                lines.push("${item.name}$pad $used")
+            }
+            print_line(std.text.join(lines,"\n"))
+        }
+        .Changed { changed,rev } => {
+            if w[0] != "set" { return print_line("Removed $name. MCP servers that use it are turned off until it's set again.") }
+            if !changed { return print_line("$name already had that value.") }
+            print_line("Stored $name, encrypted (r${rev.value}). Machines whose MCP servers use secret:$name take it as soon as they're idle.")
+        }
+        _ => fail ftll.link.LinkError.Protocol("Unexpected secret reply")
+    }
+}
+
+priv fn read_settings(local: Local,name: str,move cmd: ftll.protocol.settings.Command) -> ftll.protocol.settings.Values
+    needs { Client } fails { ftll.link.LinkError } {
+    let bytes = request(local,name,.Settings(move cmd))?
+    defer bytes.zeroize()
+    let .Ok(.Values { values }) = try std.json.decode_bytes<ftll.protocol.settings.Reply>(bytes) else { fail ftll.link.LinkError.Protocol("Expected settings") }
+    values.clone()
+}

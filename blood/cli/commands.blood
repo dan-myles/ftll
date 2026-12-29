@@ -48,15 +48,17 @@ priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { U
         let flag = args[i]
         i += 1
         if !flag.starts_with("--") { options.words.push(flag.clone()); continue }
+        if command == "machines" && (flag == "--install" || flag == "--no-copy") { options.flags.insert(flag.clone(),""); continue }
         if command == "providers" && (flag == "--wait" || flag == "--all") { options.flags.insert(flag.clone(),""); continue }
-        if flag == "--json" && (command == "backup" || (command == "accounts" || command == "providers")) { options.json = true; continue }
+        if flag == "--json" && (command == "role" || command == "backup" || command == "settings" || command == "secret" || command == "accounts" || command == "providers") { options.json = true; continue }
         if i == args.len() { fail Usage { message: "$flag needs a value" } }
         let value = args[i]
         i += 1
         match flag {
             "--port" => options.local.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
             "--data-dir" => options.local.dir = value.clone()
-            _ if (command == "accounts" || command == "providers") => options.flags.insert(flag.clone(),value.clone())
+            _ if (command == "accounts" || command == "providers" || command == "settings" || command == "secret" || command == "role") => options.flags.insert(flag.clone(),value.clone())
+            "--ssh" | "--name" | "--remote-dir" if command == "machines" => options.flags.insert(flag.clone(),value.clone())
             "--scopes" if command == "devices" => options.scopes = .Some(parse_scopes(value)?)
             _ => fail Usage { message: "unknown argument $flag" }
         }
@@ -92,8 +94,7 @@ priv fn only(args: Args, valid: [str]) fails { Usage } {
     let keys = args.flags.keys()
     keys.sort()
     for key in keys {
-        let found = false
-        for flag in valid { if key == flag { found = true; break } }
+        let found = for flag in valid { if key == flag { break true } } else { false }
         if !found { fail Usage { message: "unknown argument $key" } }
     }
 }

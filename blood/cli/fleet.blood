@@ -61,6 +61,8 @@ priv fn devices(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.Link
 
 priv fn machines(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
     let words = args.words
+    if !words.is_empty() && (words[0] == "add" || words[0] == "rm") { return ssh_command(args)? }
+    only(args,[])?
     if words.len() == 2 && words[0] == "remirror" {
         let machine = ftll.protocol.MachineId { value: words[1].clone() }
         let _ = request(args.local,"ftll machines",.Machine(.Remirror { machine: move machine }))?

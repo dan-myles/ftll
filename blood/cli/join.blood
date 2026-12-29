@@ -63,7 +63,7 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
         name = machine.machine.clone()
     }
     if name.is_empty() { name = ftll.link.machine_name() }
-    let record = ftll.link.Joined { commander: "", fingerprint: "", role, name: name.clone(), joined: std.time.wall_ns()/1000000 }
+    let record = ftll.link.Joined { commander: "", fingerprint: "", role, fleet: options.fleet.clone(), name: name.clone(), joined: std.time.wall_ns()/1000000 }
     match route {
         .Link(endpoint,_,digest) => {
             record.commander = endpoint.addr()
@@ -111,5 +111,6 @@ priv fn join(options: Trust) needs { PairHost } fails { ftll.link.LinkError } {
         let flag = if dir == root { "" } else { " --data-dir $dir" }
         text.push("Start this machine's satellite with `ftll satellite$flag` and it links to the construct.\n")
     }
+    if options.fleet is .Some(duties) { text.push("It asks to start with ${duty_words(duties)}.\n") }
     std.sys.Stdio.write_out(std.bytes.of_str(text)) catch { _ => fail .Closed }
 }

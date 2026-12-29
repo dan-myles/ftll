@@ -1,0 +1,50 @@
+namespace ftll.cli
+
+priv const ROLE_USAGE: str = "ftll machines role MACHINE [--threads on|off] [--thread-slots N|off] [--build on|off] [--build-slots N] [--devices on|off] [--3d on|off] [--cordon on|off] [--labels \"gpu fast\"]\n(takes --port N, --data-dir D and --json)"
+
+priv fn role_value(flag: str,text: str) -> std.json.Value fails { Usage } {
+    if flag == "--labels" { return .Str { value: text.clone() } }
+    if flag == "--thread-slots" || flag == "--build-slots" {
+        let threads = flag == "--thread-slots"
+        let n: u32 = if threads && text == "off" { 0 } else {
+            std.num.parse_u32(text) catch { _ => fail Usage { message: if threads { "$flag takes a whole number or off" } else { "$flag takes a whole number" } } }
+        }
+        return std.json.Value.parse("$n") catch { _ => fail Usage { message: "$flag takes a whole number" } }
+    }
+    match text {
+        "on" | "true" | "yes" => .Bool { value: true }
+        "off" | "false" | "no" => .Bool { value: false }
+        _ => fail Usage { message: "$flag takes on or off" }
+    }
+}
+
+priv fn on_off(enabled: bool) -> str { if enabled { "on" } else { "off" } }
+
+priv fn machine_role(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let flags: Vec<str> = ["--threads","--thread-slots","--build","--build-slots","--devices","--3d","--cordon","--labels"]
+    let keys: Vec<str> = [ftll.protocol.fleet.THREADS,ftll.protocol.fleet.THREAD_SLOTS,ftll.protocol.fleet.BUILD,ftll.protocol.fleet.BUILD_SLOTS,ftll.protocol.fleet.DEVICES,ftll.protocol.fleet.THREE_D,ftll.protocol.fleet.CORDON,ftll.protocol.fleet.LABELS]
+    only(args,flags)?
+    if args.words.len() != 2 { fail Usage { message: "name one machine" } }
+    let machine = ftll.protocol.MachineId { value: args.words[1].clone() }
+    let changes: Vec<ftll.protocol.settings.Command> = []
+    for i in 0..flags.len() {
+        let .Some(text) = args.flags.get_cloned(flags[i]) else { continue }
+        let value = role_value(flags[i],text)?
+        if ftll.protocol.settings.def(keys[i]) is .Some(def) { def.check(value) catch { e => fail Usage { message: e.message.clone() } } }
+        changes.push(.Set { key: keys[i].clone(),level: .Machine { machine: machine.clone() },value: .Some(move value),expect: .None })
+    }
+    if changes.is_empty() { changes.push(.Get) }
+    let values = ftll.protocol.settings.Values { rev: 0 }
+    for change in changes { values = read_settings(args.local,"ftll machines role",change.clone())? }
+    let r = ftll.protocol.fleet.roles(values,machine)
+    let labels = values.resolve(ftll.protocol.fleet.LABELS,.Some(machine.clone()),.None).value.as_str() ?? ""
+    let cordon = r.cordon ?? false
+    if args.json {
+        return pretty("{\"machine\":${std.json.encode(machine)},\"threads\":${r.threads},\"thread_slots\":${std.json.encode(r.thread_slots)},\"build\":${r.build},\"build_slots\":${r.build_slots},\"devices\":${r.devices},\"3d\":${r.three_d},\"cordon\":$cordon,\"labels\":${std.json.encode(labels)}}")
+    }
+    let limit = if r.thread_slots is .Some(n) { "$n at once" } else { "unlimited" }
+    let text = "${machine.value}\n  threads  ${on_off(r.threads)} ($limit)\n  builds   ${on_off(r.build)} (${r.build_slots} at once)\n  devices  ${on_off(r.devices)}\n  3d       ${on_off(r.three_d)}"
+    if cordon { text.push("\n  draining: no new threads, builds or devices; what runs finishes") }
+    if !labels.is_empty() { text.push("\n  labels   $labels") }
+    print_line("$text\nDetected labels show on the Machines screen and in `ftll_machine list`.")
+}

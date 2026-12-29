@@ -15,8 +15,10 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   from the construct to its satellite, including --port 0. Both roles run service log rotation when configured.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
-  approval without a code, fleet roles and agents. fleet.blood handles devices,
-  machines list and remirror. SSH add and rm are pending.
+  approval without a code and agents. fleet.blood, roles.blood and ssh.blood
+  handle devices, machines list, remirror, role, add and rm. Verified pairing
+  duties and role updates with both constructs. SSH failure and repeated
+  progress matched Rust. Successful SSH add still needs a Blood CLI check.
   Some output and error strings still differ.
 - agent.rs, commands.blood implements tools, tools --json and owner call.
   Named agents, MCP stdio and reconnect with request replay are missing.
@@ -48,3 +50,6 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   list, now and restore. Verified bundles in both directions with Rust,
   wrong-passphrase refusal and named restore with disposable file keychains.
   Archive restore, interactive passphrases and --move need CLI verification.
+- settings.rs and secret.rs, settings.blood implements settings and secret
+  commands. Tested reads, writes, resets, hidden input over a pipe, repeated
+  secret storage and removal with both constructs on disposable data.

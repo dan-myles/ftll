@@ -1,0 +1,109 @@
+namespace ftll.cli
+
+priv fn ssh_command(args: Args) -> u8 needs { Client } fails { Usage,ftll.link.LinkError } {
+    let w = args.words
+    if w.len() == 2 && w[0] == "rm" {
+        let machine = ftll.protocol.MachineId { value: w[1].clone() }
+        let _ = request(args.local,"ftll machines",.Machine(.SshRemove { machine: move machine }))?
+        return print_line("Stopped linking ${w[1]} over SSH. Its threads stay readable here.")
+    }
+    if w.len() != 1 || w[0] != "add" { fail Usage { message: "unknown machines command ${std.json.encode(std.text.join(w," "))}" } }
+    let target = (args.flags.get_cloned("--ssh") ?? "").trim()
+    if target.is_empty() { fail Usage { message: "give the machine with --ssh user@host" } }
+    let _ = ftll.protocol.machine.ssh_target(target) catch { e => fail Usage { message: e.message.clone() } }
+    let add = ftll.protocol.machine.SshAdd { target: move target,install: .Some(args.flags.contains("--install")),
+        no_copy: .Some(args.flags.contains("--no-copy")),name: args.flags.get_cloned("--name"),dir: args.flags.get_cloned("--remote-dir") }
+    add_machine(args.local,add)?
+}
+
+priv fn ssh_result(job: ftll.protocol.machine.SshJob) -> u8 needs { std.sys.Stdio } fails { ftll.link.LinkError } {
+    if job.failure is .Some(detail) {
+        let text = "${detail.message}\n${detail.fix}"
+        for cmd in detail.run { text.push("\n    $cmd") }
+        if detail.said is .Some(output) {
+            text.push("\nIt said:")
+            let lines = output.lines()
+            for i in 0..lines.len() {
+                if i+12 >= lines.len() { text.push("\n  ${lines[i]}") }
+            }
+        }
+        fail .Protocol(text.trim_end())
+    }
+    let name = if job.machine is .Some(machine) { machine.value.clone() } else { job.target.clone() }
+    let detail = if job.install { "Its service dials back on its own, after the SSH session too." }
+        else { "The construct keeps its SSH session open and opens it again when it drops." }
+    print_line("$name is in the fleet. $detail")
+}
+
+priv fn ssh_frame(mut link: ftll.link.Link, stream: ftll.link.Stream, deadline: u64) -> ftll.link.Frame
+    needs { Client } fails { ftll.link.LinkError } {
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline { fail .Protocol("the add took over 30 minutes") }
+        let wait = match link.flush_ready(stream)? {
+            .Wait(w) => w
+            .Ready(_) => match move link.poll_frame(stream)? {
+                .Ready(frame) => return move frame
+                .Wait(w) => w
+            }
+        }
+        let until = std.num.min(deadline,wait.until)
+        if now >= until { continue }
+        let ms = ((until-now-1)/1000000+1).to_i32()
+        let n = std.os.term_poll(wait.fd,wait.events,ms)
+        if n < 0 && n != -std.os.EINTR { fail .Io(-n) }
+    }
+}
+
+priv fn show_steps(job: ftll.protocol.machine.SshJob,mut printed: Vec<ftll.protocol.machine.StepState>) needs { std.sys.Stdio } {
+    for i in 0..job.steps.len() {
+        let line = job.steps[i]
+        if i < printed.len() && printed[i] == line.state { continue }
+        let mark = match line.state { .Running => "…",.Done => "✓",.Failed => "✗" }
+        let _ = print_line("  $mark ${line.text}")
+        if i == printed.len() { printed.push(line.state) } else { printed[i] = line.state }
+    }
+}
+
+priv fn add_machine(local: Local,add: ftll.protocol.machine.SshAdd) -> u8 needs { Client } fails { ftll.link.LinkError } {
+    let (stream,link) = local_link(local,"ftll machines")?
+    defer stream.close()
+    let subscription = request_id()?
+    let subscribe = ftll.protocol.ClientRequest { id: subscription.clone(), request: .Plain(.SubscribeFleet) }
+    let _ = link.request(stream,std.bytes.of_str(std.json.encode(subscribe)),60000)?
+    let deadline = std.sys.Clock.now()+1800000000000
+    let sent = false
+    let stale: Option<i64> = .None
+    let printed: Vec<ftll.protocol.machine.StepState> = []
+    loop {
+        let bytes = match move ssh_frame(mut link,stream,deadline)? {
+            .Error(_,body) => {
+                let error = std.json.decode_bytes<ftll.protocol.RpcError>(body) catch { _ => fail .InvalidHandshake }
+                fail .Protocol(error.message.clone())
+            }
+            .Notify(body) => move body
+            _ => continue
+        }
+        defer bytes.zeroize()
+        let .Ok(.Stream { subscription: sub,item: .Plain(.Fleet { value }) }) = try std.json.decode_bytes<ftll.protocol.Notification>(bytes) else { continue }
+        if sub.value != subscription.value { continue }
+        if !sent {
+            for job in value.ssh { if job.target == add.target && job.done == .Some(true) { stale = .Some(job.started) } }
+            let req = ftll.protocol.ClientRequest { id: request_id()?,request: .Command(.Machine(.SshAdd { value: add.clone() })) }
+            let _ = link.request(stream,std.bytes.of_str(std.json.encode(req)),60000)?
+            sent = true
+            let detail = if add.install == .Some(true) { ", with a service of its own" } else { "" }
+            let _ = print_line("Adding ${add.target} over SSH$detail")
+            continue
+        }
+        let i = value.ssh.len()
+        while i > 0 {
+            i -= 1
+            let job = value.ssh[i]
+            if job.target != add.target || (job.done == .Some(true) && stale == .Some(job.started)) { continue }
+            show_steps(job,mut printed)
+            if job.done == .Some(true) { return ssh_result(job)? }
+            break
+        }
+    }
+}
