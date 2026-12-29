@@ -142,6 +142,19 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
         if values.rev < app.preferences.device.rev { return }
         app.preferences.host.loaded = true
         app.preferences.device = values.clone()
+        if wait is .Write("appearance.theme", _, _) {
+            app.preferences.remember.scheme = device_selection(app.preferences,"appearance.theme")
+            if app.preferences.remember.scheme.is_empty() { app.preferences.remember.scheme = "system" }
+            app.preferences.remember.scheme_changed = true
+        } else if !app.preferences.remember.scheme.is_empty() {
+            app.preferences.device.put("appearance.theme",.Global,.Some(.Str { value: app.preferences.remember.scheme.clone() }))
+        } else {
+            let scheme = device_selection(app.preferences,"appearance.theme")
+            if scheme == "light" || scheme == "dark" || scheme == "system" {
+                app.preferences.remember.scheme = move scheme
+                app.preferences.remember.scheme_changed = true
+            }
+        }
         let system = app.preferences.system ?? SystemAppearance { dark: app.theme.dark, scale: app.theme.text_scale, reduced: app.theme.reduced_motion }
         apply_appearance(mut app.theme, mut app.preferences, system)
         return

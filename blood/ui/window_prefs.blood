@@ -1,0 +1,125 @@
+namespace ftll.ui
+
+pub struct WindowPrefs {
+    recents: Vec<str> = []
+    picked: bool = false
+    tab: str = ""
+    width: Option<u32> = .None
+    drag: f32 = 0.0
+    panel_changed: bool = false
+}
+
+priv fn remember_tab(mut app: App, route: Route) {
+    let tab = match route.area {
+        .Git => if route.path == "pulls" { "pr" } else if route.path == "changes" { "diff" } else { return }
+        .Files => "files"
+        .Machines => if route.path == "devices" { "device" } else if route.path == "builds" { "builds" } else { return }
+        _ => return
+    }
+    if app.window_prefs.tab == tab { return }
+    app.window_prefs.tab = move tab
+    app.window_prefs.panel_changed = true
+}
+
+priv fn recall_panel(app: App, mut cmds: ui.Cmds<Msg>) {
+    if app.nav.panel.is_some() { cmds.send(.CloseArea(.Panel)); return }
+    let target = match app.window_prefs.tab {
+        "files" => Route { area: .Files, place: .Panel, path: "files" }
+        "pr" => Route { area: .Git, place: .Panel, path: "pulls" }
+        "device" => Route { area: .Machines, place: .Panel, path: "devices" }
+        "builds" => Route { area: .Machines, place: .Panel, path: "builds" }
+        _ => Route { area: .Git, place: .Panel, path: "changes" }
+    }
+    cmds.send(.Navigate(move target))
+}
+
+pub fn restore_window(mut app: App, root: std.json.Value) {
+    if !root.is_object() { return }
+    load_appearance_prefs(mut app,root)
+    if !app.preferences.remember.scheme_changed && root.get_view("scheme") is .Some(.Str { value }) {
+        let choice = if value == "light" || value == "dark" { value.clone() } else { "system" }
+        app.preferences.remember.scheme = choice.clone()
+        app.preferences.device.put("appearance.theme",.Global,.Some(.Str { value: move choice }))
+        let system = app.preferences.system ?? SystemAppearance { dark: app.theme.dark,scale: app.theme.text_scale,reduced: app.theme.reduced_motion }
+        apply_appearance(mut app.theme,mut app.preferences,system)
+    }
+    if !app.window_prefs.picked && root.get_view("recents") is .Some(.List { items }) {
+        app.window_prefs.recents.clear()
+        for i in 0..items.len() { let item = items[i]
+            if app.window_prefs.recents.len() == 12 { break }
+            if item is .Str { value } { app.window_prefs.recents.push(value.clone()) }
+        }
+    }
+    if !app.window_prefs.panel_changed && root.get_view("panel") is .Some(panel) {
+        if panel.get_view("tab") is .Some(.Str { value }) { app.window_prefs.tab = value.clone() }
+        if panel.get_view("width") is .Some(w) && w.as_u64() is .Some(px) && px > 0 && px <= 4294967295 {
+            app.window_prefs.width = .Some(px.to_u32())
+        }
+    }
+    if !app.git.pull_views_dirty {
+        let views: Vec<PullView> = []
+        if root.get_view("pull_views") is .Some(.List { items }) {
+            for i in 0..items.len() { let item = items[i]
+                if views.len() == 64 { break }
+                if (try std.json.decode<PullView>(item.encode())) is .Ok(view) && valid_pull_view(view) { views.push(move view) }
+            }
+        }
+        if app.git.pull_views != views { restore_pull_views(mut app,move views) }
+    }
+    if !app.side.workspace_dirty && root.get_view("workspaces") is .Some(.Object { keys,values }) {
+        app.side.workspaces = Map.new()
+        for i in 0..keys.len() {
+            if app.side.workspaces.len() == 512 { break }
+            if values[i] is .Str { value } { app.side.workspaces.insert(keys[i].clone(),value == "worktree") }
+        }
+    }
+}
+
+pub fn take_window(mut app: App, mut root: std.json.Value) -> bool {
+    let changed = false
+    if app.preferences.remember.scheme_changed {
+        root = replacing(root,"scheme",.Str { value: app.preferences.remember.scheme.clone() })
+        app.preferences.remember.scheme_changed = false
+        changed = true
+    }
+    if app.window_prefs.picked {
+        root = replacing(root,"recents",std.json.Value.parse(std.json.encode(app.window_prefs.recents)) ?? .Null)
+        app.window_prefs.picked = false
+        changed = true
+    }
+    if app.window_prefs.panel_changed {
+        let panel = root.get("panel") ?? .Null
+        if !app.window_prefs.tab.is_empty() { panel = replacing(panel,"tab",.Str { value: app.window_prefs.tab.clone() }) }
+        if app.window_prefs.width is .Some(px) { panel = replacing(panel,"width",std.json.Value.parse("$px") ?? .Null) }
+        root = replacing(root,"panel",move panel)
+        app.window_prefs.panel_changed = false
+        changed = true
+    }
+    if take_pull_views(mut app) is .Some(views) {
+        let fields = std.json.object()
+        if root is .Object { keys,values } {
+            for i in 0..keys.len() { if keys[i] != "pull_views" { fields.push(keys[i],values[i].clone()) } }
+        }
+        if !views.is_empty() { fields.push("pull_views",std.json.Value.parse(std.json.encode(views)) ?? .Null) }
+        root = fields.finish()
+        changed = true
+    }
+    if app.side.workspace_dirty {
+        let choices = std.json.object()
+        let keys = app.side.workspaces.keys()
+        keys.sort()
+        for i in 0..std.num.min(keys.len(),512) {
+            let mode = if app.side.workspaces.lookup(keys[i]) == .Some(true) { "worktree" } else { "local" }
+            choices.push(keys[i],.Str { value: mode })
+        }
+        root = replacing(root,"workspaces",choices.finish())
+        app.side.workspace_dirty = false
+        changed = true
+    }
+    changed
+}
+
+pub fn window_dirty(app: App) -> bool {
+    app.git.pull_views_dirty || app.side.workspace_dirty || app.window_prefs.picked || app.window_prefs.panel_changed || app.preferences.remember.scheme_changed ||
+        app.preferences.remember.pending.is_some() || !app.hub.library_request.is_empty()
+}

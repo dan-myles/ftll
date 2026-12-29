@@ -240,6 +240,11 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
     let prompt_results = std.sync.Channel.unbounded<ftll.client.PromptResult>()
     defer prompt_results.release()
     let prompt_dir = if live && path.is_empty() { ftll.client.root() ?? "" } else { "" }
+    let saves = std.sync.Channel.new<ftll.client.Save>(4)
+    defer saves.release()
+    let written = std.sync.Channel.new<ftll.client.Written>(4)
+    defer written.release()
+    let window_dir = if live && ftll.client.root() is .Some(base) { "$base/client" } else { "" }
     let draft_dir = if live && ftll.client.root() is .Some(base) { "$base/file-drafts" } else { "" }
     let root = design_assets()
     let result: u8 = 2
@@ -256,10 +261,14 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
             if !prompt_dir.is_empty() { ftll.client.prompt_worker(prompt_dir, prompt_jobs, prompt_results) }
             else { prompt_jobs.close() }
         }
-        result = run_window(root, prompt_jobs, prompt_results, checkpoints, restored, move app, args, path, wake, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
+        let writer = fork { ftll.client.writer(window_dir,saves,written) }
+        result = run_window(root, saves, written, prompt_jobs, prompt_results, checkpoints, restored, move app, args, path, wake, live, ops, updates, installs, requests, events, choices, replies, jobs, ready, illustrations_in, illustrations_out, demand, machine_art, queue, output, second, preview)
         prompt_jobs.close()
         std.tasks.Task.join_ok(move prompts)
         prompt_results.close()
+        saves.close()
+        written.close()
+        std.tasks.Task.join_ok(move writer)
         checkpoints.close()
         restored.close()
         std.tasks.Task.join_ok(move checkpoint)
@@ -284,7 +293,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
     result
 }
 
-priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJob>, prompt_results: std.sync.Channel<ftll.client.PromptResult>, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
+priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written: std.sync.Channel<ftll.client.Written>, prompt_jobs: std.sync.Channel<ftll.client.PromptJob>, prompt_results: std.sync.Channel<ftll.client.PromptResult>, checkpoints: std.sync.Channel<DraftJob>, restored: std.sync.Channel<DraftReceipt>, move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<view std.os.Fd>, live: bool, ops: std.sync.Channel<ftll.client.Op>, updates: std.sync.Channel<ftll.client.Update>, installs: std.sync.Channel<ftll.client.Installation>, requests: std.sync.Channel<ftll.client.DeviceRequest>, events: std.sync.Channel<ftll.client.DeviceEvent>, choices: std.sync.Channel<RoleJob>, replies: std.sync.Channel<RoleReply>, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready_images: std.sync.Channel<ftll.ui.PictureResult>, illustrations_in: std.sync.Channel<ArtJob>, illustrations_out: std.sync.Channel<Artwork>, demand: std.sync.Channel<bool>, machine_art: std.sync.Channel<Vec<image.Image>>, queue: std.sync.Channel<PhoneData>, output: std.sync.Channel<PhoneFrame>, second: std.sync.Channel<PhoneData>, preview: std.sync.Channel<PhoneFrame>) -> u8 needs { std.sys.Random, std.os.Libc, std.sys.Env, std.tasks.Tasks, ftll.ui.Client, std.sys.Stdio, std.sys.Fs, std.sys.Clock, ui.WindowHost, ftll.webview.WebKit, ftll.video.VT, ui.MacUnsafeHost, Cocoa, ui.desktop.Host } {
     let snap = !path.is_empty()
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
@@ -320,8 +329,9 @@ priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJo
         }
     }
     let restore = placement(document)
+    desk.window.root = move document
+    load_window_preferences(mut desk.pages[0].state,desk.remembered,desk.window)
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
-    let last: Option<Placement> = .None
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
     defer {
         if live {
@@ -436,6 +446,7 @@ priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJo
             }
             if desk.updater.done { break }
             if update_turn(mut desk, ops, installs) { changed = true }
+            if window_turn(mut desk,saves,written,now) { changed = true }
             if save_preferences(mut desk, requests) { changed = true }
             while !desk.abandoned.is_empty() {
                 let key = desk.abandoned[desk.abandoned.len() - 1]
@@ -517,7 +528,10 @@ priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJo
             if dir.is_some() && id == first {
                 if sample_window(r.window_handle(id),info,restore) is .Some(current) {
                     restore = .None
-                    last = .Some(current)
+                    if desk.window.frame != .Some(current) {
+                        desk.window.frame = .Some(current)
+                        desk.window.due = std.sys.Clock.wall().ns / 1000000 + 1000
+                    }
                 }
             }
             if info.focused { focused = id; front = true }
@@ -672,6 +686,13 @@ priv fn run_window(root: str, prompt_jobs: std.sync.Channel<ftll.client.PromptJo
         }
     }
     if r.open_error_count() > 0 { return 2 }
-    if !desk.removed && dir is .Some(base) { save_window(base,document,last) }
+    if !desk.removed && dir is .Some(base) && desk.window.root.is_object() && (try ftll.client.choice(base)) is .Ok(.Some(_)) {
+        if !desk.window.pending { desk.window.proposed = desk.window.root.clone() }
+        collect_window(mut desk)
+        include_frame(mut desk.window.proposed,desk.window.frame)
+        if !ftll.client.save_now(saves,written,.Window,desk.window.proposed.encode(),2) {
+            std.sys.Stdio.eprintln("Could not save window preferences")
+        }
+    }
     0
 }

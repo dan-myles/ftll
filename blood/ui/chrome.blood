@@ -188,7 +188,13 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
             thread_view(app, mut v)
         }
         if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
-            ftll.design.side_pane(mut v, t, "area-panel", width) { mut v => area_draw(app, mut v, panel) }
+            v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill })
+            v.on_drag { ev =>
+                if ev.kind == .Start { return .Some(.PanelGrip(width)) }
+                if ev.kind == .Move { return .Some(.PanelDrag(ev.dx)) }
+                .None
+            }
+            ftll.design.side_pane(mut v, t, "area-panel", width-6.0) { mut v => area_draw(app, mut v, panel) }
         }
     }
 }

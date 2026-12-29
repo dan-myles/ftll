@@ -1,6 +1,6 @@
 namespace ftll.desktop
 
-@derive(Copy, std.Json)
+@derive(Copy, Eq, std.Json)
 priv struct Placement {
     x: i64
     y: i64
@@ -55,24 +55,13 @@ priv fn sample_window(handle: u64, info: ui.WindowInfo, restore: Option<Placemen
     })
 }
 
-priv fn save_window(dir: str, root: std.json.Value, last: Option<Placement>) needs { std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio } {
+priv fn include_frame(mut root: std.json.Value, last: Option<Placement>) {
     let .Some(p) = last else { return }
     let .Object { keys,values } = root else { return }
-    let .Ok(.Some(_)) = try ftll.client.choice(dir) else { return }
     let doc = std.json.object()
     for i in 0..keys.len() {
         if keys[i] != "placement" { doc.push(keys[i],values[i].clone()) }
     }
     doc.push("placement",std.json.Value.parse(std.json.encode(p)) ?? .Null)
-    let queue = std.sync.Channel.new<ftll.client.Save>(1)
-    defer queue.release()
-    let receipts = std.sync.Channel.new<ftll.client.Written>(1)
-    defer receipts.release()
-    scope {
-        let worker = fork { ftll.client.writer("$dir/client",queue,receipts) }
-        let saved = ftll.client.save_now(queue,receipts,.Window,doc.finish().encode(),1)
-        queue.close()
-        if saved { std.tasks.Task.join_ok(move worker) }
-        else { std.sys.Stdio.eprintln("Could not save window placement"); std.tasks.Task.cancel(move worker) }
-    }
+    root = doc.finish()
 }

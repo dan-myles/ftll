@@ -44,8 +44,9 @@ pub enum AppearanceChange {
     Language(ftll.design.Language)
 }
 
-@derive(Copy)
 pub struct RememberAppearance {
+    scheme: str = ""
+    scheme_changed: bool = false
     pub activity: bool = true
     pending: Option<AppearanceChange> = .None
     sent: bool = false

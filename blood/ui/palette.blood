@@ -2,6 +2,7 @@ namespace ftll.ui
 
 @derive(Copy, Eq)
 pub enum Command {
+    RecallPanel
     Area(Area, u32)
     Palette
     New
@@ -33,6 +34,7 @@ pub struct CommandEntry {
 }
 
 pub struct Palette {
+    keys: Vec<str> = []
     open: bool = false
     query: str = ""
     selected: u64 = 0
@@ -48,6 +50,7 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
+    if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "panel.toggle", title: "Open last panel", command: .RecallPanel }) }
     area_commands(app, mut entries)
     if app.nav.page.is_none() && !app.thread.value.is_empty() {
         entries.push(CommandEntry { id: "terminal.toggle", title: "Show or hide the terminal", command: .Terminal, chord: 'j', shortcut: "⌘J" })
@@ -86,12 +89,20 @@ priv fn palette_search(mut app: App, query: str) {
     let needle = if query.starts_with(">") { query[1..query.len()].trim() } else { query.trim() }
     let matcher = fuzzy.Matcher.new(.Insensitive)
     let order: Vec<u64> = []
-    if needle.is_empty() { for i in 0..entries.len() { order.push(i) } }
+    if needle.is_empty() {
+        for key in app.window_prefs.recents {
+            for i in 0..entries.len() {
+                if key == "action:${entries[i].id}" && !order.contains(i) { order.push(i); break }
+            }
+        }
+        for i in 0..entries.len() { if !order.contains(i) { order.push(i) } }
+    }
     else {
         for hit in matcher.rank_lines(needle, titles, entries.len(), .Fuzzy) { order.push(hit.index) }
     }
     for i in order {
         let entry = entries[i]
+        p.keys.push("action:${entry.id}")
         p.titles.push(entry.title.clone())
         p.commands.push(entry.command)
         p.details.push(ftll.design.PaletteItem { shortcut: entry.shortcut.clone() })
@@ -103,6 +114,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
         .Area(area, code) => area_command(area, code)
+        .RecallPanel => .RecallPanel
         .Palette => .Palette
         .New => .Reset
         .Model => .Picker(.Model)
@@ -130,6 +142,15 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
         return
     }
     let command = app.palette.commands[index]
+    if index < app.palette.keys.len() {
+        let recent: Vec<str> = [app.palette.keys[index].clone()]
+        for key in app.window_prefs.recents {
+            if recent.len() == 12 { break }
+            if key != recent[0] { recent.push(key.clone()) }
+        }
+        app.window_prefs.recents = move recent
+        app.window_prefs.picked = true
+    }
     app.palette = Palette {}
     if command == .Quit { cmds.quit(); return }
     cmds.send(command_message(command, root))

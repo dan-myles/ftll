@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct App {
+    window_prefs: WindowPrefs = WindowPrefs {}
     keymap: Keymap = Keymap {}
     speech: Speech = Speech {}
     window_id: u64 = 1
@@ -81,6 +82,9 @@ pub struct App {
 }
 
 pub enum Msg {
+    PanelGrip(f32)
+    PanelDrag(f32)
+    RecallPanel
     Voice(VoiceAction)
     Navigate(Route)
     CloseArea(Place)
@@ -191,6 +195,12 @@ pub fn reset_thread(mut app: App) {
 pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     match move msg {
         .Voice(action) => voice_action(mut app, action, mut cmds)
+        .PanelGrip(width) => app.window_prefs.drag = width
+        .PanelDrag(dx) => {
+            app.window_prefs.width = .Some((app.window_prefs.drag-dx).clamp(ftll.design.SIZE_PANEL_MIN,960.0).round().to_u32())
+            app.window_prefs.panel_changed = true
+        }
+        .RecallPanel => recall_panel(app,mut cmds)
         .Navigate(route) => navigate(mut app, move route, mut cmds)
         .CloseArea(place) => close_area(mut app, place, mut cmds)
         .WatchThread(thread) => watch_thread(mut app, move thread, mut cmds)

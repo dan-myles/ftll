@@ -16,6 +16,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    window: WindowStore = WindowStore {}
     updater: AppUpdater = AppUpdater {}
     badge: Option<u64> = .None
     prompts: PromptStore = PromptStore {}
@@ -148,7 +149,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
                 if page.state.preferences.setup.open && !page.state.side.loaded { return }
                 let state = ftll.ui.new_window(page.state)
                 state.window_id = id
-                if desk.remembered.valid { load_window_preferences(mut state, desk.remembered.root) }
+                load_window_preferences(mut state,desk.remembered,desk.window)
                 state.preferences.local = desk.local
                 state.preferences.construct = page.state.preferences.construct.clone()
                 state.preferences.connection.phase = page.state.preferences.connection.phase.clone()

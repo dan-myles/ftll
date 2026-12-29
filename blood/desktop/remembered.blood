@@ -1,26 +1,30 @@
 namespace ftll.desktop
 
-// One writer per device. Each pending change is based on the last confirmed
-// document, even when different windows edit different fields in one turn.
+// Prompt stashes are private to prefs.json. Rust reads the other fields
+// from client/window.json. Each file has one writer for all windows.
 priv struct Remembered {
     loaded: bool = false
     valid: bool = false
-    stash: bool = false
-    studio: bool = false
     root: std.json.Value = .Null
     writing: Option<ftll.client.Origin> = .None
     proposed: std.json.Value = .Null
 }
 
-priv fn load_window_preferences(mut app: ftll.ui.App, root: std.json.Value) {
-    ftll.ui.load_appearance_prefs(mut app, root)
-    ftll.ui.load_prompt_prefs(mut app, root)
-    ftll.ui.load_studio_prefs(mut app, root)
+priv struct WindowStore {
+    root: std.json.Value = .Null
+    proposed: std.json.Value = .Null
+    pending: bool = false
+    studio: Option<u64> = .None
+    appearance: Option<u64> = .None
+    frame: Option<Placement> = .None
+    due: i64 = 0
 }
 
-priv fn restore_preferences(mut desk: Desktop) {
-    for i in 0..desk.pages.len() {
-        load_window_preferences(mut desk.pages[i].state, desk.remembered.root)
+priv fn load_window_preferences(mut app: ftll.ui.App, prompts: Remembered, window: WindowStore) {
+    if prompts.valid { ftll.ui.load_prompt_prefs(mut app,prompts.root) }
+    if window.root.is_object() {
+        ftll.ui.restore_window(mut app,window.root)
+        ftll.ui.load_studio_prefs(mut app,window.root)
     }
 }
 
@@ -33,23 +37,17 @@ priv fn load_preferences(mut desk: Desktop, text: Option<str>) {
         return
     }
     desk.remembered.root = move value
-    restore_preferences(mut desk)
+    for i in 0..desk.pages.len() { ftll.ui.load_prompt_prefs(mut desk.pages[i].state,desk.remembered.root) }
 }
 
 priv fn saved_preferences(mut desk: Desktop, origin: ftll.client.Origin, saved: bool) -> bool {
     if desk.remembered.writing != .Some(origin.clone()) { return false }
     desk.remembered.writing = .None
-    let root = std.mem.replace(mut desk.remembered.proposed, .Null)
-    if saved {
-        desk.remembered.root = move root
-        restore_preferences(mut desk)
-    }
+    let root = std.mem.replace(mut desk.remembered.proposed,.Null)
+    if saved { desk.remembered.root = move root }
     for i in 0..desk.pages.len() {
-        if desk.pages[i].id == origin.window {
-            if desk.remembered.studio { ftll.ui.studio_prefs_result(mut desk.pages[i].state, saved) }
-            else if desk.remembered.stash { ftll.ui.stash_result(mut desk.pages[i].state, saved) }
-            else if !saved { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
-        }
+        if saved { ftll.ui.load_prompt_prefs(mut desk.pages[i].state,desk.remembered.root) }
+        if desk.pages[i].id == origin.window { ftll.ui.stash_result(mut desk.pages[i].state,saved) }
     }
     true
 }
@@ -57,33 +55,85 @@ priv fn saved_preferences(mut desk: Desktop, origin: ftll.client.Origin, saved: 
 priv fn save_preferences(mut desk: Desktop, requests: std.sync.Channel<ftll.client.DeviceRequest>) -> bool {
     if !desk.remembered.loaded || desk.remembered.writing.is_some() { return false }
     for i in 0..desk.pages.len() {
-        let stash = desk.pages[i].state.prompts.pending.is_some()
-        let studio = !stash && !desk.pages[i].state.hub.library_request.is_empty()
-        if !stash && !studio && desk.pages[i].state.preferences.remember.pending.is_none() { continue }
-        if !desk.remembered.valid {
-            if studio { ftll.ui.studio_prefs_result(mut desk.pages[i].state, false) }
-            else if stash { ftll.ui.stash_result(mut desk.pages[i].state, false) }
-            else { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
-            return true
-        }
+        if desk.pages[i].state.prompts.pending.is_none() { continue }
+        if !desk.remembered.valid { ftll.ui.stash_result(mut desk.pages[i].state,false); return true }
         let value = desk.remembered.root.clone()
-        if studio { ftll.ui.write_studio_prefs(desk.pages[i].state, mut value) }
-        else if stash {
-            if !ftll.ui.take_stash(mut desk.pages[i].state, mut value) { continue }
-        } else if !ftll.ui.take_appearance_prefs(mut desk.pages[i].state, mut value) { continue }
+        if !ftll.ui.take_stash(mut desk.pages[i].state,mut value) { continue }
         desk.pages[i].state.serial += 1
-        let origin = ftll.client.Origin { window: desk.pages[i].id, thread: desk.pages[i].state.thread.clone(), serial: desk.pages[i].state.serial }
-        if requests.try_send(.SavePreferences(origin.clone(), value.encode())).is_err() {
-            if studio { ftll.ui.studio_prefs_result(mut desk.pages[i].state, false) }
-            else if stash { ftll.ui.stash_result(mut desk.pages[i].state, false) }
-            else { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
+        let origin = ftll.client.Origin { window: desk.pages[i].id,thread: desk.pages[i].state.thread.clone(),serial: desk.pages[i].state.serial }
+        if requests.try_send(.SavePreferences(origin.clone(),value.encode())).is_err() {
+            ftll.ui.stash_result(mut desk.pages[i].state,false)
             return true
         }
-        desk.remembered.studio = studio
-        desk.remembered.stash = stash
         desk.remembered.proposed = move value
         desk.remembered.writing = .Some(move origin)
-        return stash || studio
+        return true
     }
     false
+}
+
+priv fn window_written(mut desk: Desktop, saved: bool) {
+    let value = std.mem.replace(mut desk.window.proposed,.Null)
+    if saved { desk.window.root = move value }
+    for i in 0..desk.pages.len() {
+        let id = desk.pages[i].id
+        if saved {
+            ftll.ui.restore_window(mut desk.pages[i].state,desk.window.root)
+            ftll.ui.load_studio_prefs(mut desk.pages[i].state,desk.window.root)
+        } else {
+            desk.pages[i].state.preferences.error = "Could not save window preferences on this Mac."
+            if desk.window.appearance == .Some(id) { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
+        }
+        if desk.window.studio == .Some(id) { ftll.ui.studio_prefs_result(mut desk.pages[i].state,saved) }
+    }
+    desk.window.studio = .None
+    desk.window.appearance = .None
+    desk.window.pending = false
+}
+
+priv fn collect_window(mut desk: Desktop) {
+    for i in 0..desk.pages.len() {
+        let id = desk.pages[i].id
+        if ftll.ui.take_window(mut desk.pages[i].state,mut desk.window.proposed) { desk.window.pending = true }
+        if desk.window.studio.is_none() && !desk.pages[i].state.hub.library_request.is_empty() {
+            ftll.ui.write_studio_prefs(desk.pages[i].state,mut desk.window.proposed)
+            desk.window.studio = .Some(id)
+            desk.window.pending = true
+        }
+        if desk.window.appearance.is_none() && ftll.ui.take_appearance_prefs(mut desk.pages[i].state,mut desk.window.proposed) {
+            desk.window.appearance = .Some(id)
+            desk.window.pending = true
+        }
+    }
+}
+
+priv fn window_turn(mut desk: Desktop, saves: std.sync.Channel<ftll.client.Save>, written: std.sync.Channel<ftll.client.Written>, now: i64) -> bool {
+    if desk.removed || (!desk.established && desk.pages[0].state.preferences.setup.open) { return false }
+    let redraw = false
+    if desk.window.pending {
+        let .Ok(receipt) = written.try_recv() else { return false }
+        window_written(mut desk,receipt.saved)
+        redraw = true
+    }
+    if !desk.window.root.is_object() { return redraw }
+    let moved = desk.window.due != 0 && now >= desk.window.due
+    if !moved {
+        let dirty = false
+        for page in desk.pages {
+            if ftll.ui.window_dirty(page.state) { dirty = true; break }
+        }
+        if !dirty { return redraw }
+    }
+    desk.window.proposed = desk.window.root.clone()
+    collect_window(mut desk)
+    if moved {
+        desk.window.due = 0
+        include_frame(mut desk.window.proposed,desk.window.frame)
+        desk.window.pending = true
+    }
+    if desk.window.pending && saves.try_send(ftll.client.Save { file: .Window,contents: desk.window.proposed.encode(),ticket: .Some(1) }).is_err() {
+        window_written(mut desk,false)
+        return true
+    }
+    redraw
 }
