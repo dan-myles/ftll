@@ -1,0 +1,66 @@
+namespace ftll.construct
+
+priv const KEEP_DREAM: str = "Keep them"
+priv const DISMISS_DREAM: str = "Dismiss them"
+
+priv fn dream_entries(db: ftll.store.Db, mut entries: Vec<ftll.protocol.QueueEntry>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let sql = "SELECT project,id,thread,machine,coalesce(ended,started),tasks,habits FROM dream_runs WHERE decided=0 AND state IN ('finished','partial') AND (tasks!='[]' OR habits!='[]') AND EXISTS(SELECT 1 FROM hubs h WHERE h.project=dream_runs.project AND h.enabled=1) ORDER BY ended LIMIT 50"
+    for row in db.query(sql, [])? {
+        let project = row[0].text()?
+        let tasks = std.json.decode<Vec<ftll.protocol.hub.dream.ProposedTask>>(row[5].text()?) catch { _ => fail .Invalid }
+        let habits = std.json.decode<Vec<ftll.protocol.hub.dream.ProposedHabit>>(row[6].text()?) catch { _ => fail .Invalid }
+        let parts: Vec<str> = []
+        let lines: Vec<str> = []
+        if !tasks.is_empty() { parts.push(if tasks.len() == 1 { "1 task" } else { "${tasks.len()} tasks" }) }
+        if !habits.is_empty() { parts.push(if habits.len() == 1 { "1 habit" } else { "${habits.len()} habits" }) }
+        for task in tasks { lines.push("Task #${task.seq}: ${task.title}") }
+        for habit in habits { lines.push("Habit: ${habit.text}") }
+        entries.push(ftll.protocol.QueueEntry { key: "dream:$project:${row[1].integer()?}", kind: .Question, at: row[4].integer()?,
+            title: "A dream proposed ${std.text.join(parts, " and ")}", detail: std.text.join(lines, "\n"), project: .Some(ftll.protocol.ProjectId { value: project.clone() }),
+            thread: hub_thread(row[2]), machine: hub_machine(row[3]), swarm: .Some(true), options: [KEEP_DREAM, DISMISS_DREAM], recommended: .Some(0) })
+    }
+}
+
+priv fn dream_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let end = std.text.rfind(key, ":") catch { _ => fail no_board_entry() }
+    if end <= 6 { fail no_board_entry() }
+    let project = key[6..end].clone()
+    let run = std.num.parse_u64(key[end+1..key.len()]) catch { _ => fail no_board_entry() }
+    if run > std.i64.MAX.to_u64() { fail no_board_entry() }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT answer FROM queue_answers WHERE entry=?1", [.Text(key.clone())])? is .Some(saved) {
+        let prior = std.json.decode<ftll.protocol.QueueAnswer>(saved) catch { _ => fail .Invalid }
+        if prior != answer { fail board_conflict("Already answered: ${prior.words()}") }
+        db.commit()?
+        return
+    }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(run.to_i64())]
+    let rows = db.query("SELECT tasks,habits FROM dream_runs WHERE project=?1 AND id=?2 AND decided=0 AND state IN ('finished','partial') AND (tasks!='[]' OR habits!='[]')", args)?
+    if rows.is_empty() { fail no_board_entry() }
+    if answer is .Text { text } {
+        if text != KEEP_DREAM && text != DISMISS_DREAM { fail bad_request() }
+        let habits = std.json.decode<Vec<ftll.protocol.hub.dream.ProposedHabit>>(rows[0][1].text()?) catch { _ => fail .Invalid }
+        let changed = false
+        for habit in habits {
+            let n = db.execute("UPDATE memory_habits SET state=?4,updated=?5 WHERE project=?1 AND id=?2 AND text=?3 AND state='probation'",
+                [.Text(project.clone()), .Integer(habit.id.to_i64()), .Text(habit.text.clone()), .Text(if text == KEEP_DREAM { "kept" } else { "dismissed" }), .Integer(now)])?
+            if n != 0 { changed = true }
+        }
+        if changed { bump_memory(db, project)? }
+        if text == DISMISS_DREAM {
+            let tasks = std.json.decode<Vec<ftll.protocol.hub.dream.ProposedTask>>(rows[0][0].text()?) catch { _ => fail .Invalid }
+            for task in tasks {
+                if board_task(db, project, task.seq)? is .Some(current) && current.status == .Todo {
+                    let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "queue/$key/task/${task.seq}", now }
+                    let _ = move_task(db, change, task.seq, .Cancelled)?
+                }
+            }
+        }
+    } else if !(answer is .Dismiss) { fail bad_request() }
+    let _ = db.execute("UPDATE dream_runs SET decided=1 WHERE project=?1 AND id=?2", args)?
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,'Dream proposals',?2,0,'done',?3,?3)",
+        [.Text(key.clone()), .Text(std.json.encode(answer)), .Integer(now)])?
+    append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: answer.clone() }))?
+    db.commit()?
+}

@@ -1,0 +1,94 @@
+namespace ftll.construct
+
+priv fn dream_revert(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, run: i64, now: i64) -> Vec<ftll.protocol.Pair<str, u64>> needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected, std.sys.IoError } {
+    let changes: Vec<MemoryFile> = []
+    let result: Vec<ftll.protocol.Pair<str, u64>> = []
+    let note = "revert dream $run"
+    let newer: Vec<str> = []
+    let edits = db.query("SELECT path,before,after FROM dream_steps WHERE run=?1 ORDER BY at,path", [.Integer(run)])?
+    for row in edits {
+        let path = row[0].text()?
+        let before = row[1].integer()?.to_u64()
+        let after = row[2].integer()?.to_u64()
+        let (revision, _) = read_memory(db, project.value, path, .None)?
+        if revision != after {
+            if revision == after + 1 && db.integer("SELECT count(*) FROM memory_revisions WHERE project=?1 AND path=?2 AND revision=?3 AND actor='user' AND note=?4",
+                [.Text(project.value.clone()), .Text(path.clone()), .Integer(revision.to_i64()), .Text(note.clone())])? == 1 {
+                result.push(ftll.protocol.Pair { first: path.clone(), second: revision })
+            } else { newer.push(path.clone()) }
+            continue
+        }
+        let text = if before == 0 { "" } else { read_memory(db, project.value, path, .Some(before))?.1 }
+        let file: Option<MemoryFile> = .None
+        let command = ftll.protocol.hub.memory.Command.Write { project: project.clone(), path: path.clone(), expected_revision: revision, text }
+        let _ = edit_memory(db, project.value, path, revision, command, mut file)?
+        if file is .Some(change) {
+            let restore = change.clone()
+            restore.actor = "user"
+            restore.note = note.clone()
+            changes.push(move restore)
+            result.push(ftll.protocol.Pair { first: path.clone(), second: revision + 1 })
+        } else { result.push(ftll.protocol.Pair { first: path.clone(), second: revision }) }
+    }
+    if !newer.is_empty() { fail board_conflict("Changed after this dream: ${std.text.join(newer, ", ")}. No files reverted.") }
+    for file in changes { save_memory(db, project.value, file, now)? }
+    if !changes.is_empty() { bump_memory(db, project.value)? }
+    let _ = db.execute("UPDATE dream_runs SET state='reverted',reverted=?3 WHERE id=?1 AND project=?2 AND state!='reverted'", [.Integer(run), .Text(project.value.clone()), .Integer(now)])?
+    if chief_dream(db, project.value)? {
+        let _ = db.execute("UPDATE chief_proposals SET decision='reverted' WHERE run=?1 AND decision IS NULL", [.Integer(run)])?
+    }
+    let component = memory_component(project.value)?
+    let written: u64 = 0
+    errdefer {
+        for i in 0..written { write_memory_disk(dir, component, changes[i].path, changes[i].previous) ?? () }
+    }
+    for file in changes {
+        write_memory_disk(dir, component, file.path, file.text)?
+        written += 1
+    }
+    db.commit()?
+    result
+}
+
+priv fn dream_command(db: ftll.store.Db, dir: str, id: str, command: ftll.protocol.hub.dream.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl, std.sys.Clock, DreamChief, DreamCalendar } fails { ftll.store.Error, Rejected } {
+    let project = command.project()
+    if !mirror_project_exists(db, dir, project.value)? { fail Rejected { code: "not_found", message: "No such project ${project.value}" } }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let reply = match command {
+        .List { .. } => {
+            let summary = dream_summary(db, project.value)?
+            let runs = dream_runs(db, project.value, ftll.protocol.hub.dream.LISTED)?
+            std.json.encode(ftll.protocol.hub.dream.Reply.Runs { project: project.clone(), config: summary.config, runs })
+        }
+        .Configure { config, .. } => {
+            config.check() catch { ftll.protocol.hub.dream.Invalid { message } => fail board_invalid(message) }
+            let _ = dream_slot(config, now)?
+            let _ = db.execute("INSERT INTO dream_config(project,json,updated) VALUES(?1,?2,?3) ON CONFLICT(project) DO UPDATE SET json=excluded.json,updated=excluded.updated",
+                [.Text(project.value.clone()), .Text(std.json.encode(config)), .Integer(now)])?
+            std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+        .Start { .. } => {
+            let run = dream_claim(db, dir, project.value, .Manual, "dream/start/$id", now)?
+            std.json.encode(ftll.protocol.hub.dream.Reply.Started { project: project.clone(), run })
+        }
+        .Stop { run, .. } | .Revert { run, .. } => {
+            if run > std.i64.MAX.to_u64() { fail bad_request() }
+            let .Some(state) = db.optional("SELECT state FROM dream_runs WHERE project=?1 AND id=?2", [.Text(project.value.clone()), .Integer(run.to_i64())])? else {
+                fail Rejected { code: "not_found", message: "No such dream in this project." }
+            }
+            if command is .Revert { .. } {
+                if state == "running" || state == "starting" { fail board_conflict("This dream is still running. Revert it once it ends.") }
+                let files = dream_revert(db, dir, project, run.to_i64(), now) catch {
+                    std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not restore project memory." }
+                    _ => ?
+                }
+                return std.json.encode(ftll.protocol.hub.dream.Reply.Reverted { project: project.clone(), run, files })
+            }
+            end_dream(db, run.to_i64(), .Partial, "You stopped this dream. Its saved changes are still here.", true, now)?
+            std.json.encode(ftll.protocol.CoreReply.Accepted)
+        }
+    }
+    db.commit()?
+    reply
+}

@@ -2,7 +2,7 @@ namespace ftll.construct
 
 // As in the scheduler, the first occurrence wins a fold. In a gap use
 // the earlier offset, which advances the slot by the skipped interval.
-priv fn local_three(wall: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
+priv fn local_slot(wall: i64) -> i64 needs { std.sys.Clock } fails { std.sys.IoError } {
     let before = std.sys.Clock.zone_offset(std.time.Timestamp { ns: (wall - 86400) * 1000000000 })?
     let after = std.sys.Clock.zone_offset(std.time.Timestamp { ns: (wall + 86400) * 1000000000 })?
     let first = wall - before
@@ -17,7 +17,7 @@ priv fn nightly_slot(now: i64) -> Option<i64> needs { std.sys.Clock } fails { st
     let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: after * 1000000 })?
     let day = std.i64.div_floor(after + offset * 1000, 86400000)
     for i in 0..3 {
-        let at = local_three((day + i.to_i64()) * 86400 + 10800)? * 1000
+        let at = local_slot((day + i.to_i64()) * 86400 + 10800)? * 1000
         if at > after && at <= now { return .Some(at) }
     }
     .None

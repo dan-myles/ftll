@@ -190,6 +190,10 @@ priv fn queue_request(db: ftll.store.Db, dir: str, command: ftll.protocol.QueueC
         Contributions.answer(db, entry, answer, now)?
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
+    if entry.starts_with("dream:") {
+        dream_answer(db, entry, answer, now)?
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
     if entry.starts_with("artifact:") {
         artifact_answer(db, dir, entry, answer, now)?
         return std.json.encode(ftll.protocol.CoreReply.Accepted)

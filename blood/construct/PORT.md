@@ -32,12 +32,12 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
 | `hub/context.rs` | [hub_context.blood](hub_context.blood) | Authenticated project context, role, fleet hints, board, memory, artifacts and worker summaries. Captain merge requires host integration. |
-| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | Configuration, coverage, list command, history and steps. Execution and mutations remain. |
+| `hub/dream.rs` | [schema.blood](schema.blood), [dream_read.blood](dream_read.blood) | History, coverage, [claims](dream_claim.blood), [local and UTC scheduling](dream_schedule.blood), [driver](dream_driver.blood), [commands and guarded reverts](dream_commands.blood). Named time zones and Chief need host layers. Live worker lifecycle needs integration verification. |
 | `hub/dream/drift.rs` |  | Missing |
-| `hub/dream/queue.rs` |  | Missing |
-| `hub/dream/tool.rs` |  | Missing |
-| `hub/federation.rs` |  | Missing |
-| `hub/grooming.rs` |  | Missing |
+| `hub/dream/queue.rs` | [dream_queue.blood](dream_queue.blood) | Proposal decisions preserve later habit edits and claimed tasks. |
+| `hub/dream/tool.rs` | [dream_inputs.blood](dream_inputs.blood), [dream_finish.blood](dream_finish.blood), [memory_tool.blood](memory_tool.blood) | Linked-worker paging, proposals, completion and trigger_dream. Tool host wiring required. |
+| `hub/federation.rs` | [federation.blood](../tools/federation.blood) | Tools package owns project messages and listing. |
+| `hub/grooming.rs` | [groom.blood](../tools/groom.blood) | Tools package owns Board suggestions. |
 | `hub/inbox.rs` | [notices.blood](notices.blood) | Notice replies and [mirrored completions](hub_feed.blood) for workers and PMs, including replay and breaker trips. |
 | `hub/memory.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | [Memory reads](memory.blood) and [client changes](memory_write.blood) with revisions, habit promotion and open-request guards. [Agent edits](memory_tool.blood) preserve thread attribution and track active dream writes. |
 | `hub/memory/diff.rs` | [memory_diff.blood](memory_diff.blood) | Bounded unified diffs. |

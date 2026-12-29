@@ -1,0 +1,95 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct DreamTask {
+    title: str
+    body: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct DreamFinish {
+    summary: str
+    tasks: Vec<DreamTask> = []
+    habits: Vec<str> = []
+}
+
+priv fn end_dream(db: ftll.store.Db, run: i64, state: ftll.protocol.hub.dream.RunState, detail: str, stop: bool, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let args: Vec<ftll.store.Value> = [.Integer(run), .Text(state.name()), .Text(detail.clone()), .Integer(now)]
+    if db.execute("UPDATE dream_runs SET state=?2,ended=?4,reading=NULL,summary=CASE WHEN ?2='finished' THEN ?3 ELSE summary END,message=CASE WHEN ?2='finished' THEN message ELSE ?3 END WHERE id=?1 AND state IN ('starting','running')", args)? == 0 { return }
+    let project = db.optional("SELECT project FROM dream_runs WHERE id=?1", [.Integer(run)])? ?? ""
+    let chief = chief_dream(db, project)?
+    if stop {
+        let _ = db.execute("INSERT OR IGNORE INTO dream_stops(run,thread,at) SELECT id,thread,ended FROM dream_runs WHERE id=?1 AND thread IS NOT NULL", [.Integer(run)])?
+    }
+    if chief {
+        let _ = db.execute("UPDATE chief_reservations SET released=1 WHERE request=?1 AND EXISTS(SELECT 1 FROM dream_runs WHERE id=?2 AND (sent=0 OR thread IS NULL))", [.Text("chief/dream/$run"), .Integer(run)])?
+        let _ = db.execute("INSERT INTO chief_audit(action,target,summary,reason,outcome,request,at) VALUES('chief.dream',?3,'chief.dream','dream ended',?2,'chief/dream/'||?1,?4)", args)?
+    }
+    if state != .Finished && state != .Partial { return }
+    let _ = db.execute("INSERT INTO dream_coverage(project,journal,activity,at) SELECT project,journal_upto,activity_upto,ended FROM dream_runs WHERE id=?1 ON CONFLICT(project) DO UPDATE SET journal=max(journal,excluded.journal),activity=max(activity,excluded.activity),at=excluded.at", [.Integer(run)])?
+    let revised = db.integer("SELECT count(*) FROM dream_steps WHERE run=?1", [.Integer(run)])?
+    let target = if chief { "captain_inbox(captain" } else { "hub_inbox(project" }
+    let owner = if chief { "'chief'" } else { "project" }
+    let _ = db.execute("INSERT OR IGNORE INTO $target,kind,thread,machine,summary,detail,origin,at) SELECT $owner,'dream_completed',thread,machine,?2,?3,'dream:'||id,ended FROM dream_runs WHERE id=?1",
+        [.Integer(run), .Text("A dream ended ${state.name()}. Memory files revised: $revised."), .Text(detail.clone())])?
+}
+
+priv fn propose_dream_task(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, task: DreamTask, now: i64) -> ftll.protocol.hub.dream.ProposedTask needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let project = t.project.value
+    let title = task.title.trim()
+    let body = (task.body.clone() ?? "").trim()
+    let seq = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)", [.Text(project.clone())])?
+    if seq > 100000 { fail board_conflict("The Board is full.") }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq)]
+    let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,cap,created,updated) VALUES(?1,?2,?3,?4,'todo',2,'Dream',2,?5,?5)", [.Text(project.clone()), .Integer(seq), .Text(title.clone()), .Text(body), .Integer(now)])?
+    let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)", args)?
+    let _ = db.execute("INSERT INTO board_labels(project,seq,label) VALUES(?1,?2,'dream')", args)?
+    let machine = db.optional("SELECT machine FROM dream_runs WHERE id=?1 AND machine IS NOT NULL", [.Integer(run)])? ?? ""
+    let by = ftll.protocol.hub.board.Actor.Agent { thread: t.id.clone(), machine: ftll.protocol.MachineId { value: machine } }
+    append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.TaskCreated { project: t.project.clone(), seq: seq.to_u64(), by }))?
+    ftll.protocol.hub.dream.ProposedTask { seq: seq.to_u64(), title }
+}
+
+priv fn dream_finish(db: ftll.store.Db, t: ftll.protocol.Thread, run: i64, finish: DreamFinish, now: i64) -> str needs { ftll.store.Sqlite, DreamChief } fails { ftll.store.Error, Rejected } {
+    let summary = finish.summary.trim()
+    if summary.is_empty() || board_cut(summary, ftll.protocol.hub.dream.MAX_SUMMARY) != summary { fail board_invalid("A dream needs a summary of 1 to 2000 characters.") }
+    if finish.tasks.len() > ftll.protocol.hub.dream.MAX_TASKS || finish.habits.len() > ftll.protocol.hub.dream.MAX_HABITS { fail board_invalid("A dream proposes at most 5 tasks and 5 habits.") }
+    for task in finish.tasks {
+        if task.title.trim().is_empty() || task.title.trim().len() > ftll.protocol.hub.dream.MAX_TASK_TITLE || (task.body.clone() ?? "").len() > ftll.protocol.hub.dream.MAX_TASK_BODY { fail board_invalid("A task needs a title of 1 to 200 bytes and a body of at most 4000 bytes.") }
+    }
+    if chief_dream(db, t.project.value)? {
+        if !finish.tasks.is_empty() { fail board_invalid("Construct dreams propose profile changes and standing orders only.") }
+        DreamChief.proposals(db, t.id.value, finish.habits)?
+        end_dream(db, run, .Finished, summary, false, now)?
+        return "{\"run\":$run,\"state\":\"finished\",\"proposed\":${finish.habits.len()}}"
+    }
+    let tasks: Vec<ftll.protocol.hub.dream.ProposedTask> = []
+    let habits: Vec<ftll.protocol.hub.dream.ProposedHabit> = []
+    let names: Vec<str> = []
+    let ids: Vec<u32> = []
+    let refused: Vec<str> = []
+    for task in finish.tasks {
+        let proposal = propose_dream_task(db, t, run, task, now) catch {
+            Rejected { message, .. } => { refused.push(message.clone()); continue }
+            _ => ?
+        }
+        names.push("#${proposal.seq}")
+        tasks.push(move proposal)
+    }
+    let author = MemoryAuthor { actor: "dream", thread: .Text(t.id.value.clone()), dream: .Some(run) }
+    for text in finish.habits {
+        let file: Option<MemoryFile> = .None
+        let outcome = change_habit(author, db, t.project.value, .HabitAdd { project: t.project.clone(), text: text.clone() }, now, mut file) catch {
+            Rejected { message, .. } => { refused.push(message.clone()); continue }
+            _ => ?
+        }
+        if outcome is .Habit { habit, .. } {
+            ids.push(habit)
+            habits.push(ftll.protocol.hub.dream.ProposedHabit { id: habit, text: text.trim() })
+        }
+    }
+    if !habits.is_empty() { bump_memory(db, t.project.value)? }
+    let _ = db.execute("UPDATE dream_runs SET tasks=?2,habits=?3 WHERE id=?1", [.Integer(run), .Text(std.json.encode(tasks)), .Text(std.json.encode(habits))])?
+    end_dream(db, run, .Finished, summary, false, now)?
+    "{\"run\":$run,\"state\":\"finished\",\"tasks\":${std.json.encode(names)},\"habits\":${std.json.encode(ids)},\"refused\":${std.json.encode(refused)},\"note\":\"The dream is over. Its proposals wait for the user in the Inbox.\"}"
+}

@@ -1,0 +1,60 @@
+namespace ftll.construct
+
+priv fn dream_slot(config: ftll.protocol.hub.dream.Config, now: i64) -> i64 needs { std.sys.Clock, DreamCalendar } fails { Rejected } {
+    let .Some(t) = ftll.protocol.automation.parse_time(config.nightly_at) else { fail board_invalid("Invalid nightly time") }
+    let seconds = t.first.to_i64() * 3600 + t.second.to_i64() * 60 + t.third.to_i64()
+    let current = std.i64.div_floor(now, 1000)
+    if config.timezone is .Some(name) {
+        if name != "UTC" { return DreamCalendar.latest(config.nightly_at, name, now)? }
+        return (std.i64.div_floor(current - seconds, 86400) * 86400 + seconds) * 1000
+    } else {
+        let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: now * 1000000 }) catch { _ => fail board_invalid("Could not read local time") }
+        let today = std.i64.div_floor(current + offset, 86400)
+        for i in 0..3 {
+            let slot = local_slot((today - i.to_i64()) * 86400 + seconds) catch { _ => fail board_invalid("Could not read local time") }
+            if slot <= current { return slot * 1000 }
+        }
+    }
+    fail board_invalid("Could not find the last nightly slot")
+}
+
+priv fn due_dream(db: ftll.store.Db, dir: str, project: str, now: i64) needs { DreamChief, ftll.store.Sqlite, std.sys.Clock, DreamCalendar } fails { ftll.store.Error, Rejected } {
+    let chief = chief_dream(db, project)?
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let summary = dream_summary(db, project)?
+    let config = summary.config
+    if !chief && summary.waiting == 0 { return }
+    let slot = if config.nightly { dream_slot(config, now)? } else { 0 }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let last = db.integer("SELECT coalesce(max(started),0) FROM dream_runs WHERE project=?1", args)?
+    if config.nightly && last < slot {
+        let request: Option<str> = if chief { DreamChief.nightly(db, project, slot, now)? } else { .Some("dream/nightly/$project/$slot") }
+        if request is .Some(key) { let _ = dream_claim(db, dir, project, .Nightly, key, now)? }
+    } else if !chief && config.idle && summary.waiting >= config.min_events {
+        let latest = db.integer("SELECT max(coalesce((SELECT max(at) FROM memory_revisions WHERE project=?1 AND id>coalesce((SELECT journal FROM dream_coverage WHERE project=?1),0) AND path>='episodic/' AND path<'episodic0' AND actor!='dream'),0),
+            coalesce((SELECT max(at) FROM hub_inbox WHERE project=?1 AND id>coalesce((SELECT activity FROM dream_coverage WHERE project=?1),0) AND kind!='dream_completed'),0))", args)?
+        if now - std.num.max(last, latest) >= config.idle_minutes.to_i64() * 60000 {
+            let _ = dream_claim(db, dir, project, .Idle, "dream/idle/$project/$latest", now)?
+        }
+    }
+    db.commit()?
+}
+
+priv fn schedule_dreams(db: ftll.store.Db, dir: str, now: i64) needs { DreamChief, ftll.store.Sqlite, std.sys.Clock, DreamCalendar } fails { ftll.store.Error } {
+    let sql = "SELECT project FROM hubs WHERE enabled=1"
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief'", [])? != 0 { sql.push(" UNION SELECT project FROM chief WHERE project IS NOT NULL") }
+    for project in db.strings("SELECT project FROM ($sql) projects WHERE NOT EXISTS (SELECT 1 FROM dream_runs d WHERE d.project=projects.project AND d.state IN ('starting','running'))", [])? {
+        due_dream(db, dir, project, now) catch { Rejected { .. } => continue, _ => ? }
+    }
+}
+
+pub service DreamCalendar default DreamCalendar.Local {
+    fn latest(clock: str, timezone: str, now: i64) -> i64 fails { Rejected }
+}
+
+pub layer DreamCalendar.Local: DreamCalendar {
+    fn latest(_clock: str, _timezone: str, _now: i64) -> i64 fails { Rejected } {
+        fail Rejected { code: "unsupported", message: "Named time zones need the scheduler." }
+    }
+}

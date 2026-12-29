@@ -1,0 +1,76 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct JournalEntry {
+    path: str
+    revisions: Vec<i64>
+    at: i64
+    text: str
+}
+
+@derive(std.Json)
+priv struct DreamEvent {
+    kind: str
+    summary: str
+    at: i64
+    @std.Json(omit_empty) detail: Option<str> = .None
+    @std.Json(omit_empty) thread: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct DreamPage {
+    journal: Vec<JournalEntry> = []
+    activity: Vec<DreamEvent> = []
+    more: bool = false
+    note: str = "That is everything new. Fold it into memory, then call dream_finish."
+}
+
+priv fn dream_inputs(db: ftll.store.Db, project: str, run: i64, now: i64) -> str needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(run)]
+    let jl = ftll.protocol.hub.dream.PAGE_JOURNAL
+    let al = ftll.protocol.hub.dream.PAGE_ACTIVITY
+    loop {
+        let page = DreamPage {}
+        let journal: ftll.store.Value = .Null
+        let activity: ftll.store.Value = .Null
+        let revisions = db.query("SELECT id,path,revision,text,at FROM memory_revisions WHERE project=?1 AND id>(SELECT journal_upto FROM dream_runs WHERE id=?2) AND path>='episodic/' AND path<'episodic0' AND actor!='dream' ORDER BY id LIMIT $jl", args)?
+        let events = db.query("SELECT id,kind,summary,detail,thread,at FROM hub_inbox WHERE project=?1 AND id>(SELECT activity_upto FROM dream_runs WHERE id=?2) AND kind!='dream_completed' ORDER BY id LIMIT $al", args)?
+        let paths: Set<str> = Set.new()
+        for first in revisions {
+            journal = first[0].clone()
+            let path = first[1].text()?
+            if !paths.insert(path.clone()) { continue }
+            let latest = first.clone()
+            for entry in revisions { if entry[1].text()? == path { latest = entry.clone() } }
+            let before = db.optional("SELECT text FROM memory_revisions WHERE project=?1 AND path=?2 AND id<?3 ORDER BY id DESC LIMIT 1", [.Text(project.clone()), .Text(path.clone()), first[0].clone()])? ?? ""
+            let raw = latest[3].text()?
+            let added = if raw.starts_with(before) { raw[before.len()..raw.len()].trim() } else { raw.trim() }
+            let text = board_cut(added, ftll.protocol.hub.dream.MAX_ENTRY)
+            if text != added { text.push("\n… cut: project_memory read path=$path for the rest.") }
+            page.journal.push(JournalEntry { path, revisions: [first[2].integer()?, latest[2].integer()?], at: latest[4].integer()?, text })
+        }
+        for row in events {
+            activity = row[0].clone()
+            let detail = row[3].text()?
+            page.activity.push(DreamEvent { kind: row[1].text()?, summary: board_cut(row[2].text()?, ftll.protocol.hub.dream.MAX_SUMMARY), at: row[5].integer()?,
+                detail: if detail.trim().is_empty() { .None } else { .Some(board_cut(detail, 500)) }, thread: hub_text(row[4]) })
+        }
+        let count = revisions.len() + events.len()
+        if revisions.len() == jl || events.len() == al {
+            page.more = true
+            page.note = "More waits: call dream_inputs again."
+        } else if count == 0 && db.integer("SELECT inputs FROM dream_runs WHERE id=?1", [.Integer(run)])? == 0 {
+            page.note = "Nothing new since the last dream. Tighten what memory holds, or finish."
+        }
+        let encoded = std.json.encode(page)
+        if encoded.len() > ftll.protocol.MAX_RESULT - 8192 {
+            if jl == 1 && al == 1 { fail board_conflict("A dream input cannot fit in one tool result.") }
+            jl = std.num.max(1, jl / 2)
+            al = std.num.max(1, al / 2)
+            continue
+        }
+        let _ = db.execute("UPDATE dream_runs SET journal_upto=coalesce(?2,journal_upto),activity_upto=coalesce(?3,activity_upto),inputs=inputs+?4,touched=?5 WHERE id=?1",
+            [.Integer(run), journal, activity, .Integer(count.to_i64()), .Integer(now)])?
+        return encoded
+    }
+}

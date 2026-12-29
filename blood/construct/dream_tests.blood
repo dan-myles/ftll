@@ -1,0 +1,56 @@
+namespace ftll.construct
+
+test "a nightly claim survives retry and only the active worker can cover its inputs" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl, DreamChief.Unavailable, DreamCalendar.Local } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO hubs(project,updated) VALUES('p',0);
+            INSERT INTO dream_config(project,json,updated) VALUES('p','{\"idle\":false,\"idle_minutes\":60,\"min_events\":5,\"nightly\":true,\"nightly_at\":\"03:00\",\"timezone\":\"UTC\",\"cap_minutes\":20}',0);
+            INSERT INTO memory_revisions(project,path,revision,actor,note,text,at) VALUES('p','episodic/log.md',1,'worker','append','first',10),('p','episodic/log.md',2,'worker','append','first and second',20);
+            INSERT INTO hub_inbox(project,kind,summary,at) VALUES('p','message','one event',11)")?
+        let now: i64 = 172800000 + 10800000
+        schedule_dreams(db, dir, now)?
+        schedule_dreams(db, dir, now + 1)?
+        assert db.integer("SELECT count(*) FROM dream_runs WHERE trigger='nightly'", [])? == 1
+        let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: ftll.protocol.ProjectId { value: "p" }, title: "", backend: "", status: .Idle, created_at: 0, updated_at: 0 }
+        let call = ftll.protocol.ToolCall { caller: t.id.clone(), request: ftll.protocol.RequestId { value: "read" }, tool: "project_memory", arguments: r#"{"action":"dream_inputs"}"# }
+        let denied = try { let _ = project_memory(db, dir, t, call, now)?; false } catch { Rejected { code: "forbidden", .. } => true, _ => ? }
+        assert denied
+        db.batch("UPDATE dream_runs SET thread='t',sent=1,state='running'")?
+        let page = std.json.decode<DreamPage>(project_memory(db, dir, t, call, now)?.text)?
+        assert page.journal.len() == 1 && page.journal[0].revisions == [1,2] && page.activity.len() == 1
+        assert db.integer("SELECT count(*) FROM dream_coverage", [])? == 0
+        call.request.value = "write"
+        call.arguments = r#"{"action":"write","path":"facts/item.md","text":"saved","expected_revision":0}"#
+        let _ = project_memory(db, dir, t, call, now)?
+        call.request.value = "end"
+        call.arguments = r#"{"action":"dream_finish","summary":"recorded","tasks":[{"title":"check"}],"habits":["use the guide"]}"#
+        let _ = project_memory(db, dir, t, call, now)?
+        assert db.integer("SELECT journal FROM dream_coverage", [])? == 2
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE creator='Dream'", [])? == 1
+        assert db.integer("SELECT count(*) FROM memory_habits WHERE actor='dream'", [])? == 1
+        let entries: Vec<ftll.protocol.QueueEntry> = []
+        dream_entries(db, mut entries)?
+        assert entries.len() == 1
+        db.batch("UPDATE memory_habits SET text='edited'")?
+        dream_answer(db, entries[0].key, .Text { text: "Dismiss them" }, now)?
+        assert db.integer("SELECT count(*) FROM memory_habits WHERE state='probation'", [])? == 1
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE status='cancelled'", [])? == 1
+        db.batch("INSERT INTO hub_inbox(project,kind,summary,at) VALUES('p','message','after',30)")?
+        schedule_dreams(db, dir, now + 60000)?
+        assert db.integer("SELECT count(*) FROM dream_runs", [])? == 1
+        db.batch("BEGIN IMMEDIATE; INSERT INTO memory_revisions(project,path,revision,actor,note,text,at) VALUES('p','facts/item.md',2,'user','later','keep',42)")?
+        let refused = try { let _ = dream_revert(db, dir, t.project, 1, now + 1)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
+        assert refused && read_memory(db, "p", "facts/item.md", .None)?.1 == "keep"
+        db.rollback()
+        db.batch("BEGIN IMMEDIATE")?
+        let files = dream_revert(db, dir, t.project, 1, now + 1)?
+        assert files.len() == 1 && read_memory(db, "p", "facts/item.md", .None)?.1.is_empty()
+        db.batch("BEGIN IMMEDIATE")?
+        let _ = dream_revert(db, dir, t.project, 1, now + 2)?
+        assert read_memory(db, "p", "facts/item.md", .None)?.0 == 2
+    }
+}

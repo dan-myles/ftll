@@ -114,6 +114,7 @@ priv fn gather_wake(db: ftll.store.Db, dir: str, hub: ftll.protocol.hub.project.
 }
 
 priv enum HubAction {
+    Dream(i64, DreamOp)
     Create(Placing)
     Send(i64, i64)
     Notice(i64)
@@ -165,6 +166,7 @@ priv fn hub_result(db: ftll.store.Db, feeds: Feeds, call: HubCall, frame: ftll.l
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     match call.action {
+        .Dream(run, op) => dream_result(db, run, op, reply, error, now)?
         .Notice(id) => {
             if error.is_none() || error == .Some("not_found") || error == .Some("bad_request") || error == .Some("forbidden") {
                 let status = if error.is_none() { "sent" } else { "failed" }
@@ -320,7 +322,7 @@ priv fn plan_hub(mut state: Broker, db: ftll.store.Db, dir: str, project: str, n
     gather_wake(db, dir, hub, pm, rotation, now)?
 }
 
-priv fn drive_hubs(mut state: Broker, db: ftll.store.Db, dir: str, schedule: bool) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+priv fn drive_hubs(mut state: Broker, db: ftll.store.Db, dir: str, schedule: bool) needs { DreamChief, DreamCalendar, ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
     let now = now_ms()
     let active: Set<str> = Set.new()
     let clock = std.sys.Clock.now()
@@ -328,10 +330,11 @@ priv fn drive_hubs(mut state: Broker, db: ftll.store.Db, dir: str, schedule: boo
         let .Some(hub) = call.hub else { continue }
         if call.result is .Some(frame) {
             hub_result(db, state.feeds, hub, frame, now)?
-        } else if call.expires > clock && !(hub.action is .Notice(_)) { let _ = active.insert(hub.project.clone()) }
+        } else if call.expires > clock && !(hub.action is .Notice(_) | .Dream(_, _)) { let _ = active.insert(hub.project.clone()) }
     }
     state.calls.retain { call => call.hub.is_none() || (call.result.is_none() && call.expires > clock) }
     if !schedule { return }
+    drive_dreams(mut state, db, dir, now)?
     drive_board(mut state, db, dir, now)?
     let due = db.strings("SELECT project FROM hubs h WHERE enabled=1 AND paused=0 AND (pm IS NULL OR placing IS NOT NULL OR alert IS NOT NULL OR EXISTS(SELECT 1 FROM hub_inbox WHERE project=h.project AND wake IS NULL) OR EXISTS(SELECT 1 FROM hub_wakes WHERE project=h.project AND state IN ('sending','sent'))) ORDER BY project", [])?
     if due.is_empty() { return }

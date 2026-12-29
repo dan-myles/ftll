@@ -119,7 +119,7 @@ pub layer Ready.Silent: Ready {
     fn bound(_port: u16) {}
 }
 
-pub fn run(config: Config, move subjects: Subjects) needs { Ready, std.sys.Process, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
+pub fn run_with_chief(config: Config, move subjects: Subjects) needs { Ready, std.sys.Process, DreamChief, DreamCalendar, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
     let dir = config.data_dir
     let guard = lock(dir)?
     defer std.sys.Fs.close_quiet(move guard)
@@ -158,4 +158,8 @@ pub fn run(config: Config, move subjects: Subjects) needs { Ready, std.sys.Proce
     server.subjects = move subjects
     Ready.bound(port)
     server.listen(db, mut socket)?
+}
+
+pub fn run(config: Config, move subjects: Subjects) needs { Ready, std.sys.Process, Contributions, std.sys.Env, std.tasks.Tasks, std.sys.Poll, Handlers, Socket, std.sys.Fs, std.os.Libc, std.sys.Net, std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl } fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error, std.Malformed, std.os.Errno, std.json.Bad, Rejected } {
+    provide { DreamChief.Unavailable, DreamCalendar.Local } { run_with_chief(config, move subjects)? }
 }

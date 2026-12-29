@@ -4,6 +4,8 @@ namespace ftll.construct
 @std.Json(tag: "action", rename_all: "snake_case")
 priv enum MemoryAction {
     List
+    DreamInputs
+    DreamFinish
     Read { path: str, offset: Option<u32> = .None, limit: Option<u32> = .None }
     History { path: str }
     Search { query: str, limit: Option<u32> = .None }
@@ -152,11 +154,29 @@ priv fn outcome_text(result: MemoryOutcome) -> str {
     }
 }
 
-pub fn project_memory(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
+pub fn project_memory(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
+    provide { DreamChief.Unavailable } { project_memory_with_chief(db, dir, t, input, now)? }
+}
+
+pub fn project_memory_with_chief(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, DreamChief, ftll.link.OpenSsl } fails { ftll.store.Error, Rejected } {
     if input.caller != t.id { fail Rejected { code: "forbidden", message: "The calling thread changed." } }
     let action = std.json.decode<MemoryAction>(input.arguments) catch { _ => fail bad_request() }
     let project = t.project.clone()
     let text = match action {
+        .DreamInputs | .DreamFinish => {
+            db.batch("BEGIN IMMEDIATE")?
+            errdefer db.rollback()
+            let author = memory_author(db, t)?
+            let .Some(run) = author.dream else { fail Rejected { code: "forbidden", message: "Only the active dream worker can do this." } }
+            let result = if action is .DreamFinish {
+                let finish = std.json.decode<DreamFinish>(input.arguments) catch { _ => fail bad_request() }
+                dream_finish(db, t, run, finish, now)?
+            } else if chief_dream(db, project.value)? {
+                DreamChief.inputs(db, t.id.value, now)?
+            } else { dream_inputs(db, project.value, run, now)? }
+            db.commit()?
+            result
+        }
         .List | .History { .. } | .Read { .. } | .Search { .. } => {
             let author = memory_author(db, t)?
             if author.dream is .Some(run) {
