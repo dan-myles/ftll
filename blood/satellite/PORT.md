@@ -56,7 +56,8 @@ The following files still need implementation or registration.
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. Missing construction of that state at startup and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
-| src/trace.rs, src/diagnose.rs, src/doctor.rs, src/mcp.rs | Diagnostics and agent tools |
+| src/mcp.rs, tests/it/mcp.rs | mcp.blood and mcp_tests.blood resolve root and child callers from session metadata and check candidate guards and managed permissions. Missing endpoint configuration, dispatch, artifact upload, issue checkout and relink. |
+| src/trace.rs, src/diagnose.rs, src/doctor.rs | Diagnostics and checks |
 | files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. Missing workspace teardown, shared indexes, grep subscriptions, notifications and artifact publication. |
 | git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history and worktree lists via ftll.worktree. Missing mutations, subscriptions, PR and candidate workers, locks and transfer. |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |

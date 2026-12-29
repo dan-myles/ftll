@@ -3,6 +3,7 @@ Package {
     ffi: Ffi { symbols: ["recv", "chmod"] }
     deps: [
         Dep { name: "ftll.protocol" }
+        Dep { name: "ftll.mcp", caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler], allow_ffi: true }
         Dep { name: "http", source: .Blood, caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }
         Dep { name: "ftll.backend" }
         Dep { name: "ftll.opencode", caps: [.Clock,.Fs,.Net,.Process,.Random,.Scheduler] }

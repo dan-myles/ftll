@@ -1,0 +1,34 @@
+namespace ftll.satellite
+
+test "tool identity comes from session metadata and the candidate guard covers child sessions" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let machine = ftll.protocol.MachineId { value: "local" }
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "root", backend: "opencode", fresh: true },1)?
+        let run = new_run(thread,2)?
+        let _ = append_event(db,.RunStarted(run.clone()),2)?
+        let item = ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "card" }, thread: thread.clone(), run: .Some(run.id.clone()), ordinal: 0, status: .Running,
+            body: .Subagent { session: "child", agent: "review", description: "Inspect", prompt: "Read" } }
+        let _ = append_event(db,.ItemUpserted(move item),3)?
+        let call = ftll.mcp.Call { session: .None, tool: "machine", arguments: r#"{"caller":"other","session":"root"}"# }
+        let absent: Option<ftll.protocol.ToolCall> = try agent_tool(db,machine,call,.None)
+        assert absent.is_none()
+        call.session = .Some("unowned")
+        let foreign: Option<ftll.protocol.ToolCall> = try agent_tool(db,machine,call,.None)
+        assert foreign.is_none()
+        call.session = .Some("root")
+        let parent = agent_tool(db,machine,call,.None)?
+        call.session = .Some("child")
+        let child = agent_tool(db,machine,call,.None)?
+        assert parent.caller == thread && child.caller == thread
+        assert parent.run == .Some(run.id.clone()) && child.run == parent.run
+        assert parent.request != child.request
+        let mark = PrChange.Mark { thread: thread.clone(), key: "candidate/test", at: 4 }
+        mark.write(db)?
+        let blocked: Option<ftll.protocol.ToolCall> = try agent_tool(db,machine,call,.None)
+        assert blocked.is_none()
+    }
+}

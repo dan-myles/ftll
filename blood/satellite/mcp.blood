@@ -1,0 +1,44 @@
+namespace ftll.satellite
+
+pub const TOOL_TIMEOUT_MS: u32 = 960000
+pub const TOOL_EXECUTION_MS: u64 = 1200000
+
+// The harness supplies session metadata. Nothing in the tool arguments
+// selects a thread, a run or the machine whose link carries the request.
+priv fn tool_owner(db: ftll.store.Db, session: str) -> (ftll.protocol.ThreadId,Option<ftll.protocol.RunId>)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let denied = ftll.protocol.RpcError { code: .Forbidden, message: "FTLL tools require a session owned by an FTLL thread" }
+    if session.is_empty() { fail denied }
+    let args: Vec<ftll.store.Value> = [.Text(session.clone())]
+    let roots = db.strings("SELECT thread FROM sessions WHERE session=?1 LIMIT 2",args)?
+    if roots.len() > 1 { fail denied }
+    if !roots.is_empty() {
+        let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid DESC LIMIT 1",[.Text(roots[0].clone())])?
+        let run: Option<ftll.protocol.RunId> = .None
+        if active is .Some(id) { run = .Some(ftll.protocol.RunId { value: id.clone() }) }
+        return (ftll.protocol.ThreadId { value: roots[0].clone() },move run)
+    }
+    let children = db.query("SELECT DISTINCT thread,run FROM items WHERE json->>'$.body.type'='subagent' AND json->>'$.body.session'=?1 LIMIT 2",args)?
+    if children.len() != 1 { fail denied }
+    let run: Option<ftll.protocol.RunId> = .None
+    if children[0][1] is .Text(id) { run = .Some(ftll.protocol.RunId { value: id.clone() }) }
+    (ftll.protocol.ThreadId { value: children[0][0].text()? },move run)
+}
+
+pub fn agent_tool(db: ftll.store.Db, machine: ftll.protocol.MachineId, call: ftll.mcp.Call, limit: Option<ftll.protocol.RuntimeMode>)
+    -> ftll.protocol.ToolCall needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Some(session) = call.session else { fail ftll.protocol.RpcError { code: .Forbidden, message: "The agent harness did not name its session" } }
+    if call.arguments.len() > ftll.protocol.MAX_ARGUMENTS { fail ftll.protocol.RpcError.bad_request("Tool arguments exceed the size limit") }
+    db.begin()?
+    errdefer db.rollback()
+    let (caller,run) = tool_owner(db,session)?
+    if !pr_marks(db,caller,"candidate/")?.is_empty() {
+        fail ftll.protocol.RpcError { code: .Forbidden, message: "Autopilot can only read and edit its candidate. The Construct publishes it." }
+    }
+    let thread = thread_record(db,caller)?
+    check_mode(limit,thread.runtime_mode)?
+    db.commit()?
+    let uuid = std.Uuid.v4() catch { _ => fail ftll.protocol.RpcError.internal("Cannot allocate a tool request ID") }
+    let request = ftll.protocol.RequestId { value: "tool:${machine.value}:${uuid.text()}" }
+    ftll.protocol.ToolCall { request: move request, caller: move caller, run: move run, tool: call.tool.clone(), arguments: call.arguments.clone() }
+}
