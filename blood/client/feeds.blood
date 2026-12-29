@@ -16,7 +16,7 @@ priv fn unfollow(mut state: State, mut live: Session, stream: ftll.link.Stream, 
     for id in live.subscriptions.keys() {
         if live.subscriptions.get_view(id) is .Some(.Feed(key)) && key == handle {
             let _ = live.subscriptions.remove(id)
-            let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Resize)?
+            let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Unsubscribe)?
         }
     }
 }

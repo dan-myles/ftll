@@ -135,14 +135,14 @@ priv fn watch_heads(db: ftll.store.Db, dir: str, subs: Vec<Subscription>, mut mi
     }
 }
 
-priv fn thread_head(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> ThreadHead needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
-    if mirrors.heads.lookup(thread) is .Some(head) { return head }
-    let .Some(index) = locate_thread(db, dir, thread, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+priv fn thread_head(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> Option<ThreadHead> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if mirrors.heads.lookup(thread) is .Some(head) { return .Some(head) }
+    let .Some(index) = locate_thread(db, dir, thread, mut mirrors)? else { return .None }
     let end = ftll.protocol.Seq { value: mirrors.opened.view_linear()[index].db.last_seq()?.to_u64() }
     let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(mirrors.opened.view_linear()[index].holder.log.clone())])?
     let head = ThreadHead { index, end, floor: floor.to_u64() }
     mirrors.heads.insert(thread.clone(),head)
-    head
+    .Some(head)
 }
 
 priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { DreamCalendar, FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
@@ -219,7 +219,12 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
             }
         }
         .SubscribeThread { thread, log, .. } => {
-            let ThreadHead { index, end, floor, latest } = thread_head(db,listener.dir,thread.value,mut mirrors)?
+            let .Some(ThreadHead { index, end, floor, latest }) = thread_head(db,listener.dir,thread.value,mut mirrors)? else {
+                // A deletion or move can remove the holder before the shell
+                // delivers ThreadDeleted. Keep the other streams connected.
+                if sub.last.is_some() { return }
+                fail Rejected { code: "not_found", message: "No such thread" }
+            }
             let target = mirrors.opened.view_linear()[index].holder
             let matching = match sub.last {
                 .Some(old) => old == target.log
