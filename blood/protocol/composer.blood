@@ -1,0 +1,18 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum AttachmentKind {
+    Image,
+    File,
+    Path,
+    Skill,
+}
+
+@derive(Eq, std.Json)
+pub struct AttachmentMeta {
+    pub name: str,
+    pub kind: AttachmentKind,
+    pub size: Option<u64> = .None,
+    @std.Json(omit_empty) pub mime: Option<str> = .None,
+}

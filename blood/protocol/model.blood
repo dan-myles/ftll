@@ -1,0 +1,288 @@
+namespace ftll.protocol
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ProjectTrust {
+    Undecided,
+    Trusted,
+    WithoutProjectConfig,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ThreadStatus {
+    Idle,
+    Running,
+    NeedsApproval,
+    NeedsInput,
+    Failed,
+    Interrupted,
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct ResumeAt {
+    pub after: u64,
+    pub at: i64,
+}
+
+@derive(Eq, std.Json)
+pub struct ForkOrigin {
+    pub side_chat: bool = false,
+    pub thread: ThreadId,
+    @std.Json(omit_empty) pub item: Option<TurnItemId> = .None,
+    pub title: str,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RunStatus {
+    Running,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "status", rename_all: "snake_case")
+pub enum RunOutcome {
+    Completed,
+    Interrupted {
+        reason: str,
+    },
+    Failed {
+        message: str,
+    },
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ItemStatus {
+    Running,
+    Completed,
+    Failed,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ApprovalDecision {
+    Once,
+    Always,
+    Reject,
+}
+
+@derive(Copy, Eq, Hash, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum RuntimeMode {
+    ApprovalRequired,
+    AutoAcceptEdits,
+    Auto,
+    FullAccess,
+}
+
+@derive(Eq, Hash, std.Json)
+pub struct PermissionGrant {
+    pub action: str,
+    pub pattern: str,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ApprovalKind {
+    Command,
+    FileEdit,
+    Other,
+}
+
+@derive(Eq, std.Json)
+pub struct Question {
+    pub key: str,
+    pub header: str,
+    pub question: str,
+    pub options: Vec<QuestionOption>,
+    pub multiple: bool,
+    pub custom: bool,
+    pub required: bool,
+}
+
+@derive(Eq, std.Json)
+pub struct QuestionOption {
+    pub value: str,
+    pub label: str,
+    pub description: Option<str> = .None,
+}
+
+@derive(std.Json)
+pub struct TurnItem {
+    pub id: TurnItemId,
+    pub thread: ThreadId,
+    pub run: Option<RunId> = .None,
+    pub ordinal: u64,
+    pub status: ItemStatus,
+    pub body: TurnItemBody,
+    @std.Json(omit_empty) pub parent: Option<TurnItemId> = .None,
+    @std.Json(omit_empty) pub started_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub ended_at: Option<i64> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "type", rename_all: "snake_case")
+pub enum TurnItemBody {
+    UserMessage {
+        text: str,
+        @std.Json(omit_empty) attachments: Vec<AttachmentMeta> = [],
+    },
+    AssistantMessage {
+        text: str,
+        streaming: bool,
+    },
+    Reasoning {
+        text: str,
+        streaming: bool,
+    },
+    CommandExecution {
+        command: str,
+        output: Option<str> = .None,
+        exit_code: Option<i32> = .None,
+    },
+    FileChange {
+        path: str,
+        @std.Json(omit_empty) diffs: Vec<FilePatch> = [],
+    },
+    Tool {
+        name: str,
+        @std.Json(raw) input: str,
+        output: Option<str> = .None,
+        @std.Json(omit_empty) images: Vec<ImagePart> = [],
+        @std.Json(omit_empty) metadata: Option<JsonValue> = .None,
+    },
+    ApprovalRequest {
+        approval: ApprovalId,
+        action: str,
+        resources: Vec<str>,
+        decision: Option<ApprovalDecision> = .None,
+        kind: ApprovalKind = .Other,
+        always: Vec<str> = [],
+        diff: Option<str> = .None,
+        reason: Option<str> = .None,
+        subagent: Option<str> = .None,
+    },
+    UserInputRequest {
+        request: ApprovalId,
+        title: str,
+        questions: Vec<Question>,
+        answers: Option<Map<str, Vec<str>>> = .None,
+        subagent: Option<str> = .None,
+    },
+    Error {
+        message: str,
+    },
+    SystemNotice {
+        message: str,
+    },
+    TodoList {
+        todos: Vec<Todo>,
+    },
+    Subagent {
+        session: str,
+        agent: str,
+        description: str,
+        prompt: str,
+        result: Option<str> = .None,
+    },
+    Compaction {
+        reason: str,
+        summary: Option<str> = .None,
+    },
+    Usage {
+        usage: TokenUsage,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct FilePatch {
+    pub path: str,
+    pub patch: str,
+    pub additions: u32,
+    pub deletions: u32,
+}
+
+@derive(Eq, std.Json)
+pub struct ImagePart {
+    pub mime: str,
+    pub uri: str,
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    @std.Json(omit_empty) pub size: Option<Vec<u32>> = .None,
+}
+
+@derive(Eq, std.Json)
+pub struct Todo {
+    pub content: str,
+    pub status: TodoStatus,
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum TodoStatus {
+    Pending,
+    InProgress,
+    Completed,
+    Cancelled,
+}
+
+@derive(Copy, std.Json)
+pub struct TokenUsage {
+    pub input: u64,
+    pub output: u64,
+    pub reasoning: u64,
+    pub cache_read: u64,
+    pub cache_write: u64,
+    pub cost: f64,
+}
+
+pub fn RunOutcome.status(outcome: RunOutcome) -> RunStatus {
+    match outcome {
+        .Completed => .Completed,
+        .Interrupted { .. } => .Interrupted,
+        .Failed { .. } => .Failed,
+    }
+}
+
+pub fn TurnItemBody.request(body: TurnItemBody) -> Option<ApprovalId> {
+    match body {
+        .ApprovalRequest { approval, .. } => .Some(ApprovalId { value: approval.value.clone() }),
+        .UserInputRequest { request, .. } => .Some(ApprovalId { value: request.value.clone() }),
+        _ => .None,
+    }
+}
+
+pub fn TurnItemBody.append_text(mut body: TurnItemBody, delta: str) -> bool {
+    match body {
+        .AssistantMessage { text, streaming } => {
+            body = .AssistantMessage { text: "$text$delta", streaming: streaming }
+        },
+        .Reasoning { text, streaming } => {
+            body = .Reasoning { text: "$text$delta", streaming: streaming }
+        },
+        .CommandExecution { command, output, exit_code } => {
+            let before = output ?? ""
+            body = .CommandExecution { command: command.clone(), output: .Some("$before$delta"), exit_code: exit_code }
+        },
+        _ => return false,
+    }
+    true
+}
+
+test "items stored before protocol 3 still decode" {
+    let item = decode<TurnItem>(r#"{"id":"i1","thread":"t1","run":null,"ordinal":0,"status":"completed","body":{"type":"file_change","path":"src/a.rs"}}"#)?
+    assert(item.parent.is_none() && item.started_at.is_none())
+    assert(std.json.encode(item.body) == r#"{"type":"file_change","path":"src/a.rs"}"#)
+    let tool = r#"{"type":"tool","name":"read","input":{},"output":null}"#
+    assert(std.json.encode(decode<TurnItemBody>(tool)?) == tool)
+}
+
+test "legacy approvals default to other with no remembered permissions" {
+    let body = decode<TurnItemBody>(r#"{"type":"approval_request","approval":"per_1","action":"shell","resources":["ls"],"decision":null}"#)?
+    assert(body.request() == .Some(ApprovalId { value: "per_1" }))
+    assert(body is .ApprovalRequest { kind: .Other, diff: .None, .. })
+    assert(std.json.encode(body).contains("\"always\":[]"))
+}

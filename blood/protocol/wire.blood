@@ -21,3 +21,7 @@ test "ids are scalar JSON on a single line" {
     assert(encoded_len(id) == 3)
     assert(decode<ThreadId>(line)? == id)
 }
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct JsonValue { @std.Json(raw) pub text: str }

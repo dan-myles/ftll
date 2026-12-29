@@ -6,3 +6,5 @@
 | src/ids.rs | ids.blood | Typed scalar IDs, Seq and is_plain. Read the value field directly. |
 | src/link.rs | link.blood | Handshake, version refusals, frame limits and KIND_ constants. |
 | src/lane.rs | lane.blood | Lane tickets, transfer limits and validated blob IDs. |
+| src/model.rs | model.blood | Turn items, approvals, permissions, outcomes and statuses. Project, Thread and Run await related records. |
+| src/composer.rs | composer.blood | Attachment metadata only so far. |
