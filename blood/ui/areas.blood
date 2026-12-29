@@ -27,6 +27,8 @@ pub enum AreaInput {
     Stored(u64, ftll.protocol.BlobId)
     Feed(u64, ftll.protocol.StreamItem)
     FeedStopped(u64, str)
+    Stage(ftll.protocol.ThreadId, ftll.protocol.SceneDown)
+    StageEnded(ftll.protocol.ThreadId)
     Screen(str, Vec<u8>)
     Ended(str)
 }

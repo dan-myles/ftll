@@ -6,6 +6,8 @@ pub enum AreaOp {
     Put(u64, Vec<u8>)
     Follow(u64, ftll.protocol.PlainRequest)
     Unfollow(u64)
+    Stage(ftll.protocol.ThreadId, bool)
+    StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Screen(str, bool)
     Input(str, ftll.protocol.fleet.Input)
 }

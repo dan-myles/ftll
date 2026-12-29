@@ -68,6 +68,8 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
         .Event(record) => broadcast(mut desk, .Event(move record.event))
         .Feed(id, item) => area_feed(mut desk, id, .Feed(id, move item))
         .FeedStopped(id, reason) => area_feed(mut desk, id, .FeedStopped(id, move reason))
+        .Stage(thread, message) => broadcast(mut desk, .Stage(move thread, move message))
+        .Ended(.Stage(thread)) => broadcast(mut desk, .StageEnded(thread.clone()))
         .Screen(lease, bytes) => broadcast(mut desk, .Screen(move lease, move bytes))
         .Ended(.Screen(lease)) => broadcast(mut desk, .Ended(lease.clone()))
         .Bytes(origin, bytes) => { let _ = area_result(mut desk, origin, .Bytes(origin.serial, move bytes)) }

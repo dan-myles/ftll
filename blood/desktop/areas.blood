@@ -20,6 +20,8 @@ priv fn area_effects(mut app: ftll.ui.App, ops: std.sync.Channel<ftll.client.Op>
             .Put(serial, bytes) => .Transfer(area_origin(app, serial), .Put(move bytes))
             .Follow(key, request) => .Follow(key, move request)
             .Unfollow(key) => .Unfollow(key)
+            .Stage(thread, open) => if open { .Observe(.Stage(move thread)) } else { .Stop(.Stage(move thread)) }
+            .StageInput(thread, input) => .StageInput(move thread, move input)
             .Screen(lease, open) => if open { .Observe(.Screen(move lease)) } else { .Stop(.Screen(move lease)) }
             .Input(lease, input) => .ScreenInput(move lease, move input)
         }
