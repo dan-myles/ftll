@@ -1,0 +1,37 @@
+namespace ftll.construct
+
+test "an online snapshot restores the original log, clears resume state and keeps a safety copy" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let path = "$dir/commander.sqlite"
+        let saved = {
+            let db = open(path, Subjects.new())?
+            defer ftll.store.close(move db)
+            db.batch("INSERT INTO mirrors(log,machine,resume) VALUES('log_a','m','stale')")?
+            let backup = take_backup(dir, "manual", 2)?
+            db.batch("DELETE FROM mirrors")?
+            backup
+        }
+        let _ = restore(dir, saved.name)?
+        finish_pending(dir)?
+        let db = open(path, Subjects.new())?
+        defer ftll.store.close(move db)
+        assert db.log()? == saved.info.log
+        assert db.integer("SELECT count(*) FROM mirrors WHERE resume IS NULL", [])? == 1
+        assert backups(dir)?.len() == 2
+    }
+}
+
+test "the restore journal cannot name a path outside backups" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let journal = tmp.join("restore.pending")?
+        std.sys.Fs.write(journal, std.bytes.of_str(r#"{"stage":"../elsewhere"}"#))?
+        let denied = try { finish_pending(tmp.path())?; false } catch { Rejected { .. } => true, _ => ? }
+        assert denied
+        assert std.sys.Fs.exists(journal)?
+    }
+}

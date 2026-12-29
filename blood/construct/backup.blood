@@ -1,0 +1,203 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct Pending { stage: str }
+
+@derive(std.Json)
+pub struct BackupInfo {
+    pub at: i64
+    pub reason: str
+    pub log: str
+    pub bytes: u64
+    pub ftll: str
+}
+
+pub struct Saved {
+    pub name: str
+    pub info: BackupInfo
+}
+
+pub fn plain(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != 45 && b != 95 { return false }
+    }
+    true
+}
+
+priv fn sync_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+priv fn sync_file(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn write_synced(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, bytes)?
+    std.sys.Fs.sync(fd, .Stable)?
+}
+
+priv fn remove_if_present(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+}
+
+pub fn finish_pending(dir: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad, Rejected } {
+    let journal = "$dir/restore.pending"
+    if !std.sys.Fs.exists(journal)? { return }
+    let pending = std.json.decode<Pending>(std.sys.Fs.read_text(journal)?)?
+    let name = pending.stage
+    let start: u64 = 0
+    while start < name.len() && name.byte(start) == 46 { start += 1 }
+    if !plain(name[start..name.len()]) { fail bad_request() }
+    let stage = "$dir/backups/$name"
+    if std.sys.Fs.exists(stage)? && std.sys.Fs.stat(stage)?.kind != .Dir { fail bad_request() }
+    let database = "$stage/commander.sqlite"
+    if std.sys.Fs.exists(database)? {
+        if std.sys.Fs.stat(database)?.kind != .File { fail bad_request() }
+        for suffix in ["-wal", "-shm", "-journal", ""] {
+            remove_if_present("$dir/commander.sqlite$suffix")?
+        }
+        std.sys.Fs.rename(database, "$dir/commander.sqlite")?
+    }
+    let old = "$stage.old-mirrors"
+    if std.sys.Fs.exists("$stage/mirrors")? {
+        if std.sys.Fs.stat("$stage/mirrors")?.kind != .Dir { fail bad_request() }
+        if std.sys.Fs.exists("$dir/mirrors")? {
+            if std.sys.Fs.exists(old)? { std.sys.Fs.remove_tree(old)? }
+            std.sys.Fs.rename("$dir/mirrors", old)?
+        }
+        std.sys.Fs.rename("$stage/mirrors", "$dir/mirrors")?
+    }
+    if std.sys.Fs.exists(old)? { std.sys.Fs.remove_tree(old)? }
+    if std.sys.Fs.exists("$stage/reach.json")? { std.sys.Fs.rename("$stage/reach.json", "$dir/reach.json")? }
+    sync_dir(dir)?
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+    std.sys.Fs.remove(journal)?
+    sync_dir(dir)?
+}
+
+pub fn backups(dir: str) -> Vec<Saved> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let list: Vec<Saved> = []
+    if !std.sys.Fs.exists("$dir/backups")? { return list }
+    for entry in std.sys.Fs.list("$dir/backups")? {
+        if entry.kind != .Dir || !plain(entry.name) { continue }
+        let text = std.sys.Fs.read_text("$dir/backups/${entry.name}/backup.json") catch {
+            std.sys.IoError { .. } | std.Malformed { .. } => continue
+        }
+        let info = std.json.decode<BackupInfo>(text) catch { std.json.Bad { .. } => continue }
+        list.push(Saved { name: entry.name.clone(), info: move info })
+    }
+    list.sort_by { a, b =>
+        if a.info.at == b.info.at { std.text.cmp(b.name, a.name) } else if b.info.at < a.info.at { .Less } else { .Greater }
+    }
+    list
+}
+
+priv fn online_copy(source: str, target: str) -> u64 needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, std.sys.IoError } {
+    let db = ftll.store.connect(source, false)?
+    defer ftll.store.close(move db)
+    db.batch("PRAGMA busy_timeout=30000")?
+    let _ = db.execute("VACUUM INTO ?1", [.Text(target.clone())])?
+    sync_file(target)?
+    std.sys.Fs.stat(target)?.len
+}
+
+priv fn copy_blobs(source: str, target: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(source)? { return }
+    std.sys.Fs.make_dir_all(target)?
+    for item in std.sys.Fs.list(source)? {
+        if item.kind != .File || ftll.protocol.BlobId.parse(item.name).is_none() { continue }
+        let dest = "$target/${item.name}"
+        if !std.sys.Fs.exists(dest)? {
+            let _ = std.sys.Fs.copy_file_with("$source/${item.name}", dest, .{})?
+        }
+    }
+}
+
+priv fn snapshot(dir: str, stage: str, reason: str, at: i64) -> BackupInfo needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+    std.sys.Fs.create_dir_mode(stage, 448)?
+    let path = "$stage/commander.sqlite"
+    let bytes = online_copy("$dir/commander.sqlite", path)?
+    let copy = ftll.store.connect(path, false)?
+    defer ftll.store.close(move copy)
+    copy.batch("PRAGMA journal_mode=DELETE")?
+    if copy.integer("SELECT count(*) FROM pragma_table_info('mirrors') WHERE name='resume'", [])? > 0 {
+        copy.batch("UPDATE mirrors SET resume=NULL WHERE resume IS NOT NULL")?
+    }
+    let log = copy.log()?
+    sync_file(path)?
+    for row in copy.query("SELECT log,relayed FROM mirrors ORDER BY log", [])? {
+        let id = row[0].text()?
+        if !plain(id) { fail bad_request() }
+        let from = "$dir/mirrors/$id.sqlite"
+        if row[1].integer()? != 0 || std.sys.Fs.exists(from)? {
+            std.sys.Fs.make_dir_all("$stage/mirrors")?
+            bytes += online_copy(from, "$stage/mirrors/$id.sqlite")?
+        }
+    }
+    if std.sys.Fs.exists("$dir/reach.json")? {
+        let reach = std.sys.Fs.read("$dir/reach.json")?
+        write_synced("$stage/reach.json", reach)?
+        bytes += reach.len()
+    }
+    BackupInfo { at, reason: reason.clone(), log, bytes, ftll: "0.2.0" }
+}
+
+pub fn take_backup(dir: str, reason: str, keep: u64) -> Saved needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+    if reason != "nightly" && reason != "manual" && reason != "before-restore" { fail bad_request() }
+    let folder = "$dir/backups"
+    std.sys.Fs.make_dir_all(folder)?
+    let time = std.sys.Clock.wall()
+    let stamp = std.time.format_civil(std.time.utc(time), "%Y%m%d-%H%M%S")
+    let base = "$stamp-$reason"
+    let name = base.clone()
+    let n: u64 = 2
+    while std.sys.Fs.exists("$folder/$name")? {
+        name = "$base-$n"
+        n += 1
+    }
+    let stage = "$folder/.tmp-$name"
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+    let info = snapshot(dir, stage, reason, time.ns / 1000000)?
+    copy_blobs("$dir/blobs", "$stage/blobs")?
+    write_synced("$stage/backup.json", std.bytes.of_str(std.json.encode(info)))?
+    sync_dir(stage)?
+    std.sys.Fs.rename(stage, "$folder/$name")?
+    sync_dir(folder)?
+    let saved = backups(dir)?
+    for i in 0..saved.len() {
+        if i >= keep && i > 0 { std.sys.Fs.remove_tree("$folder/${saved[i].name}")? }
+    }
+    Saved { name, info }
+}
+
+pub fn restore(dir: str, name: str) -> Saved needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, std.sys.IoError, Rejected, std.Malformed, std.json.Bad } {
+    if !plain(name) { fail bad_request() }
+    let lock = std.sys.Fs.open("$dir/commander.lock", .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move lock)
+    std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+    finish_pending(dir)?
+    let source = "$dir/backups/$name"
+    if std.sys.Fs.stat(source)?.kind != .Dir { fail bad_request() }
+    let _ = std.json.decode<BackupInfo>(std.sys.Fs.read_text("$source/backup.json")?)?
+    let before = take_backup(dir, "before-restore", std.u64.MAX)?
+    let stage_name = ".restore-${now_ms()}"
+    let stage = "$dir/backups/$stage_name"
+    let _ = snapshot(source, stage, "before-restore", now_ms())?
+    std.sys.Fs.make_dir_all("$stage/mirrors")?
+    copy_blobs("$source/blobs", "$dir/blobs")?
+    sync_dir(stage)?
+    let temp = "$dir/restore.pending.tmp"
+    remove_if_present(temp)?
+    write_synced(temp, std.bytes.of_str(std.json.encode(Pending { stage: stage_name })))?
+    std.sys.Fs.rename(temp, "$dir/restore.pending")?
+    sync_dir(dir)?
+    finish_pending(dir)?
+    before
+}
