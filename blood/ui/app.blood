@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct App {
+    keymap: Keymap = Keymap {}
     speech: Speech = Speech {}
     window_id: u64 = 1
     open_window: Option<ftll.protocol.ThreadId> = .None
@@ -204,7 +205,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Construct(child) => construct_area_update(mut app, move child, mut cmds)
         .Files(child) => files_area_update(mut app, move child, mut cmds)
         .Machines(child) => machines_area_update(mut app, move child, mut cmds)
-        .Preferences(action) => preferences_update(mut app, move action, mut cmds)
+        .Preferences(action) => {
+            if action is .Page { app.preferences.open = true }
+            preferences_update(mut app, move action, mut cmds)
+        }
         .Start { point, clicks } => {
             app.context = false
             start_selection(mut app.transcript, point, clicks)
@@ -383,19 +387,11 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
     if !app.demo {
         v.stack("layers", ui.Box.fill()) { mut v =>
             let root = v.scope_id()
-            v.key(.Char { ch: 'k' }, ui.Mods { cmd: true }, .Palette)
-            if !app.palette.open && app.review.is_none() {
-                for entry in commands(app) {
-                    if entry.chord != 0 && entry.command != .Settings {
-                        v.key(.Char { ch: entry.chord }, ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl }, command_message(entry.command, root))
-                    }
-                }
-                v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root))
-                if app.find.open {
-                    v.key(.Escape, ui.Mods {}, .FindClose)
-                    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
-                    v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindStep(true))
-                }
+            command_keys(app, mut v, root)
+            if !app.palette.open && app.review.is_none() && app.find.open {
+                v.key(.Escape, ui.Mods {}, .FindClose)
+                v.key(.Char { ch: 'g' }, ui.Mods { cmd: true }, .FindStep(false))
+                v.key(.Char { ch: 'g' }, ui.Mods { cmd: true, shift: true }, .FindStep(true))
             }
             let picker_progress = ftll.design.float_progress(mut v, app.theme, "picker-motion", app.models.picker != .Closed)
             shell_view(app, mut v)

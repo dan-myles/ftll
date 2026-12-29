@@ -65,7 +65,7 @@ priv fn mac_work(dir: str, mut reviews: Map<u64, ReviewedMac>, move origin: ftll
     .Changed(move origin, task)
 }
 
-priv fn stop_session(stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) -> bool needs { std.tasks.Tasks } {
+priv fn stop_session(stop: std.sync.Channel<bool>, stopped: std.sync.Channel<bool>) -> bool {
     stop.try_send(true).is_ok() && (try stopped.recv()) is .Ok(true)
 }
 

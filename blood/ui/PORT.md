@@ -32,12 +32,12 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | i18n/mod.rs |  | Missing |
 | i18n/native.rs |  | Missing |
 | keys/actions.rs | palette.blood | Partial |
-| keys/keymap.rs |  | Missing |
+| keys/keymap.rs | keymap.blood, ../desktop/main.blood | Partial. Startup reads client/keybindings.json. Later rules win, negative rules remove defaults. Action coverage and native menu synchronization incomplete. |
 | keys/menu.rs | ../desktop/mac.blood | Partial |
 | keys/mod.rs | app.blood | Partial |
 | keys/quit.rs | app.blood, ../desktop/mac.blood | Partial |
-| keys/settings.rs |  | Missing |
-| keys/when.rs |  | Missing |
+| keys/settings.rs | settings_view.blood | Partial. Shows shortcuts and invalid rules. In-app rebinding, conflict details and reset are missing. |
+| keys/when.rs | keymap.blood | Partial. Logical operators, grouping and window context. Unsupported swarm state and update predicates reject the rule. |
 | lib.rs | app.blood, client.blood | Partial |
 | links.rs | links.blood | Partial |
 | motion/mod.rs | chrome.blood, find.blood, pickers.blood, ../design/overlays.blood | Partial. Sidebar and find layout, picker entrance. Picker exit and motion scenes incomplete. |

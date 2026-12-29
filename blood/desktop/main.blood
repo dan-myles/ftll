@@ -38,7 +38,7 @@ pub fn main() -> u8 {
             defer { replies.close_drain { move reply => discard_reply(move reply) } }
             let dark = !args.contains("--light")
             if !name.is_empty() {
-                let .Some(scene) = ftll.ui.scene(name, dark) else { return 2 }
+                let .Some(scene) = ftll.ui.scene(name, dark) else { std.sys.Stdio.eprintln("Unknown desktop scene"); return 2 }
                 if (name == "visual-html" || name == "visual-diagram" || name == "visual-expanded") && !example_visual(mut scene, name, dark) { return 2 }
                 if name == "files-image" {
                     let .Ok(bytes) = try std.sys.Fs.read("${design_assets()}/backdrop/sounion-sunset.png") else { return 2 }
@@ -99,6 +99,12 @@ priv fn live_window(config: Result<ftll.client.Launch, ftll.link.LinkError>, ops
     let selected = std.sync.Channel.new<ftll.client.Launch>(1)
     defer selected.release()
     let app = ftll.ui.App { theme: ftll.design.theme(dark), status: "Connecting", connection: "Connecting" }
+    let shortcuts: Option<Option<str>> = try ftll.client.AppFile.Keybindings.read("$dir/client")
+    match shortcuts {
+        .Some(.Some(text)) => app.keymap = ftll.ui.keymap(text)
+        .Some(.None) => ()
+        .None => app.keymap.error = "Could not read keybindings.json."
+    }
     if saved is .Ok(.Some(choice)) { app.preferences.local = choice.role == .Commander }
     if first { app.preferences.setup = ftll.ui.Onboarding { open: true, launch: !unpaired } }
     let stop = std.sync.Channel.new<bool>(1)

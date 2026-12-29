@@ -32,7 +32,7 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
-    let app = scripted_scene(name, dark)?
+    let app = scripted_scene(if name == "keybindings" { "settings-keybindings" } else { name }, dark)?
     if app.connection == "Scripted client" { app.connection = "Connected" }
     if !app.side.loaded && (!app.recent.is_empty() || (!app.project_id.value.is_empty() && app.nav.page.is_none())) {
         let project = app.project_id.clone()

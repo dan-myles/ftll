@@ -3,6 +3,7 @@ namespace ftll.ui
 @derive(Copy, Eq)
 pub enum Command {
     Area(Area, u32)
+    Palette
     New
     Model
     Effort
@@ -40,8 +41,10 @@ pub struct Palette {
     details: Vec<ftll.design.PaletteItem> = []
 }
 
-priv fn commands(app: App) -> Vec<CommandEntry> {
+priv fn default_commands(app: App) -> Vec<CommandEntry> {
     let entries: Vec<CommandEntry> = [
+        CommandEntry { id: "palette.toggle", title: "Command palette", command: .Palette, chord: 'k', shortcut: "⌘K" },
+        CommandEntry { id: "keybindings.open", title: "Keybindings", command: .SettingsPage(.Keybindings) },
         CommandEntry { id: "thread.new", title: "New thread", command: .New, chord: 'n', shortcut: "⌘N" },
         CommandEntry { id: "sidebar.toggle", title: "Show or hide the sidebar", command: .Sidebar, chord: 'b', shortcut: "⌘B" }
     ]
@@ -62,6 +65,12 @@ priv fn commands(app: App) -> Vec<CommandEntry> {
     }
     entries.push(CommandEntry { id: "settings.open", title: "Settings", command: .Settings, chord: ',', shortcut: "⌘," })
     entries.push(CommandEntry { id: "app.quit", title: "Quit FTLL", command: .Quit, chord: 'q', shortcut: "⌘Q" })
+    move entries
+}
+
+priv fn commands(app: App) -> Vec<CommandEntry> {
+    let entries = default_commands(app)
+    if !app.keymap.rules.is_empty() { let _ = bindings(app, mut entries) }
     move entries
 }
 
@@ -94,6 +103,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
     let thread = root.child("shell").child("thread")
     match command {
         .Area(area, code) => area_command(area, code)
+        .Palette => .Palette
         .New => .Reset
         .Model => .Picker(.Model)
         .Effort => .Picker(.Effort)
@@ -122,7 +132,6 @@ priv fn palette_pick(mut app: App, index: u64, root: ui.Id, mut cmds: ui.Cmds<Ms
     let command = app.palette.commands[index]
     app.palette = Palette {}
     if command == .Quit { cmds.quit(); return }
-    if command is .SettingsPage { app.preferences.open = true }
     cmds.send(command_message(command, root))
 }
 

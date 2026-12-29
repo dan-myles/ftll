@@ -1,0 +1,242 @@
+namespace ftll.ui
+
+@derive(Copy, Eq, Hash)
+priv struct Chord {
+    key: ui.KeyIn
+    mods: ui.Mods
+}
+
+pub struct Keymap {
+    rules: Vec<KeyRule> = []
+    error: str = ""
+}
+
+priv struct KeyRule {
+    id: str
+    remove: bool
+    chord: Option<Chord>
+    label: str
+    condition: Vec<Predicate>
+}
+
+@derive(Copy)
+priv enum Predicate {
+    Thread, Running, Waiting, Side, Palette, Settings, Machines, Connected, Ready, Mac, Swarm,
+    Not, And, Or
+}
+
+priv struct Clause {
+    text: str
+    pos: u64 = 0
+    code: Vec<Predicate> = []
+}
+
+priv fn Clause.accept(mut c: Clause, token: str) -> bool {
+    while c.pos < c.text.len() && c.text.byte(c.pos) <= 32 { c.pos += 1 }
+    if !c.text[c.pos..c.text.len()].starts_with(token) { return false }
+    c.pos += token.len()
+    true
+}
+
+priv fn Clause.expr(mut c: Clause, precedence: u64, depth: u64) -> bool {
+    if depth > 48 { return false }
+    if c.accept("!") {
+        if !c.expr(3, depth + 1) { return false }
+        c.code.push(.Not)
+    } else if c.accept("(") {
+        if !c.expr(0, depth + 1) || !c.accept(")") { return false }
+    } else {
+        let start = c.pos
+        while c.pos < c.text.len() && std.text.is_ascii_alnum(c.text.byte(c.pos)) { c.pos += 1 }
+        let predicate: Predicate = match c.text[start..c.pos] {
+            "threadOpen" => .Thread
+            "threadRunning" => .Running
+            "threadWaiting" => .Waiting
+            "sidebarOpen" => .Side
+            "paletteOpen" => .Palette
+            "settingsOpen" => .Settings
+            "machinesOpen" => .Machines
+            "connected" => .Connected
+            "shellReady" => .Ready
+            "isMac" => .Mac
+            "swarmOpen" => .Swarm
+            _ => return false
+        }
+        c.code.push(move predicate)
+    }
+    loop {
+        if precedence < 2 && c.accept("&&") {
+            if !c.expr(2, depth + 1) { return false }
+            c.code.push(.And)
+        } else if precedence < 1 && c.accept("||") {
+            if !c.expr(1, depth + 1) { return false }
+            c.code.push(.Or)
+        } else { return true }
+    }
+}
+
+priv fn holds(app: App, code: Vec<Predicate>) -> bool {
+    if code.is_empty() { return true }
+    let stack: Vec<bool> = []
+    let thread = !app.thread.value.is_empty() && app.nav.page.is_none()
+    for op in code {
+        let value = match op {
+            .Thread => thread
+            .Running => thread && app.run.is_some()
+            .Waiting => thread && files_waiting(app)
+            .Side => app.sidebar
+            .Palette => app.palette.open
+            .Settings => app.preferences.open
+            .Machines => app.nav.page is .Some(p) && p.area == .Machines
+            .Connected => app.connection == "Connected"
+            .Ready => app.side.loaded
+            .Mac => true
+            .Swarm => app.nav.page is .Some(p) && p.area == .Construct && p.path.starts_with("swarms")
+            .Not => !(stack.pop() ?? false)
+            .And | .Or => {
+                let b = stack.pop() ?? false
+                let a = stack.pop() ?? false
+                if op is .And { a && b } else { a || b }
+            }
+        }
+        stack.push(value)
+    }
+    stack.len() == 1 && stack[0]
+}
+
+priv fn parse_chord(input: str) -> Option<(Chord, str)> {
+    let parts = input.ascii_lower_str().split("+")
+    if parts.is_empty() { return .None }
+    let mods = ui.Mods {}
+    for i in 0..parts.len()-1 {
+        match parts[i].trim() {
+            "mod" | "cmd" | "meta" | "command" => mods.cmd = true
+            "ctrl" | "control" => mods.ctrl = true
+            "alt" | "opt" | "option" => mods.opt = true
+            "shift" => mods.shift = true
+            _ => return .None
+        }
+    }
+    let word = parts[parts.len()-1].trim()
+    let key: ui.KeyIn = match word {
+        "enter" | "return" => .Enter
+        "escape" | "esc" => .Escape
+        "tab" => .Tab
+        "space" => .Space
+        "backspace" => .Backspace
+        "delete" => .Delete
+        "home" => .Home
+        "end" => .End
+        "pageup" => .PageUp
+        "pagedown" => .PageDown
+        "up" => .Up
+        "down" => .Down
+        "left" => .Left
+        "right" => .Right
+        _ if word.len() == 1 && word.byte(0) >= 33 && word.byte(0) < 127 => .Char { ch: word.byte(0).to_u32() }
+        _ if word.starts_with("f") => {
+            let n = std.num.parse_u64(word[1..word.len()]) ?? 0
+            if n < 1 || n > 24 { return .None }
+            .F { n: n.to_u8() }
+        }
+        _ => return .None
+    }
+    let label = ""
+    if mods.ctrl { label.push("⌃") }
+    if mods.opt { label.push("⌥") }
+    if mods.shift { label.push("⇧") }
+    if mods.cmd { label.push("⌘") }
+    label.push(std.text.ascii_upper_str(word))
+    .Some((Chord { key, mods }, move label))
+}
+
+priv fn parse_rule(value: std.json.Value) -> Option<KeyRule> {
+    let command = value.get("command") ?? .Null
+    let key = value.get("key") ?? .Null
+    let clause = value.get("when") ?? .Null
+    let id = command.as_str()?
+    let remove = id.starts_with("-")
+    if remove { id = id[1..id.len()].clone() }
+    if id.is_empty() { return .None }
+    let c = Clause { text: if clause is .Null { "" } else { clause.as_str()? } }
+    if !c.text.is_empty() && (!c.expr(0, 0) || c.pos != c.text.len()) { return .None }
+    if remove && key is .Null { return .Some(KeyRule { id, remove, chord: .None, label: "", condition: [] }) }
+    let (chord, label) = parse_chord(key.as_str()?)?
+    .Some(KeyRule { id, remove, chord: .Some(chord), label, condition: move c.code })
+}
+
+pub fn keymap(text: str) -> Keymap {
+    let .List { items } = std.json.Value.parse(text) ?? .Null else { return Keymap { error: "Expected a list of shortcuts in keybindings.json." } }
+    let map = Keymap {}
+    for i in 0..items.len() {
+        if parse_rule(items[i]) is .Some(rule) { map.rules.push(move rule) }
+        else if map.error.is_empty() { map.error = "Could not apply rule ${i + 1} in keybindings.json." }
+    }
+    move map
+}
+
+@derive(Copy)
+priv struct Binding {
+    chord: Chord
+    command: Command
+}
+
+priv fn bindings(app: App, mut entries: Vec<CommandEntry>) -> Vec<Binding> {
+    let keys: Vec<Binding> = []
+    let taken = Set.new<Chord>()
+    let by_id = Map.new<str,u64>()
+    let cleared = Set.new<str>()
+    let disabled = Set.new<(str, Chord)>()
+    let labelled = Set.new<u64>()
+    for i in 0..entries.len() { by_id.insert(entries[i].id.clone(), i) }
+    let rules = app.keymap.rules
+    for j in 0..rules.len() {
+        let rule = rules[rules.len() - j - 1]
+        if rule.remove {
+            if rule.chord is .Some(key) { disabled.insert((rule.id.clone(), key)) }
+            else { cleared.insert(rule.id.clone()) }
+            continue
+        }
+        let .Some(i) = by_id.lookup(rule.id) else { continue }
+        let .Some(key) = rule.chord else { continue }
+        if taken.contains(key) || !holds(app, rule.condition) { continue }
+        taken.insert(key)
+        if !labelled.contains(i) { entries[i].shortcut = rule.label.clone(); labelled.insert(i) }
+        keys.push(Binding { chord: key, command: entries[i].command })
+    }
+    for i in 0..entries.len() {
+        let entry = entries[i]
+        if entry.chord == 0 { continue }
+        let key = Chord { key: .Char { ch: entry.chord }, mods: ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl } }
+        if cleared.contains(entry.id) || disabled.contains((entry.id.clone(), key)) || taken.contains(key) {
+            if !labelled.contains(i) { entries[i].shortcut = "" }
+            continue
+        }
+        taken.insert(key)
+        keys.push(Binding { chord: key, command: entry.command })
+    }
+    let terminal = Chord { key: .Char { ch: 96 }, mods: ui.Mods { ctrl: true } }
+    if !taken.contains(terminal) && !cleared.contains("terminal.toggle") && !disabled.contains(("terminal.toggle", terminal)) {
+        keys.push(Binding { chord: terminal, command: .Terminal })
+    }
+    move keys
+}
+
+priv fn command_keys(app: App, mut v: ui.View<Msg>, root: ui.Id) {
+    let entries = default_commands(app)
+    let modal = app.palette.open || app.review.is_some()
+    if app.keymap.rules.is_empty() {
+        for entry in entries {
+            if entry.chord == 0 || (modal && entry.command != .Palette) { continue }
+            let mods = ui.Mods { cmd: entry.cmd, shift: entry.shift, opt: entry.opt, ctrl: entry.ctrl }
+            v.key(.Char { ch: entry.chord }, mods, command_message(entry.command, root))
+        }
+        if !modal { v.key(.Char { ch: 96 }, ui.Mods { ctrl: true }, command_message(.Terminal, root)) }
+        return
+    }
+    let keys = bindings(app, mut entries)
+    for binding in keys {
+        if modal && binding.command != .Palette { continue }
+        v.key(binding.chord.key, binding.chord.mods, command_message(binding.command, root))
+    }
+}

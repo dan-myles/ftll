@@ -96,7 +96,12 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let w = line.layout
     if line.hidden || w.starts.len() < 2 { return }
     if k == 0 && app.construct.visuals.thread == app.thread.value && app.construct.visuals.rows.lookup(i) is .Some(entry) {
-        visual_view(app, mut v, i, entry, w.height)
+        if w.paragraph_gap > 0.0 {
+            v.col("visual-author", ui.Box { h: .Fixed(w.paragraph_gap) }) { mut v =>
+                paint_author(app, mut v, i)
+            }
+        }
+        visual_view(app, mut v, i, entry, w.height - w.paragraph_gap)
         return
     }
     let (lo, hi) = bounds(app.transcript, i, k)

@@ -108,9 +108,15 @@ the terminal client and fold each protocol TerminalFrame with terminal_frame.
 The scene host uses scripted_terminal for local echo. It never starts a shell.
 Hiding the pane preserves scrollback. A Closed frame releases it. Live transport uses ftll.client. Multiple tabs and split panes are still missing.
 
-The command palette uses commands(app) for the available actions and the
-default shortcuts. Add the stable action ID, title and Command there, and
-route it through command_message. Palette search runs on edits. Find in thread
+Register an action in default_commands or an area command list with its
+stable ID, title and Command, then route it through command_message.
+The desktop reads client/keybindings.json through ftll.client on startup.
+New windows inherit those rules. A binding like
+`{"command":"sidebar.toggle","key":"mod+t","when":"isMac && !threadOpen"}`
+adds a shortcut. A leading minus removes a default binding. Later matching
+rules win. Palette hints and the Keybindings page show the effective first
+shortcut. Invalid conditions skip the rule and show a warning on that page.
+Native menu shortcuts and the settings window's own keys are separate. Palette search runs on edits. Find in thread
 searches once per revision on Return and moves through matching items.
 
 Use follow_link for FTLL links in loaded projects. The review sheet only

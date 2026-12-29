@@ -13,7 +13,6 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     if app.preferences.setup.open && app.preferences.setup.ssh { setup_ssh_view(app, mut v); return true }
     if app.preferences.setup.open { onboarding_view(app.preferences, app.theme, app.headless, mut v); return true }
     let p = app.preferences
-    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .Preferences(.Open))
     if !p.open {
         if p.connection.visible && p.connection.phase is .Upgrade { host: true, version, .. } { upgrade_host(app, version, mut v); return true }
         return false
@@ -85,6 +84,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                     v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
                         if p.page == .Keybindings && p.query.is_empty() {
                             ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
+                            if !app.keymap.error.is_empty() { ftll.design.paragraph(mut v, t, "invalid", app.keymap.error, t.failure) }
                             for command in commands(app) {
                                 if command.shortcut.is_empty() { continue }
                                 ftll.design.row(mut v, t, command.id, command.title, ftll.design.Row { meta: command.shortcut.clone() })
