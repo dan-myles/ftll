@@ -98,6 +98,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Command(code) => {
             app.sidebar = true
+            if code == 1 { cmds.send(.Navigate(Route { area: .Files, path: "inbox" })); return }
             if code >= 5 {
                 let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
                 let shelf = app.side.list.rows[i].data.sidebar.shelf
@@ -111,7 +112,10 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             } else if code == 4 { app.side.setup = SideSetup {}; app.side.menu = .Add }
             else { side_page(mut app.side, match code { 1 => .Inbox, 2 => .Search, 3 => .Archive, _ => .Threads }) }
         }
-        .Page(page) => side_page(mut app.side, page)
+        .Page(page) => {
+            if page == .Inbox { cmds.send(.Navigate(Route { area: .Files, path: "inbox" })) }
+            else { side_page(mut app.side, page) }
+        }
         .Filter => {
             side_page(mut app.side, .Threads)
             app.side.filter = true

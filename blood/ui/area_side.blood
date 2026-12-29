@@ -169,7 +169,8 @@ priv fn side_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) 
 priv fn side_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
 
 priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    if !app.side.loaded && !app.recent.is_empty() && app.side.menu == .None && app.side.list.page == .Threads && !app.side.filter {
+    let inbox = app.nav.page is .Some(route) && route.area == .Files && route.path == "inbox"
+    if !inbox && !app.side.loaded && !app.recent.is_empty() && app.side.menu == .None && app.side.list.page == .Threads && !app.side.filter {
         legacy_navigation(app, mut v)
         return
     }
@@ -192,7 +193,7 @@ priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
             side_rail(app, mut v)
             v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SIZE_LIST_MARGIN, 0.0) }) { mut v =>
                 side_brand(app, mut v)
-                side_content(app, mut v)
+                if inbox { files_inbox_sidebar(app, mut v) } else { side_content(app, mut v) }
                 ftll.design.rule(mut v, t, "bottom")
                 v.row("connection", ui.Box { h: .Fixed(58.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
                     ftll.design.lamp(mut v, t, "lamp", if app.connection == "Connected" { .Live } else { .Offline }, 7.0)
