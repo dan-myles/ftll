@@ -11,7 +11,7 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
         }
         .Remember(_) => .Completed
         .Pause(until) => .Paused(until)
-        .Provision(.Status) => .Rent(state.rent.clone() ?? sample_rent(false))
+        .Provision(.Status) => .Rent(state.rent.clone() ?? state.fleet.boat.clone() ?? sample_rent(false))
         .Provision(.Connect { provider, key }) if provider == "boat" && !key.is_empty() => .Rent(sample_rent(true))
         .Provision(.Disconnect { provider }) if provider == "boat" && state.disconnecting => .Rent(sample_rent(false))
         .Settings(.SlackList { list, cursor }) => {
@@ -128,16 +128,28 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
     }
     if name == "settings-machines-fixed" || name == "settings-machines" {
         p.page = .Machines
+        p.fleet.home = .Some(ftll.protocol.MachineId { value: "Iris" })
         p.fleet.admin = true
         p.fleet.loaded = true
+        let boat = sample_rent(true)
+        boat.provider.spent_micro_dollars = 1240000
+        p.fleet.boat = .Some(move boat)
+        app.machines.flows = .Some(ftll.protocol.flows.Flows { at_: 0, links: [
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "Iris" }), route: .Some(.Lan), rtt_ms: .Some(4), rates: [] },
+            ftll.protocol.flows.LinkFlow { peer: .Machine(ftll.protocol.MachineId { value: "studio" }), route: .Some(.Relayed), rtt_ms: .Some(38), rates: [] }
+        ] })
+        p.targets[2] = .Machine { machine: ftll.protocol.MachineId { value: "studio" } }
+        p.targets.push(.Machine { machine: ftll.protocol.MachineId { value: "pi" } })
+        p.fleet.hosts.insert("studio", ftll.protocol.fleet.Host { roles: ftll.protocol.fleet.Roles { threads: false, build: true, build_slots: 4, devices: false } })
+        p.fleet.icons.insert("studio", 1)
         for host in ["Iris", "studio", "pi"] {
             p.fleet.machines.push(ftll.protocol.machine.Machine {
                 id: ftll.protocol.MachineId { value: host.clone() }, name: host.clone(),
-                os: if host == "Iris" { "macOS" } else { "Linux" }, arch: "arm64", software: "FTLL",
+                os: if host == "Iris" { "macOS" } else { "Linux" }, route: if host == "Iris" { .Some(.Lan) } else if host == "studio" { .Some(.Relayed) } else { .None }, arch: "arm64", software: "FTLL",
                 log: ftll.protocol.LogId { value: host.clone() }, status: if host == "pi" { .Offline } else { .Online }, last_seen: 0
             })
         }
-        p.fleet.network = .Some(ftll.protocol.machine.Network { transport: "tcp", reach: .Some(.ThisMachine),
+        p.fleet.network = .Some(ftll.protocol.machine.Network { transport: "iroh", reach: if name == "settings-machines-fixed" { .Some(.ThisMachine) } else { .Some(.Lan) },
             reach_fixed: if name == "settings-machines-fixed" { .Some("The command line chose where this construct listens (--listen loopback). Start it without --listen to choose here.") } else { .None } })
     } else if name == "settings-slack" || name == "settings-slack-picker" {
         p.page = .Notifications
@@ -538,7 +550,7 @@ priv fn workers_scene(mut p: Preferences) {
         let home = id == "this-mac"
         let pi = id == "pi"
         let machine = ftll.protocol.machine.Machine { id: ftll.protocol.MachineId { value: id.clone() }, name: if home { "Iris" } else { id.clone() },
-            os: if pi { "Linux" } else { "macOS" }, arch: "arm64", software: "FTLL", log: ftll.protocol.LogId { value: id.clone() },
+            os: if home { "macOS" } else { "Linux" }, arch: "arm64", software: "FTLL", log: ftll.protocol.LogId { value: id.clone() },
             status: if pi { .Offline } else { .Online }, last_seen: 0, load: .Some(ftll.protocol.machine.Load { running_runs: 0, running_threads: if home { 1 } else if pi { 0 } else { 3 } }) }
         let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
         if home { p.synced.put("threads.slots", level, .Some(std.json.Value.from_i64(4))) }

@@ -11,7 +11,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. English uses a 12-hour clock and Spanish keeps the 24-hour clock. Edits use the protocol clock format. Preset wrapping and pause layout differ. |
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
 | settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider search matches names and IDs, with eight results and Return on a single match. Subscription methods are rechecked on the Construct. The provider sheet and custom model layout differ. |
-| settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
+| settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, hardware artwork, per-machine Manage, fleet-wide defaults, network reach, fixed policy and diagnoses. Route latency uses available flow samples. Cloud machines show the active count and monthly charge. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
 | settings/view/projects.rs | settings_projects, settings_diff, settings_catalog | Project and machine override rows, branch example, GitHub request budget, workspace default, archive cleanup stepper, repository layout and unified or split patch preview. Narrow previews clip, expanded rows do not auto-scroll and project inheritance depends on the machine. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
 | settings/accounts_view.rs | settings_accounts, settings_vault, settings_subscriptions | Subscription filter, account actions, allowance reset times, sign-in status and version-checked renewal. Manage shows UTC expiry and last use. Rename, sharing and removal check the reviewed version locally. The wire command identifies the account by ID only. |
@@ -27,13 +27,13 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Inline loading and errors, cancellation on draft changes, navigation and connection changes. Layout and focus differ. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
-| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Cancel receives focus on review. The role review explains migration by backup and the effect on work and connected machines. The completion view accepts a MacRemoval receipt with completed operations and a Keychain count. Desktop receipt routing pending. A simulated reply checked the count and rejection without a pending removal. No role change or removal was performed. |
+| settings/this_mac.rs | settings_mac, settings_host | Survey, storage, CLI, Finder, backup and serial-bound role and removal confirmation. Desktop worker bound and live survey verified by the desktop owner. Cancel receives focus on review. The role review explains migration by backup and the effect on work and connected machines. The completion view accepts a MacRemoval receipt with completed operations and a Keychain count. The desktop routes confirmed operations and the actual number of forgotten items. A simulated reply checked the count and rejection without a pending removal. No role change or removal was performed. |
 | settings/tools.rs | settings_tools | HTTP and local forms, revision-checked edits, two-step removal, scoped assignments, test counts and Executor status. Initial machine assignments wait for each confirmation. Manage omits the raw command or URL. Broker details incomplete. |
 | settings/updates.rs | settings_release, settings_services | Version by device, last check, update phases, errors, release notes and schema controls for channel, automatic updates and install window. Immediate Construct update only without clients or an active rollout. Host update unverified. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. The desktop handles this app’s download and restart from the connected offer. No live upgrade was attempted. |
 | settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
 | settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover puts exact counts in the chart heading. The heading tooltip explains the Construct time zone. Spanish labels cover the chart, periods, prices and project limits. Validation errors remain in English. |
-| settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
+| settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. The settings pages reuse the fleet map artwork. Cell transitions and tooltips differ. |
 | onboarding/mod.rs | onboarding, onboarding_remote, onboarding_tools | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. Tools reads Executor status on entry and checks again before configuring, installing or assigning. A service that is still starting requires another check. Setup explains the login agent and how to remove it. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes, settings_motion | All reference names render. No credentials in fixtures. |
 | onboarding/view.rs | onboarding_view, onboarding_tour, onboarding_pair, onboarding_ready | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Remote setup draws the fleet, handles refusal and retry, and confirms the six comparison words explicitly. Discovery latency, expiry and separate key verification progress are unavailable. Animated strands and artwork changes differ. Completion shows machine, model and account availability and defaults to the tour. |
@@ -60,6 +60,8 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 An isolated update exercise intercepted all commands. It checked rejection of a stale rollout version, refusal of direct install with clients, duplicate submission prevention, recovery after refusal, a client-free update, the local app download request and a confirmed channel change. The eight timed update frames were captured again after the new layout.
 
 A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
+
+A scripted fleet exercise changed the default, overrode it on one machine, reset it, changed reach and rejected changes from a non-admin and against a fixed network policy. The worker exercise also checked the unavailable-device guard and thread limit handoff.
 
 An isolated sibling-window exercise checked rejection of old snapshots, preservation of a text draft after a conflicting edit, blocking the stale save, and merging the newest pending snapshot after success or failure of the window’s own write.
 
@@ -117,12 +119,12 @@ After the Chat and cross-window changes the same release exercise measured 0.509
 
 The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. All 322 pictures and the 104 timed steps were refreshed after the Chat and recovery changes. The account and sign-in sheets were captured again after the sign-in edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. All 322 pictures and the 104 timed steps were refreshed after the Chat and recovery changes. Later captures refreshed the account and sign-in sheets, This Mac, Machines, Worker tools and Boat. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
-| boat-settings | 6.08 | 7.42 | VM artwork scale, account row spacing and buttons |
-| boat-settings-replace | 6.41 | 7.39 | Empty masked field, panel corners and shadow |
+| boat-settings | 5.99 | 7.35 | VM artwork scale, account row spacing and buttons |
+| boat-settings-replace | 6.42 | 7.41 | Empty masked field, panel corners and shadow |
 | es-settings | 7.28 | 8.25 | Sidebar translation, storage rows and control style |
 | hill-settings | 8.01 | 8.95 | Sidebar fixture, spacing and storage rows |
 | keybindings | 7.62 | 10.12 | Command roster and shortcut display |
@@ -219,8 +221,8 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-directory | 7.57 | 7.68 | Sidebar, tabs, type, controls and section spacing |
 | settings-general | 6.77 | 7.76 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 6.94 | 9.59 | Sidebar, tabs, type, controls and section spacing |
-| settings-machines | 7.28 | 8.4 | Machine list, network and role controls |
-| settings-machines-fixed | 7.63 | 8.74 | Machine list, network and role controls |
+| settings-machines | 6.48 | 7.69 | Machine list, network and role controls |
+| settings-machines-fixed | 6.91 | 8.16 | Machine list, network and role controls |
 | settings-notifications | 10.21 | 11.11 | Sidebar, tabs, type, controls and section spacing |
 | settings-notifications-hours | 10.32 | 11.37 | Sidebar, tabs, type, controls and section spacing |
 | settings-prices | 10.19 | 10.61 | Price sheet and underlying usage report |
@@ -243,7 +245,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-source-control | 6.61 | 7.77 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 10.12 | 10.96 | Claude and Antigravity icons, active labels, list spacing and sidebar |
 | settings-swarms | 5.89 | 6.83 | Sidebar, tabs, type, controls and section spacing |
-| settings-this-mac | 8.18 | 9.44 | Laptop icon, paths, refresh button and spacing |
+| settings-this-mac | 8.56 | 9.65 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 9.39 | 10.55 | Sidebar, tabs, type, controls and section spacing |
 | settings-tools | 4.87 | 6.01 | Scope spacing, lamp and shell selection |
 | settings-tools-add | 6.3 | 7.42 | Field heights and transport track width |
@@ -256,7 +258,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-updates-ready | 8.81 | 9.75 | Participant list, approval and progress layout |
 | settings-usage | 8.78 | 9.73 | Totals, plot geometry and model breakdown |
 | settings-usage-empty | 5.63 | 6.62 | Totals, plot geometry and model breakdown |
-| settings-worker-tools | 9.71 | 11.42 | Sidebar, tabs, type, controls and section spacing |
+| settings-worker-tools | 9.97 | 11.87 | Sidebar, tabs, type, controls and section spacing |
 | settings-worktrees | 6.64 | 7.68 | Sidebar, tabs, type, controls and section spacing |
 | state-disconnected-details | 9.1 | 10.11 | Connection details and sidebar |
 | state-disconnected-draft | 7.89 | 9.04 | Draft and connection banner layout |

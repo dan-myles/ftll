@@ -172,6 +172,7 @@ pub enum PreferenceAction {
     ClearSearch
     ChangeConnection
     Page(ftll.protocol.settings.Page)
+    FleetDefaults
     ChatPicker(ftll.protocol.settings.Level)
     Target(ftll.protocol.settings.Level)
     Menu(str)
@@ -206,6 +207,7 @@ fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page) {
     p.services.form = ToolForm {}
     if page != .Accounts { p.subscriptions = false }
     p.fleet.health.expanded = false
+    p.fleet.defaults = false
     p.page = page
     p.directory = false
     p.from_directory = false
@@ -221,6 +223,10 @@ fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value
     p.editing = ""
     p.draft = ""
     let .Some(d) = ftll.protocol.settings.def(key) else { p.error = .Local("Unknown setting"); return }
+    if d.page == .Machines && (!p.fleet.admin || !p.fleet.loaded || !p.targets.contains(p.level)) {
+        p.error = .Local("Only an administrator can manage this fleet.")
+        return
+    }
     let request: PreferenceRequest = if d.scope == .Device {
         if value is .Some(v) {
             d.check(v) catch { ftll.protocol.settings.Invalid { message } => { p.error = .Local(move message); return } }
@@ -533,9 +539,17 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.refresh_rows()
             translated_search(mut p, app.theme)
         }
+        .FleetDefaults => {
+            if p.open && p.page == .Machines && p.fleet.admin && p.fleet.loaded && !p.searching && !p.directory {
+                p.level = .Global
+                p.fleet.defaults = !p.fleet.defaults
+                p.refresh_rows()
+            }
+        }
         .ChatPicker(level) => chat_picker(mut p, level, mut cmds)
         .Target(level) => {
             if p.targets.contains(level) {
+                p.fleet.defaults = false
                 p.level = move level
                 p.refresh_rows()
                 refresh_providers(mut p)

@@ -32,10 +32,12 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     p.construct = fleet.commander.clone()
     p.fleet.home = fleet.home.clone()
     p.fleet.you = fleet.you.clone()
+    if !fleet.admin { p.fleet.defaults = false }
     p.fleet.admin = fleet.admin
     p.fleet.loaded = true
     p.fleet.machines.clear()
     p.fleet.hosts.clear()
+    p.fleet.icons.clear()
     p.fleet.boat = fleet.rent.clone()
     if p.rent is .Some(reviewed) {
         let same = fleet.admin && fleet.rent is .Some(current) && current.provider.name == reviewed.provider.name &&
@@ -53,6 +55,7 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     for row in fleet.machines {
         let machine = row.machine
         p.targets.push(.Machine { machine: machine.id.clone() })
+        p.fleet.icons.insert(machine.id.value.clone(), machine_icon(row))
         p.fleet.machines.push(machine.clone())
         if row.host is .Some(host) { p.fleet.hosts.insert(machine.id.value.clone(), host.clone()) }
     }
@@ -62,20 +65,42 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
     if p.open && browsing && !p.searching && !p.directory && (lost || previous != provider_machine(p)) { queue_providers(mut p) }
 }
 
-priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn settings_machine_icon(p: Preferences, machine: ftll.protocol.machine.Machine) -> u64 {
+    if p.fleet.boat is .Some(rent) {
+        for item in rent.machines { if item.machine == .Some(machine.id.clone()) { return 3 } }
+    }
+    p.fleet.icons.lookup(machine.id.value) ?? (if machine.os == "macOS" { 2 } else { 5 })
+}
+
+priv fn machine_rows(p: Preferences, area: MachinesArea, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if !p.fleet.loaded { ftll.design.paragraph(mut v, t, "waiting", t.word("Waiting for the Construct"), t.ink2); return }
     if p.fleet.machines.is_empty() { ftll.design.paragraph(mut v, t, "empty", t.word("No machines yet"), t.ink2) }
+    v.spacer("before-machines", .Fill, .Fixed(ftll.design.SPACE_X2))
     for machine in p.fleet.machines {
         let level = ftll.protocol.settings.Level.Machine { machine: machine.id.clone() }
         let selected = p.level == level
         let online = machine.status == .Online
         let name = machine.display_name()
-        let detail = "${machine.os} · ${machine.arch} · ${machine.software}"
+        let home = p.fleet.home == .Some(machine.id.clone())
+        let icon = if home { 0 } else { settings_machine_icon(p, machine) }
+        let detail = if home { t.word("Construct") } else if icon == 3 { t.word("Boat VM") }
+            else if p.fleet.hosts.get_view(machine.id.value) is .Some(host) && host.roles.dedicated() { t.word("Build host") } else { t.word("Satellite") }
         let status = if online { t.word("Online") } else { t.word("Offline") }
-        if online && machine.load is .Some(load) { status = if t.language == .Spanish { "Hilos: ${load.running_threads}" } else { "${load.running_threads} threads" } }
+        if online && machine.route is .Some(route) { status = connection_route(t, route) }
+        if online && area.flows is .Some(flows) && flows.link(.Machine(machine.id.clone())) is .Some(link) && link.rtt_ms is .Some(ms) {
+            status.push(" · $ms ms")
+        }
         ftll.design.rule(mut v, t, "line-${machine.id.value}")
-        v.row("machine-${machine.id.value}", ui.Box { align: .Center, min_h: ftll.design.SIZE_RAIL, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: status, status: .Some(if online { .Online } else { .Idle }) })
+        v.row("machine-${machine.id.value}", ui.Box { align: .Center, min_h: ftll.design.SIZE_HOME_DETAIL, gap: ftll.design.SPACE_X5, pad: ui.Insets { left: ftll.design.SPACE_X4 } }) { mut v =>
+            machine_art(area, t, icon, ftll.design.SPACE_X12, online, mut v)
+            v.col("name", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", name, ftll.design.FONT_BODY_STRONG, t.ink)
+                ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_UI, t.ink2)
+            }
+            v.row("status", ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.lamp(mut v, t, "mark", if online { .Live } else { .Offline }, 7.0)
+                ftll.design.label(mut v, t, "text", status, ftll.design.TEXT_UI, t.ink2)
+            }
             if p.fleet.admin {
                 let target: ftll.protocol.settings.Level = if selected { .Global } else { level.clone() }
                 ftll.design.button(mut v, t, "manage", if selected { t.word("Done") } else { t.word("Manage") }, .Preferences(.Target(move target)))

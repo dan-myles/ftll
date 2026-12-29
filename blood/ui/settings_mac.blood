@@ -172,7 +172,7 @@ priv fn removal_receipt(done: MacRemoval, t: ftll.design.Theme, mut v: ui.View<M
     }
 }
 
-priv fn mac_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn mac_view(p: Preferences, area: MachinesArea, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if p.mac.removed {
         if p.mac.receipt is .Some(done) { removal_receipt(done, t, mut v) }
         let message = if t.language == .Spanish { "FTLL ya no está en este Mac. Sal ahora. Al abrir la app de nuevo empieza la configuración." }
@@ -203,10 +203,10 @@ priv fn mac_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<
         if p.mac.review.is_none() { ftll.design.button(mut v, t, "change", t.word("Change role"), mac_msg(.Change)) }
     }
     if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "busy", t.word("Waiting for this Mac…"), t.ink2) }
-    v.col("identity", ui.Box { gap: ftll.design.SPACE_X6, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X6) }) { mut v =>
+    v.col("identity", ui.Box { gap: ftll.design.SPACE_X4, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
         ftll.design.rule(mut v, t, "before")
         v.row("role", ui.Box { align: .Center, gap: ftll.design.SPACE_X5, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
-            ftll.design.icon(mut v, "mac", ftll.design.GLYPH_LAPTOP, t.ink2, ftll.design.SIZE_SWARM_AGENT)
+            machine_art(area, t, if survey.device.starts_with("MacBook") { 4 } else { 2 }, ftll.design.SIZE_RAIL + ftll.design.SPACE_X2, true, mut v)
             let title = if local { t.word("This Mac runs your construct") } else if p.construct.is_empty() { t.word("Not connected") } else { if t.language == .Spanish { "Conectado a tu constructo en ${p.construct}" } else { "Connected to your construct on ${p.construct}" } }
             let detail = if local { t.word("Your projects, threads and accounts live here.") } else { t.word("This Mac is a viewer. Your construct assigns work to the machines in your fleet.") }
             v.col("summary", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>

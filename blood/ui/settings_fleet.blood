@@ -4,8 +4,10 @@ pub struct FleetPreferences {
     home: Option<ftll.protocol.MachineId> = .None
     you: Option<ftll.protocol.machine.DeviceId> = .None
     admin: bool = false
+    defaults: bool = false
     loaded: bool = false
     machines: Vec<ftll.protocol.machine.Machine> = []
+    icons: Map<str, u64> = Map.new()
     boat: Option<ftll.protocol.provision.Rent> = .None
     network: Option<ftll.protocol.machine.Network> = .None
     hosts: Map<str, ftll.protocol.fleet.Host> = Map.new()
@@ -53,40 +55,76 @@ priv fn swarms_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftl
     }
 }
 
-priv fn fleet_view(p: Preferences, hubs: ftll.protocol.hub.project.Hubs, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+priv fn fleet_view(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+    let p = app.preferences
     match p.page {
         .Machines => {
-            machine_rows(p, t, mut v)
-            if !p.fleet.admin { return true }
-            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "pair", t.word("Pair a machine"), .Preferences(.Machines("pair")))
-                ftll.design.button(mut v, t, "ssh", t.word("Add over SSH"), .Preferences(.Machines("ssh")))
-                ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open)))
-            }
-            if p.fleet.network is .Some(network) {
-                ftll.design.label(mut v, t, "reach", t.word("Who can connect"), ftll.design.FONT_BODY_STRONG, t.ink)
-                if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }
-                else if network.reach is .Some(reach) {
-                    v.row("lan", ui.Box { align: .Center }) { mut v =>
-                        ftll.design.row(mut v, t, "name", t.word("Allow local network connections"))
-                        ftll.design.switch(mut v, t, "reach", t.word("Allow local network connections"), reach == .Lan,
-                            .Preferences(.Reach(if reach == .Lan { .ThisMachine } else { .Lan })))
-                    }
+            machine_rows(p, app.machines, t, mut v)
+            if p.fleet.admin { machine_controls(p, t, mut v) }
+            v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                ftll.design.button(mut v, t, "open", t.word("Open Machines"), .Preferences(.Machines("map")), ftll.design.Button { tone: .Quiet })
+                if p.fleet.admin {
+                    ftll.design.button(mut v, t, "ssh", t.word("Add over SSH"), .Preferences(.Machines("ssh")), ftll.design.Button { tone: .Quiet })
                 }
-                if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.failure) }
             }
         }
-        .Swarms => swarms_view(p, hubs, t, mut v)
-        .WorkerTools => tool_matrix(p, t, mut v)
+        .Swarms => swarms_view(p, app.hub.snapshot, t, mut v)
+        .WorkerTools => tool_matrix(p, app.machines, t, mut v)
         _ => return false
     }
     true
 }
 
+priv fn machine_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    if p.fleet.boat is .Some(rent) {
+        v.spacer("before-cloud", .Fill, .Fixed(ftll.design.SPACE_X4))
+        ftll.design.label(mut v, t, "cloud", if es { "Equipos en la nube" } else { "Cloud machines" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        let count: u64 = 0
+        for item in rent.machines { if item.provider_state != "deleted" { count += 1 } }
+        let amount = usage_cost(rent.provider.spent_micro_dollars.to_f64() / 1000000.0)
+        let detail = if !rent.provider.connected { t.word("Not connected") }
+            else if es { if count == 1 { "1 equipo · $amount este mes" } else { "$count equipos · $amount este mes" } }
+            else if count == 1 { "1 machine · $amount this month" } else { "$count machines · $amount this month" }
+        ftll.design.rule(mut v, t, "cloud-line")
+        v.row("boat", ui.Box { min_h: ftll.design.SIZE_INBOX_ROW, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.lamp(mut v, t, "status", if rent.provider.connected { .Live } else { .Offline }, 7.0)
+            ftll.design.row(mut v, t, "label", "Boat", ftll.design.Row { detail, indent: 0.0 })
+            ftll.design.button(mut v, t, "manage", t.word("Manage"), .Preferences(.Boat(.Open)))
+            v.describe_click_label(if es { "Gestionar Boat" } else { "Manage Boat" })
+        }
+    } else { ftll.design.button(mut v, t, "boat", "Boat", .Preferences(.Boat(.Open))) }
+    v.spacer("before-reach", .Fill, .Fixed(ftll.design.SPACE_X3))
+    ftll.design.label(mut v, t, "reach", t.word("Who can reach this construct"), ftll.design.FONT_BODY_STRONG, t.ink)
+    if p.fleet.network is .Some(network) {
+        if network.reach_fixed is .Some(reason) { ftll.design.paragraph(mut v, t, "fixed", reason, t.ink2) }
+        else if network.reach is .Some(reach) {
+            let labels = [t.word("This Mac only"), t.word("Other machines")]
+            ftll.design.segmented(mut v, t, "access", labels, if reach == .Lan { 1 } else { 0 }, ftll.design.SIZE_MACHINE,
+                |i| .Preferences(.Reach(if i == 0 { .ThisMachine } else { .Lan })))
+            let help = if reach == .ThisMachine { t.word("Only apps on this Mac connect. Other machines can't reach the construct.") }
+                else if es { "Los equipos enlazados se conectan de forma cifrada, directamente cuando pueden o mediante un relé." }
+                else { "Paired machines connect over encrypted links, directly when possible or through a relay." }
+            ftll.design.paragraph(mut v, t, "help", help, t.ink2, ftll.design.TEXT_UI)
+        }
+        if network.warning is .Some(warning) { ftll.design.paragraph(mut v, t, "warning", warning, t.failure) }
+    } else { ftll.design.paragraph(mut v, t, "checking", t.word("Asking the construct where it listens."), t.ink2) }
+    ftll.design.button(mut v, t, "defaults", if p.fleet.defaults { t.word("Done") } else { t.word("Fleet defaults") }, .Preferences(.FleetDefaults))
+    if p.fleet.defaults && p.level is .Global {
+        for d in p.rows {
+            if d.scope == .Commander && d.levels.allows(.Global) {
+                ftll.design.rule(mut v, t, "line-${d.key}")
+                setting_row(p, d, t, mut v)
+            }
+        }
+    }
+}
+
 priv fn load_network(mut p: Preferences, reach: Option<ftll.protocol.machine.Reach>) needs { Client } {
     if reach.is_some() {
         let .Some(current) = p.fleet.network else { return }
-        if current.reach_fixed.is_some() || current.reach.is_none() { return }
+        if !p.fleet.admin || !p.fleet.loaded || p.page != .Machines || !p.open || current.reach_fixed.is_some() || current.reach.is_none() || current.reach == reach { return }
+        if p.remote.latest.lookup("network") is .Some(id) && p.remote.pending.contains(id) { return }
     }
     let cmd: ftll.protocol.machine.Command = if reach is .Some(r) { .Reach { reach: r } } else { .Network }
     if p.remote.live { p.remote.queue(.Machine(move cmd), .Network(reach)); return }

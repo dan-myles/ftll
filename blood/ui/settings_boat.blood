@@ -3,8 +3,8 @@ namespace ftll.ui
 @derive(Copy) pub enum BoatAction { Open, Key, Disconnect, Cancel, Confirm, Close }
 
 priv fn boat_request(mut p: Preferences, move command: ftll.protocol.provision.Command) needs { Client } {
+    if command is .Status && p.fleet.boat.is_some() { p.rent = p.fleet.boat.clone(); return }
     if p.remote.live && (command is .Status || command is .Disconnect) {
-        if command is .Status && p.fleet.boat.is_some() { p.rent = p.fleet.boat.clone(); return }
         p.remote.queue(.Provision(move command), .Boat)
         return
     }
@@ -20,6 +20,7 @@ priv fn boat_request(mut p: Preferences, move command: ftll.protocol.provision.C
     p.disconnecting = false
     let .Ok(.Rent(rent)) = reply else { p.error = .Local("Could not confirm the Boat account. Check the connection and try again."); return }
     if rent.provider.name != "boat" { p.error = .Local("Unexpected provider."); return }
+    p.fleet.boat = .Some(rent.clone())
     p.rent = .Some(move rent)
 }
 

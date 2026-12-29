@@ -84,7 +84,7 @@ priv fn worker_cell(p: Preferences, machine: ftll.protocol.machine.Machine, inde
     }
 }
 
-priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+priv fn tool_matrix(p: Preferences, area: MachinesArea, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if !p.remote.loaded || !p.fleet.loaded {
         ftll.design.paragraph(mut v, t, "waiting", t.word("Waiting for the construct’s settings…"), t.ink2)
         return
@@ -93,6 +93,7 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let titles = [t.word("Runs threads"), t.word("Builds"), t.word("Devices"), "3D"]
     let narrow = v.width() < ftll.design.SIZE_SIDEBAR_FROM
     if !narrow {
+        v.spacer("above", .Fill, .Fixed(ftll.design.SPACE_X4))
         v.row("head", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center }) { mut v =>
             for title in [t.word("Machine"), t.word("Runs threads"), t.word("Builds"), t.word("Devices"), "3D"] {
                 v.col(title, ui.Box {}) { mut v => ftll.design.label(mut v, t, "label", title, ftll.design.TEXT_UI_STRONG, t.ink2) }
@@ -105,15 +106,23 @@ priv fn tool_matrix(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         let count: u64 = if narrow { 5 } else { 1 }
         for line in 0..count {
             let style = v.style(ui.Style { bg: if i == 0 { .Some(t.raised) } else { .None } })
-            v.row("group-$i-$line", ui.Box { style, min_h: if narrow { ftll.design.SIZE_ROW_TWO } else if i == 0 { ftll.design.SIZE_SWARM_AGENT } else { ftll.design.SIZE_RAIL + ftll.design.SPACE_X2 }, align: .Center }) { mut v =>
+            v.row("group-$i-$line", ui.Box { style, min_h: if narrow { ftll.design.SIZE_ROW_TWO } else if i == 0 { ftll.design.SIZE_SWARM_AGENT } else { ftll.design.SIZE_RAIL }, align: .Center }) { mut v =>
                 if line == 0 {
                     v.col("machine", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
                         if i == 0 { ftll.design.label(mut v, t, "name", t.word("Fleet defaults"), ftll.design.FONT_BODY_STRONG, t.ink) }
                         else {
                             let machine = p.fleet.machines[i-1]
+                            let icon = settings_machine_icon(p, machine)
                             let role = if machine.status != .Online { t.word("Offline") } else if p.fleet.home == .Some(machine.id.clone()) { t.word("Construct") }
+                                else if icon == 3 { t.word("Boat VM") }
                                 else if p.fleet.hosts.get_view(machine.id.value) is .Some(host) && host.roles.dedicated() { t.word("Build host") } else { t.word("Satellite") }
-                            ftll.design.row(mut v, t, "name", machine.display_name(), ftll.design.Row { detail: role, glyph: ftll.design.GLYPH_SERVER })
+                            v.row("identity", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+                                machine_art(area, t, icon, ftll.design.SIZE_ROW_TWO - 2.0 * ftll.design.SIZE_PIXEL, machine.status == .Online, mut v)
+                                v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                                    ftll.design.label(mut v, t, "name", machine.display_name(), ftll.design.FONT_BODY_STRONG, t.ink)
+                                    ftll.design.label(mut v, t, "role", role, ftll.design.TEXT_UI, t.ink2)
+                                }
+                            }
                         }
                     }
                 }
