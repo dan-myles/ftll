@@ -1,0 +1,52 @@
+# FTLL in Blood
+
+The root workspace pins Blood 0.0.26. Each subject has one directory under
+`blood/`. Use dotted package names and namespaces. For example,
+`blood/protocol/package.blood` names `ftll.protocol` and its files start with
+`namespace ftll.protocol`. Add `Dep { name: "ftll.protocol" }` to a consumer's
+`deps`. Workspace dependencies resolve by name.
+
+Dependencies point down.
+
+- hosts → ui → client → protocol
+- cli → satellite and construct → store and mcp
+- satellite → opencode → backend
+
+## Wire JSON
+
+Use `std.json.encode(value)` and `std.json.decode<T>(text)?` throughout.
+Implement the same `std.Json` trait for exceptional representations such as
+untagged unions and unknown variant fallbacks. Keep shared helpers in
+`blood/protocol/wire.blood`. For ordinary records use `@derive(std.Json)`.
+Match serde with `@std.Json(tag: "command", rename_all: "snake_case")`
+on internally tagged enums, `@std.Json(flatten)` on nested record fields,
+and `@std.Json(transparent)` on single-field IDs with a public `value`.
+Declare missing-field defaults explicitly. Use `@std.Json(omit_empty)`
+only where serde skips the empty value. Unknown object fields are ignored by default.
+
+## Commands
+
+Run from the root. Blood 0.0.26 has no format command.
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_JOBS=4
+blood pkg lock
+blood check blood/protocol
+blood lint blood/protocol
+blood test blood/protocol
+scripts/blood-check.sh
+scripts/blood-check.sh --full
+```
+
+The script checks packages changed since the merge base with origin/main,
+including untracked files. Workspace or lock changes select all packages.
+
+If `package.lock` conflicts during a rebase onto main, resolve the package
+manifests first, take main's lock and regenerate it.
+
+```sh
+git checkout --ours -- package.lock
+blood pkg lock
+git add package.lock
+git rebase --continue
+```

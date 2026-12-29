@@ -20,3 +20,6 @@ web/**/.vercel/
 web/**/.output/
 web/**/.nitro/
 web/infra/.alchemy/
+
+.blood/
+.blood-db/

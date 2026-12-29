@@ -1,0 +1,7 @@
+namespace ftll.protocol
+
+pub const PROTOCOL_VERSION: u32 = 156
+
+test "protocol version matches the Rust link" {
+    assert(std.json.encode(PROTOCOL_VERSION) == "156")
+}
