@@ -39,6 +39,16 @@ priv fn sidebar(mut app: ftll.ui.App) {
     }
 }
 
+// Only the originating window owns the pending request. Other windows
+// receive the confirmed values without consuming a receipt of their own.
+priv fn share_settings_reply(mut desk: Desktop, source: u64, values: ftll.protocol.settings.Values) {
+    if !desk.pages[source].linked || desk.pages[source].peer.is_empty() { return }
+    for i in 0..desk.pages.len() {
+        if i == source || !desk.pages[i].linked || desk.pages[i].peer != desk.pages[source].peer { continue }
+        ftll.ui.share_settings(mut desk.pages[i].state, values)
+    }
+}
+
 priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move update: ftll.client.Update) needs { ftll.ui.Client, Cocoa } {
     if update is .Reply(origin, reply) {
         let confirmed = ftll.ui.message_confirmed(reply)
@@ -157,6 +167,7 @@ priv fn deliver(mut desk: Desktop, ops: std.sync.Channel<ftll.client.Op>, move u
                     return
                 }
                 if desk.pages[i].state.area_pending.remove(origin.serial) is .Some(area) {
+                    if reply is .Settings(.Values { values }) { share_settings_reply(mut desk, i, values) }
                     ftll.ui.area_receive(mut desk.pages[i].state, .Reply(origin.serial, move reply), .Some(area))
                     return
                 }
