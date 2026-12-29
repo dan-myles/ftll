@@ -57,7 +57,7 @@ priv fn service_options(args: [str]) -> ServiceOptions fails { Usage } {
     }
     if !named { opts.label = "dev.ftll.${opts.role}" }
     let label = opts.label
-    if label.is_empty() || label.len() > 128 || label.starts_with(".") || label.starts_with("-") || !ftll.protocol.is_plain(label) {
+    if !valid_label(label) {
         fail Usage { message: "the label ${std.json.encode(label)} must be letters, digits, dots, dashes and underscores, such as dev.ftll.up" }
     }
     move opts
@@ -237,4 +237,8 @@ priv fn tail_start(fd: std.os.Fd, length: u64, lines: u64) -> u64 needs { std.sy
         end = start
     }
     0
+}
+
+priv fn valid_label(label: str) -> bool {
+    !label.is_empty() && label.len() <= 128 && !label.starts_with(".") && !label.starts_with("-") && ftll.protocol.is_plain(label)
 }

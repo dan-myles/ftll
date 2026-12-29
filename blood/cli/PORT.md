@@ -28,7 +28,11 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - service.rs and service/, service.blood, manager.blood and service_files.blood
   implement install, uninstall, status and logs, including rollback on failed
   startup. Verified launchd on a disposable label. Linux systemd is pending
-  live verification. Missing --replace, rotation, update.rs and doctor/.
+  live verification. Missing --replace, rotation and doctor/.
+- update.rs and release.rs, update.blood handles local binary and Blood checkout
+  updates, channel checks and signed installs. Local binary rollback and fresh
+  readiness were verified with launchd. Signed installs need a live drill.
+  Background host updates and apply-staged are missing.
   Do not install this build over an existing service.
 - path.rs and shell_path.rs, path.blood implements path install, status
   and uninstall with a login shell PATH check, marked profile entries and

@@ -1,0 +1,233 @@
+namespace ftll.cli
+
+priv const RELEASE_HELP: str = r#"ftll update [--channel stable|nightly] [--check] [--label LABEL | --self]
+  Updates this machine's FTLL to the newest release on its channel (default stable) from GitHub
+  Releases, after checking the release's signature. --check only says whether there is one.
+  With a service installed its binary is updated and the service restarted, rolling back if it
+  doesn't run again; otherwise, or with --self, this ftll is. An FTLL.app is replaced whole.
+ftll update --from BINARY|CHECKOUT [--label LABEL]
+  Puts a local build in place instead (see below)."#
+priv const UPDATE_HELP: str = r#"ftll update --from BINARY|CHECKOUT [--label LABEL]
+  Puts another build in place of the one this machine's service runs (the construct's, on the
+  construct), keeping the old one as <binary>.prev, and restarts the service. A checkout is built
+  first (blood build ftll.cli.main). If the service doesn't run again within a minute,
+  the old build goes back. The construct then offers its new build to its machines."#
+
+priv bundle UpdateServices = { ServiceHost, ftll.link.OpenSsl, ftll.satellite.InstallMode, ftll.release.Verify, std.sys.Random }
+
+priv struct UpdateOptions {
+    source: Option<str> = .None
+    label: Option<str> = .None
+    channel: ftll.release.Channel = .Stable
+    check: bool = false
+    this: bool = false
+}
+
+priv struct Installation {
+    binary: str
+    job: Option<Manager> = .None
+    root: str = ""
+    role: str = ""
+}
+
+priv fn update_command(args: [str]) -> u8 needs { UpdateServices } {
+    update(args) catch {
+        ServiceError { message } => { std.sys.Stdio.eprintln("ftll update: $message"); 1 }
+        std.sys.IoError { path,.. } => { std.sys.Stdio.eprintln("ftll update: could not access $path"); 1 }
+    }
+}
+
+priv fn update(args: [str]) -> u8 needs { UpdateServices } fails { ServiceError,std.sys.IoError } {
+    let opts = UpdateOptions {}
+    let local = false
+    for word in args { if word == "--from" { local = true } }
+    let usage = if local { UPDATE_HELP } else { RELEASE_HELP }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        match flag {
+            "help" | "-h" | "--help" => return print_line(if local { UPDATE_HELP } else { "$RELEASE_HELP\n$UPDATE_HELP" })
+            "--self" if !local => opts.this = true
+            "--check" if !local => opts.check = true
+            "--label" => {
+                if i == args.len() { fail ServiceError { message: "--label needs a label" } }
+                opts.label = .Some(args[i].clone())
+                i += 1
+            }
+            "--from" => {
+                if i == args.len() { fail ServiceError { message: "which build? --from BINARY|CHECKOUT\nusage:\n$usage" } }
+                opts.source = .Some(args[i].clone())
+                i += 1
+            }
+            "--channel" if !local => {
+                if i == args.len() { fail ServiceError { message: "--channel needs stable or nightly" } }
+                opts.channel = match args[i] {
+                    "stable" => .Stable
+                    "nightly" => .Nightly
+                    _ => fail ServiceError { message: "no channel ${args[i]}; stable or nightly" }
+                }
+                i += 1
+            }
+            _ => fail ServiceError { message: "unknown argument $flag\nusage:\n$usage" }
+        }
+    }
+    if opts.source is .Some(source) { return update_local(installation(opts)?,source)? }
+    let channel = if opts.channel == .Stable { "stable" } else { "nightly" }
+    let latest = ftll.release.latest(ftll.release.github(),opts.channel) catch { _ => fail ServiceError { message: "Could not read the $channel releases" } }
+    let .Some(r) = latest else { return print_line("There's no $channel release yet.") }
+    let current = ftll.link.VERSION
+    let installed = ftll.release.version_of("ftll $current") catch { _ => fail ServiceError { message: "Unknown installed version" } }
+    let version = r.version() catch { _ => fail ServiceError { message: "Invalid release version" } }
+    if version.cmp_precedence(installed) != .Greater {
+        return print_line("ftll $current is up to date on $channel (its newest is ${r.tag_name}).")
+    }
+    let _ = print_line("ftll ${version.to_str()} is out on $channel; this is $current.")
+    if opts.check {
+        if r.body is .Some(body) && !body.is_empty() {
+            let lines: Vec<str> = []
+            for line in body.lines() { if lines.len() == 24 { break }; lines.push(line.clone()) }
+            let notes = std.text.join(lines,"\n")
+            return print_line("\n$notes")
+        }
+        return 0
+    }
+    let dest = installation(opts)?
+    let target = ftll.release.Target.of(dest.binary)
+    let dir = scratch(target.path)?
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    let staged = ftll.release.stage(r,installed,opts.channel,target.bundle,dir) catch { _ => fail ServiceError { message: "Could not download and verify ${r.tag_name}" } }
+    let guard = update_guard(target.path)?
+    defer std.sys.Fs.close_quiet(move guard)
+    ftll.release.install(move staged,target.path) catch { _ => fail ServiceError { message: "Could not install ${r.tag_name}" } }
+    let _ = print_line("Installed ftll ${version.to_str()} at ${target.path}.")
+    if dest.job is .Some(m) {
+        let _ = print_line("Restarting ${m.label}…")
+        restart_or_restore(dest,m,target)?
+        return print_line("${m.label} runs ftll ${version.to_str()}.")
+    }
+    0
+}
+
+priv fn scratch(target: str) -> str needs { std.sys.Fs, std.sys.Random } fails { ServiceError,std.sys.IoError } {
+    let parent = std.path.parent(target) catch { _ => fail ServiceError { message: "the binary has no folder" } }
+    let id = std.Uuid.v4() catch { _ => fail ServiceError { message: "Cannot name a staging folder" } }
+    let dir = "$parent/.ftll-update-${id.text()}"
+    std.sys.Fs.create_dir_mode(dir,0o700)?
+    move dir
+}
+
+priv fn update_guard(path: str) -> std.os.Fd needs { std.sys.Fs } fails { ServiceError,std.sys.IoError } {
+    let fd = std.sys.Fs.open("$path.update.lock",.ReadWriteCreateNoFollow)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.ExclusiveNonBlocking) catch { _ => fail ServiceError { message: "An update is already in progress" } }
+    move fd
+}
+
+priv fn installed_service(m: Manager) -> Option<Installation> needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded_nofollow(m.file,65536) else { return .None }
+    let .Ok(text) = try data.to_str() else { return .None }
+    let spec = if m.uid.is_empty() { ftll.release.parse_unit(text) } else { ftll.release.parse_plist(text) }
+    let .Some(s) = spec else { return .None }
+    let .Some(root) = s.data_dir else { return .None }
+    if s.argv.len() < 2 || s.log != .Some("$root/logs/${m.label}.log") || !s.argv[0].starts_with("/") { return .None }
+    let role = s.argv[1]
+    if role != "up" && role != "commander" && role != "satellite" { return .None }
+    .Some(Installation { binary: s.argv[0].clone(),job: .Some(m.clone()),root: root.clone(),role: role.clone() })
+}
+
+priv fn service_labels() -> Vec<str> needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    let m = manager("dev.ftll.up")?
+    let dir = std.path.parent(m.file) ?? "."
+    let labels: Vec<str> = []
+    if !std.sys.Fs.exists(dir)? { return move labels }
+    let suffix = if m.uid.is_empty() { ".service" } else { ".plist" }
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.kind != .File || !entry.name.ends_with(suffix) { continue }
+        let label = entry.name[0..entry.name.len()-suffix.len()].clone()
+        if !valid_label(label) { continue }
+        let candidate = Manager { label: label.clone(),uid: m.uid.clone(),file: "$dir/${entry.name}" }
+        if installed_service(candidate).is_some() { labels.push(move label) }
+    }
+    labels.sort()
+    move labels
+}
+
+priv fn installation(opts: UpdateOptions) -> Installation needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    if !opts.this {
+        let label = opts.label.clone()
+        if label.is_none() {
+            let labels = service_labels()?
+            if opts.source.is_some() {
+                let roles: Vec<str> = ["dev.ftll.up","dev.ftll.commander","dev.ftll.satellite"]
+                for custom in labels { if !roles.contains(custom) { roles.push(custom.clone()) } }
+                labels = move roles
+            }
+            if labels.len() > 1 { fail ServiceError { message: "several FTLL services are installed (${std.text.join(labels,", ")}): pick one with --label" } }
+            if labels.len() == 1 { label = .Some(labels[0].clone()) }
+        }
+        if label is .Some(name) {
+            if !valid_label(name) { fail ServiceError { message: "Invalid service label" } }
+            let m = manager(name)?
+            let .Some(dest) = installed_service(m) else { fail ServiceError { message: "can't read which binary $name runs" } }
+            let job = query_job(m)?
+            if job.loaded && (job.source.is_empty() || std.sys.Fs.resolve(job.source)? != std.sys.Fs.resolve(m.file)?) { fail ServiceError { message: "Another service owns $name" } }
+            if std.sys.Fs.lstat(dest.binary)?.kind != .File { fail ServiceError { message: "Expected a regular executable" } }
+            return dest.clone()
+        }
+        if opts.source.is_some() { fail ServiceError { message: "no FTLL service is installed here: install one with `ftll service install`" } }
+    }
+    Installation { binary: std.sys.Fs.resolve(std.sys.Process.self_path()?)? }
+}
+
+priv fn update_local(dest: Installation, source: str) -> u8 needs { UpdateServices } fails { ServiceError,std.sys.IoError } {
+    let .Some(m) = dest.job else { fail ServiceError { message: "No service to update" } }
+    let dir = scratch(dest.binary)?
+    defer { std.sys.Fs.remove_tree(dir) ?? () }
+    let binary = if std.sys.Fs.lstat(source)?.kind == .Dir {
+        if !std.sys.Fs.exists("$source/workspace.blood")? { fail ServiceError { message: "$source is neither a binary nor a checkout" } }
+        let _ = print_line("Building ftll in $source…")
+        let cmd = std.sys.command("blood")
+        cmd.cwd = source.clone()
+        cmd.args = ["build","ftll.cli.main","-o","$dir/ftll"]
+        let _ = std.sys.Process.run(cmd) catch { _ => fail ServiceError { message: "the build failed" } }
+        "$dir/ftll"
+    } else { std.sys.Fs.resolve(source)? }
+    let version = manage(binary,["--version"])?
+    if !(version.status is .Code { code: 0 }) || !version.stdout.trim().starts_with("ftll ") {
+        fail ServiceError { message: "$binary isn't an ftll build (it says ${std.json.encode(version.stdout.trim())})" }
+    }
+    let digest = ftll.link.file_digest(binary) catch { _ => fail ServiceError { message: "Cannot read $binary" } }
+    let .Some(id) = ftll.protocol.BlobId.parse(digest) else { fail ServiceError { message: "Invalid build digest" } }
+    let guard = update_guard(dest.binary)?
+    defer std.sys.Fs.close_quiet(move guard)
+    let short = digest[0..12]
+    if (ftll.link.file_digest(dest.binary) ?? "") == digest { return print_line("${m.label} already runs this build ($short).") }
+    ftll.satellite.install_at(dest.binary,binary,id) catch { _ => fail ServiceError { message: "Could not replace ${dest.binary}" } }
+    let _ = print_line("Installed build $short as ${dest.binary}; restarting ${m.label}.")
+    restart_or_restore(dest,m,ftll.release.Target { path: dest.binary.clone(),bundle: false })?
+    print_line("${m.label} runs build $short.")
+}
+
+priv fn restart_ready(dest: Installation, m: Manager) -> bool needs { ServiceHost } fails { ServiceError,std.sys.IoError } {
+    let mark = if dest.role == "satellite" { "${dest.root}/update-ready" } else { "${dest.root}/commander/update-ready" }
+    stop_job(m,query_job(m)?)?
+    if std.sys.Fs.exists(mark)? { std.sys.Fs.remove(mark)? }
+    start_job(m)?
+    let end = std.sys.Clock.now()+ftll.protocol.ROLLBACK_SECS*1000000000
+    while std.sys.Clock.now() < end {
+        let running = query_job(m)?
+        if running.pid != 0 && (std.sys.Fs.read_text(mark) ?? "").trim() == "${running.pid}" { return true }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+    false
+}
+
+priv fn restart_or_restore(dest: Installation,m: Manager,target: ftll.release.Target)
+    needs { ServiceHost } fails { ServiceError } {
+    if restart_ready(dest,m) ?? false { return }
+    ftll.release.undo(target.path,target.bundle) catch { _ => fail ServiceError { message: "Could not restore ${target.path} from its .prev backup" } }
+    let back = restart_ready(dest,m) ?? false
+    let hint = if back { "" } else { ", but it isn't running either; see `ftll service logs`" }
+    fail ServiceError { message: "the new build didn't start, so the old one is back$hint" }
+}

@@ -45,6 +45,7 @@ pub fn main() -> u8 {
                 else { pair(options) catch { e => return problem(e) } }
                 0
             }
+            "update" => update_command(rest)
             "update-watch" => ftll.satellite.update_watch(rest)
             "satellite" => ftll.satellite.standalone(rest)
             "construct" | "commander" => {
