@@ -127,12 +127,20 @@ priv fn reconnect(state: view std.sync.Shared<std.sync.Mutex<Session>>,config: f
     }
     let .Some(remote) = chosen else { return }
     let id = remote.machine.value
-    claim_changes(state,id)?
-    defer release_changes(state,id)
-    // A remove can finish between the first disk read and our claim.
+    // Removal must be able to interrupt a reconnect in the broker. A single
+    // connect job owns adds and reconnects, so only removal can race here.
     let current = read(config.data_dir)?
     if !(current.any { item => item.machine == remote.machine && item.target == remote.target && item.port == remote.port && item.dir == remote.dir }) { return }
     let result = try live.attach_ssh(id,satellite(remote)?,120000)
+    // A remove can also finish between reading the file and submitting the
+    // attach. Never leave such a late registration alive.
+    if result.is_ok() {
+        let saved = read(config.data_dir) catch { _ => { live.detach_ssh(id)?; fail bad("Cannot verify SSH settings.") } }
+        if !(saved.any { item => item.machine == remote.machine && item.target == remote.target && item.port == remote.port && item.dir == remote.dir }) {
+            live.detach_ssh(id)?
+            return
+        }
+    }
     let finished = clock_ms()
     std.sync.Shared.with_mutex(state) { mut s =>
         let r = s.retry.get_cloned(id).unwrap_or(Retry { due: 0,delay: 1000 })
