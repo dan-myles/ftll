@@ -137,13 +137,13 @@ test "a search accepts only its own upstream subscription and reports a lost fee
     let command = ftll.protocol.PlainRequest.SubscribeGrep { scope: .Project(ftll.protocol.ProjectId { value: "p" }), query: ftll.protocol.GrepQuery { pattern: "test" } }
     let sub = StreamRelay { client: 3, name: ftll.protocol.RequestId { value: "local" }, upstream: ftll.protocol.RequestId { value: "remote" }, generation: 4, machine: "m", command, request: .Some(8) }
     let frames: Vec<ftll.link.Frame> = []
-    stream_step(mut sub, mut feed, .Tick, mut frames, 1)
+    stream_step(mut sub, mut feed, .Tick, mut frames, 1, .None)
     assert frames.len() == 1
-    stream_step(mut sub, mut feed, .Frame(.Reply(2, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Subscribed)))), mut frames, 2)
+    stream_step(mut sub, mut feed, .Frame(.Reply(2, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Subscribed)))), mut frames, 2, .None)
     assert sub.active && sub.items.len() == 1
     let batch = ftll.protocol.GrepBatch { files: [] }
     let other = notification(ftll.protocol.RequestId { value: "other" }, .Plain(.Grep { value: batch }))
-    stream_step(mut sub, mut feed, .Frame(.Notify(std.bytes.of_str(other))), mut frames, 3)
+    stream_step(mut sub, mut feed, .Frame(.Notify(std.bytes.of_str(other))), mut frames, 3, .Some(std.json.decode<ftll.protocol.Notification>(other)?))
     assert sub.items.len() == 1
     stream_lost(mut sub)
     let .Notify(data) = sub.items[1] else { fail bad_request() }

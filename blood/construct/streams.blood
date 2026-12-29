@@ -101,7 +101,7 @@ priv fn stream_lost(mut sub: StreamRelay) {
     sub.done = true
 }
 
-priv fn stream_step(mut sub: StreamRelay, mut feed: Feed, input: Input, mut frames: Vec<ftll.link.Frame>, now: u64) {
+priv fn stream_step(mut sub: StreamRelay, mut feed: Feed, input: Input, mut frames: Vec<ftll.link.Frame>, now: u64, notice: Option<ftll.protocol.Notification>) {
     if sub.cancelled || (sub.wire.is_some() && !sub.active && now >= sub.deadline) {
         if sub.wire.is_some() {
             let stop = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "stop:${sub.upstream.value}" }, .Plain(.Unsubscribe { subscription: sub.upstream.clone() }))
@@ -136,8 +136,7 @@ priv fn stream_step(mut sub: StreamRelay, mut feed: Feed, input: Input, mut fram
         }
         .Notify(bytes) => {
             if !sub.active { return }
-            let text = std.text.from_utf8(bytes) ?? ""
-            let .Ok(.Stream { subscription, item }) = try std.json.decode<ftll.protocol.Notification>(text) else { return }
+            let .Some(.Stream { subscription, item }) = notice else { return }
             if subscription != sub.upstream { return }
             match item {
                 .Plain(.Grep { value }) => {
@@ -163,22 +162,29 @@ priv fn run_streams(mut session: Session, mut streams: Vec<StreamRelay>, input: 
     if session.feed is .Some(current) {
         let feed = current.clone()
         let now = std.sys.Clock.now()
+        let notice: Option<ftll.protocol.Notification> = .None
+        if !streams.is_empty() && input is .Frame(.Notify(bytes)) {
+            notice = try std.json.decode_bytes<ftll.protocol.Notification>(bytes)
+        }
         for i in 0..streams.len() {
             if streams[i].done || streams[i].machine != feed.machine { continue }
             if streams[i].generation == 0 && !streams[i].cancelled {
                 streams[i].generation = feed.cursor.generation
                 streams[i].upstream.value.push(":${feed.cursor.generation}")
             }
-            if streams[i].generation == feed.cursor.generation { stream_step(mut streams[i], mut feed, input, mut frames, now) }
+            if streams[i].generation == feed.cursor.generation { stream_step(mut streams[i], mut feed, input, mut frames, now, notice) }
         }
         session.feed = .Some(move feed)
     } else {
+        let finished = false
         for i in 0..streams.len() {
             if streams[i].client != session.slot { continue }
             for item in streams[i].items { frames.push(item.clone()) }
             streams[i].items.clear()
             streams[i].queued = 0
+            if streams[i].done || (streams[i].cancelled && streams[i].generation == 0) { finished = true }
         }
+        if !finished { return }
     }
     streams.retain { sub => !(sub.done && sub.items.is_empty()) && !(sub.cancelled && sub.generation == 0) }
 }

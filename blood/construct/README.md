@@ -168,3 +168,59 @@ It returns complete batches, so trim the final batch at the tool's limit.
 Provide `Startup.recover(db, dir)` for host migrations that must run just
 after the database opens. It runs under the directory lock before core
 recovery and network binding. A rejection aborts startup.
+
+## Project creation and concurrent delivery
+
+A satellite can answer `placement.project_add` before sending its log event.
+The listener holds that reply while it processes other links. It looks for
+the requested machine in the merged checkouts, including when the project
+already exists elsewhere. It uses the remaining request timeout, reserving
+10 ms for delivery. Other project and thread replies keep the five-second
+wait. A timeout or disconnect still requires retrying with the original
+request ID.
+
+For each group of clients refreshed together, the listener resolves each
+thread once, including any transfer pin, and shares open mirror connections
+until the end of the tick. Each subscriber retains its own log, cursor and
+request ID. A lagging subscriber replays its own range. The listener reuses
+one small decoded event for clients following the same thread at the same
+cursor and checks the upstream stream ID before routing Git or grep updates.
+No mirror connection or replay cache survives the tick.
+
+### Loopback load check
+
+Use a disposable TCP Construct and satellite with the file keychain. Follow
+one thread from 100 local clients with distinct subscription IDs. Stop
+reading on an extra subscriber with a 1 KiB receive buffer. Open 50 silent
+TCP connections and leave a separate command handler asleep for five seconds
+in a measurement build. Rename the thread repeatedly from another connection,
+waiting for all 100 readers to see each title in order. Measure from the
+satellite proxy forwarding `thread.titled` to socket readiness at each reader.
+Use monotonic time for elapsed latency and the Construct process's user plus
+system CPU from `proc_pid_rusage` for CPU cost. This includes other Construct
+work during delivery. Restrict the overlap sample to the first 4.85 seconds
+after a 50 ms warmup, before the silent handshake deadlines.
+
+Three release runs on the shared build machine delivered 800, 1,200 and 400
+renames in order to every reader. The last two checked every subscription ID.
+The delayed handler was a disposable build change that slept before processing
+one fleet release request.
+
+| Renames during overlap | Median elapsed | p95 elapsed | Median CPU | p95 CPU | RSS before / after disconnect |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 157 | 7.15 ms | 26.13 ms | 3.60 ms | 4.73 ms | 44.6 / 33.3 MiB |
+| 180 | 5.11 ms | 42.16 ms | 3.64 ms | 5.37 ms | 39.4 / 38.3 MiB |
+| 213 | 4.27 ms | 20.54 ms | 3.27 ms | 4.57 ms | 43.8 / 41.1 MiB |
+
+RSS was sampled after setup and again 6, 12 and 60 seconds after
+disconnect, respectively. On the last run it stayed between 40.9 and 41.2 MiB
+throughout the final 25 seconds. The 5 ms p95 goal remains open. The non-reading client stopped
+consuming events, but these runs did not establish that its OS send buffer
+filled or that the 2 MiB application queue reached its limit.
+
+For the checkout race, use the project-add and immediate trust steps from
+the mid-answer recovery probe on fresh data. Five starts with 40 pairs each
+had no refusals. Holding back only the satellite's project-added event for
+6.5 seconds reproduced nine refusals with the old five-second wait. With the
+longer placement wait, three delayed and 50 ordinary pairs all succeeded on
+the first attempt with a 60-second request timeout.

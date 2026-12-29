@@ -81,7 +81,7 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
     .Admit(.None)
 }
 
-priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: ftll.store.Db, listener: Listener) -> Output needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn Session.step(mut session: Session, mut state: Broker, mut mirrors: MirrorBatch, input: Input, db: ftll.store.Db, listener: Listener) -> Output needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     if session.caller is .Device { id, .. } {
         if db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())])? == 0 { return .Stop }
     }
@@ -154,8 +154,6 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {
-        let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
-        defer close_mirrors(move mirrors)
         for i in 0..std.num.min(before, session.subscriptions.len()) {
             if session.caller is .Owner && session.subscriptions[i].request is .SubscribeFleet {
                 if state.fleet.is_none() { state.fleet = .Some(fleet_snapshot(db, listener, session.caller)?) }
@@ -177,14 +175,14 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     .Frames(move frames)
 }
 
-priv fn turn(mut state: Broker, slot: u64, input: Input, listener: Listener, db: ftll.store.Db) -> Output needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+priv fn turn(mut state: Broker, mut mirrors: MirrorBatch, slot: u64, input: Input, listener: Listener, db: ftll.store.Db) -> Output needs { FleetExtras, DreamChief, DreamCalendar, Contributions, std.sys.Fs, Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
     if input is .Left {
         state.leave(slot, db)?
         return .Frames([])
     }
     if input is .Hello(h, peer) { return state.join(slot, db, listener, h, peer) }
     let .Some(session) = state.sessions.remove(slot) else { return .Stop }
-    let result = session.step(mut state, input, db, listener) catch { Rejected { .. } | ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => Output.Stop }
+    let result = session.step(mut state, mut mirrors, input, db, listener) catch { Rejected { .. } | ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => Output.Stop }
     state.sessions.insert(slot, move session)
     move result
 }

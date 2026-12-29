@@ -177,11 +177,13 @@ priv linear struct OpenMirror {
 
 priv linear struct MirrorBatch {
     active: Vec<Holder> = []
+    heads: Map<str,ThreadHead> = Map.new()
+    recent: Option<RecentEvent> = .None
     opened: Vec<OpenMirror>
 }
 
 priv fn close_mirrors(move mirrors: MirrorBatch) needs { ftll.store.Sqlite } {
-    let MirrorBatch { active: _, opened } = move mirrors
+    let MirrorBatch { active: _, heads: _, recent: _, opened } = move mirrors
     Vec.drain_with(move opened) { move mirror =>
         let OpenMirror { holder: _, db } = move mirror
         ftll.store.close(move db)

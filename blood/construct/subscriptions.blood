@@ -65,12 +65,48 @@ priv fn notification(id: ftll.protocol.RequestId, move item: ftll.protocol.Strea
     std.json.encode(ftll.protocol.Notification.Stream { subscription: id.clone(), item: move item })
 }
 
-priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Option<str>, id: ftll.protocol.RequestId, cursor: ftll.protocol.Seq, thread: Option<str>, mut notices: Vec<str>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
-    for row in db.events_after(cursor.value.to_i64(), thread)? {
+// Retain only the last small event during fanout. Each client still gets
+// its own subscription id, even when the cursor and event are identical.
+priv struct RecentEvent {
+    thread: str
+    after: u64
+    record: ftll.protocol.EventRecord
+}
+
+priv fn replay(db: ftll.store.Db, registry: ftll.store.Db, dir: str, source: Option<str>, id: ftll.protocol.RequestId, cursor: ftll.protocol.Seq, thread: Option<str>, mut notices: Vec<str>, mut recent: Option<RecentEvent>) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if thread is .Some(key) && recent is .Some(hit) && hit.thread == key && hit.after == cursor.value {
+        notices.push(notification(id, .Event(hit.record.clone())))
+        return
+    }
+    let rows = db.events_after(cursor.value.to_i64(), thread)?
+    for row in rows {
         let event = std.json.decode<ftll.protocol.Event>(row.json) catch { _ => fail .Invalid }
         let record = ftll.protocol.EventRecord { seq: ftll.protocol.Seq { value: row.seq.to_u64() }, at: row.at, event: decorate(registry, dir, event, source)? }
+        if rows.len() == 1 && row.json.len() <= 8192 && thread is .Some(key) {
+            recent = .Some(RecentEvent { thread: key.clone(), after: cursor.value, record: record.clone() })
+        }
         notices.push(notification(id, .Event(move record)))
     }
+}
+
+// Each tick uses one routing decision and one log boundary per thread.
+// A transfer or a new feed is visible to the whole group on its next tick.
+@derive(Copy)
+priv struct ThreadHead {
+    index: u64
+    end: ftll.protocol.Seq
+    floor: u64
+}
+
+priv fn thread_head(db: ftll.store.Db, dir: str, thread: str, mut mirrors: MirrorBatch) -> ThreadHead needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if mirrors.heads.lookup(thread) is .Some(head) { return head }
+    let .Some(index) = locate_thread(db, dir, thread, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+    let opened = mirrors.opened.view_linear()[index]
+    let end = ftll.protocol.Seq { value: opened.db.last_seq()?.to_u64() }
+    let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(opened.holder.log.clone())])?
+    let head = ThreadHead { index, end, floor: floor.to_u64() }
+    mirrors.heads.insert(thread.clone(),head)
+    head
 }
 
 priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: ftll.store.Db, listener: Listener, caller: Caller, mut notices: Vec<str>) needs { DreamCalendar, FleetExtras, Contributions, std.sys.Clock, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random } fails { ftll.store.Error, Rejected } {
@@ -78,7 +114,7 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
         .SubscribeShell { .. } => {
             let end = ftll.protocol.Seq { value: db.last_seq()?.to_u64() }
             if sub.cursor is .Some(cursor) && cursor.value <= end.value {
-                replay(db, db, listener.dir, .None, sub.id, cursor, .None, mut notices)?
+                replay(db, db, listener.dir, .None, sub.id, cursor, .None, mut notices, mut mirrors.recent)?
             } else {
                 notices.push(notification(sub.id, .Plain(.Shell { value: shell_snapshot(db, listener.dir)? })))
             }
@@ -145,18 +181,16 @@ priv fn read_subscription(mut sub: Subscription, mut mirrors: MirrorBatch, db: f
             }
         }
         .SubscribeThread { thread, log, .. } => {
-            let .Some(index) = locate_thread(db, listener.dir, thread.value, mut mirrors)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            let ThreadHead { index, end, floor } = thread_head(db,listener.dir,thread.value,mut mirrors)?
             let target = mirrors.opened.view_linear()[index].holder
             let mirror = mirrors.opened.view_linear()[index].db
-            let end = ftll.protocol.Seq { value: mirror.last_seq()?.to_u64() }
-            let floor = db.integer("SELECT floor FROM mirrors WHERE log=?1", [.Text(target.log.clone())])?
             let matching = match sub.last {
                 .Some(old) => old == target.log
                 .None => match log { .None => true, .Some(previous) => previous.value == target.log }
             }
-            if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor.to_u64() {
+            if sub.cursor is .Some(cursor) && matching && cursor.value <= end.value && cursor.value > floor {
                 if cursor.value < end.value {
-                    replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices)?
+                    replay(mirror, db, listener.dir, .Some(target.machine.clone()), sub.id, cursor, .Some(thread.value.clone()), mut notices, mut mirrors.recent)?
                 }
             } else {
                 let .Some(json) = mirror.thread_snapshot(thread.value)? else { fail .Invalid }

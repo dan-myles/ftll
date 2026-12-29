@@ -2,6 +2,7 @@ namespace ftll.construct
 
 priv struct Call {
     reorder: bool = false
+    adding_project: bool = false
     hub: Option<HubCall> = .None
     client: u64
     id: u64
@@ -35,7 +36,12 @@ priv fn forward_calls(mut calls: Vec<Call>, mut feed: Feed, input: Input, mut fr
                     let text = std.text.from_utf8(data) catch { _ => fail bad_request() }
                     let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail bad_request() }
                     if calls[i].hub.is_none() && reply is .Core(.Project { .. } | .Thread { .. }) {
-                        calls[i].mirror = .Some(MirrorWait { machine: feed.machine.clone(), until: std.num.min(now+5000000000,std.u64.saturating_sub(calls[i].expires,10000000)) })
+                        // A follow-up trust or create request needs this checkout.
+                        // Use the remaining RPC budget for placement, reserving
+                        // time for delivery. Other replies keep the usual wait.
+                        let deadline = std.u64.saturating_sub(calls[i].expires,10000000)
+                        let until = if calls[i].adding_project { deadline } else { std.num.min(now+5000000000,deadline) }
+                        calls[i].mirror = .Some(MirrorWait { machine: feed.machine.clone(), until })
                     }
                     let _ = busy.remove(calls[i].entity)
                     calls[i].result = .Some(.Reply(calls[i].id, data.clone()))
@@ -133,7 +139,8 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
     }
     let outbound = ftll.protocol.ClientRequest.new(request.id.clone(), .Command(move command))
     let payload = std.bytes.of_str(std.json.encode(outbound))
-    state.calls.push(Call { client, id, generation, payload, entity, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
+    let adding_project = original is .Placement(.ProjectAdd { .. })
+    state.calls.push(Call { client, id, generation, payload, entity, adding_project, expires: std.sys.Clock.now() + timeout.to_u64() * 1000000 })
     true
 }
 

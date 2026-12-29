@@ -285,7 +285,9 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
             let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let request = input is .Frame(.Request(_,_,_))
             if request { Diagnostics.begin() }
-            let result = turn(mut state, slot, input, listener, db)?
+            let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+            defer close_mirrors(move mirrors)
+            let result = turn(mut state, mut mirrors, slot, input, listener, db)?
             if request {
                 sync_export(db,listener.dir,mut export_revision)
                 let failed = false
@@ -390,13 +392,17 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
         let due = for call in state.calls { if call.mirror is .Some(m) && now >= m.until { break true } } else { false }
         if previous != state.revision || now >= refresh || state.pump || due {
             state.pump = false
+            // A tick processes no incoming frames. Share read handles across
+            // subscribers, then close them before the next ingest or rebind.
+            let mirrors = MirrorBatch { opened: Vec.new_linear<OpenMirror>() }
+            defer close_mirrors(move mirrors)
             let ids: Vec<u64> = []
             for slot in state.sessions.keys_view() { ids.push(slot) }
             for slot in ids {
                 if slot >= ftll.link.BRIDGE_FIRST {
                     if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
                 } else if host.pause(slot) { continue }
-                let result = turn(mut state, slot, .Tick, listener, db)?
+                let result = turn(mut state, mut mirrors, slot, .Tick, listener, db)?
                 meter_lanes(mut transport, state, slot, result)
                 deliver(mut host, mut transport, slot, result, welcome)
             }
