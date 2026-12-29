@@ -88,7 +88,7 @@ priv fn poll_packet(mut packet: Packet, stream: ftll.link.Stream, deadline: u64,
     }
 }
 
-priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, deadline: u64, mut readers: Readers) -> Option<ftll.link.Frame> needs {
+priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, stream: ftll.link.Stream, deadline: u64, mut readers: Readers, wake: view std.os.Fd, poll_until: u64) -> Option<ftll.link.Frame> needs {
     ftll.link.OpenSsl, std.sys.Clock, std.os.Libc
 } fails { ftll.link.LinkError } {
     if conn is .Some(quic) && quic.poll_stream(true, deadline)? is .Ready(io) {
@@ -141,12 +141,25 @@ priv fn receive_frame(mut pipes: Vec<Pipe>, conn: Option<view ftll.link.Quic>, s
         pipes.push_linear(move pipe)
         pipes.swap(i, pipes.len() - 1)
     }
-    // QUIC streams share the control socket. Bound the wait for local ops.
     let now = std.sys.Clock.now()
-    if interest.until > now {
-        let ms = std.num.min(25, (interest.until - now + 999999) / 1000000)
-        let rc = std.os.term_poll(interest.fd, interest.events, ms.to_i32())
-        if rc < 0 && rc != -std.os.EINTR { fail .Io(-rc) }
+    let end = std.num.min(interest.until, poll_until)
+    if end > now {
+        let polls = std.os.poll_batch(interest.fd, interest.events)
+        polls.items[1] = std.os.PollFd.new(wake.borrow(), std.os.POLLIN)
+        let ms = ((end - now + 999999) / 1000000).to_i32()
+        let _ = std.os.Libc.poll(mut polls, std.ffi.CNfds.from_u64(2), ms) catch {
+            std.os.Errno { code } => { if code == std.os.EINTR { return .None }; fail .Io(code) }
+        }
+        if polls.items[1].revents != 0 {
+            let bytes: [u8; 128] = [0; 128]
+            let count = wake.read(mut bytes) catch {
+                std.os.Errno { code } => {
+                    if code == std.os.EINTR || code == std.os.EAGAIN { return .None }
+                    fail .Io(code)
+                }
+            }
+            if count == 0 { fail .Closed }
+        }
     }
     .None
 }

@@ -2,8 +2,10 @@
 
 Use ftll.client.launch before opening the window. Pass its Launch and two
 bounded channels to run on a scoped worker. Send Op values without blocking
-and drain Update values in order on the host. Close the update channel and
-cancel the task when the last window closes. Root providers are std.sys.Host,
+and drain Update values in order on the host. Close both channels and cancel
+the task when the last window closes. The client relays operations to a
+bounded queue and signals a socket after enqueueing. The reader waits on
+both sockets, keeping a short timeout for QUIC and work in flight. Root providers are std.sys.Host,
 std.os.Libc, std.tasks.PoolTasks, ftll.link.OpenSsl, ftll.release.Verify and ftll.keychain.Security.
 The desktop uses Scripted only with an explicit scene. A fresh installation
 can select local startup with --run-here or pipe a TLS or QUIC client pairing link

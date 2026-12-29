@@ -502,7 +502,7 @@ priv fn expire(state: State, mut live: Session, stream: ftll.link.Stream, now: u
     }
 }
 
-priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Net } fails { ftll.link.LinkError } {
+priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol.Welcome, paired: bool, conn: Option<view ftll.link.Quic>, route: Option<ftll.protocol.machine.Route>, paths: Option<view ftll.link.Paths>, move control: Packet, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock, std.sys.Net } fails { ftll.link.LinkError } {
     let network: Option<ftll.link.NetworkWatch> = .None
     if conn.is_some() {
         if (try ftll.link.NetworkWatch.start()) is .Ok(watch) { network = .Some(move watch) }
@@ -552,7 +552,13 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
         flush_media(mut live)?
         flush_input(mut state, mut live)?
         flush_pipes(mut pipes, conn, stream, mut live)?
-        let .Some(frame) = receive_frame(mut pipes, conn, stream, idle, mut readers)? else { continue }
+        // Transfers and QUIC have work outside the control socket. Keep
+        // their short tick. Never sleep through a partially drained batch.
+        let busy = conn.is_some() || !live.flights.is_empty() || !live.submissions.is_empty() ||
+            !live.uploads.is_empty() || !live.downloads.is_empty() || !live.media.is_empty()
+        let wait = if !state.offline.is_empty() || ops.len() > 0 { 0u64 } else if busy { 25000000u64 } else { 1000000000u64 }
+        let until = std.num.min(std.num.min(ping, idle), now + wait)
+        let .Some(frame) = receive_frame(mut pipes, conn, stream, idle, mut readers, wake, until)? else { continue }
         idle = std.sys.Clock.now() + ftll.link.IDLE_NS
         let complete = frame is .LaneEnd(_)
         match move frame {
@@ -647,7 +653,7 @@ priv fn route_of(path: ftll.link.PathInfo) -> ftll.protocol.machine.Route {
     .Direct
 }
 
-priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, starting: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
+priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched: bool, starting: bool, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } fails { ftll.link.LinkError } {
     let greeting = ftll.protocol.Hello { name: "FTLL desktop", protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, software: .Some("ftll-client ${ftll.link.VERSION}") }
@@ -670,7 +676,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
                     let (prefix, bytes, used) = link.take_partial()
                     control = Packet { prefix, bytes, used }
                 }
-                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), .Some(paths), move control, ops, out)
+                try serve(mut state, io, welcome, true, .Some(conn), .Some(route_of(path)), .Some(paths), move control, ops, out, wake)
             } catch {
                 std.os.Errno { code } => fail .Io(code)
                 std.sys.IoError { .. } => fail .Closed
@@ -699,7 +705,7 @@ priv fn connect(mut state: State, dir: str, remote: Option<Remote>, mut launched
     defer stream.close()
     let welcome = stream.dial(greeting)?
     launched = false
-    serve(mut state, stream, welcome, remote.is_some(), .None, .None, .None, Packet {}, ops, out)?
+    serve(mut state, stream, welcome, remote.is_some(), .None, .None, .None, Packet {}, ops, out, wake)?
 }
 
 pub struct Launch {
@@ -742,7 +748,37 @@ pub fn run(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Upda
         let _ = out.send(.Problem("Choose this Mac’s role to connect"))
         return
     }
-    provide { std.sys.Env.Fixed(config.env.clone()) } { reconnect(config, ops, out) }
+    // The socket reader must also wake for local operations. Publish each op
+    // before signalling, and keep the reader alive until the writer exits.
+    let writers = ftll.link.memory_listener()
+    defer ftll.link.close_listener(move writers)
+    let address = writers.sink()
+    defer address.release()
+    let input: Option<std.os.Fd> = try ftll.link.memory_dial(address)
+    let .Some(reader) = move input else {
+        let _ = out.send(.Problem("Could not start the client operation queue"))
+        return
+    }
+    defer std.sys.Net.close_quiet(move reader)
+    let ready = std.sync.Channel.new<Op>(16)
+    defer { ready.close_drain { move op => discard(move op) } }
+    scope {
+        let relay = fork {
+            if writers.try_recv() is .Ok(writer) {
+                defer std.sys.Net.close_quiet(move writer)
+                while (try ops.recv()) is .Ok(op) {
+                    match ready.send(move op) {
+                        .Ok(_) => { let _ = std.os.send(writer, [1u8]) ?? 0 }
+                        .Err(.Closed { item }) | .Err(.Full { item }) => { discard(move item); break }
+                    }
+                }
+            }
+        }
+        provide { std.sys.Env.Fixed(config.env.clone()) } { reconnect(config, ready, out, reader) }
+        ready.close()
+        ops.close()
+        std.tasks.Task.join_ok(move relay)
+    }
 }
 
 // Wait on operations during backoff so a local retry does not wait out
@@ -804,7 +840,7 @@ priv fn wait_retry(mut state: State, ops: std.sync.Channel<Op>, out: std.sync.Ch
     out.send(.RetryAt(.None)).is_ok()
 }
 
-priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>) needs {
+priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Channel<Update>, wake: view std.os.Fd) needs {
     std.sys.Net, std.sys.Dns, std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Random,
     std.os.Libc, ftll.link.OpenSsl, std.tasks.Tasks
 } {
@@ -815,7 +851,7 @@ priv fn reconnect(config: Launch, ops: std.sync.Channel<Op>, out: std.sync.Chann
     while !out.is_closed() {
         let start = std.sys.Clock.now()
         let starting = launched && attempt < 4
-        let result = try connect(mut state, config.dir, config.remote, mut launched, starting, ops, out)
+        let result = try connect(mut state, config.dir, config.remote, mut launched, starting, ops, out, wake)
         if out.is_closed() { return }
         if std.mem.replace(mut state.online, false) && out.send(.Disconnected).is_err() { return }
         match result {

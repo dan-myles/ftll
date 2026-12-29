@@ -6,6 +6,9 @@ Use `let db = ftll.store.open(path, subjects)?` then `defer ftll.store.close(mov
 Use `connect(path, create)` for a separate SQLite database without the log.
 `db.query(sql, args)` returns rows of Value. `db.execute(sql, args)` returns
 the change count. Both prepare a statement and bind positional parameters.
+Call `db.cache_statements()` on a long-lived connection to reuse up to 96
+prepared statements. Each use clears the bindings before returning a statement
+to that connection. Closing the connection finalizes its cached statements.
 Use `db.begin()?`, `errdefer db.rollback()`, then `db.commit()?` in one scope.
 
 | ftll-store | Blood |
