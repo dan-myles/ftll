@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct App {
+    feed: SceneFeed = SceneFeed {}
     window_prefs: WindowPrefs = WindowPrefs {}
     shortcuts: ShortcutEditor = ShortcutEditor {}
     keymap: Keymap = Keymap {}
@@ -179,6 +180,7 @@ pub enum Msg {
     PickMove(bool)
     ModelQuery(str)
     PickModel(u64)
+    SceneStep(u64)
     GoalStep(u64)
     EditGoal
     NextCopy
@@ -479,6 +481,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if n > 0 { app.models.selected = (app.models.selected + (if back { n - 1 } else { 1 })) % n }
         }
         .ModelQuery(text) => { app.models.query = move text; filter_models(mut app.models) }
+        .SceneStep(index) => feed_step(mut app, index, mut cmds)
         .GoalStep(step) => goal_step(mut app, step, mut cmds)
         .EditGoal => if can_edit_goal(app) {
             app.draft = "/goal ${app.goal.title}"

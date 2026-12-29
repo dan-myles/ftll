@@ -1,0 +1,142 @@
+namespace ftll.ui
+
+// Only --scene installs a feed. Times are offsets from the first frame.
+// Live playback and deterministic snapshots consume the same event sequence.
+pub struct SceneFeed {
+    name: str = ""
+    times: Vec<i64> = []
+    thread: str = ""
+}
+
+priv fn motion_scene(name: str, dark: bool) -> Option<App> {
+    let times: Vec<i64> = []
+    let base = match name {
+        "motion-composer" => { times = [400, 530, 1100]; "composer-idle" }
+        "motion-pickers" => { times = [400, 1100, 1800, 2500, 3200, 3350, 3900, 4600, 5300, 6000]; "composer-idle" }
+        "motion-thread" => { times = [300, 700, 1400, 1800, 2400, 2700, 3200]; "streaming" }
+        "motion-sidebar" => { times = [300, 1000, 1600, 2200, 2800, 3400, 4000, 4650]; "sidebar" }
+        "motion-working" => { times = [400, 1400, 2400]; "sidebar-working" }
+        "motion-groups" => { times = [400, 1400]; "sidebar-groups" }
+        "motion-search" => { times = [400, 1000, 1450]; "state-searching" }
+        _ => return .None
+    }
+    let app = scene(base, dark)?
+    app.feed = SceneFeed { name: name.clone(), times: move times, thread: app.thread.value.clone() }
+    if name == "motion-composer" { app.draft = "Check the event log." }
+    .Some(move app)
+}
+
+priv fn feed_record(mut app: App, move event: ftll.protocol.CoreEvent) {
+    let record = ftll.protocol.EventRecord { at: app.now_ms, seq: ftll.protocol.Seq { value: app.side.list.seq + 1 }, event: .Core(move event) }
+    side_area_receive(mut app, .Sidebar(record))
+}
+
+priv fn feed_status(mut app: App, id: str, status: ftll.protocol.ThreadStatus) {
+    feed_record(mut app, .ThreadStatusChanged { thread: ftll.protocol.ThreadId { value: id.clone() }, status })
+}
+
+priv fn feed_sidebar(mut app: App, step: u64) {
+    match step {
+        0 => feed_status(mut app, "t5", .NeedsApproval)
+        1 => feed_record(mut app, .ThreadCreated { thread: ftll.protocol.Thread {
+            id: ftll.protocol.ThreadId { value: "t-new" }, project: app.project_id.clone(), title: "Profile the first frame",
+            backend: "opencode", status: .Running, created_at: app.now_ms, updated_at: app.now_ms
+        } })
+        2 => feed_status(mut app, "t2", .Running)
+        3 => feed_record(mut app, .ThreadPlaced { thread: ftll.protocol.ThreadId { value: "t6" }, place: ftll.protocol.Placement { shelf: .Settled } })
+        4 => feed_status(mut app, "t1", .Idle)
+        5 => feed_record(mut app, .ThreadTitled { thread: ftll.protocol.ThreadId { value: "t-new" }, title: "Profile the window’s first frame" })
+        6 => feed_status(mut app, "t5", .NeedsInput)
+        _ => feed_status(mut app, "t5", .Failed)
+    }
+}
+
+priv fn feed_thread(mut app: App, step: u64) {
+    let thread = app.thread.clone()
+    let run = ftll.protocol.RunId { value: "r1" }
+    if step == 0 {
+        apply(mut app, .Core(.ItemTextAppended { thread, item: ftll.protocol.TurnItemId { value: "i6" }, text: " a burst lands as one." }))
+    } else if step == 1 || step == 2 {
+        apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
+            thread, id: ftll.protocol.TurnItemId { value: "i7" }, ordinal: 7, run: .Some(run), status: if step == 1 { .Running } else { .Completed },
+            body: .CommandExecution { command: "cargo test -p ftll-opencode coalesce",
+                output: if step == 1 { .None } else { .Some("test coalesce::joins ... ok") }, exit_code: if step == 1 { .None } else { .Some(0) } }
+        } }))
+    } else if step == 3 {
+        item(mut app, .AssistantMessage { text: "The coalescer’s test passes: a burst of 40 deltas reaches the daemon as 3.", streaming: false })
+    } else if step == 4 {
+        apply(mut app, .Core(.RunFinished { thread, run, outcome_: .Completed }))
+    } else if step == 5 { feed_status(mut app, thread.value, .Idle) }
+    else {
+        let event: ftll.protocol.CoreEvent = .ThreadRenamed { thread, title: "Coalesce streamed replies" }
+        apply(mut app, .Core(event.clone()))
+        feed_record(mut app, move event)
+    }
+}
+
+priv fn feed_picker(mut app: App, step: u64) {
+    match step {
+        0 => app.models.picker = .Model
+        1 => app.models.query = "muse"
+        2 => app.models.query = "muse x"
+        3 => app.models.query = ""
+        4 | 7 => app.models.picker = .Closed
+        5 => apply(mut app, .Core(.ThreadConfigured { thread: app.thread.clone(), model: .Some("opencode/muse-ember-1.1-free"), variant: .Some("high") }))
+        6 => app.models.picker = .Effort
+        8 => app.nav.sheet = .Some(Route { area: .Files, place: .Sheet, path: "permissions" })
+        _ => app.nav.sheet = .None
+    }
+    filter_models(mut app.models)
+}
+
+priv fn feed_event(mut app: App, step: u64) {
+    match app.feed.name {
+        "motion-sidebar" => feed_sidebar(mut app, step)
+        "motion-thread" => feed_thread(mut app, step)
+        "motion-pickers" => feed_picker(mut app, step)
+        "motion-composer" => {
+            app.prompts.revision += 1
+            app.draft = match step {
+                0 => "Check the event log.\nTrace the missing row."
+                1 => "Check the event log.\nTrace the missing row.\nInclude the query."
+                _ => ""
+            }
+        }
+        "motion-working" => feed_status(mut app, if step == 1 { "t-copy" } else { "t-sqlite" },
+            match step { 0 => .Running, 1 => .Idle, _ => .NeedsApproval })
+        "motion-groups" => feed_record(mut app, .ThreadGroupSet {
+            thread: ftll.protocol.ThreadId { value: if step == 0 { "t-proto" } else { "t-sqlite" } },
+            group: if step == 0 { .Some("Launch week") } else { .None }
+        })
+        "motion-search" => {
+            if step == 0 { side_area_receive(mut app, .Reply(1, .Core(.SearchResults { query: "worktree", hits: [] }))) }
+            else if step == 1 {
+                app.side.list.query = "event"
+                app.side.filter_text = "event"
+                app.side.search = .Some(2)
+                app.side.searched = false
+            } else if side_list_scene("sidebar-search", app.theme.dark) is .Some(found) {
+                side_area_receive(mut app, .Reply(2, .Core(.SearchResults { query: "event", hits: found.side.hits.clone() })))
+            }
+        }
+        _ => ()
+    }
+}
+
+priv fn feed_step(mut app: App, index: u64, mut cmds: ui.Cmds<Msg>) {
+    if app.headless || app.feed.thread != app.thread.value || index > app.feed.times.len() { return }
+    if index > 0 { feed_event(mut app, index - 1) }
+    if index < app.feed.times.len() {
+        let previous = if index == 0 { 0 } else { app.feed.times[index - 1] }
+        cmds.after(std.time.millis(app.feed.times[index] - previous), .SceneStep(index + 1))
+    }
+}
+
+pub fn scene_at(mut app: App, ms: i64) -> bool {
+    if ms < 0 || app.feed.times.is_empty() { return false }
+    for i in 0..app.feed.times.len() {
+        if app.feed.times[i] > ms { break }
+        feed_event(mut app, i)
+    }
+    true
+}

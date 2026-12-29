@@ -32,6 +32,21 @@ priv fn item(mut app: App, move body: ftll.protocol.TurnItemBody, running: bool 
 }
 
 pub fn scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("motion-") && motion_scene(name, dark) is .Some(animated) { return .Some(move animated) }
+    if name == "state-provider-empty" {
+        let app = scene("settings-providers", dark)?
+        app.preferences.browser.filter = "Northstar"
+        return .Some(move app)
+    }
+    if name == "side-slash" {
+        let app = scene("composer-idle", dark)?
+        let i = app.side.list.index.lookup(app.thread)?
+        app.side.list.rows[i].data.sidebar.can.fork = true
+        app.draft = "/si"
+        sync_draft(mut app)
+        provide { Scripted } { mention_refresh(mut app) }
+        return .Some(move app)
+    }
     if name == "repo-folder" {
         let app = scene("home", dark)?
         let i = app.side.list.project_index.lookup(app.project_id)?

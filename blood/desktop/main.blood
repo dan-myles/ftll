@@ -6,12 +6,19 @@ pub fn main() -> u8 {
         if args.len() == 2 && args[0] == "--stage-release" { return ftll.client.stage_child(args[1]) }
         let path = ""
         let name = ""
+        let at: Option<i64> = .None
         let i: u64 = 0
         while i < args.len() {
             let flag = args[i]
             if flag == "--after-update" && args.len() == 2 && i == 0 {
                 if !ftll.client.await_previous(args[1]) { return 2 }
                 i += 1
+            } else if flag == "--at-ms" {
+                i += 1
+                if i >= args.len() { return 2 }
+                let parsed: Option<i64> = try std.num.parse_i64(args[i])
+                if parsed.is_none() { return 2 }
+                at = parsed
             } else if flag == "--scene" || flag == "--snap" {
                 i += 1
                 if i >= args.len() { return 2 }
@@ -22,6 +29,10 @@ pub fn main() -> u8 {
                 return 2
             }
             i += 1
+        }
+        if at.is_some() && (path.is_empty() || !name.starts_with("motion-")) {
+            std.sys.Stdio.eprintln("--at-ms requires a motion scene and --snap")
+            return 2
         }
         let restarting = false
         loop {
@@ -42,6 +53,10 @@ pub fn main() -> u8 {
             let dark = !args.contains("--light")
             if !name.is_empty() {
                 let .Some(scene) = ftll.ui.scene(name, dark) else { std.sys.Stdio.eprintln("Unknown desktop scene"); return 2 }
+                if at is .Some(ms) && !ftll.ui.scene_at(mut scene, ms) {
+                    std.sys.Stdio.eprintln("No timed feed for this scene or invalid time")
+                    return 2
+                }
                 if (name == "visual-html" || name == "visual-diagram" || name == "visual-expanded") && !example_visual(mut scene, name, dark) { return 2 }
                 if name == "files-image" {
                     let .Ok(bytes) = try std.sys.Fs.read("${design_assets()}/backdrop/sounion-sunset.png") else { return 2 }
@@ -359,6 +374,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let registered: u64 = 0
     let windows: u64 = 0
     let animate_suggestion = !live && !snap && args.contains("motion-suggestion")
+    let play_feed = !live && !snap && !desk.pages[0].state.feed.times.is_empty()
     let animate_goal = !live && !snap && args.contains("motion-goal")
     let probe = args.contains("--desktop-probe")
     let profiling = live && std.sys.Env.var("FTLL_PROFILE_SHELL") == .Some("1")
@@ -405,6 +421,10 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         if animate_suggestion {
             animate_suggestion = false
             let _ = r.send(mut desk, first, .Page { id: first, msg: .SuggestionStep(0) }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+        }
+        if play_feed {
+            play_feed = false
+            let _ = r.send(mut desk, first, .Page { id: first, msg: .SceneStep(0) }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
         }
         if animate_goal {
             animate_goal = false
