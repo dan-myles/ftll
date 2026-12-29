@@ -1,0 +1,166 @@
+namespace ftll.vaults
+
+pub bundle Host = { ftll.secrets.ProviderHost, ftll.store.Sqlite, ftll.secrets.Sodium }
+
+priv fn chosen(db: ftll.store.Db) -> ftll.protocol.secret.Store needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let .Some(raw) = db.optional("SELECT store FROM secret_store WHERE id=1",[])? else { return .Vault }
+    let choice = std.json.decode<ftll.protocol.secret.Store>(raw) catch { _ => fail .Invalid }
+    if choice is .Helper { .. } { return move choice }
+    .Vault
+}
+
+priv fn readable(vault: ftll.secrets.Vault, choice: ftll.protocol.secret.Store, reference: ftll.secrets.SecretRef, agent: bool)
+    -> ftll.protocol.secret.Readable needs { Host } {
+    if !agent && choice is .Helper { argv } {
+        if reference.scheme != .Helper { return .Elsewhere }
+        let provider = ftll.secrets.Provider.Helper(argv.clone())
+        let value = provider.resolve(reference) catch {
+            ftll.secrets.Error.NotFound => return .Missing
+            e => return .Blocked { message: reason(e) }
+        }
+        ftll.secrets.wipe(move value)
+        return .Ok
+    }
+    let value = vault.resolve(reference) catch {
+        ftll.secrets.Error.WrongStore => return .Elsewhere
+        ftll.secrets.Error.NotFound => return .Missing
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Blocked { message: "Vault database unavailable" }
+        e => return .Blocked { message: reason(e) }
+    }
+    ftll.secrets.wipe(move value)
+    .Ok
+}
+
+pub fn overview(db: ftll.store.Db, vault: ftll.secrets.Vault) -> ftll.protocol.secret.Reply
+    needs { Host } fails { ftll.store.Error } {
+    let store = chosen(db)?
+    let status: ftll.protocol.secret.Status = .Ok
+    let describe = "the FTLL Vault (key file on this machine)"
+    if store is .Helper { argv } {
+        describe = "the configured secret helper"
+        let provider = ftll.secrets.Provider.Helper(argv.clone())
+        provider.status() catch {
+            ftll.secrets.Error.Locked => status = .Locked { hint: "Unlock the secret helper" }
+            ftll.secrets.Error.Denied => status = .NotAuthorized { hint: "Authorize the secret helper" }
+            e => status = .Unavailable { reason: reason(e) }
+        }
+    }
+    let secrets: Vec<ftll.protocol.secret.Info> = []
+    for row in db.query("SELECT r.reference,coalesce(c.version,0) FROM secret_refs r LEFT JOIN config_secrets c ON r.name=c.name AND length(c.sealed)=0 AND r.scheme='vault' ORDER BY r.name,r.scheme",[])? {
+        let .Ok(reference) = try std.json.decode<ftll.secrets.SecretRef>(row[0].text()?) else { continue }
+        let rev = row[1].integer()?
+        secrets.push(ftll.protocol.secret.Info {
+            scheme: reference.scheme.name(),name: reference.name.clone(),version: reference.version.to_u64(),
+            revision: if rev > 0 { .Some(rev.to_u64()) } else { .None },
+            label: reference.metadata.label.clone(),owner: reference.metadata.owner.clone(),
+            created_ms: reference.metadata.created_ms.to_u64(),updated_ms: reference.metadata.updated_ms.to_u64(),
+            readable: readable(vault,store,reference,rev > 0)
+        })
+    }
+    let portable = store is .Helper { .. }
+    .Overview { value: ftll.protocol.secret.Overview { store: move store, describe: move describe,status: move status,portable,secrets: move secrets } }
+}
+
+priv fn private_change(db: ftll.store.Db, vault: ftll.secrets.Vault, name: str, move input: Option<ftll.protocol.credential.Secret>)
+    needs { Host } fails { ftll.store.Error, ftll.secrets.Error } {
+    defer { match move input { .Some(value) => value.zeroize(), .None => () } }
+    if !ftll.secrets.valid_name(name) { fail ftll.secrets.Error.InvalidName }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let choice = chosen(db)?
+    if db.integer("SELECT count(*) FROM config_secrets WHERE name=?1",[.Text(name.clone())])? > 0 { fail ftll.secrets.Error.Conflict }
+    let refs = db.strings("SELECT reference FROM secret_refs WHERE name=?1 ORDER BY scheme",[.Text(name.clone())])?
+    if refs.is_empty() && ftll.protocol.config.is_secret_name(name) { fail ftll.secrets.Error.Conflict }
+    let here: Option<ftll.secrets.SecretRef> = .None
+    let meta = ftll.secrets.Metadata {}
+    for raw in refs {
+        let r = std.json.decode<ftll.secrets.SecretRef>(raw) catch { _ => fail ftll.store.Error.Invalid }
+        meta = r.metadata.clone()
+        if (choice is .Vault && vault.accepts(r)?) || (choice is .Helper { .. } && r.scheme == .Helper) { here = .Some(move r); break }
+    }
+    if input is .Some(value) {
+        let secret = ftll.secrets.secret(std.bytes.of_str(value.expose()))?
+        defer ftll.secrets.wipe(move secret)
+        let reference = if choice is .Helper { argv } {
+            let provider = ftll.secrets.Provider.Helper(argv.clone())
+            if here is .Some(old) { provider.rotate(old,secret)? } else { provider.put(name,secret,meta)? }
+        } else {
+            if here is .Some(old) { vault.rotate(old,secret)? } else { vault.put(name,secret,meta)? }
+        }
+        let _ = db.execute("INSERT OR REPLACE INTO secret_refs(scheme,name,reference) VALUES(?1,?2,?3)",[.Text(reference.scheme.name()),.Text(name.clone()),.Text(std.json.encode(reference))])?
+    } else {
+        let .Some(old) = here else { fail ftll.secrets.Error.NotFound }
+        if choice is .Helper { argv } {
+            let provider = ftll.secrets.Provider.Helper(argv.clone())
+            provider.delete(old)?
+        } else { vault.delete(old)? }
+        let _ = db.execute("DELETE FROM secret_refs WHERE scheme=?1 AND name=?2",[.Text(old.scheme.name()),.Text(name.clone())])?
+    }
+    db.commit()?
+}
+
+priv fn run(db: ftll.store.Db, vault: ftll.secrets.Vault, request: str, move cmd: ftll.protocol.secret.Command)
+    -> ftll.protocol.secret.Reply needs { Host } fails { ftll.store.Error, ftll.secrets.Error } {
+    let now = std.sys.Clock.wall().ns/1000000
+    match move cmd {
+        .Overview => {}
+        .Policy { name } => return policy(db,vault,name)?
+        .Create { name,value,scope } => {
+            if !(chosen(db)? is .Vault) { value.zeroize(); fail ftll.secrets.Error.Conflict }
+            let _ = change(db,vault,request,name,.None,.Create { scope: move scope,value: move value },now)?
+        }
+        .SetScope { name,scope,expect } => {
+            let _ = change(db,vault,request,name,.Some(expect),.Scope(move scope),now)?
+            return policy(db,vault,name)?
+        }
+        .Set { name,value,expect: .Some(rev) } => { let _ = change(db,vault,request,name,.Some(rev),.Set { value: move value },now)? }
+        .Remove { name,expect: .Some(rev) } => { let _ = change(db,vault,request,name,.Some(rev),.Remove,now)? }
+        .Set { name,value,expect: .None } => private_change(db,vault,name,.Some(move value))?
+        .Remove { name,expect: .None } => private_change(db,vault,name,.None)?
+        .UseStore { store } => {
+            if !(store is .Helper { .. } || store is .Vault) { fail ftll.secrets.Error.WrongStore }
+            let _ = db.execute("INSERT OR REPLACE INTO secret_store(id,store) VALUES(1,?1)",[.Text(std.json.encode(store))])?
+        }
+    }
+    overview(db,vault)?
+}
+
+pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
+    let invalid = ftll.construct.Rejected { code: "bad_request",message: "Invalid secret command" }
+    let blocked = ftll.construct.Rejected { code: "internal",message: "Secret store unavailable" }
+    let .Command { request,json, .. } = move work else { fail invalid }
+    defer json.zeroize()
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail blocked }
+    defer ftll.store.close(move db)
+    let vault = ftll.secrets.open(dir) catch { _ => fail blocked }
+    defer ftll.secrets.close(move vault)
+    let cmd = std.json.decode<ftll.protocol.secret.Command>(json) catch { _ => fail invalid }
+    cmd.validate() catch { _ => {
+        match move cmd {
+            .Set { value, .. } | .Create { value, .. } => value.zeroize()
+            _ => ()
+        }
+        fail invalid
+    } }
+    let reply = run(db,vault,request,move cmd) catch {
+        ftll.secrets.Error.InvalidName | ftll.secrets.Error.InvalidValue => fail invalid
+        ftll.secrets.Error.Exists | ftll.secrets.Error.Conflict => fail ftll.construct.Rejected { code: "conflict",message: "Secret changed or name already in use" }
+        ftll.secrets.Error.NotFound => fail ftll.construct.Rejected { code: "not_found",message: "Secret missing" }
+        _ => fail blocked
+    }
+    std.json.encode(reply)
+}
+
+pub fn handle(move work: ftll.construct.Work) -> str needs { Host } fails { ftll.construct.Rejected } {
+    handle_at(ftll.construct.default_data_dir()?,move work)?
+}
+
+
+priv fn reason(error: ftll.secrets.Error) -> str {
+    match error {
+        .Locked => "Secret store locked"
+        .Denied => "Secret access denied"
+        .Conflict => "Secret version changed"
+        _ => "Secret store unavailable"
+    }
+}

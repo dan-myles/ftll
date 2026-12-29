@@ -2,8 +2,8 @@
 
 | Rust commander | Blood | Remaining |
 | --- | --- | --- |
-| secrets.rs | secrets.blood | commands, store selection and migration |
-| secrets/delivery.rs | delivery.blood | mutations, caller resolution and build integration |
+| secrets.rs | secrets.blood, commands.blood | migration and previous helper host |
+| secrets/delivery.rs | delivery.blood, revisions.blood | caller resolution, recovery of interrupted cross-database writes and build integration |
 | secrets/tool.rs | missing | tool routing |
 | loadout/seal.rs | seal.blood | key migration |
 

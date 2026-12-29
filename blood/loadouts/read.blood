@@ -1,0 +1,104 @@
+namespace ftll.loadouts
+
+priv fn catalog(db: ftll.store.Db) -> Vec<ftll.protocol.config.Catalogued> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let loads = definitions(db)?
+    let entries: Vec<ftll.protocol.config.Catalogued> = []
+    for row in db.query("SELECT json,revision,updated_at FROM config_mcp ORDER BY name",[])? {
+        let server = std.json.decode<ftll.protocol.config.McpServer>(row[0].text()?) catch { _ => fail .Invalid }
+        let users = used_by(loads,server.name)
+        entries.push(ftll.protocol.config.Catalogued { server: move server,revision: ftll.protocol.config.Rev { value: row[1].integer()?.to_u64() },updated_at: row[2].integer()?,used_by: move users })
+    }
+    move entries
+}
+
+priv fn loadouts(db: ftll.store.Db, wanted: Option<str>) -> ftll.protocol.config.Reply
+    needs { ftll.store.Sqlite } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let definitions = definitions(db)?
+    let assignments = ftll.vaults.assignments(db)?
+    let summaries: Vec<ftll.protocol.config.Summary> = []
+    let keys = definitions.keys()
+    keys.sort()
+    for key in keys {
+        if wanted is .Some(name) && name != key { continue }
+        let .Some(loadout) = definitions.lookup(key) else { fail ftll.store.Error.Invalid }
+        let assigned: Vec<ftll.protocol.config.Scope> = []
+        for a in assignments { if a.loadout == key { assigned.push(a.scope.clone()) } }
+        let rows = db.query("SELECT revision,updated_at FROM config_loadouts WHERE name=?1",[.Text(key.clone())])?
+        let revision = ftll.protocol.config.Rev { value: if rows.is_empty() { 0 } else { rows[0][0].integer()?.to_u64() } }
+        if wanted.is_some() {
+            let updated = if rows.is_empty() { 0 } else { rows[0][1].integer()? }
+            return .Loadout { saved: ftll.protocol.config.Saved { loadout: move loadout,assigned: move assigned,revision,updated_at: updated } }
+        }
+        let counts: Map<str,u32> = Map.new()
+        for item in loadout.items {
+            let kind = item.kind().name()
+            let n = counts.lookup(kind) ?? 0
+            counts.insert(kind.clone(),n+1)
+        }
+        summaries.push(ftll.protocol.config.Summary { name: key.clone(),description: loadout.description.clone(),extends: loadout.extends.clone(),items: move counts,assigned: move assigned,revision })
+    }
+    if wanted.is_some() { fail missing("Unknown loadout") }
+    .Loadouts { loadouts: move summaries }
+}
+
+priv fn secret_list(db: ftll.store.Db) -> ftll.protocol.config.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let loads = definitions(db)?
+    let entries = catalog(db)?
+    let result: Vec<ftll.protocol.config.SecretInfo> = []
+    let users: Map<str,Vec<str>> = Map.new()
+    let keys = loads.keys()
+    keys.sort()
+    for key in keys {
+        let .Some(loadout) = loads.lookup(key) else { continue }
+        for item in loadout.items {
+            let expanded = item.clone()
+            if item is .McpRef(r) {
+                for entry in entries { if entry.server.name == r.name { expanded = .Mcp(entry.server.clone()); break } }
+            }
+            for reference in expanded.secrets() {
+                if reference is .Ftll { name } {
+                    let names = users.lookup(name) ?? []
+                    if !names.contains(key) { names.push(key.clone()); users.insert(name.clone(),move names) }
+                }
+            }
+        }
+    }
+    for row in db.query("SELECT name,created_at,updated_at FROM config_secrets ORDER BY name",[])? {
+        let name = row[0].text()?
+        result.push(ftll.protocol.config.SecretInfo { name: name.clone(),created_at: row[1].integer()?,updated_at: row[2].integer()?,used_by: users.lookup(name) ?? [] })
+    }
+    .Secrets { secrets: move result }
+}
+
+priv fn projects_on(db: ftll.store.Db, dir: str, machine: ftll.protocol.MachineId) -> Vec<str>
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let ids: Vec<str> = []
+    for row in ftll.construct.shell_snapshot(db,dir)?.projects {
+        for checkout in row.checkouts { if checkout.machine == machine { ids.push(row.id.value.clone()); break } }
+    }
+    move ids
+}
+
+priv fn read(db: ftll.store.Db, dir: str, cmd: ftll.protocol.config.Command) -> ftll.protocol.config.Reply
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    match cmd {
+        .LoadoutList => loadouts(db,.None)?
+        .LoadoutGet { name } => loadouts(db,.Some(name.clone()))?
+        .McpList => .McpServers { servers: catalog(db)? }
+        .McpGet { name } => {
+            for entry in catalog(db)? { if entry.server.name == name { return .McpServer { entry: entry.clone() } } }
+            fail missing("Unknown MCP server")
+        }
+        .SecretList => secret_list(db)?
+        .Resolve { machine,project } => {
+            if machine is .Some(id) { check_target(db,dir,.Machine { machine: id.clone() })? }
+            let ids: Vec<str> = []
+            if project is .Some(p) {
+                check_target(db,dir,.Project { project: p.clone() })?
+                ids.push(p.value.clone())
+            } else if machine is .Some(id) { ids = projects_on(db,dir,id)? }
+            .Effective { effective: resolve(db,machine,ids)? }
+        }
+        _ => fail invalid("Loadout operation unavailable")
+    }
+}

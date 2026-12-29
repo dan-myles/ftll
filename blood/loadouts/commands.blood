@@ -1,0 +1,66 @@
+namespace ftll.loadouts
+
+pub fn names_blob(db: ftll.store.Db, blob: ftll.protocol.BlobId) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let loads = definitions(db)?
+    for key in loads.keys() {
+        let .Some(row) = loads.lookup(key) else { continue }
+        for item in row.items {
+            if item is .Skill(skill) {
+                for file in skill.files { if file.blob == blob { return true } }
+            }
+        }
+    }
+    false
+}
+
+priv fn secret_change(db: ftll.store.Db, dir: str, request: str, name: str, move action: ftll.vaults.Mutation, now: i64)
+    -> str needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock }
+    fails { ftll.construct.Rejected } {
+    let vault = ftll.secrets.open(dir) catch { _ => fail invalid("Vault unavailable") }
+    defer ftll.secrets.close(move vault)
+    ftll.vaults.change(db,vault,request,name,.None,move action,now) catch {
+        ftll.secrets.Error.Conflict => fail conflict("Secret version or owner changed")
+        ftll.secrets.Error.NotFound => fail missing("Secret not found")
+        _ => fail invalid("Unable to change secret")
+    }
+}
+
+pub fn command(db: ftll.store.Db, dir: str, request: str, move cmd: ftll.protocol.config.Command, now: i64)
+    -> str needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock }
+    fails { ftll.store.Error,ftll.construct.Rejected } {
+    if !cmd.changes() {
+        db.begin()?
+        errdefer db.rollback()
+        let reply = read(db,dir,cmd)?
+        db.commit()?
+        return std.json.encode(reply)
+    }
+    match move cmd {
+        .SecretSet { name,value } => {
+            let ftll.protocol.config.SecretValue { value: plain } = move value
+            secret_change(db,dir,request,name,.Set { value: ftll.protocol.credential.Secret.new(move plain) },now)?
+        }
+        .SecretRemove { name } => secret_change(db,dir,request,name,.Remove,now)?
+        other => edit(db,dir,request,other,now)?
+    }
+}
+
+pub fn handle_at(dir: str, move work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock }
+    fails { ftll.construct.Rejected } {
+    let .Command { request,json, .. } = move work else { fail invalid("Expected a config command") }
+    defer json.zeroize()
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail invalid("Config database unavailable") }
+    defer ftll.store.close(move db)
+    let cmd = std.json.decode<ftll.protocol.config.Command>(json) catch { _ => fail invalid("Invalid config command") }
+    command(db,dir,request,move cmd,std.sys.Clock.wall().ns/1000000) catch {
+        ftll.construct.Rejected { code,message } => fail ftll.construct.Rejected { code,message }
+        _ => fail ftll.construct.Rejected { code: "internal",message: "Config database error" }
+    }
+}
+
+pub fn handle(move work: ftll.construct.Work) -> str
+    needs { ftll.store.Sqlite,ftll.secrets.Sodium,std.sys.Random,std.sys.Fs,std.sys.Clock,std.sys.Env }
+    fails { ftll.construct.Rejected } {
+    handle_at(ftll.construct.default_data_dir()?,move work)?
+}

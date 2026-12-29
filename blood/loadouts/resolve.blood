@@ -1,0 +1,141 @@
+namespace ftll.loadouts
+
+priv fn invalid(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request",message: message.clone() }
+}
+
+priv fn missing(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "not_found",message: message.clone() }
+}
+
+priv fn target(scope: ftll.protocol.config.Scope) -> (str,str) {
+    match scope {
+        .Global => ("global","")
+        .Machine { machine } => ("machine",machine.value.clone())
+        .Project { project } => ("project",project.value.clone())
+    }
+}
+
+priv fn describe(scope: ftll.protocol.config.Scope) -> str {
+    let (kind,id) = target(scope)
+    if id.is_empty() { kind.clone() } else { "$kind $id" }
+}
+
+priv struct Origin {
+    item: ftll.protocol.config.Item
+    source: str
+}
+
+priv fn upsert(mut entries: Vec<Origin>, mut indices: Map<str,u64>, origin: Origin) {
+    let key = origin.item.reference()
+    if indices.lookup(key) is .Some(i) { entries[i] = origin.clone() }
+    else {
+        indices.insert(move key,entries.len())
+        entries.push(origin.clone())
+    }
+}
+
+priv fn matches_any(patterns: Vec<str>, reference: str) -> bool {
+    for pattern in patterns { if ftll.protocol.config.matches(pattern,reference) { return true } }
+    false
+}
+
+priv struct Expansion {
+    items: Vec<Origin>
+    depth: u64
+}
+
+priv fn expand(name: str, loadouts: Map<str,ftll.protocol.config.Loadout>, stack: Vec<str>, mut cache: Map<str,Expansion>)
+    -> Expansion fails { ftll.construct.Rejected } {
+    if stack.contains(name) { fail invalid("Loadout cycle at $name") }
+    if stack.len() >= ftll.protocol.config.MAX_EXTENDS { fail invalid("Loadout inheritance too deep") }
+    if cache.lookup(name) is .Some(hit) {
+        if stack.len()+hit.depth > ftll.protocol.config.MAX_EXTENDS { fail invalid("Loadout inheritance too deep") }
+        return hit
+    }
+    let .Some(row) = loadouts.lookup(name) else { fail missing("No loadout named $name") }
+    let path = stack.clone()
+    path.push(name.clone())
+    let items: Vec<Origin> = []
+    let indices: Map<str,u64> = Map.new()
+    let depth: u64 = 1
+    for parent in row.extends {
+        let base = expand(parent,loadouts,path,mut cache)?
+        if base.depth+1 > depth { depth = base.depth+1 }
+        for inherited in base.items {
+            let key = inherited.item.reference()
+            if !row.include.is_empty() && !matches_any(row.include,key) { continue }
+            if !matches_any(row.exclude,key) { upsert(mut items,mut indices,inherited) }
+        }
+    }
+    for item in row.items { upsert(mut items,mut indices,Origin { item: item.clone(),source: name.clone() }) }
+    let result = Expansion { items: move items,depth }
+    cache.insert(name.clone(),result.clone())
+    move result
+}
+
+priv fn definitions(db: ftll.store.Db) -> Map<str,ftll.protocol.config.Loadout> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let loads: Map<str,ftll.protocol.config.Loadout> = Map.new()
+    loads.insert("executor",builtin())
+    for json in db.strings("SELECT json FROM config_loadouts ORDER BY name",[])? {
+        let row = std.json.decode<ftll.protocol.config.Loadout>(json) catch { _ => fail .Invalid }
+        loads.insert(row.name.clone(),move row)
+    }
+    move loads
+}
+
+pub fn resolve(db: ftll.store.Db, machine: Option<ftll.protocol.MachineId>, projects: Vec<str>)
+    -> ftll.protocol.config.Effective needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let loads = definitions(db)?
+    let applied: Vec<ftll.protocol.config.Assignment> = []
+    for assignment in ftll.vaults.assignments(db)? {
+        let applies = match assignment.scope {
+            .Global => true
+            .Project { project } => projects.contains(project.value)
+            .Machine { machine: id } => machine == .Some(id.clone())
+        }
+        if applies { applied.push(assignment.clone()) }
+    }
+    applied.sort_by { a,b =>
+        a.scope.rank().cmp(b.scope.rank()).then(std.text.cmp(describe(a.scope),describe(b.scope))).then(std.text.cmp(a.loadout,b.loadout))
+    }
+    let resolved: Vec<ftll.protocol.config.Resolved> = []
+    let indices: Map<str,u64> = Map.new()
+    let cache: Map<str,Expansion> = Map.new()
+    let overridden: Vec<str> = []
+    for assignment in applied {
+        let expanded = expand(assignment.loadout,loads,[],mut cache)?
+        for origin in expanded.items {
+            let key = origin.item.reference()
+            let entry = ftll.protocol.config.Resolved { item: origin.item.clone(),loadout: assignment.loadout.clone(),defined_in: origin.source.clone(),scope: assignment.scope.clone() }
+            if indices.lookup(key) is .Some(i) {
+                if std.json.encode(entry.item) != std.json.encode(resolved[i].item) {
+                    overridden.push("$key from ${resolved[i].loadout} (${describe(resolved[i].scope)}) is replaced by the one from ${entry.loadout} (${describe(entry.scope)})")
+                }
+                resolved[i] = move entry
+            } else {
+                indices.insert(move key,resolved.len())
+                resolved.push(move entry)
+            }
+        }
+    }
+    let items: Vec<ftll.protocol.config.Resolved> = []
+    let absent: Vec<str> = []
+    let secrets = db.strings("SELECT name FROM config_secrets",[])?
+    for entry in resolved {
+        let result = entry.clone()
+        if entry.item is .McpRef(reference) {
+            let .Some(json) = db.optional("SELECT json FROM config_mcp WHERE name=?1",[.Text(reference.name.clone())])? else {
+                overridden.push("mcp:${reference.name} from ${entry.loadout} names no catalog entry, so it is left out")
+                continue
+            }
+            result.item = .Mcp(std.json.decode<ftll.protocol.config.McpServer>(json) catch { _ => fail ftll.store.Error.Invalid })
+        }
+        for secret in result.item.secrets() {
+            if secret is .Ftll { name } && !secrets.contains(name) && !absent.contains(name) { absent.push(name.clone()) }
+        }
+        items.push(move result)
+    }
+    absent.sort()
+    ftll.protocol.config.Effective { items: move items,applied: move applied,overridden: move overridden,missing_secrets: move absent }
+}

@@ -1,0 +1,40 @@
+namespace ftll.loadouts
+
+test "agent secret policy, claims and receipts survive retry without plaintext" {
+    provide { std.sys.Host, ftll.secrets.Sodium, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
+        defer ftll.store.close(move db)
+        let vault = ftll.secrets.open(dir.path())?
+        defer ftll.secrets.close(move vault)
+        let scope = ftll.protocol.secret.Scope { machines: ["one"] }
+        let first = ftll.vaults.change(db,vault,"create","KEY",.None,.Create { scope, value: ftll.protocol.credential.Secret.new("synthetic-test") },1)?
+        let again = ftll.vaults.change(db,vault,"create","KEY",.None,.Remove,2)?
+        assert first == again
+        let who = ftll.protocol.secret.Use { at_: 3,machine: "two",kind: "worker",action: "build" }
+        let vars: Map<str,str> = Map.new()
+        vars.insert("TOKEN","secret:KEY")
+        let denied: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"run",vars)
+        assert denied.is_none()
+        who.machine = "one"
+        let env = ftll.vaults.dispatch(db,vault,who,"run",vars)?
+        ftll.vaults.clear_environment(move env)
+        let duplicate: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"run",vars)
+        assert duplicate.is_none()
+        let _ = ftll.vaults.change(db,vault,"narrow","KEY",.Some(1),.Scope(ftll.protocol.secret.Scope { machines: ["two"] }),4)?
+        let stale: Option<str> = try ftll.vaults.change(db,vault,"delete","KEY",.Some(1),.Remove,5)
+        assert stale.is_none()
+        let blocked: Option<ftll.protocol.secret.Environment> = try ftll.vaults.dispatch(db,vault,who,"new",vars)
+        assert blocked.is_none()
+        let _ = ftll.vaults.change(db,vault,"remove","KEY",.Some(2),.Remove,6)?
+        let .Policy { recent,scope: .None, .. } = ftll.vaults.policy(db,vault,"KEY")? else { fail ftll.store.Error.Invalid }
+        assert recent.len() == 1
+        for row in db.strings("SELECT snapshot FROM config_revisions UNION ALL SELECT reply FROM config_receipts UNION ALL SELECT json FROM events UNION ALL SELECT details FROM secret_uses",[])? {
+            assert !row.contains("synthetic-test")
+        }
+    }
+}

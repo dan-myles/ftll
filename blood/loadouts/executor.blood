@@ -15,3 +15,12 @@ pub fn executor_subject() -> ftll.construct.Subject {
         events: [], jobs: []
     }
 }
+
+pub fn builtin() -> ftll.protocol.config.Loadout {
+    let server = ftll.protocol.config.McpServer { name: "executor", transport: .Executor,disabled: false,broker: [] }
+    ftll.protocol.config.Loadout {
+        name: "executor",
+        description: "Executor, the one MCP server: the construct's Executor, reached through FTLL. Credentials stay on the construct and agents load tools on demand.",
+        items: [.Mcp(move server)]
+    }
+}

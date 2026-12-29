@@ -19,3 +19,11 @@ pub fn catalog_subject() -> ftll.construct.Subject {
         events: [], jobs: []
     }
 }
+
+pub fn exposures(db: ftll.store.Db) -> ftll.protocol.catalog.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let exposed: Map<str,ftll.protocol.catalog.Exposed> = Map.new()
+    for row in db.query("SELECT name,app,slug,at FROM catalog_exposed ORDER BY name",[])? {
+        exposed.insert(row[0].text()?,ftll.protocol.catalog.Exposed { app: row[1].text()?,slug: row[2].text()?,at_: row[3].integer()? })
+    }
+    .Exposures { exposed: move exposed }
+}

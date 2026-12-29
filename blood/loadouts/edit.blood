@@ -1,0 +1,127 @@
+namespace ftll.loadouts
+
+priv fn conflict(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "conflict",message: message.clone() }
+}
+
+priv fn should_save(db: ftll.store.Db, table: str, name: str, json: str, expect: ftll.protocol.config.Expect, limit: u64)
+    -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT revision,json FROM $table WHERE name=?1",[.Text(name.clone())])?
+    if rows.is_empty() {
+        if expect is .At { .. } { fail conflict("Entry was removed") }
+        if db.integer("SELECT count(*) FROM $table",[])?.to_u64() >= limit { fail invalid("Catalog full") }
+        return true
+    }
+    if expect is .New { fail conflict("Name already taken") }
+    if expect is .At { revision } && revision.value != rows[0][0].integer()?.to_u64() { fail conflict("Entry changed since it was read") }
+    rows[0][1].text()? != json
+}
+
+priv fn used_by(loads: Map<str,ftll.protocol.config.Loadout>, name: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for key in loads.keys() {
+        let .Some(load) = loads.lookup(key) else { continue }
+        for item in load.items {
+            if item is .McpRef(reference) && reference.name == name { result.push(key.clone()); break }
+        }
+    }
+    result.sort()
+    move result
+}
+
+priv fn check_target(db: ftll.store.Db, dir: str, scope: ftll.protocol.config.Scope)
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    match scope {
+        .Global => return
+        .Machine { machine } => {
+            if db.integer("SELECT count(*) FROM machines WHERE id=?1",[.Text(machine.value.clone())])? == 0 { fail missing("Unknown machine") }
+        }
+        .Project { project } => {
+            for p in ftll.construct.shell_snapshot(db,dir)?.projects { if p.id == project { return } }
+            fail missing("Unknown project")
+        }
+    }
+}
+
+priv fn edit(db: ftll.store.Db, dir: str, request: str, cmd: ftll.protocol.config.Command, now: i64)
+    -> str needs { ftll.store.Sqlite,std.sys.Fs,std.sys.Random } fails { ftll.store.Error,ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])? is .Some(reply) {
+        db.rollback()
+        return reply
+    }
+    let rev = ftll.protocol.config.Rev { value: ftll.vaults.revision(db)?+1 }
+    let events: Vec<ftll.protocol.config.Event> = []
+    let loads = definitions(db)?
+    let description = match cmd {
+        .LoadoutPut { loadout,expect } => {
+            loadout.validate() catch { _ => fail invalid("Invalid loadout") }
+            if loadout.name == "executor" { fail invalid("Executor is built in") }
+            let json = std.json.encode(loadout)
+            if should_save(db,"config_loadouts",loadout.name,json,expect,ftll.protocol.config.MAX_LOADOUTS)? {
+                loads.insert(loadout.name.clone(),loadout.clone())
+                let cache: Map<str,Expansion> = Map.new()
+                for name in loads.keys() { let _ = expand(name,loads,[],mut cache)? }
+                let blobs = ftll.blobs.Blobs { dir: "$dir/blobs" }
+                for item in loadout.items {
+                    if item is .McpRef(r) && db.integer("SELECT count(*) FROM config_mcp WHERE name=?1",[.Text(r.name.clone())])? == 0 { fail missing("Unknown MCP server") }
+                    if item is .Skill(skill) {
+                        for file in skill.files { if !blobs.has(file.blob) { fail missing("Skill file missing on the construct") } }
+                    }
+                }
+                let _ = db.execute("INSERT OR REPLACE INTO config_loadouts(name,json,revision,updated_at) VALUES(?1,?2,?3,?4)",[.Text(loadout.name.clone()),.Text(move json),.Integer(rev.value.to_i64()),.Integer(now)])?
+                events.push(.LoadoutSaved { loadout: loadout.clone(),rev })
+            }
+            "saved loadout ${loadout.name}"
+        }
+        .LoadoutDelete { name } => {
+            if db.integer("SELECT count(*) FROM config_loadouts WHERE name=?1",[.Text(name.clone())])? == 0 { fail missing("Unknown loadout") }
+            for key in loads.keys() {
+                if loads.lookup(key) is .Some(row) && row.extends.contains(name) { fail conflict("Another loadout extends this one") }
+            }
+            for assignment in ftll.vaults.assignments(db)? {
+                if assignment.loadout == name { events.push(.Unassigned { assignment: assignment.clone(),rev }) }
+            }
+            let _ = db.execute("DELETE FROM config_assignments WHERE loadout=?1",[.Text(name.clone())])?
+            let _ = db.execute("DELETE FROM config_loadouts WHERE name=?1",[.Text(name.clone())])?
+            events.push(.LoadoutDeleted { name: name.clone(),rev })
+            "deleted loadout $name"
+        }
+        .Assign { assignment } | .Unassign { assignment } => {
+            let (scope,id) = target(assignment.scope)
+            let args: Vec<ftll.store.Value> = [.Text(assignment.loadout.clone()),.Text(scope.clone()),.Text(id.clone())]
+            if cmd is .Assign { .. } {
+                if !loads.contains(assignment.loadout) { fail missing("Unknown loadout") }
+                check_target(db,dir,assignment.scope)?
+                if db.execute("INSERT OR IGNORE INTO config_assignments(loadout,scope,target) VALUES(?1,?2,?3)",args)? > 0 {
+                    events.push(.Assigned { assignment: assignment.clone(),rev })
+                }
+                "assigned ${assignment.loadout} to ${describe(assignment.scope)}"
+            } else {
+                if db.execute("DELETE FROM config_assignments WHERE loadout=?1 AND scope=?2 AND target=?3",args)? == 0 { fail missing("Unknown assignment") }
+                events.push(.Unassigned { assignment: assignment.clone(),rev })
+                "unassigned ${assignment.loadout} from ${describe(assignment.scope)}"
+            }
+        }
+        .McpPut { server,expect } => {
+            server.validate() catch { _ => fail invalid("Invalid MCP server") }
+            let json = std.json.encode(server)
+            if should_save(db,"config_mcp",server.name,json,expect,1024)? {
+                let _ = db.execute("INSERT OR REPLACE INTO config_mcp(name,json,revision,updated_at) VALUES(?1,?2,?3,?4)",[.Text(server.name.clone()),.Text(move json),.Integer(rev.value.to_i64()),.Integer(now)])?
+                events.push(.McpSaved { server: server.clone(),rev })
+            }
+            "saved mcp:${server.name}"
+        }
+        .McpDelete { name } => {
+            if !used_by(loads,name).is_empty() { fail conflict("MCP server is still referenced") }
+            if db.execute("DELETE FROM config_mcp WHERE name=?1",[.Text(name.clone())])? == 0 { fail missing("Unknown MCP server") }
+            events.push(.McpDeleted { name: name.clone(),rev })
+            "deleted mcp:$name"
+        }
+        _ => fail invalid("Unsupported loadout command")
+    }
+    let reply = ftll.vaults.record(db,request,now,description,events)?
+    db.commit()?
+    move reply
+}

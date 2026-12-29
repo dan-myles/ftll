@@ -1,0 +1,139 @@
+namespace ftll.vaults
+
+pub fn assignments(db: ftll.store.Db) -> Vec<ftll.protocol.config.Assignment>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let out: Vec<ftll.protocol.config.Assignment> = []
+    for row in db.query("SELECT loadout,scope,target FROM config_assignments ORDER BY scope,target,loadout",[])? {
+        let target = row[2].text()?
+        let scope: ftll.protocol.config.Scope = match row[1].text()? {
+            "global" => .Global
+            "machine" => .Machine { machine: ftll.protocol.MachineId { value: target.clone() } }
+            "project" => .Project { project: ftll.protocol.ProjectId { value: target.clone() } }
+            _ => fail .Invalid
+        }
+        out.push(ftll.protocol.config.Assignment { loadout: row[0].text()?,scope: move scope })
+    }
+    move out
+}
+
+pub fn revision(db: ftll.store.Db) -> u64 needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT coalesce(max(rev),0) FROM config_revisions",[])?.to_u64()
+}
+
+pub fn record(db: ftll.store.Db, request: str, now: i64, description: str, events: Vec<ftll.protocol.config.Event>)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rev = revision(db)?
+    if !events.is_empty() {
+        rev += 1
+        for event in events {
+            let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?1,NULL,0,?2)",[.Integer(now),.Text(std.json.encode(event))])?
+        }
+        let _ = db.execute("INSERT INTO config_revisions(rev,at,change,snapshot) SELECT ?1,?2,?3,json_object(
+            'loadouts',(SELECT json_group_array(json(json)) FROM (SELECT json FROM config_loadouts ORDER BY name)),
+            'mcp',(SELECT json_group_array(json(json)) FROM (SELECT json FROM config_mcp ORDER BY name)),
+            'assignments',json(?4),
+            'secrets',(SELECT json_group_object(name,version) FROM (SELECT name,version FROM config_secrets ORDER BY name)))",
+            [.Integer(rev.to_i64()),.Integer(now),.Text(description.clone()),.Text(std.json.encode(assignments(db)?))])?
+    }
+    let reply = std.json.encode(ftll.protocol.config.Reply.Changed { rev: ftll.protocol.config.Rev { value: rev }, changed: !events.is_empty() })
+    let _ = db.execute("INSERT INTO config_receipts(request,reply,at) VALUES(?1,?2,?3)",[.Text(request.clone()),.Text(reply.clone()),.Integer(now)])?
+    let _ = db.execute("DELETE FROM config_receipts WHERE at<?1",[.Integer(now-604800000)])?
+    move reply
+}
+
+priv fn publish(db: ftll.store.Db, reference: ftll.secrets.SecretRef, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT OR REPLACE INTO secret_refs(scheme,name,reference) VALUES('vault',?1,?2)",[.Text(reference.name.clone()),.Text(std.json.encode(reference))])?
+    let _ = db.execute("INSERT INTO config_secrets(name,sealed,version,created_at,updated_at)
+        VALUES(?1,x'',(SELECT coalesce(max(rev),0)+1 FROM config_revisions),?2,?2)
+        ON CONFLICT(name) DO UPDATE SET sealed=excluded.sealed,version=max(config_secrets.version+1,excluded.version),updated_at=excluded.updated_at",
+        [.Text(reference.name.clone()),.Integer(now)])?
+}
+
+pub enum Mutation {
+    Create { scope: ftll.protocol.secret.Scope,value: ftll.protocol.credential.Secret }
+    Set { value: ftll.protocol.credential.Secret }
+    Scope(ftll.protocol.secret.Scope)
+    Remove
+}
+
+priv fn wipe_change(move change: Mutation) {
+    match move change {
+        .Create { value, .. } | .Set { value } => value.zeroize()
+        _ => ()
+    }
+}
+
+priv fn policy_scope(scope: ftll.protocol.secret.Scope) -> ftll.secrets.Scope fails { ftll.secrets.Error } {
+    scope.validate() catch { _ => fail .InvalidValue }
+    ftll.secrets.Scope { machines: scope.machines.clone(),projects: scope.projects.clone(),kinds: scope.kinds.clone() }
+}
+
+pub fn change(db: ftll.store.Db, vault: ftll.secrets.Vault, request: str, name: str, expect: Option<u64>, move action: Mutation, now: i64)
+    -> str needs { ftll.store.Sqlite, ftll.secrets.Sodium, std.sys.Clock } fails { ftll.store.Error, ftll.secrets.Error } {
+    defer wipe_change(move action)
+    if !ftll.protocol.config.is_secret_name(name) { fail ftll.secrets.Error.InvalidName }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT reply FROM config_receipts WHERE request=?1",[.Text(request.clone())])? is .Some(reply) {
+        db.rollback()
+        return reply
+    }
+    let old = db.integer("SELECT coalesce(max(version),0) FROM config_secrets WHERE name=?1 AND length(sealed)=0",[.Text(name.clone())])?
+    if expect is .Some(version) && (old == 0 || old.to_u64() != version) { fail ftll.secrets.Error.Conflict }
+    let rev = ftll.protocol.config.Rev { value: revision(db)?+1 }
+    let events: Vec<ftll.protocol.config.Event> = []
+    let description = "set secret $name"
+    if old == 0 {
+        if db.integer("SELECT count(*) FROM secret_refs WHERE name=?1",[.Text(name.clone())])? != 0 { fail ftll.secrets.Error.Conflict }
+        if db.integer("SELECT count(*) FROM config_secrets",[])?.to_u64() >= ftll.protocol.config.MAX_SECRETS { fail ftll.secrets.Error.Conflict }
+        let scope = match action {
+            .Create { scope, .. } => policy_scope(scope)?
+            .Set { .. } => ftll.secrets.Scope {}
+            _ => fail ftll.secrets.Error.NotFound
+        }
+        let .Create { value, .. } | .Set { value } = action else { fail ftll.secrets.Error.InvalidValue }
+        let plain = ftll.secrets.secret(std.bytes.of_str(value.expose()))?
+        defer ftll.secrets.wipe(move plain)
+        let reference = vault.put_scoped(name,plain,ftll.secrets.Metadata { owner: "loadout" },scope)?
+        publish(db,reference,now)?
+        events.push(.SecretSet { name: name.clone(),rev })
+    } else {
+        let (held,previous,plain) = current(db,vault,name)?
+        defer ftll.secrets.wipe(move plain)
+        match action {
+            .Create { .. } => fail ftll.secrets.Error.Conflict
+            .Set { value } => {
+                let text = std.text.from_utf8_slice(plain.expose()) catch { _ => fail ftll.secrets.Error.InvalidValue }
+                defer text.zeroize()
+                if text != value.expose() {
+                    let replacement = ftll.secrets.secret(std.bytes.of_str(value.expose()))?
+                    defer ftll.secrets.wipe(move replacement)
+                    publish(db,vault.rotate(held,replacement)?,now)?
+                    events.push(.SecretSet { name: name.clone(),rev })
+                }
+            }
+            .Scope(scope) => {
+                let next = policy_scope(scope)?
+                if previous.canonical() != next.canonical() {
+                    vault.set_scope(name,next)?
+                    let (reference,_,copy) = vault.scoped(name)?
+                    ftll.secrets.wipe(move copy)
+                    publish(db,reference,now)?
+                    description = "changed scope of $name"
+                    events.push(.SecretSet { name: name.clone(),rev })
+                }
+            }
+            .Remove => {
+                vault.delete(held)?
+                let _ = db.execute("DELETE FROM secret_refs WHERE name=?1 AND scheme='vault'",[.Text(name.clone())])?
+                let _ = db.execute("DELETE FROM config_secrets WHERE name=?1",[.Text(name.clone())])?
+                description = "removed secret $name"
+                events.push(.SecretRemoved { name: name.clone(),rev })
+            }
+        }
+    }
+    let reply = record(db,request,now,description,events)?
+    db.commit()?
+    move reply
+}
