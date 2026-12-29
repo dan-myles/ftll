@@ -1,0 +1,35 @@
+namespace ftll.ui
+
+priv fn thread_details(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    v.scroll("details", ui.Box { h: .Fill, pad: ui.Insets.all(18.0), gap: 12.0 }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "title", "Thread details", ftll.design.TEXT_UI_STRONG, t.ink)
+            v.spacer("gap", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close details", .CloseArea(.Panel))
+        }
+        ftll.design.paragraph(mut v, t, "name", app.status, t.ink, ftll.design.TEXT_TITLE)
+        ftll.design.rule(mut v, t, "rule")
+        ftll.design.row(mut v, t, "state", "Status", ftll.design.Row { meta: if app.run.is_some() { "Running" } else { "Idle" } })
+        ftll.design.row(mut v, t, "project", "Project", ftll.design.Row { meta: app.project.clone() })
+        if app.construct.details is .Some(thread) && thread.id == app.thread {
+            if thread.machine is .Some(machine) { ftll.design.row(mut v, t, "machine", "Machine", ftll.design.Row { meta: machine.value.clone() }) }
+            ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: thread.backend.clone() })
+            if thread.workspace is .Some(work) {
+                ftll.design.row(mut v, t, "work", if work.worktree { "Worktree" } else { "Workspace" }, ftll.design.Row { meta: work.path.clone() })
+            }
+            if thread.pr is .Some(pr) {
+                ftll.design.row(mut v, t, "branch", "Branch", ftll.design.Row { meta: pr.head.clone() })
+                ftll.design.row(mut v, t, "pull", "Pull request", ftll.design.Row { meta: "#${pr.number}  ${pr.title}" })
+                v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "pulls" }))
+            }
+        }
+        if app.composer.usage is .Some(usage) {
+            let context = "${usage.context_tokens}"
+            if usage.context_window is .Some(limit) { context.push(" of $limit") }
+            ftll.design.row(mut v, t, "usage", "Context", ftll.design.Row { meta: context })
+        }
+        ftll.design.row(mut v, t, "model", "Model", ftll.design.Row { meta: app.model.clone() })
+        ftll.design.row(mut v, t, "queue", "Queued", ftll.design.Row { meta: "${app.composer.queue.len()}" })
+    }
+}

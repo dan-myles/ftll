@@ -1,22 +1,341 @@
 namespace ftll.ui
 
-@derive(Copy) pub struct ConstructArea {}
+pub struct ConstructArea {
+    stage: SceneTab = SceneTab {}
+    visuals: Visuals = Visuals {}
+    details: Option<ftll.protocol.Thread> = .None
+    size: ui.Size = ui.Size.new(0.0, 0.0)
+    session: ftll.canvas.Session = ftll.canvas.session()
+    fleet_feed: u64 = 0
+    last_frame: u64 = 0
+    ground: Option<GroundKey> = .None
+    chief: Option<ftll.protocol.chief.Chief> = .None
+    activity: Vec<ftll.protocol.chief.Activity> = []
+    hubs: ftll.protocol.hub.project.Hubs = ftll.protocol.hub.project.Hubs { hubs: [] }
+    hub_feed: u64 = 0
+    canvas_feed: u64 = 0
+    queue_feed: u64 = 0
+    opening: u64 = 0
+    control: u64 = 0
+    pending: Map<str,u64> = Map.new()
+    previous: Option<ftll.protocol.ThreadId> = .None
+    sidebar: bool = true
+    active: bool = false
+    overview: bool = false
+    tab: u64 = 0
+    pause: bool = false
+    duration: u64 = 0
+    stop_work: bool = false
+    error: str = ""
+    drive: CaptainDrive = CaptainDrive {}
+    swarm: SwarmPage = SwarmPage {}
+}
 
 pub enum ConstructMsg {
     Open(Route)
     Close(Place)
     Command(u32)
+    Retry
+    CopyReply
+    Overview
+    Tab(u64)
+    Pause
+    Duration(u64)
+    StopWork
+    Confirm
+    Cancel
+    Undo(u64)
+    Canvas(ftll.canvas.Event)
+    Answer(str,str)
+    Scene(SceneAction)
+    Visual(VisualMsg)
+    Drive(DriveMsg)
+    Swarm(SwarmMsg)
 }
 
-priv fn construct_area_update(mut _app: App, move _msg: ConstructMsg, mut _cmds: ui.Cmds<Msg>) {}
-
-priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
-    unavailable_area(app, mut v, "Construct")
+priv fn construct_id() -> ftll.protocol.captain.CaptainId {
+    ftll.protocol.captain.CaptainId { value: ftll.protocol.chief.ID }
 }
 
-priv fn construct_area_commands(_app: App, mut _entries: Vec<CommandEntry>) {}
-priv fn construct_area_scene(_name: str, _dark: bool) -> Option<App> { .None }
-priv fn construct_area_receive(mut _app: App, _input: AreaInput) {}
-priv fn construct_area_apply(mut _app: App, _event: ftll.protocol.Event) {}
-priv fn construct_area_prepare(mut _app: App, _host: u64, _width: f32, _height: f32) -> bool { false }
-priv fn construct_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }
+priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
+    entries.push(CommandEntry { id: "construct.open", title: "Open Construct", command: .Area(.Construct, 0) })
+    entries.push(CommandEntry { id: "swarms.open", title: "Open swarms", command: .Area(.Construct, 1) })
+    if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "thread.scene", title: "Open 3D scene", command: .Area(.Construct, 3) }) }
+    entries.push(CommandEntry { id: "thread.details", title: "Thread details", command: .Area(.Construct, 2) })
+}
+
+priv fn construct_open(mut app: App) {
+    app.construct.error = ""
+    app.construct.session.state.beside_chat = true
+    if app.construct.hub_feed == 0 { app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub) }
+    if app.construct.opening == 0 { app.construct.opening = area_request(mut app, .Construct, .Chief(.Open)) }
+    if app.construct.canvas_feed == 0 {
+        app.construct.canvas_feed = area_follow(mut app, .Construct, .SubscribeCanvas { conversation: construct_id() })
+    }
+    if app.construct.fleet_feed == 0 { app.construct.fleet_feed = area_follow(mut app, .Construct, .SubscribeFleet) }
+    if app.construct.queue_feed == 0 { app.construct.queue_feed = area_follow(mut app, .Construct, .SubscribeQueue) }
+}
+
+priv fn construct_tab(mut app: App, tab: u64) {
+    app.construct.tab = tab
+    match tab {
+        0 => { let _ = area_request(mut app, .Construct, .Chief(.Snapshot)) }
+        1 => drive_list(mut app, construct_id())
+        _ => { let _ = area_request(mut app, .Construct, .Chief(.Activity)) }
+    }
+}
+
+priv fn construct_answer(mut app: App, key: str, option: str) {
+    if app.construct.pending.contains(key) { return }
+    for e in app.construct.session.state.queue {
+        if e.key != key { continue }
+        if e.kind != .Question || e.secret_name.is_some() || e.approval.is_some() || e.push_hooks.is_some()
+            || (e.in_thread ?? false) || !e.options.contains(option) { return }
+        let serial = area_request(mut app, .Construct, .Queue(.Answer { entry: key.clone(), answer: .Text { text: option.clone() } }))
+        app.construct.pending.insert(key.clone(), serial)
+        return
+    }
+}
+
+priv fn construct_effect(mut app: App, effect: ftll.canvas.EffectKind, mut cmds: ui.Cmds<Msg>) {
+    match effect {
+        .Say { node, revision } => {
+            let _ = area_request(mut app, .Construct, .Canvas(.Act { conversation: construct_id(), node: node.clone(), revision }))
+        }
+        .Answer { entry, option } => construct_answer(mut app, entry, option)
+        .Review { entry } => {
+            for e in app.construct.session.state.queue {
+                if e.key == entry && e.thread is .Some(id) { cmds.send(.WatchThread(id.clone())); return }
+            }
+            app.construct.error = "Open the inbox to review this decision."
+        }
+        .Open { source, id } => match source {
+            .Thread => cmds.send(.WatchThread(ftll.protocol.ThreadId { value: id.clone() }))
+            .Swarm => cmds.send(.Navigate(Route { area: .Construct, path: "swarms/$id" }))
+            .Machine => cmds.send(.Navigate(Route { area: .Machines, path: id.clone() }))
+            .Pr | .Build => cmds.send(.Navigate(Route { area: .Git, path: id.clone() }))
+            _ => app.construct.error = "This link can’t be opened."
+        }
+    }
+}
+
+priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui.Cmds<Msg>) {
+    match move msg {
+        .Command(code) => {
+            if code == 3 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "scene" })) }
+            else if code == 2 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "details" })) }
+            else { cmds.send(.Navigate(Route { area: .Construct, path: if code == 1 { "swarms" } else { "construct" } })) }
+        }
+        .Open(route) => {
+            if route.place == .Panel && route.path == "scene" { stage_open(mut app) }
+            if route.place != .Page { return }
+            app.construct.error = ""
+            app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
+            if route.path.starts_with("swarms") {
+                app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
+                if route.path.starts_with("swarms/") { app.construct.swarm.selected = route.path[7..].clone() }
+                return
+            }
+            app.construct.active = true
+            app.construct.sidebar = app.sidebar
+            app.sidebar = false
+            if !app.thread.value.is_empty() { app.construct.previous = .Some(app.thread.clone()) }
+            construct_open(mut app)
+        }
+        .Close(place) => {
+            if place == .Panel { stage_stop(mut app) }
+            if place != .Page { return }
+            for id in [app.construct.canvas_feed, app.construct.hub_feed, app.construct.queue_feed, app.construct.fleet_feed] {
+                if id != 0 { area_unfollow(mut app, id) }
+            }
+            if app.construct.active {
+                app.sidebar = app.construct.sidebar
+                if app.watch.is_none() { app.watch = app.construct.previous.clone() }
+            }
+            app.construct.session.thread = .None
+            app.construct.session.state.queue.clear()
+            app.construct.pending.clear()
+            app.construct.active = false
+            app.construct.previous = .None
+            app.construct.pause = false
+            app.construct.overview = false
+            app.construct.opening = 0
+            app.construct.hub_feed = 0
+            app.construct.canvas_feed = 0
+            app.construct.queue_feed = 0
+            app.construct.fleet_feed = 0
+        }
+        .CopyReply => {
+            let n = app.transcript.messages.len()
+            while n > 0 {
+                n -= 1
+                let lines: Vec<str> = []
+                for line in app.transcript.messages[n].blocks {
+                    if line.kind == .Body || line.kind == .Heading || line.kind == .Code { lines.push(line.text.clone()) }
+                }
+                if !lines.is_empty() { app.clipboard = .Some(std.text.join(lines, "\n")); break }
+            }
+        }
+        .Retry => construct_open(mut app)
+        .Overview => {
+            app.construct.overview = !app.construct.overview
+            let tab = app.construct.tab
+            if app.construct.overview { construct_tab(mut app, tab) }
+        }
+        .Tab(tab) => construct_tab(mut app, tab)
+        .Undo(idea) => { let _ = area_request(mut app, .Construct, .Chief(.UndoIdea { idea })) }
+        .Pause => {
+            if app.construct.control != 0 { return }
+            if app.construct.session.chat.paused {
+                app.construct.control = area_request(mut app, .Construct, .Chief(.Resume))
+            } else {
+                app.construct.duration = 0
+                app.construct.stop_work = false
+                app.construct.pause = true
+            }
+        }
+        .Cancel => app.construct.pause = false
+        .Duration(i) => app.construct.duration = i
+        .StopWork => app.construct.stop_work = !app.construct.stop_work
+        .Confirm => {
+            if !app.construct.pause || app.construct.control != 0 { return }
+            let stop_work = app.construct.stop_work
+            let command: ftll.protocol.chief.Command = match app.construct.duration {
+                0 => .PauseUntil { until: app.now_ms + 3600000, stop_work }
+                1 => {
+                    let .Some(until) = app.tomorrow_nine_ms else {
+                        app.construct.error = "Can’t determine tomorrow at 9 AM in your time zone."
+                        app.construct.pause = false
+                        return
+                    }
+                    .PauseUntil { until, stop_work }
+                }
+                _ => .Pause { stop_work }
+            }
+            app.construct.pause = false
+            app.construct.control = area_request(mut app, .Construct, .Chief(move command))
+        }
+        .Canvas(event) => {
+            if !app.construct.active || app.construct.pause { return }
+            if app.construct.session.state.handle(event, std.perf.now_ns() / 1000000) is .Some(effect) {
+                construct_effect(mut app, effect.kind(), mut cmds)
+            }
+        }
+        .Answer(key, option) => construct_answer(mut app, key, option)
+        .Scene(action) => stage_update(mut app, action)
+        .Visual(action) => visual_update(mut app, action)
+        .Drive(action) => drive_update(mut app, move action)
+        .Swarm(action) => swarm_update(mut app, move action, mut cmds)
+    }
+}
+
+priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
+    if event is .Core(.ItemUpserted { item }) { visual_record(mut app, item) }
+    if !app.construct.active { return }
+    match event {
+        .Core(.RunStarted { run }) if app.construct.session.thread == .Some(run.thread.clone()) => app.construct.session.state.working = .Some("Working")
+        .Core(.RunFinished { thread, .. }) if app.construct.session.thread == .Some(thread.clone()) => app.construct.session.state.working = .None
+        .Queue(.Answered { entry, .. }) => { let _ = app.construct.pending.remove(entry) }
+        _ => ()
+    }
+}
+
+priv fn construct_area_receive(mut app: App, input: AreaInput) {
+    match input {
+        .Reply(serial, _) | .Failed(serial, _) | .Bytes(serial, _) => { if visual_receive(mut app, serial, input) { return } }
+        _ => ()
+    }
+    match input {
+        .Stage(thread, down) => stage_receive(mut app, thread, down)
+        .StageEnded(thread) if app.construct.stage.thread == .Some(thread.clone()) => app.construct.stage.closed = true
+        .Feed(id, item) => {
+            if id == app.construct.hub_feed && item is .Plain(.Hub { value }) {
+                if !app.construct.active && !app.construct.swarm.selected.is_empty() {
+                    for cap in value.captains {
+                        if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() && cap.thread != .Some(app.thread.clone()) {
+                            app.watch = cap.thread.clone()
+                            break
+                        }
+                    }
+                }
+                app.construct.hubs = value.clone()
+            }
+            if !app.construct.active { return }
+            let size = app.construct.size
+            match try app.construct.session.ingest(item, std.perf.now_ns() / 1000000, size) {
+                .Ok(.Some(.SubscribeThread { thread })) => app.watch = .Some(thread.clone())
+                .Err(e) => {
+                    app.construct.error = e.why.clone()
+                    if id == app.construct.canvas_feed && item is .Canvas(.Patch { .. }) {
+                        area_unfollow(mut app, id)
+                        app.construct.canvas_feed = area_follow(mut app, .Construct, .SubscribeCanvas { conversation: construct_id() })
+                    }
+                }
+                _ => ()
+            }
+        }
+        .FeedStopped(id, reason) => {
+            if id == app.construct.hub_feed { app.construct.hub_feed = 0 }
+            else if id == app.construct.fleet_feed { app.construct.fleet_feed = 0 }
+            else if id == app.construct.queue_feed { app.construct.queue_feed = 0 }
+            else if id == app.construct.canvas_feed { app.construct.canvas_feed = 0 }
+            else { return }
+            app.construct.error = reason.clone()
+        }
+        .Shell(snapshot) => app.construct.swarm.projects = snapshot.projects.clone()
+        .Thread(snapshot) => {
+            if snapshot.thread.id == app.thread {
+                app.construct.details = .Some(snapshot.thread.clone())
+                visual_reset(mut app)
+                for item in snapshot.items { visual_record(mut app, item) }
+            }
+            if app.construct.session.thread == .Some(snapshot.thread.id.clone()) {
+                app.construct.session.state.working = if snapshot.thread.status is .Running { .Some("Working") } else { Option<str>.None }
+            }
+        }
+        .Reply(serial, reply) => {
+            if serial == app.construct.swarm.creating_id {
+                app.construct.swarm.creating = false
+                app.construct.swarm.creating_id = 0
+            }
+            if serial == app.construct.control {
+                app.construct.control = 0
+                let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
+            }
+            if serial == app.construct.opening && !(reply is .Chief(.Chief { .. })) {
+                app.construct.opening = 0
+                let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
+            }
+            match reply {
+                .Chief(.Chief { value }) => {
+                    if serial == app.construct.opening {
+                        app.construct.opening = 0
+                        if value.thread.is_some() && app.construct.active {
+                            app.construct.session.thread = value.thread.clone()
+                            if value.thread != .Some(app.thread.clone()) { app.watch = value.thread.clone() }
+                        }
+                    }
+                    app.construct.session.chat.paused = value.state == .Paused
+                    app.construct.chief = .Some(value.clone())
+                }
+                .Chief(.Activity { entries }) => app.construct.activity = entries.clone()
+                .Captain(result) => drive_receive(mut app, serial, result)
+                .Swarm(.Report { batch, text }) => {
+                    if app.construct.swarm.batch == batch.value { app.construct.swarm.report = text.clone() }
+                }
+                _ => ()
+            }
+        }
+        .Failed(serial, reason) => {
+            if serial == app.construct.opening { app.construct.opening = 0 }
+            if serial == app.construct.control { app.construct.control = 0 }
+            if serial == app.construct.swarm.creating_id { app.construct.swarm.creating_id = 0 }
+            if serial == app.construct.drive.request { app.construct.drive.request = 0 }
+            for key in app.construct.pending.keys() {
+                if app.construct.pending.lookup(key) == .Some(serial) { let _ = app.construct.pending.remove(key) }
+            }
+            app.construct.error = reason.clone()
+        }
+        _ => ()
+    }
+}

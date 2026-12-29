@@ -1,0 +1,166 @@
+namespace ftll.ui
+
+@derive(Copy) pub struct OrbitPoint { x: f32, y: f32 }
+
+pub struct SceneTab {
+    thread: Option<ftll.protocol.ThreadId> = .None
+    stage: ftll.protocol.SceneStage = ftll.protocol.SceneStage {}
+    frames: Vec<TakeFrame> = []
+    pending: Option<ftll.protocol.FrameHead> = .None
+    bytes: Vec<u8> = []
+    selected: Option<u32> = .None
+    closed: bool = false
+    yaw: f32 = -0.9
+    pitch: f32 = 0.42
+    zoom: f32 = 1.0
+    drag: Option<OrbitPoint> = .None
+    width: u32 = 0
+    error: str = ""
+}
+
+@derive(Copy)
+pub struct TakeFrame {
+    head: ftll.protocol.FrameHead
+    art: ftll.design.Art
+}
+
+@derive(Copy)
+pub enum SceneAction {
+    Grab(f32, f32)
+    Orbit(f32, f32, bool)
+    Zoom(f32)
+    Reset
+    Select(Option<u32>)
+}
+
+priv fn stage_stop(mut app: App) {
+    if app.construct.stage.thread is .Some(thread) {
+        app.area_ops.push(.Stage(thread.clone(), false))
+    }
+    for frame in app.construct.stage.frames { app.construct.visuals.images.push(frame.art.id) }
+    app.construct.stage = SceneTab {}
+}
+
+priv fn stage_open(mut app: App) {
+    stage_stop(mut app)
+    if app.thread.value.is_empty() { return }
+    app.construct.stage.thread = .Some(app.thread.clone())
+    app.area_ops.push(.Stage(app.thread.clone(), true))
+}
+
+priv fn stage_update(mut app: App, action: SceneAction) {
+    if app.construct.stage.thread != .Some(app.thread.clone()) { return }
+    let done = true
+    match action {
+        .Zoom(dy) => {
+            app.construct.stage.zoom = (app.construct.stage.zoom - dy * 0.006).clamp(0.5, 4.0)
+            return
+        }
+        .Select(take) => { app.construct.stage.selected = take; return }
+        .Reset => {
+            app.construct.stage.zoom = 1.0
+            app.construct.stage.yaw = -0.9
+            app.construct.stage.pitch = 0.42
+            app.construct.stage.selected = .None
+        }
+        .Grab(x, y) => { app.construct.stage.drag = .Some(OrbitPoint { x, y }); return }
+        .Orbit(x, y, finished) => {
+            let .Some(origin) = app.construct.stage.drag else { return }
+            app.construct.stage.yaw -= (x - origin.x) * 0.012
+            app.construct.stage.pitch = (app.construct.stage.pitch + (y - origin.y) * 0.012).clamp(-1.4, 1.4)
+            app.construct.stage.drag = if finished { Option<OrbitPoint>.None } else { .Some(OrbitPoint { x, y }) }
+            app.construct.stage.selected = .None
+            done = finished
+        }
+    }
+    if !app.construct.stage.closed {
+        app.area_ops.push(.StageInput(app.thread.clone(), .Orbit { yaw: app.construct.stage.yaw, pitch: app.construct.stage.pitch, done }))
+    }
+}
+
+priv fn stage_receive(mut app: App, thread: ftll.protocol.ThreadId, down: ftll.protocol.SceneDown) {
+    if app.construct.stage.thread != .Some(thread.clone()) || app.thread != thread { return }
+    match down {
+        .Stage(stage) => app.construct.stage.stage = stage.clone()
+        .Frame(head, bytes) => {
+            if head.width > ftll.protocol.MAX_VIEW_WIDTH || head.height > ftll.protocol.MAX_VIEW_HEIGHT || bytes.len() > ftll.protocol.MAX_DOWN { return }
+            app.construct.stage.pending = .Some(head)
+            app.construct.stage.bytes = bytes.clone()
+        }
+    }
+}
+
+priv fn stage_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let .Some(thread) = app.construct.stage.thread else { return false }
+    if thread != app.thread { stage_stop(mut app); return true }
+    let side = ((app.construct.size.w - 48.0).max(160.0) * 2.0).min(720.0).to_u32()
+    if app.construct.stage.width != side && !app.construct.stage.closed {
+        app.construct.stage.width = side
+        app.area_ops.push(.StageInput(thread.clone(), .View { width: side, height: side }))
+    }
+    let .Some(head) = std.mem.replace(mut app.construct.stage.pending, .None) else { return false }
+    let bytes = std.mem.replace(mut app.construct.stage.bytes, [])
+    let .Ok(pixels) = try image.decode(bytes, image.Caps { max_pixels: 1280 * 720 }) else {
+        app.construct.stage.error = "The scene frame couldn’t be decoded."
+        return true
+    }
+    if pixels.w != head.width || pixels.h != head.height { app.construct.stage.error = "The scene frame has the wrong size."; return true }
+    let .Some(art) = ftll.design.upload(mut window, pixels) else { app.construct.stage.error = "Couldn’t display this frame."; return true }
+    app.construct.stage.error = ""
+    let frames = std.mem.replace(mut app.construct.stage.frames, [])
+    for f in frames {
+        if f.head.take == head.take || (frames.len() >= 60 && app.construct.stage.frames.is_empty() && f.head.take == frames[0].head.take) {
+            window.release_image(f.art.id)
+        } else { app.construct.stage.frames.push(f) }
+    }
+    app.construct.stage.frames.push(TakeFrame { head, art })
+    true
+}
+
+priv fn stage_input(e: ui.InputEvent, dragging: bool) -> ui.Reply<Msg> {
+    let action: SceneAction = match e.kind {
+        .Down { button: .Left, .. } => .Grab(e.x, e.y)
+        .Move if dragging => .Orbit(e.x, e.y, false)
+        .Up | .Cancel if dragging => .Orbit(e.x, e.y, true)
+        .Wheel { dy, .. } => .Zoom(dy)
+        _ => return .Pass
+    }
+    .Send(.Construct(.Scene(action)))
+}
+
+priv fn stage_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let s = app.construct.stage
+    let side = (app.construct.size.w - 48.0).max(160.0)
+    v.scroll("scene", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "name", s.stage.name.clone() ?? "3D scene", ftll.design.FONT_SUBHEAD, t.ink)
+            v.spacer("gap", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close scene", .CloseArea(.Panel))
+        }
+        if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
+        let style = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
+        v.col("frame", ui.Box { align: .Center, justify: .Center, style, ..ui.Box.fixed(side, side) }) { mut v =>
+            if s.frames.is_empty() {
+                let text = if s.closed { "The scene is closed." } else { s.stage.busy.clone() ?? "Waiting for a scene…" }
+                ftll.design.paragraph(mut v, t, "empty", text, t.ink2)
+            } else {
+                let at = s.frames.len() - 1
+                for i in 0..s.frames.len() { if s.selected == .Some(s.frames[i].head.take) { at = i } }
+                ftll.design.artwork(mut v, "picture", s.frames[at].art, side * s.zoom)
+            }
+        }
+        v.on_input { move e => stage_input(e, s.drag.is_some()) }
+        v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            ftll.design.button(mut v, t, "reset", "Reset view", .Construct(.Scene(.Reset)))
+            ftll.design.button(mut v, t, "live", "Latest", .Construct(.Scene(.Select(.None))))
+        }
+        ftll.design.paragraph(mut v, t, "hint", if s.closed { "Scroll to zoom" } else { "Drag to orbit · Scroll to zoom" }, t.ink2)
+        for take in s.stage.takes {
+            ftll.design.row(mut v, t, "take-${take.n}", take.summary, ftll.design.Row { selected: s.selected == .Some(take.n), meta: "#${take.n}" })
+            for frame in s.frames {
+                if frame.head.take == take.n { v.on_click(.Construct(.Scene(.Select(.Some(take.n))))); break }
+            }
+        }
+    }
+}

@@ -1,0 +1,68 @@
+namespace ftll.ui
+
+priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
+    if !name.starts_with("canvas") && !name.starts_with("commander") && name != "construct-live" { return swarm_scene(name, dark) }
+    let app = App { theme: ftll.design.theme(dark), sidebar: false, status: "Construct", project: "ftll" }
+    app.nav.page = .Some(Route { area: .Construct, path: "construct" })
+    app.construct.active = true
+    if name == "construct-live" { return .Some(move app) }
+    app.thread = ftll.protocol.ThreadId { value: "chief" }
+    app.construct.session.thread = .Some(app.thread.clone())
+    if name.starts_with("canvas") {
+        let .Ok(state) = try ftll.canvas.reference_scene(name) else { return .None }
+        app.construct.session.state = move state
+    } else {
+        app.construct.session.state.queue.push(ftll.protocol.QueueEntry { key: "pair", kind: .Question,
+            title: "Pair a new machine", detail: "Allow pairing links to last 30 minutes instead of 15?", at: 0,
+            options: ["Keep 15 minutes", "Allow 30 minutes"], thread: .Some(ftll.protocol.ThreadId { value: "pair" }) })
+    }
+    app.construct.session.state.observe(std.perf.now_ns() / 1000000)
+    item(mut app, .UserMessage { text: "What needs my attention before I leave?", attachments: [] })
+    item(mut app, .AssistantMessage { text: "One decision is holding up the pairing fix. The agent on Iris wants to change how long a pairing link stays valid.\n\nThe diff view and text layout tests are running. Forge is building the base image. I’ll flag any failures here.", streaming: false })
+    app.construct.pause = name == "commander-pause"
+    app.construct.overview = name == "commander-memory" || name == "commander-activity"
+    app.construct.tab = if name == "commander-memory" { 1 } else { 2 }
+    .Some(move app)
+}
+
+priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
+    if name != "thread-details" && !name.starts_with("swarms") && !name.starts_with("named-swarm") { return .None }
+    let app = App { theme: ftll.design.theme(dark), status: "Search branches and pull requests", project: "ftll",
+        project_id: ftll.protocol.ProjectId { value: "ftll" }, thread: ftll.protocol.ThreadId { value: "parity" }, model: "opencode/big-pickle" }
+    if name == "thread-details" {
+        app.nav.panel = .Some(Route { area: .Construct, place: .Panel, path: "details" })
+        item(mut app, .UserMessage { text: "Make search cover branches and pull requests.", attachments: [] })
+        item(mut app, .AssistantMessage { text: "Search now indexes branch names and pull request titles. A match opens the thread at its message.", streaming: false })
+        return .Some(move app)
+    }
+    app.nav.page = .Some(Route { area: .Construct, path: "swarms" })
+    app.construct.swarm.creating = name.ends_with("new") || name.ends_with("create")
+    if name == "swarms-empty" || name == "swarms-no-repo" { return .Some(move app) }
+    app.construct.swarm.project = "ftll"
+    app.construct.swarm.projects.push(ftll.protocol.Project { id: app.project_id.clone(), name: "ftll", path: "ftll", created_at: 0 })
+    let crew: Vec<ftll.protocol.hub.project.Worker> = []
+    for title in ["Palette search ranks recent threads", "Keybindings table", "Port the diff view"] {
+        crew.push(ftll.protocol.hub.project.Worker { title: title.clone(), thread: ftll.protocol.ThreadId { value: title.clone() },
+            status: if crew.is_empty() { .Running } else if crew.len() == 1 { .NeedsInput } else { .Idle } })
+    }
+    app.construct.hubs.hubs.push(ftll.protocol.hub.project.Hub { project: app.project_id.clone(), enabled: true, state: .Working,
+        settings: ftll.protocol.hub.project.Settings { goal: .Some("Move 14 repos to the latest stable Rust release.") }, workers: crew.clone(), turns: 4, session_started_at: 0 })
+    let named = name.starts_with("named-")
+    app.construct.hubs.captains.push(ftll.protocol.captain.Captain {
+        id: ftll.protocol.captain.CaptainId { value: "parity" }, name: if named { "Parity" } else { "Release checks" },
+        settings: ftll.protocol.hub.project.Settings { goal: .Some(if named { "Close the core parity gaps with T3 Code, one at a time." } else { "Verify desktop builds on every supported platform." }) },
+        project: app.project_id.clone(), state: .Waiting, runs_on: .Any, thread: .Some(app.thread.clone()),
+        turns: 4, session_started_at: 0, created_at: 0, crew })
+    if named && name != "named-swarms" {
+        app.construct.swarm.selected = "parity"
+        item(mut app, .UserMessage { text: "Work down the core rows in PARITY.md. Keep each change small and run the parity checker.", attachments: [] })
+        item(mut app, .AssistantMessage { text: "Three agents are out on studio. Each has CREW.md, so each runs the parity checker before it reports. I’ll review each as it lands.", streaming: false })
+        if name == "named-swarm-drive" {
+            app.construct.swarm.tab = 2
+            for path in ["NOTES.md", "CREW.md", "AGENTS.md"] {
+                app.construct.drive.files.push(ftll.protocol.captain.DriveFile { path: path.clone(), revision: 1, bytes: 64, actor: .Captain, at_: 0 })
+            }
+        }
+    }
+    .Some(move app)
+}

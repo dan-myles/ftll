@@ -6,6 +6,8 @@ Package {
         Dep { name: "vt", source: .Blood }
         Dep { name: "ui.terminal", source: .Blood, allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ftll.design", allow_ffi: true }
+        Dep { name: "ftll.canvas", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
         Dep { name: "syntax", source: .Blood }
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "md", source: .Blood }

@@ -1,0 +1,235 @@
+namespace ftll.ui
+
+pub struct SwarmPage {
+    selected: str = ""
+    batch: str = ""
+    report: str = ""
+    filter: u64 = 0
+    tab: u64 = 0
+    creating: bool = false
+    name: str = ""
+    goal: str = ""
+    projects: Vec<ftll.protocol.Project> = []
+    project: str = ""
+    creating_id: u64 = 0
+}
+
+pub enum SwarmMsg {
+    Filter(u64)
+    Select(str)
+    Tab(u64)
+    Batch(str)
+    CancelBatch(str)
+    Create
+    Name(str)
+    Goal(str)
+    Project(str)
+    Save
+    Wake(ftll.protocol.captain.CaptainId)
+    Archive(ftll.protocol.captain.CaptainId, bool)
+    Pause(ftll.protocol.ProjectId, bool, u64)
+}
+
+priv fn swarm_update(mut app: App, move action: SwarmMsg, mut cmds: ui.Cmds<Msg>) {
+    app.construct.error = ""
+    match move action {
+        .Filter(i) => app.construct.swarm.filter = i
+        .Select(id) => {
+            app.construct.swarm.selected = move id
+            app.construct.swarm.tab = 0
+            app.construct.swarm.batch = ""
+            app.construct.swarm.creating = false
+            for cap in app.construct.hubs.captains {
+                if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() { app.watch = cap.thread.clone() }
+            }
+        }
+        .Tab(i) => {
+            app.construct.swarm.tab = i
+            let id = ftll.protocol.captain.CaptainId { value: app.construct.swarm.selected.clone() }
+            if i == 2 { drive_list(mut app, id) }
+        }
+        .Batch(id) => {
+            app.construct.swarm.report = ""
+            app.construct.swarm.batch = id.clone()
+            if !id.is_empty() { let _ = area_request(mut app, .Construct, .Swarm(.Report { batch: ftll.protocol.swarm.BatchId { value: move id } })) }
+        }
+        .CancelBatch(id) => {
+            if id == app.construct.swarm.batch { let _ = area_request(mut app, .Construct, .Swarm(.Cancel { batch: ftll.protocol.swarm.BatchId { value: move id } })) }
+        }
+        .Create => {
+            app.construct.swarm.creating = true
+            app.construct.swarm.project = app.project_id.value.clone()
+        }
+        .Project(id) => app.construct.swarm.project = move id
+        .Name(name) => app.construct.swarm.name = move name
+        .Goal(goal) => app.construct.swarm.goal = move goal
+        .Save => {
+            if app.construct.swarm.creating_id != 0 { return }
+            let .Ok(name) = try ftll.protocol.captain.check_name(app.construct.swarm.name) else {
+                app.construct.error = "Give this swarm a name."
+                return
+            }
+            let project = ftll.protocol.ProjectId { value: app.construct.swarm.project.clone() }
+            if project.value.is_empty() { app.construct.error = "Choose a repository."; return }
+            let goal = app.construct.swarm.goal.trim()
+            let settings = ftll.protocol.hub.project.Settings {}
+            if !goal.is_empty() { settings.goal = .Some(move goal) }
+            let captain = ftll.protocol.captain.CaptainId { value: "swarm-${std.perf.now_ns()}" }
+            app.construct.swarm.creating_id = area_request(mut app, .Construct, .Captain(.Create { captain, project, name, settings }))
+        }
+        .Wake(captain) => { let _ = area_request(mut app, .Construct, .Captain(.Wake { captain })) }
+        .Archive(captain, archived) => {
+            let op: ftll.protocol.captain.Command = if archived { .Restore { captain } } else { .Archive { captain } }
+            let _ = area_request(mut app, .Construct, .Captain(move op))
+            cmds.send(.Construct(.Swarm(.Select(""))))
+        }
+        .Pause(project, paused, expected_revision) => { let _ = area_request(mut app, .Construct, .Hub(.Pause { project, paused, expected_revision })) }
+    }
+}
+
+priv fn swarm_state(state: ftll.protocol.hub.project.HubState, paused: bool, archived: bool) -> str {
+    if archived { return "Finished" }
+    if paused { return "Paused" }
+    match state {
+        .Working => "Running"
+        .Starting => "Starting"
+        .Waiting => "Needs you"
+        .Idle => "Idle"
+        .Off => "Finished"
+    }
+}
+
+priv fn swarm_row(mut v: ui.View<Msg>, t: ftll.design.Theme, filter: u64, id: str, name: str, goal: Option<str>, status: str, agents: u64) {
+    let group: u64 = if status == "Paused" { 2 } else if status == "Finished" { 3 } else { 1 }
+    if filter != 0 && filter != group { return }
+    v.row("swarm-$id", ui.Box { align: .Center, gap: 12.0, pad: ui.Insets.xy(8.0, 20.0), style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
+        v.col("title", ui.Box { gap: 5.0 }) { mut v =>
+            ftll.design.label(mut v, t, "name", name, ftll.design.FONT_SUBHEAD, t.ink)
+            if goal is .Some(text) { ftll.design.label(mut v, t, "goal", text, ftll.design.TEXT_UI, t.ink2) }
+        }
+        v.row("state", ui.Box { w: .Fixed(132.0), gap: 6.0, align: .Center }) { mut v =>
+            if status == "Running" { ftll.design.mark(mut v, t, "running", .Running) }
+            ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI_STRONG, if status == "Needs you" { t.signal } else { t.ink2 })
+        }
+        ftll.design.label(mut v, t, "count", "$agents agents", ftll.design.TEXT_UI, t.ink2)
+        ftll.design.icon(mut v, "go", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
+    }
+    v.on_click(.Construct(.Swarm(.Select(id.clone()))))
+    ftll.design.rule(mut v, t, "rule-$id")
+}
+
+priv fn agent_row(mut v: ui.View<Msg>, t: ftll.design.Theme, worker: ftll.protocol.hub.project.Worker) {
+    let text = match worker.status {
+        .Idle => "Idle"
+        .Running => "Running"
+        .NeedsInput | .NeedsApproval => "Answer"
+        .Failed => "Failed"
+        .Interrupted => "Stopped"
+    }
+    ftll.design.row(mut v, t, worker.thread.value, worker.title, ftll.design.Row { meta: text })
+    v.on_click(.WatchThread(worker.thread.clone()))
+}
+
+priv fn swarm_batches(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let page = app.construct.swarm
+    for b in app.construct.hubs.batches {
+        let owner = match b.owner { .Named { captain } => captain.value.clone(), .Project => "project/${b.project.value}" }
+        if owner != page.selected { continue }
+        let rollup = b.rollup()
+        ftll.design.row(mut v, t, b.id.value, b.title, ftll.design.Row { meta: rollup.words() })
+        v.on_click(.Construct(.Swarm(.Batch(if page.batch == b.id.value { "" } else { b.id.value.clone() }))))
+        if page.batch != b.id.value { continue }
+        v.col("items", ui.Box { pad: ui.Insets { left: 18.0 }, gap: 8.0 }) { mut v =>
+            for task in b.items {
+                ftll.design.row(mut v, t, task.key, task.key, ftll.design.Row { meta: task.state.name() })
+                if task.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
+                if task.note is .Some(note) { ftll.design.paragraph(mut v, t, "note-${task.key}", note, t.ink2) }
+            }
+            if !page.report.is_empty() { ftll.design.paragraph(mut v, t, "report", page.report, t.ink) }
+            if !b.settled() { ftll.design.button(mut v, t, "cancel", "Cancel batch", .Construct(.Swarm(.CancelBatch(b.id.value.clone())))) }
+        }
+    }
+}
+
+priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let page = app.construct.swarm
+    let hubs = app.construct.hubs
+    ftll.design.top_bar(mut v, t, "swarms", "Swarms") { mut v =>
+        if page.creating || !page.selected.is_empty() {
+            ftll.design.button(mut v, t, "back", "All swarms", .Construct(.Swarm(.Select(""))))
+        }
+        icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close swarms", .CloseArea(.Page))
+    }
+    if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if page.creating {
+        v.col("create", ui.Box { pad: ui.Insets.all(32.0), gap: 16.0 }) { mut v =>
+            ftll.design.heading(mut v, t, "title", "New swarm")
+            ftll.design.field(mut v, t, "name", "Name", page.name, |move name| .Construct(.Swarm(.Name(move name))))
+            ftll.design.field(mut v, t, "goal", "What should this swarm do?", page.goal, |move goal| .Construct(.Swarm(.Goal(move goal))))
+            for p in page.projects {
+                ftll.design.row(mut v, t, p.id.value, p.name, ftll.design.Row { selected: p.id.value == page.project })
+                v.on_click(.Construct(.Swarm(.Project(p.id.value.clone()))))
+            }
+            ftll.design.button(mut v, t, "save", "Create swarm", .Construct(.Swarm(.Save)), ftll.design.Button { tone: .Primary })
+        }
+        return
+    }
+    if !page.selected.is_empty() {
+        for cap in hubs.captains {
+            if cap.id.value != page.selected { continue }
+            v.row("captain", ui.Box { h: .Fill }) { mut v =>
+                v.col("work", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets.all(20.0) }) { mut v =>
+                    ftll.design.segmented(mut v, t, "tabs", ["Chat", "Batches", "Drive"], page.tab, 288.0, |i| .Construct(.Swarm(.Tab(i))))
+                    if page.tab == 0 && cap.thread == .Some(app.thread.clone()) {
+                        transcript_view(app, mut v)
+                        queue_view(app, mut v)
+                        composer(app, mut v)
+                    } else {
+                        v.scroll("content", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                            if page.tab == 2 { drive_view(app, mut v) }
+                            else if page.tab == 1 { swarm_batches(app, mut v) }
+                            else { ftll.design.paragraph(mut v, t, "loading", "Waiting for the captain’s thread…", t.ink2) }
+                        }
+                    }
+                }
+                v.scroll("overview", ui.Box { w: .Fixed((app.construct.size.w * 0.4).min(340.0)), h: .Fill, pad: ui.Insets.all(18.0), gap: 14.0 }) { mut v =>
+                    ftll.design.heading(mut v, t, "title", cap.name, cap.settings.goal.clone() ?? "")
+                    ftll.design.label(mut v, t, "agents", "Agents", ftll.design.FONT_SUBHEAD, t.ink)
+                    for worker in cap.crew { agent_row(mut v, t, worker) }
+                    ftll.design.button(mut v, t, "wake", "Wake now", .Construct(.Swarm(.Wake(cap.id.clone()))))
+                    let archived = cap.archived ?? false
+                    ftll.design.button(mut v, t, "archive", if archived { "Restore" } else { "Archive" }, .Construct(.Swarm(.Archive(cap.id.clone(), archived))))
+                }
+            }
+            return
+        }
+    }
+    v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), gap: 12.0 }) { mut v =>
+        if page.selected.is_empty() {
+            v.row("header", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.col("heading", ui.Box {}) { mut v => ftll.design.heading(mut v, t, "title", "Swarms", "Coordinate work across repos and machines.") }
+                ftll.design.button(mut v, t, "new", "New swarm", .Construct(.Swarm(.Create)), ftll.design.Button { tone: .Primary })
+            }
+            ftll.design.segmented(mut v, t, "filters", ["All swarms", "Active", "Paused", "Finished"], page.filter, 388.0, |i| .Construct(.Swarm(.Filter(i))))
+            for hub in hubs.hubs {
+                if !hub.enabled { continue }
+                swarm_row(mut v, t, page.filter, "project/${hub.project.value}", hub.project.value, hub.settings.goal, swarm_state(hub.state, hub.paused, false), hub.workers.len())
+            }
+            for cap in hubs.captains {
+                swarm_row(mut v, t, page.filter, cap.id.value, cap.name, cap.settings.goal, swarm_state(cap.state, false, cap.archived ?? false), cap.crew.len())
+            }
+            if hubs.hubs.is_empty() && hubs.captains.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No swarms yet.", t.ink2) }
+        } else {
+            for hub in hubs.hubs {
+                if page.selected != "project/${hub.project.value}" { continue }
+                ftll.design.heading(mut v, t, "title", hub.project.value, hub.settings.goal.clone() ?? "")
+                ftll.design.button(mut v, t, "pause", if hub.paused { "Resume" } else { "Pause" }, .Construct(.Swarm(.Pause(hub.project.clone(), !hub.paused, hub.pause_revision))))
+                if hub.pm is .Some(id) { ftll.design.button(mut v, t, "chat", "Open chat", .WatchThread(id.clone())) }
+                for worker in hub.workers { agent_row(mut v, t, worker) }
+                swarm_batches(app, mut v)
+            }
+        }
+    }
+}

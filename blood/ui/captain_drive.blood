@@ -1,0 +1,118 @@
+namespace ftll.ui
+
+pub struct CaptainDrive {
+    captain: ftll.protocol.captain.CaptainId = construct_id()
+    files: Vec<ftll.protocol.captain.DriveFile> = []
+    revisions: Vec<ftll.protocol.captain.DriveRevision> = []
+    request: u64 = 0
+    path: str = ""
+    text: str = ""
+    saved: str = ""
+    revision: u64 = 0
+    editing: bool = false
+    historical: bool = false
+}
+
+pub enum DriveMsg {
+    List
+    Read(str, Option<u64>)
+    History
+    Edit
+    Change(str)
+    Save
+    Cancel
+}
+
+priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId) {
+    let id = captain.clone()
+    let request = area_request(mut app, .Construct, .Captain(.DriveList { captain: id.clone() }))
+    app.construct.drive = CaptainDrive { captain: id, request }
+}
+
+priv fn drive_update(mut app: App, move action: DriveMsg) {
+    let captain = app.construct.drive.captain.clone()
+    let path = app.construct.drive.path.clone()
+    if app.construct.drive.request != 0 { return }
+    app.construct.error = ""
+    match move action {
+        .List => drive_list(mut app, captain)
+        .Read(file, revision) => {
+            app.construct.drive.historical = revision.is_some()
+            app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveRead { captain, path: move file, revision }))
+        }
+        .History => app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveHistory { captain, path }))
+        .Edit => app.construct.drive.editing = !app.construct.drive.historical
+        .Change(text) => app.construct.drive.text = move text
+        .Save => {
+            if app.construct.drive.historical || !app.construct.drive.editing { return }
+            let text = app.construct.drive.text.clone()
+            let expected_revision = app.construct.drive.revision
+            app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveWrite { captain, path, text, expected_revision }))
+        }
+        .Cancel => {
+            app.construct.drive.text = app.construct.drive.saved.clone()
+            app.construct.drive.editing = false
+        }
+    }
+}
+
+priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Reply) {
+    if serial != app.construct.drive.request { return }
+    app.construct.drive.request = 0
+    match reply {
+        .Drive { captain, files, .. } if captain == app.construct.drive.captain => app.construct.drive.files = files.clone()
+        .File { captain, path, revision, text } if captain == app.construct.drive.captain => {
+            app.construct.drive.path = path.clone()
+            app.construct.drive.revision = revision
+            app.construct.drive.saved = text.clone()
+            app.construct.drive.text = text.clone()
+            app.construct.drive.editing = false
+            app.construct.drive.revisions.clear()
+        }
+        .Written { captain, path, revision } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
+            app.construct.drive.revision = revision
+            app.construct.drive.saved = app.construct.drive.text.clone()
+            app.construct.drive.editing = false
+        }
+        .History { captain, path, revisions } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
+            app.construct.drive.revisions = revisions.clone()
+        }
+        _ => app.construct.error = "Drive returned a different file."
+    }
+}
+
+priv fn drive_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let d = app.construct.drive
+    if !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
+    if d.request != 0 { ftll.design.label(mut v, t, "busy", "Updating Drive…", ftll.design.TEXT_UI, t.ink2); return }
+    if d.path.is_empty() {
+        ftll.design.heading(mut v, t, "drive", "Drive")
+        if d.files.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No files yet.", t.ink2) }
+        for f in d.files {
+            ftll.design.row(mut v, t, f.path, f.path, ftll.design.Row { meta: "v${f.revision}" })
+            v.on_click(.Construct(.Drive(.Read(f.path.clone(), .None))))
+        }
+        return
+    }
+    ftll.design.heading(mut v, t, "file", d.path, "Revision ${d.revision}")
+    if d.editing {
+        v.field("contents", "File contents", d.text, ui.FieldSpec { h: .Fixed(180.0), style: v.style(ui.Style {
+            bg: .Some(t.well), color: .Some(t.ink), font: t.font(ftll.design.TEXT_READ) }) }, |move text| .Construct(.Drive(.Change(move text))))
+        v.row("save", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.button(mut v, t, "save", "Save", .Construct(.Drive(.Save)), ftll.design.Button { tone: .Primary })
+            ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Drive(.Cancel)))
+        }
+    } else {
+        v.row("file-actions", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.button(mut v, t, "back", "All files", .Construct(.Drive(.List)))
+            if !d.historical { ftll.design.button(mut v, t, "edit", "Edit", .Construct(.Drive(.Edit))) }
+            ftll.design.button(mut v, t, "history", "History", .Construct(.Drive(.History)))
+        }
+        for r in d.revisions {
+            ftll.design.row(mut v, t, "revision-${r.revision}", "Revision ${r.revision}", ftll.design.Row { meta: "${r.bytes} bytes" })
+            v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
+        }
+        ftll.design.paragraph(mut v, t, "text", d.text, t.ink)
+    }
+}

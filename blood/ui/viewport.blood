@@ -91,8 +91,18 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let line = app.transcript.messages[i].blocks[k]
     let w = line.layout
     if line.hidden || w.starts.len() < 2 { return }
+    if k == 0 && app.construct.visuals.thread == app.thread.value && app.construct.visuals.rows.lookup(i) is .Some(entry) {
+        visual_view(app, mut v, i, entry, w.height)
+        return
+    }
     let (lo, hi) = bounds(app.transcript, i, k)
-    let theme = app.theme
+    if app.construct.active && line.kind == .User {
+        v.col_ix(k, ui.Box { h: .Fixed(w.height), justify: .Center }) { mut v =>
+            ftll.design.paragraph(mut v, app.theme, "ask", line.text, app.theme.ink, ftll.design.FONT_LEAD)
+        }
+        return
+    }
+    let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
     let active = current(app.find) == .Some(Point { row: i, block: k }) && app.find.query == app.find.searched && app.find.revision == app.transcript.revision
     let style = if active { ui.Style { bg: .Some(theme.text_select) } }
         else if line.kind == .CodeHeader || line.kind == .Code || line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }

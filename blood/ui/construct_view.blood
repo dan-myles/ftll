@@ -1,0 +1,288 @@
+namespace ftll.ui
+
+priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
+    let t = app.theme
+    let c = app.construct
+    v.row("inspector", ui.Box { h: .Fill }) { mut v =>
+        v.spacer("left", .Fill, .Hug)
+        v.col("overview", ui.Box { w: .Fixed(c.size.w.min(374.0)), h: .Fill, pad: ui.Insets.all(18.0), gap: 16.0,
+            style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane) }) }) { mut v =>
+            v.row("bar", ui.Box { align: .Center }) { mut v =>
+                ftll.design.segmented(mut v, t, "tabs", ["Today", "Memory", "Activity"], c.tab, 288.0, |i| .Construct(.Tab(i)))
+                icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close overview", .Construct(.Overview))
+            }
+            v.scroll("content", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+                if c.tab == 0 {
+                    if c.chief is .Some(chief) {
+                        let today = chief.today
+                        ftll.design.label(mut v, t, "title", "Today", ftll.design.TEXT_TITLE, t.ink)
+                        ftll.design.row(mut v, t, "waiting", "Waiting on you", ftll.design.Row { meta: "${today.waiting_on_you}" })
+                        ftll.design.row(mut v, t, "issues", "Open issues", ftll.design.Row { meta: "${today.open_issues}" })
+                        ftll.design.row(mut v, t, "machines", "Machines", ftll.design.Row { meta: "${today.online} online · ${today.offline} offline" })
+                        ftll.design.row(mut v, t, "tokens", "Tokens", ftll.design.Row { meta: "${today.tokens}" })
+                        for pair in today.running {
+                            ftll.design.row(mut v, t, "run-${pair.first}", pair.first, ftll.design.Row { meta: "${pair.second}" })
+                        }
+                        for errand in today.errands {
+                            ftll.design.row(mut v, t, "errand-${errand.id}", errand.id, ftll.design.Row {})
+                            if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
+                        }
+                    }
+                } else if c.tab == 1 {
+                    drive_view(app, mut v)
+                } else {
+                    for i in 0..c.activity.len() {
+                        let entry = c.activity[i]
+                        v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                            ftll.design.label(mut v, t, "action", entry.action, ftll.design.TEXT_UI_STRONG, t.ink)
+                            ftll.design.paragraph(mut v, t, "summary", entry.summary, t.ink)
+                            ftll.design.paragraph(mut v, t, "reason", entry.reason, t.ink2)
+                            ftll.design.paragraph(mut v, t, "result", entry.outcome, t.ink2)
+                            if entry.idea is .Some(id) {
+                                ftll.design.button(mut v, t, "undo", "Undo idea", .Construct(.Undo(id)))
+                            }
+                            ftll.design.rule(mut v, t, "rule")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn pause_sheet(mut v: ui.View<Msg>, app: App) {
+    let t = app.theme
+    let c = app.construct
+    let detail = if c.stop_work { "Your construct won’t start new work. It will ask its running threads to stop." }
+        else { "Your construct won’t start new work while paused. Active threads will keep running." }
+    let labels: [str; 3] = ["For one hour", "Until tomorrow at 9 AM", "Until I resume"]
+    let actions: [str; 3] = ["Pause for one hour", "Pause until tomorrow", "Pause"]
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("pause", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Construct(.Cancel))
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.Construct(.Cancel))
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("choices", ui.Box { max_w: 456.0, pad: ui.Insets.all(24.0), gap: 14.0,
+                style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Pane, 3.0) }) }) { mut v =>
+                ftll.design.label(mut v, t, "title", "Pause your construct", ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.paragraph(mut v, t, "detail", detail, t.ink2)
+                for i in 0..3 {
+                    v.row_ix(i, ui.Box { h: .Fixed(26.0), align: .Center, gap: 12.0 }) { mut v =>
+                        let active = c.duration == i
+                        let ink = if active { t.live } else { t.ink2 }
+                        v.col("radio", ui.Box { align: .Center, justify: .Center, style: v.style(ui.Style {
+                            border: .Some(ink), border_w: 1.5, radius: 9.0 }), ..ui.Box.fixed(18.0, 18.0) }) { mut v =>
+                            if active { v.rect("dot", ui.Box { style: v.style(ui.Style { bg: .Some(ink), radius: 4.0 }), ..ui.Box.fixed(8.0, 8.0) }) }
+                        }
+                        ftll.design.label(mut v, t, "label", labels[i], ftll.design.TEXT_READ, t.ink)
+                    }
+                    v.on_click(.Construct(.Duration(i)))
+                    ftll.design.rule(mut v, t, "rule-$i")
+                }
+                v.row("stop-row", ui.Box { align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "label", "Stop running work", ftll.design.TEXT_UI_STRONG, t.ink)
+                    v.spacer("gap", .Fill, .Hug)
+                    ftll.design.switch(mut v, t, "stop", "Stop running work", c.stop_work, .Construct(.StopWork))
+                }
+                v.row("actions", ui.Box { justify: .End, gap: 12.0 }) { mut v =>
+                    ftll.design.button(mut v, t, "cancel", "Cancel", .Construct(.Cancel), ftll.design.Button { tone: .Quiet })
+                    ftll.design.button(mut v, t, "confirm", actions[c.duration], .Construct(.Confirm), ftll.design.Button { tone: .Primary })
+                }
+            }
+        }
+    }
+}
+
+priv fn canvas_message(move event: ftll.canvas.Event) -> Msg { .Construct(.Canvas(move event)) }
+
+priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box) {
+    let t = app.theme
+    let c = app.construct
+    let width = (chat.w - 108.0).max(40.0)
+    let frame = ui.Insets { left: chat.x + 52.0, top: chat.y + 60.0 }
+    v.col("position", ui.Box { pad: frame, w: .Hug }) { mut v =>
+        v.col("conversation", ui.Box { w: .Fixed(chat.w - 52.0), h: .Fixed((chat.h - 84.0).max(100.0)), gap: 12.0, justify: .Center }) { mut v =>
+            if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
+            if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
+            let h = ui.engine.points(app.transcript.heights.total()).min(app.transcript.height)
+            construct_history(app, mut v, h)
+            v.col("reply", ui.Box { pad: ui.Insets { left: 56.0 }, gap: 8.0 }) { mut v =>
+                if !app.transcript.messages.is_empty() {
+                    v.row("tools", ui.Box { gap: 14.0, pad: ui.Insets { bottom: 22.0 } }) { mut v =>
+                        ftll.design.icon(mut v, "copy", ftll.design.GLYPH_COPY, t.ink2, 14.0)
+                        v.on_click(.Construct(.CopyReply))
+                        v.describe_click_label("Copy reply")
+                        if app.transcript.anchor != app.transcript.head {
+                            ftll.design.button(mut v, t, "quote", "Quote", .Quote)
+                        }
+                    }
+                }
+                queue_view(app, mut v)
+                let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
+                v.row("composer", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, style }) { mut v =>
+                    let input = v.style(ui.Style { bg: .Some(t.panel), font: t.font(ftll.design.TEXT_READ), color: .Some(if app.draft.is_empty() { t.ink3 } else { t.ink }) })
+                    v.field("draft", "Message your construct", app.draft, ui.FieldSpec { style: input, h: .Fixed(36.0) }, |move text| .Edit(move text))
+                    v.on_key(.Enter, ui.Mods {}, .Submit)
+                    v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
+                    if !app.draft.is_empty() { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
+                    else if app.run.is_some() { icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop) }
+                    else { ftll.design.label(mut v, t, "type", "Aa", ftll.design.TEXT_UI_STRONG, t.ink2) }
+                }
+                ftll.canvas.confirms(mut v, t, c.session.state, width, canvas_message)
+            }
+            if !ftll.canvas.has_choices(c.session.state) && !c.session.state.queue.is_empty() {
+                construct_pending(app, mut v, c.session.state.queue[0])
+            }
+        }
+    }
+}
+
+priv fn construct_chrome(move control: ftll.canvas.Control) -> Msg {
+    match control {
+        .Pause => .Construct(.Pause)
+        .Panel | .Navigate(0) => .Construct(.Overview)
+        .Navigate(2) => .Construct(.Command(1))
+        .Navigate(3) => .Navigate(Route { area: .Machines })
+        .Navigate(4) => .Navigate(Route { area: .Hub, path: "issues" })
+        .Navigate(5) => .Preferences(.Open)
+        _ => .CloseArea(.Page)
+    }
+}
+
+priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
+    if place == .Panel {
+        if app.nav.panel is .Some(route) && route.path == "scene" { stage_view(app, mut v) }
+        else { thread_details(app, mut v) }
+        return
+    }
+    let c = app.construct
+    if !c.active { swarm_view(app, mut v); return }
+    let t = app.theme
+    let s = c.session.state
+    let (chat, _) = ftll.canvas.chat_place(s.doc.chat, s.hold, c.size)
+    v.stack("construct", ui.Box.fill()) { mut v =>
+        if !c.pause && !c.overview { v.key(.Escape, ui.Mods {}, .CloseArea(.Page)) }
+        if c.session.thread == .Some(app.thread.clone()) {
+            ftll.canvas.view(mut v, t, s, c.size, canvas_message)
+            conversation_column(app, mut v, chat)
+        } else {
+            v.col("opening", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 16.0 }) { mut v =>
+                let text = if c.error.is_empty() { "Opening Construct…" } else { c.error.clone() }
+                ftll.design.label(mut v, t, "status", text, ftll.design.TEXT_READ, t.ink2)
+                if c.opening == 0 { ftll.design.button(mut v, t, "retry", "Try again", .Construct(.Retry)) }
+            }
+        }
+        ftll.canvas.chrome(mut v, t, ftll.canvas.Conversation { mark: app.construct_mark, paused: c.session.chat.paused }, c.size, construct_chrome)
+        if c.overview {
+            if !c.pause { v.key(.Escape, ui.Mods {}, .Construct(.Overview)) }
+            construct_panel(mut v, app)
+        }
+        if c.pause { pause_sheet(mut v, app) }
+    }
+}
+
+@derive(Copy) priv struct GroundKey {
+    width: u32
+    height: u32
+    chat: ftll.canvas.Box
+    dark: bool
+    texture: ftll.design.Texture
+}
+
+priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
+    let size = ui.Size.new(width, height)
+    let resized = app.construct.size.w != width || app.construct.size.h != height
+    app.construct.size = size
+    if !app.construct.active {
+        if app.nav.page is .Some(route) && route.area == .Construct && !app.construct.swarm.selected.is_empty() && app.construct.swarm.tab == 0 {
+            let panel = (width * 0.4).min(340.0)
+            return layout(mut app.transcript, app.theme, host, (width - panel - 40.0).max(40.0), (height - 280.0).max(40.0)) || resized
+        }
+        return resized
+    }
+    app.construct.session.state.reduced_motion = app.theme.reduced_motion
+    let (chat, _) = ftll.canvas.chat_place(app.construct.session.state.doc.chat, app.construct.session.state.hold, size)
+    let scale = conversation_theme(app.theme)
+    let bottom: f32 = if ftll.canvas.has_choices(app.construct.session.state) { 248.0 } else if !app.construct.session.state.queue.is_empty() { 356.0 } else { 164.0 }
+    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app)).max(40.0)) || resized
+}
+
+priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let painted = visual_window(mut app, mut window)
+    if stage_window(mut app, mut window) { painted = true }
+    if !app.construct.active { return painted }
+    let size = app.construct.size
+    if size.w < 1.0 || size.h < 1.0 { return false }
+    let now = std.perf.now_ns()
+    let last = app.construct.last_frame
+    app.construct.last_frame = now
+    let dt: f32 = if last == 0 { 0.0 } else { ((now - last).to_f32() / 1000000000.0).min(0.1) }
+    let next = app.construct.session.state.seconds + dt
+    let moving = !app.headless && app.construct.session.state.tick(next)
+    let (chat, _) = ftll.canvas.chat_place(app.construct.session.state.doc.chat, app.construct.session.state.hold, size)
+    let w = size.w.to_u32()
+    let h = size.h.to_u32()
+    if app.construct.ground is .Some(key) && key.width == w && key.height == h && key.chat.x == chat.x
+        && key.chat.y == chat.y && key.chat.w == chat.w && key.chat.h == chat.h && key.dark == app.theme.dark
+        && key.texture == app.theme.texture { return moving || painted }
+    app.construct.ground = .Some(GroundKey { width: w, height: h, chat, dark: app.theme.dark, texture: app.theme.texture })
+    if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
+    app.construct.session.state.backdrop = .None
+    if app.theme.texture != .Off && ftll.design.construct_print(app.theme, w, h, ui.Rect.new(chat.x, chat.y, chat.w, chat.h)) is .Some(pixels) {
+        app.construct.session.state.backdrop = ftll.design.upload(mut window, pixels)
+    }
+    true
+}
+
+priv fn construct_history(app: App, mut v: ui.View<Msg>, height: f32) {
+    let t = app.transcript
+    if t.messages.is_empty() || height <= 0.0 { return }
+    let (first, _, _) = t.locate(t.scroll)
+    let (last, _, _) = t.locate(t.scroll + ui.engine.height_units(height))
+    v.row("history", ui.Box { h: .Fixed(height), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.col("bylines", ui.Box { w: .Fixed(56.0), h: .Fill }) { mut v =>
+            let cursor: f32 = 0.0
+            for i in first..=last {
+                let y = ui.engine.points(t.heights.top(i) - t.scroll) + if !t.messages[i].blocks.is_empty() && t.messages[i].blocks[0].kind == .User { (ui.engine.points(t.messages[i].heights.total()) - 40.0) * 0.5 } else { 0.0 }
+                if y < cursor || t.messages[i].blocks.is_empty() { continue }
+                v.spacer("gap-$i", .Hug, .Fixed(y - cursor))
+                v.col_ix(i, ui.Box { w: .Fixed(44.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
+                    if t.messages[i].blocks[0].kind == .User {
+                        ftll.design.label(mut v, app.theme, "you", "You", ftll.design.FONT_BODY_STRONG, app.theme.ink2)
+                    } else if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "mark", mark, 40.0) }
+                }
+                cursor = y + 40.0
+            }
+        }
+        transcript_view(app, mut v)
+    }
+}
+
+priv fn construct_pending(app: App, mut v: ui.View<Msg>, e: ftll.protocol.QueueEntry) {
+    let t = app.theme
+    v.row("pending", ui.Box { gap: 16.0, pad: ui.Insets { top: 24.0 } }) { mut v =>
+        v.rect("signal", ui.Box { w: .Fixed(2.0), h: .Fixed(172.0), style: v.style(ui.Style { bg: .Some(t.signal) }) })
+        v.col("choices", ui.Box { gap: 12.0 }) { mut v =>
+            ftll.design.label(mut v, t, "title", e.title, ftll.design.FONT_LABEL, t.signal)
+            ftll.design.paragraph(mut v, t, "detail", e.detail, t.ink, ftll.design.FONT_SUBHEAD)
+            if e.kind == .Question && e.secret_name.is_none() && e.approval.is_none() && e.push_hooks.is_none()
+                && !(e.in_thread ?? false) && !app.construct.pending.contains(e.key) {
+                v.row("options", ui.Box { gap: 12.0 }) { mut v =>
+                    for i in 0..std.num.min(2, e.options.len()) {
+                        ftll.design.button(mut v, t, "option-$i", e.options[i], .Construct(.Answer(e.key.clone(), e.options[i].clone())))
+                    }
+                }
+            }
+            v.row("actions", ui.Box { gap: 12.0 }) { mut v =>
+                ftll.design.button(mut v, t, "review", "Review decision", .Navigate(Route { area: .Files, path: "inbox" }))
+                if e.thread is .Some(id) { ftll.design.button(mut v, t, "thread", "Open thread", .WatchThread(id.clone()), ftll.design.Button { tone: .Quiet }) }
+            }
+        }
+    }
+}
+
+
+priv fn conversation_theme(t: ftll.design.Theme) -> ftll.design.Theme {
+    ftll.design.Theme { text_scale: t.text_scale * 1.32, ..t.clone() }
+}

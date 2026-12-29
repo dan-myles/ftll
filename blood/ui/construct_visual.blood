@@ -1,0 +1,156 @@
+namespace ftll.ui
+
+pub struct AgentVisual {
+    id: ftll.protocol.TurnItemId
+    source: ftll.protocol.VisualSource
+    width: u32 = 0
+    dark: bool = false
+    serial: u64 = 0
+    art: Option<ftll.design.Art> = .None
+    png: Vec<u8> = []
+    problem: str = ""
+    source_open: bool = false
+    expanded: bool = false
+}
+
+pub struct Visuals {
+    thread: str = ""
+    rows: Map<u64,AgentVisual> = Map.new()
+    requests: Map<u64,u64> = Map.new()
+    images: Vec<ui.ImageId> = []
+    visible: Vec<u64> = []
+}
+
+pub enum VisualMsg { Retry(u64), Source(u64), Copy(u64), Open(u64), Expand(u64) }
+
+priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem) {
+    if item.thread != app.thread { return }
+    let .Tool { name, input, .. } = item.body else { return }
+    let .Some(source) = ftll.protocol.VisualSource.of_tool(name, input) else { return }
+    let row = app.items.get(item.id) ?? app.transcript.messages.len()
+    if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
+    if app.construct.visuals.rows.lookup(row) is .Some(old) && old.art is .Some(art) {
+        app.construct.visuals.images.push(art.id)
+    }
+    app.construct.visuals.rows.insert(row, AgentVisual { id: item.id.clone(), source })
+}
+
+priv fn visual_reset(mut app: App) {
+    let images = std.mem.replace(mut app.construct.visuals.images, [])
+    for row in app.construct.visuals.rows.keys_view() {
+        if app.construct.visuals.rows.lookup(row) is .Some(entry) && entry.art is .Some(art) { images.push(art.id) }
+    }
+    app.construct.visuals = Visuals { thread: app.thread.value.clone(), images }
+}
+
+priv fn visual_source(source: ftll.protocol.VisualSource) -> str {
+    match source { .Html { html, .. } => html.clone(), .Chart { spec, .. } => spec.clone() }
+}
+
+priv fn visual_update(mut app: App, action: VisualMsg) {
+    let row = match action { .Retry(i) | .Source(i) | .Copy(i) | .Open(i) | .Expand(i) => i }
+    let .Some(entry) = app.construct.visuals.rows.remove(row) else { return }
+    match action {
+        .Source(_) => entry.source_open = !entry.source_open
+        .Expand(_) => entry.expanded = !entry.expanded
+        .Copy(_) => app.clipboard = .Some(visual_source(entry.source))
+        .Open(_) => {
+            let id = area_request(mut app, .Construct, .Visual(.Open { source: entry.source.clone(), dark: app.theme.dark }))
+            app.construct.visuals.requests.insert(id, row)
+        }
+        .Retry(_) => {
+            entry.problem = ""
+            entry.serial = area_request(mut app, .Construct, .Visual(.Render { source: entry.source.clone(), width: entry.width, dark: entry.dark, retry: .Some(true) }))
+            app.construct.visuals.requests.insert(entry.serial, row)
+        }
+    }
+    app.construct.visuals.rows.insert(row, move entry)
+}
+
+priv fn visual_receive(mut app: App, serial: u64, input: AreaInput) -> bool {
+    let .Some(row) = app.construct.visuals.requests.remove(serial) else { return false }
+    let .Some(entry) = app.construct.visuals.rows.remove(row) else { return true }
+    if input is .Reply(_, .Visual(.Link { url, .. })) { app.url = .Some(url.clone()) }
+    else if entry.serial == serial {
+        entry.serial = 0
+        match input {
+            .Reply(_, .Visual(.Rendered { blob, .. })) => {
+                entry.serial = area_blob(mut app, .Construct, blob)
+                app.construct.visuals.requests.insert(entry.serial, row)
+            }
+            .Bytes(_, bytes) => entry.png = bytes.clone()
+            .Failed(_, message) => entry.problem = message.clone()
+            _ => entry.problem = "Unexpected visual response."
+        }
+    } else if input is .Failed(_, message) { app.problem = message.clone() }
+    app.construct.visuals.rows.insert(row, move entry)
+    true
+}
+
+priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
+    for id in app.construct.visuals.images { window.release_image(id) }
+    app.construct.visuals.images.clear()
+    if app.construct.visuals.rows.is_empty() || app.transcript.messages.is_empty() || app.transcript.width <= 0.0 { return false }
+    let (first, _, _) = app.transcript.locate(app.transcript.scroll)
+    let (last, _, _) = app.transcript.locate(app.transcript.scroll + ui.engine.height_units(app.transcript.height))
+    let width = ((app.transcript.width / 40.0).floor() * 40.0).clamp(240.0, 1600.0).to_u32()
+    let changed = false
+    for row in first..=last {
+        let .Some(entry) = app.construct.visuals.rows.remove(row) else { continue }
+        if app.items.lookup(entry.id) != .Some(row) { continue }
+        if entry.width != width || entry.dark != app.theme.dark {
+            if entry.art is .Some(old) { window.release_image(old.id) }
+            entry.width = width
+            entry.dark = app.theme.dark
+            entry.art = .None
+            entry.png.clear()
+            entry.problem = ""
+            entry.serial = area_request(mut app, .Construct, .Visual(.Render { source: entry.source.clone(), width, dark: entry.dark }))
+            app.construct.visuals.requests.insert(entry.serial, row)
+        }
+        if !entry.png.is_empty() {
+            if (try image.decode(entry.png, image.Caps { max_pixels: 1600 * 4000 * 4 })) is .Ok(pixels) {
+                entry.art = ftll.design.upload(mut window, pixels)
+            }
+            if entry.art.is_none() { entry.problem = "Couldn’t display this visual." }
+            entry.png.clear()
+            changed = true
+        }
+        let height: f32 = if entry.source_open { 300.0 }
+            else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(if entry.expanded { 4000.0 } else { 720.0 }) + 52.0 }
+            else { 160.0 }
+        if app.transcript.messages[row].blocks[0].layout.height != height {
+            app.transcript.messages[row].blocks[0].layout.height = height
+            app.transcript.messages[row].heights.set(0, ui.engine.height_units(height))
+            sync_height(mut app.transcript, row)
+            changed = true
+        }
+        app.construct.visuals.rows.insert(row, move entry)
+    }
+    changed
+}
+
+priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual, height: f32) {
+    let t = app.theme
+    v.col("visual-$row", ui.Box { h: .Fixed(height), gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "title", entry.source.title(), ftll.design.TEXT_UI_STRONG, t.ink)
+            v.spacer("fill", .Fill, .Hug)
+            ftll.design.button(mut v, t, "source", if entry.source_open { "Preview" } else { "Source" }, .Construct(.Visual(.Source(row))))
+            if entry.source_open { ftll.design.button(mut v, t, "copy", "Copy", .Construct(.Visual(.Copy(row)))) }
+            else { ftll.design.button(mut v, t, "expand", if entry.expanded { "Collapse" } else { "Expand" }, .Construct(.Visual(.Expand(row)))) }
+            ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
+        }
+        if entry.source_open {
+            let source = visual_source(entry.source)
+            v.scroll("source", ui.Box { h: .Fill }) { mut v =>
+                ftll.design.paragraph(mut v, t, "code", source[0..source.floor_char_boundary(std.num.min(4000, source.len()))], t.ink, ftll.design.BRAND_CODE)
+            }
+        } else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
+        else if !entry.problem.is_empty() {
+            ftll.design.paragraph(mut v, t, "problem", entry.problem, t.failure)
+            ftll.design.button(mut v, t, "retry", "Try again", .Construct(.Visual(.Retry(row))))
+        } else { ftll.design.label(mut v, t, "loading", "Rendering…", ftll.design.TEXT_UI, t.ink2) }
+    }
+}
