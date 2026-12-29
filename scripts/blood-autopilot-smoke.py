@@ -160,14 +160,20 @@ def prepare(root, project, binary, env, mode):
     return thread
 
 
-def settled(root):
+def settled(root, *, human=None):
     with sqlite3.connect(root / "data/commander/commander.sqlite") as db:
         stop = time.monotonic() + 60
         while time.monotonic() < stop:
-            row = db.execute("SELECT status FROM autopilot WHERE NOT EXISTS(SELECT 1 FROM autopilot_work)").fetchone()
+            row = db.execute("""SELECT status, job, due, EXISTS(SELECT 1 FROM autopilot_questions)
+                                FROM autopilot WHERE NOT EXISTS(SELECT 1 FROM autopilot_work)""").fetchone()
             if row:
                 status = json.loads(row[0])
-                if status["state"] == "ready" or db.execute("SELECT 1 FROM autopilot_questions").fetchone():
+                if human is not None:
+                    # A refused lease raises a question before the next observation sees the new tip.
+                    if status["state"] == "paused" and status["paused"]:
+                        assert row[2] is None and json.loads(row[1])["view"]["head"] == human
+                        return status
+                elif status["state"] == "ready" or row[3]:
                     return status
             time.sleep(0.1)
     raise TimeoutError("Autopilot did not settle")
@@ -184,8 +190,9 @@ def scenario(root, mode, binary):
             assert status["spent"] == 250 and status["turns"] == 1
             assert (project / "file.rs").read_text() == "fixed\n"
         elif mode in ("human", "failed"):
-            status = settled(root)
-            assert status["state"] == "needs_you"
+            human = (root / "human").read_text() if mode == "human" else None
+            status = settled(root, human=human)
+            assert status["state"] == ("paused" if human else "needs_you"), status["summary"]
             assert (project / "file.rs").read_text() == "broken\n"
         else:
             assert child.wait(timeout=90) == -signal.SIGKILL
