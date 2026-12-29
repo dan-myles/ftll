@@ -183,6 +183,10 @@ pub fn resume_answers(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.
 priv fn queue_request(db: ftll.store.Db, dir: str, command: ftll.protocol.QueueCommand, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let .Answer { entry, answer } = command else { fail unsupported() }
     if entry.len() > 512 { fail bad_request() }
+    if entry.starts_with("board:") {
+        board_answer(db, entry, answer, now)?
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
     if entry.starts_with("notice:") {
         answer_notice(db, entry, answer, now)?
         return std.json.encode(ftll.protocol.CoreReply.Accepted)

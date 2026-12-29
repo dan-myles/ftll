@@ -79,3 +79,33 @@ test "approval cards expose only the granted decisions and hide answered entries
         assert queue_snapshot(db, dir, 4)?.total == 0
     }
 }
+
+test "board answers preserve old keys, reject stale asks and replay either side of a crash" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO board_tasks(project,seq,title,status,creator,created,updated,round,review_waiting)
+            VALUES('p:q',1,'review','in_progress','worker',0,1,2,1);
+            INSERT INTO board_posts(project,channel,kind,thread,author,body,waiting,at)
+            VALUES('p:q','general','question','t','agent','Reply?',1,2);")?
+        let entries: Vec<ftll.protocol.QueueEntry> = []
+        board_entries(db, mut entries)?
+        assert entries.len() == 2 && entries[0].key == "board:grant:p:q:1:2" && entries[1].key == "board:post:p:q:1"
+        db.batch("UPDATE board_tasks SET review_ask=3")?
+        let choice = ftll.protocol.QueueAnswer.Text { text: "Grant another round" }
+        let refused = try { board_answer(db, entries[0].key, choice, 3)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
+        assert refused
+        let current = "board:grant:p:q:1:2.3"
+        board_answer(db, current, choice, 4)?
+        db.batch("DELETE FROM queue_answers")?
+        board_answer(db, current, choice, 5)?
+        assert db.integer("SELECT cap FROM board_tasks", [])? == 3
+        let words = ftll.protocol.QueueAnswer.Text { text: "yes" }
+        board_answer(db, entries[1].key, words, 6)?
+        board_answer(db, entries[1].key, words, 7)?
+        let changed = try { board_answer(db, entries[1].key, .Dismiss, 8)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
+        assert changed
+        assert db.integer("SELECT count(*) FROM board_posts WHERE waiting=0", [])? == 2
+        assert db.integer("SELECT count(*) FROM board_notices WHERE state='pending'", [])? == 1
+    }
+}

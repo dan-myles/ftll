@@ -1,0 +1,98 @@
+namespace ftll.construct
+
+priv const GRANT_ROUND: str = "Grant another round"
+
+priv fn review_key(cap: i64, ask: i64) -> str {
+    if ask == 0 { "$cap" } else { "$cap.$ask" }
+}
+
+priv fn board_entries(db: ftll.store.Db, mut entries: Vec<ftll.protocol.QueueEntry>) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let grants = "SELECT project,seq,title,round,cap,lease_thread,lease_machine,updated,review_ask FROM board_tasks WHERE review_waiting=1 ORDER BY updated,project,seq LIMIT 1000"
+    for row in db.query(grants, [])? {
+        let project = row[0].text()?
+        let seq = row[1].integer()?
+        let round = row[3].integer()?
+        let key = review_key(row[4].integer()?, row[8].integer()?)
+        entries.push(ftll.protocol.QueueEntry { key: "board:grant:$project:$seq:$key", kind: .Question, at: row[7].integer()?,
+            title: "#$seq ${row[2].text()?} wants review round ${round + 1}",
+            detail: "It has had $round review rounds, its cap. Grant one more, or dismiss to leave it at $round.",
+            project: .Some(ftll.protocol.ProjectId { value: project }), thread: hub_thread(row[5]), machine: hub_machine(row[6]), swarm: .Some(true), options: [GRANT_ROUND] })
+    }
+    for row in db.query("SELECT project,id,kind,thread,author,body,at FROM board_posts WHERE waiting=1 ORDER BY id LIMIT 1000", [])? {
+        let project = row[0].text()?
+        let what = if row[2].text()? == "review" { "asks for a review" } else { "asks" }
+        let body = row[5].text()?
+        entries.push(ftll.protocol.QueueEntry { key: "board:post:$project:${row[1].integer()?}", kind: .Question, at: row[6].integer()?,
+            title: board_first(body), detail: "${row[4].text()?} $what on the Board:\n\n$body", other: .Some(true),
+            project: .Some(ftll.protocol.ProjectId { value: project }), thread: hub_thread(row[3]) })
+    }
+}
+
+priv fn no_board_entry() -> Rejected { Rejected { code: "not_found", message: "no such entry" } }
+
+priv fn board_answer(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAnswer, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let grant = key.starts_with("board:grant:")
+    if !grant && !key.starts_with("board:post:") { fail no_board_entry() }
+    let start: u64 = if grant { 12 } else { 11 }
+    let last = std.text.rfind(key, ":") catch { _ => fail no_board_entry() }
+    let end = if grant { std.text.rfind(key[0..last], ":") catch { _ => fail no_board_entry() } } else { last }
+    if end <= start { fail no_board_entry() }
+    let project = key[start..end].clone()
+    let number = key[end+1..if grant { last } else { key.len() }].clone()
+    let seq = std.num.parse_u64(number) catch { _ => fail no_board_entry() }
+    if seq > std.i64.MAX.to_u64() { fail no_board_entry() }
+    let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "queue/$key", now }
+    let choice = answer.clone()
+    if answer is .Text { text } {
+        if text.len() > ftll.protocol.MAX_ANSWER || text.trim().is_empty() { fail bad_request() }
+        choice = .Text { text: text.trim() }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let held = db.query("SELECT answer,state FROM queue_answers WHERE entry=?1", [.Text(key.clone())])?
+    if !held.is_empty() {
+        let prior = std.json.decode<ftll.protocol.QueueAnswer>(held[0][0].text()?) catch { _ => fail .Invalid }
+        if prior != choice { fail board_conflict("Already answered: ${prior.words()}") }
+        if held[0][1].text()? == "done" { db.commit()?; return }
+    }
+    let replay = board_receipt(db, change.request)?
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
+    let outcome = BoardOutcome {}
+    let title = ""
+    if grant {
+        let rows = db.query("SELECT title,cap,review_ask,review_waiting FROM board_tasks WHERE project=?1 AND seq=?2", args)?
+        if rows.is_empty() { fail no_board_entry() }
+        let ask = rows[0][2].integer()?
+        if !replay && (rows[0][3].integer()? == 0 || review_key(rows[0][1].integer()?, ask) != key[last+1..key.len()]) {
+            fail board_conflict("This review request changed. Check the Board.")
+        }
+        let allowed = match choice {
+            .Text { text } if text == GRANT_ROUND => true
+            .Dismiss => false
+            _ => fail board_invalid("this entry's answer is $GRANT_ROUND, or dismiss it")
+        }
+        if !replay { outcome = review_decision(db, change, seq, ask.to_u64(), allowed)? }
+        title = "#$seq ${rows[0][0].text()?}: another review round"
+    } else {
+        let rows = db.query("SELECT channel,body,waiting FROM board_posts WHERE project=?1 AND id=?2", args)?
+        if rows.is_empty() { fail no_board_entry() }
+        if !replay {
+            if rows[0][2].integer()? == 0 { fail board_conflict("This post is no longer waiting.") }
+            match choice {
+                .Text { text } => outcome = user_post(db, change, .Some(rows[0][0].text()?), .Decision, text, .None, .Some(seq))?
+                .Dismiss => {
+                    let _ = db.execute("UPDATE board_posts SET waiting=0 WHERE project=?1 AND id=?2", args)?
+                    outcome.post = .Some(seq)
+                }
+                _ => fail board_invalid("a Board question takes words, or dismiss it")
+            }
+        }
+        title = board_short(rows[0][1].text()?)
+    }
+    if !replay { save_board(db, change, "{\"Ok\":${std.json.encode(outcome)}}")? }
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,?2,?3,0,'done',?4,?4)
+        ON CONFLICT(entry) DO UPDATE SET state='done',done_at=excluded.done_at,error=NULL",
+        [.Text(key.clone()), .Text(title), .Text(std.json.encode(choice)), .Integer(now)])?
+    if held.is_empty() { append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: choice }))? }
+    db.commit()?
+}

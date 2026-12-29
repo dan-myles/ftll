@@ -1,0 +1,136 @@
+namespace ftll.construct
+
+@derive(std.Json)
+priv struct BoardOutcome {
+    @std.Json(omit_empty) task: Option<ftll.protocol.hub.board.Task> = .None
+    @std.Json(omit_empty) post: Option<u64> = .None
+    @std.Json(omit_empty) unblocked: Vec<u64> = []
+    @std.Json(omit_empty) note: Option<str> = .None
+}
+
+priv struct BoardChange {
+    project: ftll.protocol.ProjectId
+    request: str
+    now: i64
+}
+
+priv fn board_invalid(message: str) -> Rejected { Rejected { code: "bad_request", message: message.clone() } }
+priv fn board_conflict(message: str) -> Rejected { Rejected { code: "conflict", message: message.clone() } }
+priv fn missing_task(seq: u64) -> Rejected { Rejected { code: "not_found", message: "there is no task #$seq on this Board" } }
+
+priv fn board_cut(text: str, limit: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in text.chars() {
+        if n == limit { break }
+        std.text.push_char(mut out, c)
+        n += 1
+    }
+    out
+}
+
+priv fn board_first(body: str) -> str {
+    let end = std.text.find(body, "\n") ?? body.len()
+    board_cut(std.text.strip_suffix(body[0..end], "\r") ?? body[0..end].clone(), 160)
+}
+
+priv fn board_short(body: str) -> str { board_cut(body.trim().replace("\n", " "), 200) }
+
+priv fn board_notice(db: ftll.store.Db, change: BoardChange, thread: str, text: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO board_notices(project,thread,text,state,at) VALUES(?1,?2,?3,'pending',?4)",
+        [.Text(change.project.value.clone()), .Text(thread.clone()), .Text("<ftll-board>\n$text\n</ftll-board>"), .Integer(change.now)])?
+}
+
+priv fn board_inbox(db: ftll.store.Db, change: BoardChange, kind: str, summary: str, detail: str, origin: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,summary,detail,origin,at) SELECT project,?2,?3,?4,?5,?6 FROM hubs WHERE project=?1 AND enabled=1",
+        [.Text(change.project.value.clone()), .Text(kind.clone()), .Text(summary.clone()), .Text(detail.clone()), .Text(origin.clone()), .Integer(change.now)])?
+}
+
+priv fn board_channel(input: Option<str>) -> str fails { Rejected } {
+    let name = std.text.lower((input.clone() ?? "").trim())
+    let start: u64 = 0
+    while start < name.len() && name.byte(start) == 35 { start += 1 }
+    if start == name.len() { return "general" }
+    let channel = name[start..name.len()].clone()
+    for c in channel.chars() {
+        if channel.len() > 40 || c > 127 || !(std.text.is_ascii_alnum(c.to_u8()) || c == '-' || c == '_') {
+            fail board_invalid("a channel is a short name of letters, digits, - and _ (at most 40)")
+        }
+    }
+    channel
+}
+
+priv fn check_board_body(body: str) fails { Rejected } {
+    if body.len() > ftll.protocol.hub.board.MAX_BODY { fail board_invalid("the body is ${body.len()} bytes; the most is 8192") }
+}
+
+priv fn user_post(db: ftll.store.Db, change: BoardChange, channel: Option<str>, kind: ftll.protocol.hub.board.PostKind, body: str, task: Option<u64>, answers: Option<u64>) -> BoardOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let project = change.project.value
+    let name = board_channel(channel)?
+    if body.trim().is_empty() { fail board_invalid("a post needs a body") }
+    if db.integer("SELECT count(*) FROM board_posts WHERE project=?1", [.Text(project.clone())])? >= 100000 { fail board_conflict("this Board holds its most posts (100000)") }
+    check_board_body(body)?
+    if task is .Some(seq) && board_task(db, project, seq)?.is_none() { fail missing_task(seq) }
+    let post = db.integer("SELECT coalesce(max(id),0)+1 FROM board_posts", [])?
+    if answers is .Some(id) {
+        let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(id.to_i64())]
+        let rows = db.query("SELECT thread,body FROM board_posts WHERE project=?1 AND id=?2", args)?
+        if rows.is_empty() { fail Rejected { code: "not_found", message: "no post $id to answer" } }
+        let pm = db.optional("SELECT pm FROM hubs WHERE project=?1 AND enabled=1 AND pm IS NOT NULL", [.Text(project.clone())])?
+        if rows[0][0] is .Text(asker) && pm != .Some(asker.clone()) {
+            let question = board_short(rows[0][1].text()?)
+            board_notice(db, change, asker, "You answered your Board post \"$question\":\n\n$body")?
+        }
+        board_inbox(db, change, "board_answer", "You answered on the Board: ${board_first(body)}", "post $post answers post $id", "board:post:$post:answer")?
+        let _ = db.execute("UPDATE board_posts SET waiting=0 WHERE project=?1 AND id=?2", args)?
+    }
+    let _ = db.execute("INSERT INTO board_posts(id,project,channel,kind,author,body,task,at) VALUES(?1,?2,?3,?4,'You',?5,?6,?7)",
+        [.Integer(post), .Text(project.clone()), .Text(name), .Text(kind.name()), .Text(body.clone()), if task is .Some(seq) { .Integer(seq.to_i64()) } else { .Null }, .Integer(change.now)])?
+    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.Posted { project: change.project.clone(), post: post.to_u64(), kind, by: .User }))?
+    BoardOutcome { post: .Some(post.to_u64()) }
+}
+
+priv fn review_decision(db: ftll.store.Db, change: BoardChange, seq: u64, ask: u64, grant: bool) -> BoardOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let project = change.project.value
+    let .Some(task) = board_task(db, project, seq)? else { fail missing_task(seq) }
+    let .Some(review) = task.review else { fail board_conflict("This review request changed. Check the Board.") }
+    if review.waiting != .Some(true) || review.ask != ask { fail board_conflict("This review request changed. Check the Board.") }
+    let cap = review.cap
+    let notice = "The user didn't grant task #$seq another review round. Release it, or ask the orchestrator what next."
+    let summary = "You kept #$seq ${task.title} at ${review.round} review rounds"
+    let detail = "task #$seq gets no more review rounds"
+    if grant {
+        if std.num.max(cap, review.round) == std.u32.MAX { fail board_conflict("Review cap exhausted") }
+        cap = std.num.max(cap, review.round) + 1
+        notice = "The user granted task #$seq another review round. Complete it again to send it to review."
+        summary = "You granted #$seq ${task.title} another review round"
+        detail = "task #$seq may go to review $cap times"
+        append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.ReviewGranted { project: change.project.clone(), seq, cap }))?
+    }
+    if task.lease is .Some(lease) { board_notice(db, change, lease.thread.value, notice)? }
+    board_inbox(db, change, "board_answer", summary, detail, "board:${change.request}:0")?
+    let _ = db.execute("UPDATE board_tasks SET cap=?3,review_waiting=0,updated=?4 WHERE project=?1 AND seq=?2",
+        [.Text(project.clone()), .Integer(seq.to_i64()), .Integer(cap.to_i64()), .Integer(change.now)])?
+    if !grant { return BoardOutcome {} }
+    let .Some(updated) = board_task(db, project, seq)? else { fail .Invalid }
+    updated.updated_at = task.updated_at
+    BoardOutcome { task: .Some(move updated) }
+}
+
+priv fn board_receipt(db: ftll.store.Db, request: str) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let .Some(json) = db.optional("SELECT outcome FROM board_receipts WHERE request=?1", [.Text(request.clone())])? else { return false }
+    let result = std.json.Value.parse(json) catch { _ => fail .Invalid }
+    if result.get_view("Err") is .Some(reason) {
+        let error = std.json.decode<Rejected>(reason.encode()) catch { _ => fail .Invalid }
+        fail error
+    }
+    if result.get_view("Ok").is_none() { fail .Invalid }
+    true
+}
+
+priv fn save_board(db: ftll.store.Db, change: BoardChange, result: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO board_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(change.request.clone()), .Text(result.clone()), .Integer(change.now)])?
+    let cutoff: Vec<ftll.store.Value> = [.Integer(change.now - 604800000)]
+    let _ = db.execute("DELETE FROM board_receipts WHERE at<?1", cutoff)?
+    let _ = db.execute("DELETE FROM board_notices WHERE state!='pending' AND at<?1", cutoff)?
+}

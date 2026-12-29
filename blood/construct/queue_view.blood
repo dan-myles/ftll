@@ -84,6 +84,7 @@ priv fn item_entry(item: ftll.protocol.TurnItem, machine: str, project: str, swa
 
 priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protocol.QueueEntry> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let entries: Vec<ftll.protocol.QueueEntry> = []
+    board_entries(db, mut entries)?
     for text in db.strings("SELECT json FROM queue_notices WHERE answered=0 AND level IN ('attention','urgent') ORDER BY at LIMIT 1000", [])? {
         let notice = std.json.decode<ftll.protocol.hub.outbox.Notice>(text) catch { _ => fail .Invalid }
         entries.push(ftll.protocol.QueueEntry { key: "notice:${notice.id.value}", kind: .Notice, at: notice.at_, title: notice.title.clone(),
