@@ -9,6 +9,7 @@ pub struct PatchLine {
     end: u64
     old: u32 = 0
     new: u32 = 0
+    gap: u32 = 0
     kind: PatchKind
     pair: Option<u64> = .None
     split: u64 = 0
@@ -24,6 +25,7 @@ pub struct PatchIndex {
     lines: Vec<PatchLine> = []
     pairs: Vec<PatchPair> = []
     changes: Vec<u64> = []
+    longest: u64 = 0
 }
 
 fn patch_number(s: str, mut at: u64) -> u32 {
@@ -58,6 +60,7 @@ pub fn patch_index(source: str) -> PatchIndex {
         let end = source.find_from("\n", at) ?? source.len()
         at = end + 1
         if end == start { continue }
+        let previous = std.num.max(1u32, old)
         let kind: PatchKind = if source[start..end].starts_with("@@ -") {
             let (a, b) = patch_header(source[start..end])
             old = a
@@ -68,6 +71,7 @@ pub fn patch_index(source: str) -> PatchIndex {
         else { match source.byte(start) { 43 => .Add, 45 => .Remove, 32 => .Context, _ => .Note } }
         let i = p.lines.len()
         let line = PatchLine { start, end, kind, split: p.pairs.len() }
+        if kind == .Hunk && old > previous { line.gap = old - previous }
         if kind == .Remove || kind == .Add {
             if !changing { p.changes.push(i); next = p.pairs.len() }
             changing = true
@@ -90,6 +94,16 @@ pub fn patch_index(source: str) -> PatchIndex {
         } else if kind == .Remove { p.pairs.push(PatchPair { left: .Some(i) }) }
         else if kind == .Add { p.pairs.push(PatchPair { right: .Some(i) }); next += 1 }
         else { p.pairs.push(PatchPair { left: .Some(i), right: .Some(i) }) }
+        if line.kind != .Hunk && line.kind != .Note {
+            let width = line.end - line.start
+            if source[line.start..line.end].contains("\t") {
+                width = 0
+                for k in line.start..line.end {
+                    if source.byte(k) == 9 { width += 4 - width % 4 } else if source.is_char_boundary(k) { width += 1 }
+                }
+            }
+            p.longest = std.num.max(p.longest, width)
+        }
         p.lines.push(line)
     }
     p
@@ -101,6 +115,7 @@ pub struct PatchReader {
     index: PatchIndex = PatchIndex {}
     split: bool = false
     scroll: f32 = 0.0
+    horizontal: f32 = 0.0
     listing: bool = false
     folded: Set<u64> = Set.new()
     layouts: Map<u64, bool> = Map.new()
@@ -130,6 +145,7 @@ fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     r.cursor = 0
     r.dragging = false
     r.scroll = 0.0
+    r.horizontal = 0.0
     r.listing = false
     r.note = ""
 }
@@ -238,9 +254,9 @@ priv fn patch_rows(source: str, l: PatchLine, cols: u64) -> u64 {
 }
 
 fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font) -> bool {
-    if r.count() == 0 { return false }
+    if !r.split || r.count() == 0 { return false }
     let gutter = if r.count() >= 10000 { 50.0 } else { 40.0 }
-    let space = if r.split { width / 2.0 - gutter } else { width - gutter * 2.0 }
+    let space = width / 2.0 - gutter
     let cols = std.num.max(8.0, (space - ftll.design.SPACE_X3) / (font.size_pt * 0.61)).to_u64()
     if cols == r.columns && r.tops.len() == r.count() + 1 { return false }
     let .Some(source) = r.files[r.file].patch else { return false }
@@ -251,11 +267,9 @@ fn patch_reflow(mut r: PatchReader, width: f32, font: ui.Font) -> bool {
     for i in 0..r.count() {
         r.tops.push(y)
         let height: u64 = 1
-        if r.split {
-            let pair = r.index.pairs[i]
-            if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
-            if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
-        } else { height = patch_rows(source, r.index.lines[i], cols) }
+        let pair = r.index.pairs[i]
+        if pair.left is .Some(j) { height = patch_rows(source, r.index.lines[j], cols) }
+        if pair.right is .Some(j) { height = std.num.max(height, patch_rows(source, r.index.lines[j], cols)) }
         y += height
     }
     r.tops.push(y)

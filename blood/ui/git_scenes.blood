@@ -6,7 +6,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     let .Some(app) = scene("demo", dark) else { return .None }
     app.nav.panel = .Some(Route { area: .Git, place: .Panel })
     git_bind(mut app)
-    let patch = "@@ -39,10 +39,16 @@ use crate::outbox;\n \n impl Outbox {\n-    pub fn answer(&mut self, id: DecisionId, a: Answer) {\n-        self.pending.remove(&id);\n+    pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {\n+        let Some(asked) = self.pending.remove(&id) else {\n+            return Effects::none();\n+        };\n+        Effects::one(Effect::Deliver {\n+            to: asked.from,\n+            answer: a,\n+        })\n     }\n \n     pub fn pending(&self) -> impl Iterator<Item = &Ask> {\n         self.pending.values()\n     }\n }\n"
+    let patch = "@@ -39,10 +39,16 @@ use crate::decision::{Answer, DecisionId};\n \n impl Outbox {\n-    pub fn answer(&mut self, id: DecisionId, a: Answer) {\n-        self.pending.remove(&id);\n+    pub fn answer(&mut self, id: DecisionId, a: Answer) -> Effects {\n+        let Some(asked) = self.pending.remove(&id) else {\n+            return Effects::none();\n+        };\n+        Effects::one(Effect::Deliver {\n+            to: asked.from,\n+            answer: a,\n+        })\n     }\n \n     pub fn pending(&self) -> impl Iterator<Item = &Decision> {\n         self.pending.values()\n     }\n }\n"
     if name == "git-diff-large" {
         patch = "@@ -0,0 +1,50000 @@\n"
         for i in 1..=50000 { patch.push("+let value = $i;\n") }
@@ -14,9 +14,10 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     let files: Vec<ftll.protocol.DiffFile> = []
     if name != "git-diff-empty" {
         files.push(ftll.protocol.DiffFile { path: "crates/ftll-commander/src/outbox.rs", change: .Modified, additions: if name == "git-diff-large" { 50000 } else { 8 }, deletions: if name == "git-diff-large" { 0 } else { 2 }, binary: false, patch: .Some(move patch) })
-        for path in ["crates/ftll-commander/src/captain.rs", "crates/ftll-protocol/src/decision.rs", "docs/outbox.md"] {
-            files.push(ftll.protocol.DiffFile { path: path.clone(), change: .Modified, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1 +1 @@\n-Decision\n+Answer\n") })
-        }
+        files.push(ftll.protocol.DiffFile { path: "crates/ftll-commander/src/captain.rs", change: .Modified, additions: 3, deletions: 1, binary: false, patch: .Some("@@ -115,7 +115,9 @@ impl Captain {\n     fn on(&mut self, event: Event) {\n         match event {\n-            Event::Answered { .. } => {}\n+            Event::Answered { decision, answer } => {\n+                self.resume(decision, answer)\n+            }\n             Event::Asked(decision) => self.ask(decision),\n         }\n     }\n") })
+        files.push(ftll.protocol.DiffFile { path: "crates/ftll-protocol/src/decision.rs", change: .Modified, additions: 2, deletions: 0, binary: false, patch: .Some("@@ -8,4 +8,6 @@ pub struct Decision {\n     pub id: DecisionId,\n     pub question: String,\n+    /// The captain that asked, so an answer finds it after a restart.\n+    pub asked_by: CaptainId,\n }\n") })
+        files.push(ftll.protocol.DiffFile { path: "docs/outbox.md", old_path: .Some("docs/old-outbox.md"), change: .Renamed, additions: 1, deletions: 1, binary: false, patch: .Some("@@ -1,3 +1,3 @@\n-# Outbox (draft)\n+# Outbox\n \n Answers go back to whoever asked.\n") })
+        files.push(ftll.protocol.DiffFile { path: "assets/outbox-flow.png", change: .Added, additions: 0, deletions: 0, binary: true, patch: .None })
     }
     let scope: ftll.protocol.DiffKind = match name {
         "git-diff-branch" => .Branch
