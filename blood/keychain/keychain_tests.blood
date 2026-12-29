@@ -1,0 +1,25 @@
+namespace ftll.keychain
+
+test "the file store keeps secrets private and forgets them" {
+    provide { std.sys.Host, Security } {
+        let dir = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move dir) ?? () }
+        let k = file(dir.path())
+        let account = "commander:abc"
+        assert k.get(account)? is .None
+        for value in ["synthetic","newer"] {
+            assert k.set(account,value)? == .File
+            let .Some(bytes) = k.get(account)? else { fail Error.Invalid }
+            defer bytes.zeroize()
+            assert bytes.len() == value.len() && bytes[0] == value.byte(0)
+        }
+        let _ = k.set("../../escape","x")?
+        assert std.sys.Fs.exists(dir.join("keychain/.._.._escape.secret")?)?
+        assert (std.sys.Fs.stat(k.dir)?.mode & 0o777) == 0o700
+        assert (std.sys.Fs.stat(path(k,account))?.mode & 0o777) == 0o600
+        k.delete(account)?
+        k.delete(account)?
+        assert k.get(account)? is .None
+        assert k.forget_all()? == 1
+    }
+}

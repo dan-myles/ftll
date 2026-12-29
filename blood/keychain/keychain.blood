@@ -1,0 +1,162 @@
+namespace ftll.keychain
+
+pub extern service Security {
+    priv fn set(account: std.ffi.CStr, bytes: [u8]) -> i32 = "ftll_item_set"
+    priv fn get(account: std.ffi.CStr, mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_get"
+    priv fn delete(account: std.ffi.CStr) -> i32 = "ftll_item_delete"
+    priv fn names(mut bytes: [u8], mut len: u64) -> i32 = "ftll_item_names"
+    priv fn chmod(path: std.ffi.CStr, mode: u16) -> i32 = "chmod"
+}
+
+@derive(Copy,Eq)
+pub enum Store { File, Mac }
+@derive(Copy)
+pub enum Error { Unavailable, Invalid }
+pub struct Keychain { pub store: Store, priv dir: str }
+
+pub fn file(data: str) -> Keychain { Keychain { store: .File, dir: "$data/keychain" } }
+pub fn open(data: str) -> Keychain needs { std.sys.Env } {
+    if std.sys.Env.var("FTLL_KEYCHAIN") == .Some("file") { return file(data) }
+    Keychain { store: .Mac, dir: "$data/keychain" }
+}
+
+priv fn path(k: Keychain, account: str) -> str {
+    let safe = ""
+    for c in account.chars() {
+        if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-' {
+            std.text.push_char(mut safe,c)
+        } else { safe.push("_") }
+    }
+    "${k.dir}/$safe.secret"
+}
+
+priv fn file_set(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    std.sys.Fs.make_dir_all(k.dir)?
+    provide { std.mem.Arena } {
+        let dir = std.ffi.CStr.from_str(k.dir) catch { _ => fail Error.Invalid }
+        if std.sys.Fs.lstat(k.dir)?.kind == .Symlink || Security.chmod(dir,0o700) != 0 { fail Error.Unavailable }
+    }
+    let uuid = std.Uuid.v4() catch { _ => fail Error.Unavailable }
+    let stage = "${k.dir}/${uuid.text()}.tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage),.ReadWriteCreateNew,0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { std.sys.Fs.remove(stage) ?? () }
+    std.sys.Fs.write_all(fd,bytes)?
+    std.sys.Fs.sync(fd,.Stable)?
+    std.sys.Fs.rename(stage,path(k,account))?
+}
+
+priv fn native_set(account: str, bytes: [u8]) -> bool needs { Security } fails { Error } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(account) catch { _ => fail .Invalid }
+        return Security.set(name,bytes) == 0
+    }
+}
+
+pub fn Keychain.set_strict(k: Keychain, account: str, bytes: [u8]) needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    if k.store == .File { file_set(k,account,bytes)? }
+    else if !native_set(account,bytes)? { fail Error.Unavailable }
+}
+
+pub fn Keychain.set(k: Keychain, account: str, bytes: [u8]) -> Store needs { Security,std.sys.Fs,std.sys.Random } fails { Error,std.sys.IoError } {
+    if k.store == .Mac && native_set(account,bytes)? {
+        std.sys.Fs.remove(path(k,account)) ?? ()
+        return .Mac
+    }
+    file_set(k,account,bytes)?
+    .File
+}
+
+priv fn native_get(account: str) -> Option<Vec<u8>> needs { Security } fails { Error } {
+    let out = Vec.zeroed_u8(65536)
+    errdefer out.zeroize()
+    let n: u64 = 0
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(account) catch { _ => fail .Invalid }
+        let code = Security.get(name,mut out,mut n)
+        if code == -25300 { return .None }
+        if code != 0 { fail .Unavailable }
+    }
+    out.truncate_zeroize(n)
+    std.bytes.validate_utf8(out) catch { _ => fail .Invalid }
+    .Some(move out)
+}
+
+priv fn file_get(k: Keychain, account: str) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Error,std.sys.IoError } {
+    let p = path(k,account)
+    if !std.sys.Fs.exists(p)? { return .None }
+    let fd = std.sys.Fs.open(p,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let data = std.bytes.Bytes.with_capacity(65537)
+    defer data.zeroize()
+    let n = std.sys.Fs.read_at(fd,0,65537,mut data)?
+    if n > 65536 { fail Error.Invalid }
+    std.bytes.validate_utf8(data) catch { _ => fail Error.Invalid }
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.trim_ascii(data))
+    .Some(move out)
+}
+
+pub fn Keychain.get_strict(k: Keychain, account: str) -> Option<Vec<u8>> needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    if k.store == .File { return file_get(k,account)? }
+    native_get(account)?
+}
+
+pub fn Keychain.get(k: Keychain, account: str) -> Option<Vec<u8>> needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    if k.store == .Mac {
+        let found = native_get(account) ?? .None
+        if found is .Some(_) { return move found }
+    }
+    file_get(k,account)?
+}
+
+priv fn native_delete(account: str) needs { Security } fails { Error } {
+    provide { std.mem.Arena } {
+        let name = std.ffi.CStr.from_str(account) catch { _ => fail .Invalid }
+        let code = Security.delete(name)
+        if code != 0 && code != -25300 { fail .Unavailable }
+    }
+}
+
+pub fn Keychain.delete(k: Keychain, account: str) needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    if k.store == .Mac { native_delete(account)? }
+    std.sys.Fs.remove(path(k,account)) catch { e => if e.kind != .NotFound { fail e } }
+}
+
+priv fn native_accounts(k: Keychain) -> Vec<str> needs { Security } fails { Error } {
+    if k.store == .File { return [] }
+    let bytes = Vec.zeroed_u8(1048576)
+    let n: u64 = 0
+    let code = Security.names(mut bytes,mut n)
+    if code == -25300 { return [] }
+    if code != 0 { fail .Unavailable }
+    let names: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..n {
+        if bytes[i] == 0 {
+            names.push(std.bytes.to_str(bytes[start..i]) catch { _ => fail .Invalid })
+            start = i+1
+        }
+    }
+    move names
+}
+
+pub fn Keychain.accounts(k: Keychain) -> Vec<str> needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let names = native_accounts(k)?
+    if std.sys.Fs.exists(k.dir)? {
+        for entry in std.sys.Fs.list(k.dir)? {
+            let name = entry.name
+            if name.ends_with(".secret") { names.push(name[0..name.len()-7].clone()) }
+        }
+    }
+    names.sort()
+    names.dedup()
+    move names
+}
+
+pub fn Keychain.forget_all(k: Keychain) -> u64 needs { Security,std.sys.Fs } fails { Error,std.sys.IoError } {
+    let count = k.accounts()?.len()
+    for account in native_accounts(k)? { native_delete(account)? }
+    if std.sys.Fs.exists(k.dir)? { std.sys.Fs.remove_tree(k.dir)? }
+    count
+}
