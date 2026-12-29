@@ -13,6 +13,7 @@ pub struct Preferences {
     disconnecting: bool = false
     slack: Option<DirectoryPage> = .None
     providers: Vec<ftll.protocol.provider.Provider> = []
+    login_generation: u64 = 0
     login: LoginForm = LoginForm {}
     catalog: CatalogEdit = CatalogEdit {}
     fleet: FleetPreferences = FleetPreferences {}
@@ -118,6 +119,8 @@ pub enum PreferenceAction {
     Browse(ftll.protocol.settings.SlackList, str)
     CloseDirectory
     Reach(ftll.protocol.machine.Reach)
+    CopyLogin(bool)
+    BrowserLogin
     LoginFlow(LoginAction)
     Catalog(CatalogAction)
     Diagnose(ftll.protocol.MachineId)
@@ -227,6 +230,14 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
 }
 
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
+    if action is .CopyLogin(code) {
+        if app.preferences.login.listing && app.preferences.remote.live && app.preferences.login.wait is .Some(flow) {
+            if code { app.clipboard = flow.code.clone() }
+            else if flow.url.starts_with("https://") { app.clipboard = .Some(flow.url.clone()) }
+        }
+        return
+    }
+    if action is .BrowserLogin { open_login_page(mut app); return }
     let p = std.mem.replace(mut app.preferences, Preferences {})
     let before = p.device.rev
     if p.login.listing && (action is .Page || action is .Directory || action is .Search || action is .Open) {
@@ -251,6 +262,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Browse(list, cursor) => read_directory(mut p, list, move cursor)
         .CloseDirectory => { p.slack = .None; let _ = p.remote.latest.remove("slack") }
         .Reach(reach) => load_network(mut p, .Some(reach))
+        .CopyLogin(_) | .BrowserLogin => ()
         .LoginFlow(event) => login_update(mut p, move event)
         .Catalog(event) => catalog_update(mut p, move event)
         .Diagnose(machine) => diagnose(mut p, move machine)

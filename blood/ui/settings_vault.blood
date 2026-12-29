@@ -60,7 +60,7 @@ priv fn clear_vault(mut editor: VaultEditor) {
 
 priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
     if p.remote.live {
-        if request is .Account(command) && (command is .Rename || command is .SetMachines || command is .Activate || command is .Remove || command is .Import) {
+        if request is .Account(command) && (command is .Rename || command is .SetMachines || command is .Activate || command is .Remove) {
             if p.remote.changing_account { p.error = "Wait for the previous account change."; return }
             p.remote.changing_account = true
             p.remote.queue(.Account(command.clone()), .ChangeAccount)
@@ -74,7 +74,7 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
             p.error = ""
             return
         }
-        if request is .Account(.AddKey) || request is .Account(.AddEndpoint) {
+        if request is .Account(.Import) || request is .Account(.AddKey) || request is .Account(.AddEndpoint) {
             if move request is .Account(command) { submit_sensitive(mut p, .Account(move command), .ChangeAccount) }
             return
         }
@@ -238,6 +238,11 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 p.vault.bytes.zeroize()
                 p.vault.ends.clear()
                 let request: PreferenceRequest = .Provider(.SignInCode { machine: .Some(flow.machine.clone()), provider: flow.provider.clone(), attempt: flow.attempt.clone(), code: move code })
+                if p.remote.live {
+                    let generation = p.login_generation
+                    if move request is .Provider(cmd) { submit_sensitive(mut p, .Provider(move cmd), .Login(generation)) }
+                    return
+                }
                 let result = try Client.preferences(request, p)
                 match move request { .Provider(.SignInCode { code, .. }) => code.zeroize(), _ => () }
                 if result is .Ok(reply) { sign_in_result(mut p, reply.clone()) }

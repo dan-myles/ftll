@@ -18,6 +18,8 @@ pub enum SettingsAwait {
     Diagnose(ftll.protocol.MachineId)
     Accounts
     ChangeAccount
+    Login(u64)
+    CancelLogin
     ChangeSecret
     Policy(str, Option<u64>)
     Local(ftll.protocol.MachineId)
@@ -139,6 +141,22 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     let .Some(asked) = app.preferences.remote.pending.remove(id) else { return }
     let sensitive = id == app.preferences.host.sensitive_id
     if sensitive { app.preferences.host.sensitive_id = 0 }
+    if asked is .CancelLogin { return }
+    if asked is .Login(generation) {
+        if generation != app.preferences.login_generation { return }
+        app.preferences.login.busy = false
+        if input is .Failed {
+            if app.preferences.login.wait is .Some(flow) && flow.paste == .Some(true) {
+                clear_vault(mut app.preferences.vault)
+                app.preferences.vault.open = true
+                app.preferences.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.provider.MAX_CODE)
+            }
+            app.preferences.error = "Could not confirm sign-in. Try again."
+            return
+        }
+        if input is .Reply(_, result) { login_answer(mut app.preferences, result); send_settings(mut app) }
+        return
+    }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
     if asked is .Update || asked is .UpdateLogs { app.preferences.services.pending_update = false }

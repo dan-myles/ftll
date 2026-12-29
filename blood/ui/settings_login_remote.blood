@@ -1,0 +1,92 @@
+namespace ftll.ui
+
+// Login generation outlives the sheet. Dismissing a challenge invalidates
+// callbacks even when the next attempt uses the same provider and method.
+priv fn forget_login(mut p: Preferences) {
+    p.login_generation += 1
+    if std.mem.replace(mut p.login.wait, .None) is .Some(flow) {
+        flow.attempt.zeroize()
+        flow.url.zeroize()
+        flow.instructions.zeroize()
+        if move flow.code is .Some(code) { code.zeroize() }
+    }
+    p.login.busy = false
+}
+
+priv fn login_ready(mut p: Preferences, flow: ftll.protocol.provider.SignIn) {
+    if p.login.provider != flow.provider || flow.attempt.is_empty() || flow.machine.value.is_empty() {
+        p.error = "Unexpected sign-in request."
+        return
+    }
+    p.login.result = ""
+    p.login.wait = .Some(flow.clone())
+    if flow.paste == .Some(true) {
+        clear_vault(mut p.vault)
+        p.vault.open = true
+        p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.provider.MAX_CODE)
+    } else { wait_login(mut p) }
+}
+
+priv fn wait_login(mut p: Preferences) {
+    if p.login.busy { return }
+    let .Some(flow) = p.login.wait else { return }
+    let command: ftll.protocol.provider.Command = .SignInWait { machine: .Some(flow.machine.clone()), provider: flow.provider.clone(), attempt: flow.attempt.clone() }
+    let generation = p.login_generation
+    submit_sensitive(mut p, .Provider(move command), .Login(generation))
+}
+
+priv fn login_answer(mut p: Preferences, reply: ftll.protocol.Reply) {
+    p.login.busy = false
+    if !p.login.listing { return }
+    if reply is .Provider(.SignIn { sign_in }) && p.login.wait.is_none() {
+        login_ready(mut p, sign_in)
+        return
+    }
+    if reply is .Provider(.SignInState { state }) && p.login.wait.is_some() {
+        if state is .Pending { wait_login(mut p); return }
+        clear_vault(mut p.vault)
+        forget_login(mut p)
+        p.login.result = match state {
+            .Expired => "This request expired. Try again."
+            .Failed => "Sign-in failed. Try again."
+            .Complete => "Signed in."
+            .Pending => return
+        }
+        p.login.done = state is .Complete
+        if p.login.done {
+            p.remote.queue(.Account(.List), .Accounts)
+            p.remote.queue(.Provider(.List { machine: .None }), .Providers)
+        }
+        return
+    }
+    p.error = "Could not confirm sign-in."
+}
+
+priv fn cancel_login(mut p: Preferences) {
+    // Cancellation can race the long poll. Its reply is independent of the
+    // next sheet. A command that hasn't left this window can be wiped here.
+    if p.host.submission is .Some(call) && call.expect is .Login {
+        if std.mem.replace(mut p.host.submission, .None) is .Some(unsent) { wipe_submission(move unsent.command) }
+    }
+    if p.host.sensitive_id != 0 && p.remote.pending.get_view(p.host.sensitive_id) is .Some(.Login(_)) {
+        p.host.sensitive_id = 0
+    }
+    if p.login.wait is .Some(flow) {
+        let cmd: ftll.protocol.provider.Command = .SignInCancel { machine: .Some(flow.machine.clone()), provider: flow.provider.clone(), attempt: flow.attempt.clone() }
+        p.host.cancel_login.push(move cmd)
+    }
+    forget_login(mut p)
+    p.login = LoginForm {}
+}
+
+priv fn open_login_page(mut app: App) {
+    let .Some(flow) = app.preferences.login.wait else { return }
+    if !app.preferences.local || !app.preferences.login.listing { return }
+    if app.preferences.fleet.home is .Some(id) && id != flow.machine { return }
+    if !flow.url.starts_with("https://") || flow.url.len() <= 8 {
+        app.preferences.error = "The provider did not return a secure sign-in link."
+        return
+    }
+    for c in flow.url.chars() { if control(c) || c == 32 { app.preferences.error = "Invalid sign-in link."; return } }
+    app.url = .Some(flow.url.clone())
+}

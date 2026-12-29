@@ -117,3 +117,38 @@ test "live credential submission is consumed once and never enters the replay qu
         assert take_sensitive(mut app).is_empty()
     }
 }
+
+test "cancelled subscription challenges cannot complete a later sign-in" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        app.preferences.page = .Accounts
+        app.preferences.remote.live = true
+        start_preferences(mut app)
+        login_update(mut app.preferences, .Choose("openai", "device"))
+        login_update(mut app.preferences, .Start)
+        let starts = take_sensitive(mut app)
+        assert starts.len() == 1
+        for start in move starts {
+            wipe_submission(move start.command)
+            settings_receive(mut app, .Reply(start.serial, .Provider(.SignIn { sign_in: example_login("openai", false) })))
+        }
+        let polls = take_sensitive(mut app)
+        assert polls.len() == 1 && app.area_ops.is_empty()
+        login_update(mut app.preferences, .Cancel)
+        let cancellations = take_sensitive(mut app)
+        assert cancellations.len() == 1
+        for cancel in move cancellations {
+            assert cancel.command is .Provider(.SignInCancel)
+            wipe_submission(move cancel.command)
+        }
+        login_update(mut app.preferences, .Choose("openai", "device"))
+        login_update(mut app.preferences, .Start)
+        for poll in move polls {
+            assert poll.command is .Provider(.SignInWait)
+            wipe_submission(move poll.command)
+            settings_receive(mut app, .Reply(poll.serial, .Provider(.SignInState { state: .Complete })))
+        }
+        assert app.preferences.login.busy && !app.preferences.login.done && app.area_ops.is_empty()
+        close_preferences(mut app)
+    }
+}

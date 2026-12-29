@@ -33,6 +33,7 @@ pub struct HostCall {
 }
 
 pub struct PreferenceHost {
+    cancel_login: Vec<ftll.protocol.provider.Command> = []
     submission: Option<SettingsCall> = .None
     sensitive_id: u64 = 0
     active: bool = false
@@ -161,6 +162,9 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
 pub fn close_preferences(mut app: App) {
     clear_vault(mut app.preferences.vault)
     app.preferences.setup.phrase.zeroize()
+    forget_login(mut app.preferences)
+    let cancelled = std.mem.replace(mut app.preferences.host.cancel_login, [])
+    for command in move cancelled { wipe_submission(.Provider(move command)) }
     let calls = std.mem.replace(mut app.preferences.host.calls, [])
     for call in move calls {
         if move call.request is .PairLink(secret) { secret.zeroize() }
