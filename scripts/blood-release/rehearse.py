@@ -47,7 +47,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
-def fleet_build(home, tag, public):
+def test_build(home, tag, public):
     repo = Path(__file__).resolve().parents[2]
     src = home / "src"
     shutil.copytree(repo / "blood", src / "blood")
@@ -75,7 +75,7 @@ def publish(stack, home, dist, tag):
                    cwd=home, check=True, stdout=subprocess.DEVNULL)
     public = (home / "key.pub").read_text().splitlines()[-1]
     if dist is None:
-        dist = fleet_build(home, tag, public)
+        dist = test_build(home, tag, public)
     files = {ASSET: dist / ASSET}
     for name in ("FTLL-macos-arm64.zip", "install.sh", "ftll-x86_64-unknown-linux-gnu.tar.gz",
                  "ftll-aarch64-unknown-linux-gnu.tar.gz"):
@@ -144,15 +144,87 @@ def stop_restarted(home):
                 pass
 
 
+def service_update(stack, home, args, server, public, env):
+    src = test_build(home, "v98.0.0", public)
+    exe = home / "ftll"
+    shutil.copy2(src / "ftll", exe)
+    label = "dev.ftll.rehearsal." + secrets.token_hex(8)
+    data = home / "data/commander"
+    env.pop("FTLL_UPDATE_PUBKEY")
+    env.pop("FTLL_UPDATE_ROLLBACK_SECS")
+
+    def cli(*command, expected=0):
+        result = subprocess.run([src / "ftll", *command], cwd=home, env=env, capture_output=True,
+                                text=True, timeout=180)
+        if result.returncode != expected:
+            raise RuntimeError(f"{command[0]} failed with status {result.returncode}: {result.stderr[:300]}")
+        return result.stdout + result.stderr
+
+    def uninstall():
+        cli("service", "uninstall", "--label", label)
+        if (home / f"Library/LaunchAgents/{label}.plist").exists():
+            raise RuntimeError("Service file remained after uninstall")
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    stack.callback(uninstall)
+    cli("service", "install", "--label", label, "--binary", str(exe), "--role", "up", "--data-dir", str(data.parent),
+        "--", "--name", "worker", "--no-opencode", "--port", str(port),
+        "--listen", "loopback", "--transport", "tcp", "--relay", "off")
+    ready = data / "update-ready"
+    pid = ready.read_text().strip()
+    client, stream, machine, version = connect(stack, port, data)
+    if version != "98.0.0":
+        raise RuntimeError("Wrong starting version")
+    project = wire["project_check"](client, stream, home, machine)
+    wire["wait_for_mirror"](client, stream, 8, "project", project)
+    channel = "nightly" if "-" in args.tag else "stable"
+    server.visible = True
+    options = ["update", "--label", label, "--channel", channel]
+    if channel == "nightly" and args.tag[1:] in cli("update", "--channel", "stable", "--check"):
+        raise RuntimeError("Stable offered a nightly")
+    if args.tag[1:] not in cli(*options, "--check") or ready.read_text().strip() != pid:
+        raise RuntimeError("Checking a release changed the service or missed the candidate")
+    signature = server.files["/SHA256SUMS.minisig"]
+    original = signature.read_bytes()
+    signature.write_bytes(b"invalid")
+    try:
+        refusal = cli(*options, expected=1)
+        if "verify" not in refusal or ready.read_text().strip() != pid or (home / "ftll.prev").exists():
+            raise RuntimeError("Invalid signature reached the service swap")
+    finally:
+        signature.write_bytes(original)
+    rollback = args.expect == "rollback"
+    print("Signed service update requested", flush=True)
+    output = cli(*options, expected=1 if rollback else 0)
+    if rollback and "the old one is back" not in output:
+        raise RuntimeError("The failed service update did not report rollback")
+    if rollback:
+        log = (data.parent / "logs" / f"{label}.log").read_text(errors="replace")
+        if "Rehearsal stopped before readiness" not in log:
+            raise RuntimeError("Service failed before the intended recovery checkpoint")
+    new_pid = ready.read_text().strip()
+    if new_pid == pid or f"pid {new_pid}" not in cli("service", "status", "--label", label):
+        raise RuntimeError("Ready marker disagrees with launchd after handover")
+    client, stream, current, running = connect(stack, port, data)
+    if current != machine or running != (version if rollback else args.tag[1:]):
+        raise RuntimeError("Wrong machine or release after service update")
+    wire["wait_for_mirror"](client, stream, 9, "project", project)
+    print("Verified launchd PID, machine, project and", args.expect, flush=True)
+
+
 def run(args):
     with ExitStack() as stack:
         home = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
         server, api, public = publish(stack, home, None if args.fleet else args.dist.resolve(), args.tag)
         exe = home / "ftll"
-        shutil.copy2(args.rust, exe)
         data = home / "data/commander"
         env = dict(HOME=str(home), PATH="/usr/bin:/bin", FTLL_KEYCHAIN="file", FTLL_DATA_DIR=str(data.parent),
                    FTLL_UPDATE_SOURCE=api, FTLL_UPDATE_PUBKEY=public, FTLL_UPDATE_ROLLBACK_SECS="20")
+        if args.service:
+            return service_update(stack, home, args, server, public, env)
+        shutil.copy2(args.rust, exe)
         if args.app:
             bundle = home / "FTLL.app"
             macos = bundle / "Contents/MacOS"
@@ -363,6 +435,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--fleet", action="store_true")
     mode.add_argument("--app", action="store_true")
+    mode.add_argument("--service", action="store_true")
     parser.add_argument("--expect", choices=["updated", "rollback"], default="updated")
     opts = parser.parse_args()
     if opts.fleet != (opts.dist is None) or (opts.fleet and opts.expect == "rollback"):

@@ -29,6 +29,8 @@ python3 scripts/blood-release/rehearse.py "$rust" "$dir/good"
 scripts/blood-release/fail-start.sh "$dir/broken"
 python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --expect rollback
 python3 scripts/blood-release/rehearse.py "$rust" --fleet
+python3 scripts/blood-release/rehearse.py "$rust" "$dir/good" --service
+python3 scripts/blood-release/rehearse.py "$rust" "$dir/broken" --service --expect rollback
 ```
 
 For a nightly, pass the same tag to build.sh, install-test.sh and
@@ -47,6 +49,14 @@ fleet build compiles the disposable public key into a temporary source copy.
 After one satellite returns on Blood, the check stops the Construct, ages the
 rollout history seven days and reconnects the second satellite after restart.
 
+The --service runs install a temporary launchd job under a random label
+and remove it on exit. They compile Blood 98.0.0 with a disposable public key
+and use that build to manage a separate copy of the service executable.
+They check that --check leaves the PID alone, reject an invalid signature,
+then install the signed release. The new ready PID must match launchd and
+the original machine and project must come back on the expected version.
+For a nightly, the stable check must also ignore the candidate.
+
 ## Rollback limits
 
 The successful run creates another thread in Blood, stops it and restores the
@@ -58,9 +68,10 @@ external work. The test checks the account ID and sealed bytes. It never uses a 
 Keep a consistent pre-upgrade backup of each stopped machine before a cutover.
 Restoring it would discard subsequent local changes.
 
-The manual rehearsal does not install a login service. The Blood CLI still
-uses UpdateHost.Disabled at the time of this rehearsal. Verify a second
-signed update under the real service before switching the publishing workflows.
+The launchd rehearsal invokes ftll update explicitly. The Construct still
+uses UpdateHost.Disabled in the CLI at the time of this rehearsal. Verify
+an unattended Blood-to-Blood update before switching publishing workflows.
+The Linux jobs test clean installs without a systemd user service.
 
 ## Dependency audit
 
