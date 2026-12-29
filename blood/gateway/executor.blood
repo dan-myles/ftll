@@ -5,7 +5,7 @@ priv fn executor_error() -> ftll.construct.Rejected {
 }
 
 priv fn configured(db: ftll.store.Db) -> ftll.protocol.executor.Mode needs { ftll.store.Sqlite } fails { ftll.construct.Rejected } {
-    let stored = db.optional("SELECT mode FROM executor_settings WHERE id=1",[]) catch { _ => fail failed() }
+    let stored = db.optional("SELECT mode FROM executor_settings WHERE id=1 AND mode IS NOT NULL",[]) catch { _ => fail failed() }
     let .Some(raw) = stored else { return .Managed }
     let mode = std.json.decode<ftll.protocol.executor.Mode>(raw) catch { _ => fail failed() }
     mode.validate() catch { _ => fail failed() }
@@ -55,12 +55,11 @@ priv fn credential(db: ftll.store.Db, dir: str, mode: ftll.protocol.executor.Mod
         .Off | .Attach { key: .None, .. } => return ""
         .Cloud { key } | .Attach { key: .Some(key), .. } => key.clone()
         .Managed => {
-            let path = "$dir/executor/data/keys.json"
-            let meta = std.sys.Fs.stat(path) catch { _ => fail executor_error() }
-            if meta.kind != .File || meta.len > 65536 { fail executor_error() }
-            let raw = std.sys.Fs.read(path) catch { _ => fail executor_error() }
+            let port = db.integer("SELECT port FROM executor_settings WHERE id=1",[]) catch { _ => fail executor_error() }
+            listener_owner(dir,port)?
+            let raw = managed_file("$dir/executor/data/keys.json")?
             defer raw.zeroize()
-            let keys = std.json.decode_bytes<ManagedKeys>(raw) catch { _ => fail executor_error() }
+            let keys = std.json.decode_bytes<ManagedKeys>(raw.view_of()) catch { _ => fail executor_error() }
             if keys.key.is_empty() { fail executor_error() }
             return move keys.key
         }

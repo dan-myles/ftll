@@ -8,7 +8,7 @@ Use Scan.secret only for the named secret, then wipe it.
 
 | Rust loadout/import.rs | Blood | Remaining |
 | --- | --- | --- |
-| Source discovery, JSONC and TOML | sources.blood | host registration |
+| Source discovery, JSONC and TOML | sources.blood | registered in ftll.cli |
 | MCP references and secret detection | servers.blood | migration of tokens in command arguments or URLs is refused |
 | Markdown agents, rules and skills | files.blood, scan.blood | file symlinks skipped, size display in bytes |
 | Apply | setup.blood provides ftll.setup.Import | CLI sink integration and metadata-only scan cache |

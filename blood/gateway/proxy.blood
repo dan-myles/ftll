@@ -118,6 +118,10 @@ priv fn proxy(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.sto
 
 pub fn serve_executor(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, dir: str, move work: ftll.construct.Work, link: Option<view ftll.construct.Live>)
     -> str needs { Host,Network } fails { ftll.construct.Rejected } {
+    if work is .Job { name: "executor_watch" } {
+        if binary(dir).is_some() { start(state,dir)? }
+        return ""
+    }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail failed() }
     defer ftll.store.close(move db)
     match move work {

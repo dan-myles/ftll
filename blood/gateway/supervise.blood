@@ -2,14 +2,16 @@ namespace ftll.gateway
 
 pub linear struct Runtime {
     priv process: Option<std.sys.IoChild>
+    priv next: u64 = 0
+    priv delay: u64 = 0
 }
 
 pub fn runtime() -> std.sync.Shared<std.sync.Mutex<Runtime>> { std.sync.Shared.new_mutex(Runtime { process: .None }) }
 
 pub fn close(move runtime: std.sync.Shared<std.sync.Mutex<Runtime>>) needs { std.sys.Process } {
     std.sync.Shared.release_mutex_with(move runtime) { move state =>
-        let Runtime { process } = move state
-        if move process is .Some(child) { std.sys.IoChild.abort(move child) }
+        let Runtime { process, .. } = move state
+        if move process is .Some(child) { terminate(move child) }
     }
 }
 
@@ -62,9 +64,58 @@ priv fn managed_port(db: ftll.store.Db) -> u16 needs { ftll.store.Sqlite,std.sys
     port
 }
 
+priv fn terminate(move child: std.sys.IoChild) needs { std.sys.Process } {
+    if (try child.try_wait()) is .Ok(.None) && child.pid() > 1 {
+        std.sys.Process.kill(child.pid().to_u64(),15) ?? ()
+        // abort closes the reaped handle and kills the group only if still live.
+        let _ = child.wait_within(5000000000) ?? .None
+    }
+    std.sys.IoChild.abort(move child)
+}
+
+@derive(std.Json)
+priv struct Server { pid: u32, url: str }
+
+priv fn managed_file(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow) catch { _ => fail executor_error() }
+    defer std.sys.Fs.close_quiet(move fd)
+    let meta = std.sys.Fs.stat_fd(fd) catch { _ => fail executor_error() }
+    if meta.kind != .File || meta.len > 65536 { fail executor_error() }
+    let raw = std.bytes.Bytes.new()
+    errdefer raw.zeroize()
+    let n = std.sys.Fs.read_at(fd,0,65537,mut raw) catch { _ => fail executor_error() }
+    if n != meta.len { fail executor_error() }
+    move raw
+}
+
+// A PID in a data file alone cannot authorize sending the managed key.
+// Check the executable and the exact loopback listener before every use.
+priv fn listener_owner(dir: str, port: i64) needs { Host } fails { ftll.construct.Rejected } {
+    let raw = managed_file("$dir/executor/data/server.json")?
+    defer raw.zeroize()
+    let server = std.json.decode_bytes<Server>(raw.view_of()) catch { _ => fail executor_error() }
+    let pid = server.pid
+    if pid <= 1 || server.url != "http://127.0.0.1:$port" { fail executor_error() }
+    let .Some(program) = binary(dir) else { fail executor_error() }
+    let cmd = std.sys.command("/bin/ps")
+    cmd.args = ["-p","$pid","-o","comm="]
+    let info = std.sys.Process.run(cmd) catch { _ => fail executor_error() }
+    let current = std.sys.Fs.stat(info.stdout.trim()) catch { _ => fail executor_error() }
+    let expected = std.sys.Fs.stat(program) catch { _ => fail executor_error() }
+    if current.inode == 0 || current.inode != expected.inode || current.dev != expected.dev { fail executor_error() }
+    let probe = std.sys.command("/usr/sbin/lsof")
+    probe.args = ["-nP","-a","-p","$pid","-iTCP:$port","-sTCP:LISTEN","-Fn"]
+    let result = std.sys.Process.run(probe) catch { _ => fail executor_error() }
+    if !result.stdout.contains("\nn127.0.0.1:$port\n") { fail executor_error() }
+}
+
 priv fn stop(state: view std.sync.Shared<std.sync.Mutex<Runtime>>) needs { std.sys.Process } {
-    let previous = std.sync.Shared.with_mutex(state) { mut runtime => runtime.process.take() }
-    if move previous is .Some(child) { std.sys.IoChild.abort(move child) }
+    let previous = std.sync.Shared.with_mutex(state) { mut runtime =>
+        runtime.next = 0
+        runtime.delay = 0
+        runtime.process.take()
+    }
+    if move previous is .Some(child) { terminate(move child) }
 }
 
 priv fn ensure(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.store.Db, dir: str)
@@ -78,7 +129,26 @@ priv fn ensure(state: view std.sync.Shared<std.sync.Mutex<Runtime>>, db: ftll.st
         }
         std.sys.IoChild.abort(move existing)
     }
+    let now = std.sys.Clock.now()
+    let due = std.sync.Shared.with_mutex(state) { mut runtime =>
+        if now < runtime.next { false } else {
+            if now > runtime.next+60000000000 { runtime.delay = 0 }
+            runtime.delay = std.num.min(60000000000,std.num.max(2000000000,runtime.delay*2))
+            runtime.next = now+runtime.delay
+            true
+        }
+    }
+    if !due { return }
     let port = managed_port(db)?
+    // Reuse a verified survivor. Never signal a process we did not launch.
+    if (try listener_owner(dir,port.to_i64())) is .Ok(_) {
+        let key = credential(db,dir,.Managed)?
+        defer key.zeroize()
+        let _ = whoami(destination(db,.Managed)?,key)?
+        return
+    }
+    let probe = std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{}) catch { _ => fail executor_error() }
+    std.sys.Net.close_quiet(move probe)
     let env = prepare(dir)?
     env.push("EXECUTOR_PORT=$port")
     env.push("EXECUTOR_DATA_DIR=$dir/executor/data")

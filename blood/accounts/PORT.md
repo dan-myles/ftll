@@ -15,7 +15,8 @@ Consume each snapshot with clear_push. Never save a snapshot or capture to retry
 | usage.rs | uplink.blood | requests are sequential within the time limit |
 
 An unsolicited login is refused, including a pending login lost on restart.
-Identity, version and scope are checked before accepting a refresh. A failed
-satellite operation returns a generic error, never the provider's message.
+Identity, version and scope are checked before accepting a refresh. The command confirms the saved edit. Delivery is asynchronous and the
+account list shows pending machines. An offline machine can keep a copy
+until it reconnects. Provider failures return generic errors.
 The reference CLI signed in through provider.blood on two Blood satellites with local OpenCode stand-ins. Both converged after different refreshes at one version. Real provider sign-in,
 end-to-end erasure of decoder copies and crash reporting remain unverified.
