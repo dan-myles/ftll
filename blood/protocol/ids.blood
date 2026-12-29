@@ -1,0 +1,50 @@
+namespace ftll.protocol
+
+pub fn is_plain(text: str) -> bool {
+    for b in text.chars() {
+        if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+            || b == '.' || b == '_' || b == '-') { return false }
+    }
+    true
+}
+
+@derive(Copy, Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct Seq { pub value: u64 }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct MachineId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct LogId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct ProjectId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct ThreadId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct RunId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct TurnItemId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct ApprovalId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct QueuedId { pub value: str }
+
+@derive(Eq, Hash, Ord, std.Json)
+@std.Json(transparent)
+pub struct RequestId { pub value: str }
+

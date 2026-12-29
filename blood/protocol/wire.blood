@@ -1,0 +1,23 @@
+namespace ftll.protocol
+
+pub fn encode<T: std.Json>(message: T) -> str {
+    let line = std.json.encode(message)
+    line.push("\n")
+    line
+}
+
+pub fn encoded_len<T: std.Json>(message: T) -> u64 {
+    std.json.encode(message).len()
+}
+
+pub fn decode<T: std.Json>(line: str) -> T fails { std.json.Bad } {
+    std.json.decode<T>(line)?
+}
+
+test "ids are scalar JSON on a single line" {
+    let id = ThreadId { value: "t" }
+    let line = encode(id)
+    assert(line == "\"t\"\n")
+    assert(encoded_len(id) == 3)
+    assert(decode<ThreadId>(line)? == id)
+}
