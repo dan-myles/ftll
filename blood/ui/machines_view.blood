@@ -1,5 +1,17 @@
 namespace ftll.ui
 
+// Automatic placement does not report its destination until the thread opens.
+priv fn preparing_checkout(app: App) -> Option<(ftll.protocol.MachineId, str)> {
+    let .Some((serial, project, .Some(target))) = app.side.place_request else { return .None }
+    if app.side.opening != .Some(serial) || app.connection == "Disconnected" { return .None }
+    let .Some(i) = app.side.list.project_index.lookup(project) else { return .None }
+    let p = app.side.list.projects[i]
+    let .Some(repo) = p.repo else { return .None }
+    if !can_copy_project(p) || !thread_host_issue(app,target).is_empty() { return .None }
+    for c in p.checkouts { if c.machine == target { return .None } }
+    .Some((target.clone(),repo.short()))
+}
+
 pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if place == .Panel { machine_panel(app,mut v); return }
     if place == .Sheet { machine_review(app,mut v); return }
@@ -16,6 +28,13 @@ pub fn machines_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             if s.fleet is .Some(f) && f.admin { machine_button(mut v, t, "pair", "Pair a machine", .Page(.Pair)) }
         }
         ftll.design.rule(mut v, t, "top")
+        if preparing_checkout(app) is .Some((target,repo)) {
+            let name = side_machine_name(app,.Some(target.clone()))
+            v.row("preparing-checkout",ui.Box { min_h: ftll.design.SIZE_BAR, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X5,0.0) }) { mut v =>
+                ftll.design.mark(mut v,t,"status",.Running)
+                ftll.design.label(mut v,t,"message","Preparing $repo on $name",ftll.design.TEXT_UI,t.ink2)
+            }
+        }
         v.row("nav", ui.Box { align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X4, ftll.design.SPACE_X2) }) { mut v =>
             ftll.design.tabs(mut v, t, "tabs", tabs, current) { i => .Machines(.Page(pages[i])) }
             v.spacer("space", .Fill, .Hug)
@@ -182,6 +201,12 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
 priv fn machine_health(app: App, entry: ftll.protocol.machine.FleetMachine, mut v: ui.View<Msg>) {
     let t = app.theme
     let m = entry.machine
+    if preparing_checkout(app) is .Some((target,repo)) && m.id == target {
+        v.row("preparing",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.mark(mut v,t,"status",.Running)
+            ftll.design.label(mut v,t,"message","Preparing $repo",ftll.design.TEXT_UI,t.ink)
+        }
+    }
     if m.status == .Offline {
         let age = if m.last_seen > 0 && app.now_ms >= m.last_seen { "Last seen ${(app.now_ms-m.last_seen)/60000} min ago. " } else { "" }
         ftll.design.paragraph(mut v, t, "offline", "${age}Check the agent and its network connection.", t.ink3, ftll.design.TEXT_UI)
