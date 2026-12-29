@@ -126,7 +126,9 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
     let t = app.theme
     let c = app.construct
     let width = (chat.w - 108.0).max(40.0)
-    let frame = ui.Insets { left: chat.x + 52.0, top: chat.y + 60.0 }
+    let pending = !ftll.canvas.has_choices(c.session.state) && !c.session.state.queue.is_empty()
+    let top = if pending { (chat.h - 700.0).clamp(0.0,20.0) } else { 0.0 }
+    let frame = ui.Insets { left: chat.x + 52.0, top: chat.y + 60.0 + top }
     v.col("position", ui.Box { pad: frame, w: .Hug }) { mut v =>
         v.col("conversation", ui.Box { w: .Fixed(chat.w - 52.0), h: .Fixed((chat.h - 84.0).max(100.0)), gap: 12.0, justify: .Center }) { mut v =>
             if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
@@ -157,7 +159,7 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                     composer(app, mut v)
                     ftll.design.button(mut v, t, "compact", t.word("Hide controls"), .Construct(.Tools))
                 } else {
-                    let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
+                    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
                     v.row("composer", ui.Box { h: .Fixed(10.0 + app.prompt_editor.height), align: .Center, pad: ui.Insets { left: 10.0, right: 16.0 }, gap: 8.0, style }) { mut v =>
                         let field = v.scope_id().child("editor").child("draft")
                         icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
@@ -173,7 +175,7 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                 }
                 ftll.canvas.confirms(mut v, t, c.session.state, width, canvas_message)
             }
-            if !ftll.canvas.has_choices(c.session.state) && !c.session.state.queue.is_empty() {
+            if pending {
                 construct_pending(app, mut v, c.session.state.queue[0])
             }
         }
@@ -315,7 +317,7 @@ priv fn construct_history(app: App, mut v: ui.View<Msg>, height: f32) {
         v.col("bylines", ui.Box { w: .Fixed(56.0), h: .Fill }) { mut v =>
             let cursor: f32 = 0.0
             for i in first..=last {
-                let y = ui.engine.points(t.heights.top(i) - t.scroll) + if !t.messages[i].blocks.is_empty() && t.messages[i].blocks[0].kind == .User { (ui.engine.points(t.messages[i].heights.total()) - 40.0) * 0.5 } else { 0.0 }
+                let y = ui.engine.points(t.heights.top(i) - t.scroll) + if !t.messages[i].blocks.is_empty() && t.messages[i].blocks[0].kind == .User { (t.messages[i].blocks[0].layout.height - 40.0) * 0.5 } else { 0.0 }
                 if y < cursor || t.messages[i].blocks.is_empty() { continue }
                 v.spacer("gap-$i", .Hug, .Fixed(y - cursor))
                 v.col_ix(i, ui.Box { w: .Fixed(44.0), h: .Fixed(40.0), align: .Center, justify: .Center }) { mut v =>
@@ -335,7 +337,13 @@ priv fn construct_pending(app: App, mut v: ui.View<Msg>, e: ftll.protocol.QueueE
     v.row("pending", ui.Box { gap: 16.0, pad: ui.Insets { top: 24.0 } }) { mut v =>
         v.rect("signal", ui.Box { w: .Fixed(2.0), h: .Fixed(172.0), style: v.style(ui.Style { bg: .Some(t.signal) }) })
         v.col("choices", ui.Box { gap: 12.0 }) { mut v =>
-            ftll.design.label(mut v, t, "title", e.title, ftll.design.FONT_LABEL, t.signal)
+            v.row("heading",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.text_box("title",e.title,.Fill,.Hug,v.style(ui.Style { color: .Some(t.signal),font: t.font(ftll.design.FONT_LABEL) }))
+                if e.project is .Some(project) && e.machine is .Some(machine) {
+                    let name = if app.side.list.project_index.lookup(project) is .Some(i) { app.side.list.projects[i].name.clone() } else { project.value.clone() }
+                    ftll.design.label(mut v,t,"location","$name · ${machine.value}",ftll.design.TEXT_TURN_META,t.ink2)
+                }
+            }
             ftll.design.paragraph(mut v, t, "detail", e.detail, t.ink, ftll.design.FONT_SUBHEAD)
             if e.kind == .Question && e.secret_name.is_none() && e.approval.is_none() && e.push_hooks.is_none()
                 && !(e.in_thread ?? false) && !app.construct.pending.contains(e.key) {

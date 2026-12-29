@@ -237,6 +237,19 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
         item(mut app, .UserMessage { text: "Show the desk lamp from the side.", attachments: [] })
         return .Some(move app)
     }
+    app.now_ms = SAMPLE_TIME
+    side_location_scene(mut app,"projects")
+    app.status = match name {
+        "visual-chart" => "Build time", "visual-totals" => "Run totals", "visual-html" => "Release checks",
+        "visual-diagram" | "visual-expanded" => "Visual flow", _ => "Build time",
+    }
+    app.model = "Big Pickle"
+    app.side.list.working = false
+    for i in 0..app.side.list.rows.len() {
+        app.side.list.rows[i].data.status = .Idle
+        if app.side.list.rows[i].data.id == app.thread { app.side.list.rows[i].data.title = app.status.clone() }
+    }
+    app.side.list.layout()
     if name == "visual-html" || name == "visual-diagram" || name == "visual-expanded" { return .Some(move app) }
     if name == "visual-totals" {
         let days: Vec<str> = []
@@ -247,7 +260,7 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
                 ftll.chart.Series { name: "Failed", values: [.Some(n.to_f64()) for n in [0u64,1,0,0,1,0,0,1,0,0,0,0,0,0,1]] }
             ] }
         item(mut app, .UserMessage { text: "Show me the run totals.", attachments: [] })
-        let chart = ftll.protocol.VisualSource.Chart { title: "Run totals", spec: std.json.encode(spec) }
+        let chart = ftll.protocol.VisualSource.Chart { title: "Completed runs", spec: std.json.encode(spec) }
         item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(chart) })
         return .Some(move app)
     }
@@ -269,7 +282,8 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
                 ftll.chart.Series { name: "p50", values: [.Some(n) for n in [1.2f64,1.3,1.1,1.4,1.2,1.2,1.3]] }] }
         let line = ftll.protocol.VisualSource.Chart { title: "Frame time while streaming", spec: std.json.encode(trend) }
         item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(line) })
-        item(mut app, .AssistantMessage { text: "Stylo got 13 s faster. The rest held.", streaming: false })
+        item(mut app, .AssistantMessage { text: "Stylo got 13 s faster; the rest held.", streaming: false })
+        reply_footer(mut app.transcript,ftll.protocol.RunId { value: "r1" })
     }
     if name == "visual-failed-source" { visual_update(mut app, .Source(1)) }
     .Some(move app)
@@ -313,7 +327,9 @@ pub fn sample_visual(mut app: App, name: str, move html: str, move bytes: Vec<u8
     entry.png = move bytes
     if name == "visual-expanded" { app.construct.visuals.expanded = .Some(1) }
     app.construct.visuals.rows.insert(1, move entry)
-    if table { item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false }) }
+    if table { item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false })
+        reply_footer(mut app.transcript,ftll.protocol.RunId { value: "r1" })
+    }
     true
 }
 

@@ -188,15 +188,23 @@ priv fn content<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, n: ftll.pr
         "tag" => ftll.design.chip(mut v,t,"tag",first),
         "option" => {
             let title = if chip(n,s.queue) is .Some(ch) { ch.words.trim() != first.trim() } else { true }
-            if title { ftll.design.paragraph(mut v,t,"title",first,ink,ftll.design.FONT_SUBHEAD) }
-            if !second.is_empty() { ftll.design.paragraph(mut v,t,"why",second,if title { t.ink3 } else { t.ink },ftll.design.FONT_UI) }
-            for key in deltas() {
-                if n.props.lookup(key) is .Some(value) {
-                    let text = show_value(value,s.live)
-                    v.row(key,ui.Box { gap: 8.0 }) { mut v =>
-                        let name = match key { "risk" => "Risk","time" => "Time","cost" => "Cost","data" => "Data",_ => key.clone() }
-                        label(mut v,t,"name",name,ftll.design.FONT_UI,t.ink3)
-                        ftll.design.paragraph(mut v,t,"value",text,t.ink,ftll.design.FONT_UI)
+            if title || !second.is_empty() {
+                v.col("summary",ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    if title { ftll.design.paragraph(mut v,t,"title",first,ink,ftll.design.FONT_SUBHEAD) }
+                    if !second.is_empty() { ftll.design.paragraph(mut v,t,"why",second,if title { t.ink3 } else { t.ink },ftll.design.TEXT_UI) }
+                }
+            }
+            v.col("changes",ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                for key in deltas() {
+                    if n.props.lookup(key) is .Some(value) {
+                        let text = show_value(value,s.live)
+                        v.row(key,ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                            let name = match key { "risk" => "Risk","time" => "Time","cost" => "Cost","data" => "Data","waits" => "Waits","load" => "Load",_ => key.clone() }
+                            v.col("key",ui.Box { w: .Fixed(if r.w >= 160.0 { ftll.design.SPACE_X12 } else { 32.0 }) }) { mut v =>
+                                label(mut v,t,"name",name,ftll.design.TEXT_CAPTION,t.ink3)
+                            }
+                            ftll.design.paragraph(mut v,t,"value",text,t.ink,ftll.design.TEXT_UI)
+                        }
                     }
                 }
             }
@@ -356,7 +364,12 @@ pub fn view<M>(mut v: ui.View<M>, t: ftll.design.Theme, s: State, size: ui.Size,
             }
             if n.kind == "rect" || n.kind == "panel" { box.h = .Fixed(r.h) }
             v.col(n.id.as_str(),ui.Box { pad,w: .Hug }) { mut v =>
-                v.col("content",box) { mut v => content(mut v,t,s,n,r,send) }
+                if n.kind == "option" && suggested(n,s) && t.texture != .Off {
+                    v.stack("recommended",ui.Box { w: .Fixed(r.w) }) { mut v =>
+                        v.col("content",box) { mut v => content(mut v,t,s,n,r,send) }
+                        recommendation_band(mut v,t,r.w)
+                    }
+                } else { v.col("content",box) { mut v => content(mut v,t,s,n,r,send) } }
             }
         }
         let pad = ui.Insets { top: 64.0,left: work.x+work.w*0.62,right: 0.0,bottom: 0.0 }
@@ -435,4 +448,22 @@ priv fn projections(s: State) -> Map<str,ftll.protocol.canvas.Node> {
 priv fn suggested(n: ftll.protocol.canvas.Node,s: State) -> bool {
     if chip(n,s.queue) is .Some(ch) { return ch.primary }
     false
+}
+
+// A shallow band above the text leaves the recommendation readable at
+// narrow widths. Cap the mesh independently of the document's coordinates.
+priv fn recommendation_band<M>(mut v: ui.View<M>,t: ftll.design.Theme,width: f32) {
+    let batch: Vec<ui.engine.TriInst> = []
+    let cols = (width/5.0).clamp(0.0,160.0).to_u64()
+    for i in 0..cols {
+        for j in 0..3 {
+            let x = i.to_f32()*5.0+3.0
+            let y = j.to_f32()*5.0+2.0
+            let noise = hash(x,y,3.0)
+            if noise < 0.25+j.to_f32()*0.18 { continue }
+            let ink = ui.Color.mix_srgb(t.palette.sage,t.palette.copper,hash(x,y,7.0))
+            quad(mut batch,Box { x,y,w: 1.6,h: 1.6 },ink.scale_alpha(if t.texture == .Quiet { 0.4 } else { 0.84 }))
+        }
+    }
+    v.col("print",ui.Box.fixed(width,ftll.design.SPACE_X4)) { mut v => v.tris(batch) }
 }

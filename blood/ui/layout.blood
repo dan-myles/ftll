@@ -46,7 +46,7 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false) -> bool needs { ui.WindowHost } {
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, prompt: bool = false) -> bool needs { ui.WindowHost } {
     if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
     if line.kind == .Body {
@@ -95,7 +95,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
             w.advances[i + 1] += shift
         }
     }
-    let bubble = line.kind == .User
+    let bubble = line.kind == .User && !prompt
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
         else if line.call.is_some() || line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
@@ -137,6 +137,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     if line.kind == .CodeHeader && !line.figures.is_empty() && line.figures[0].picture is .Some(p) {
         w.height = figure_height(p,width)
     }
+    if prompt { w.height = content + ftll.design.SPACE_X10 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     w.inset = (w.height - content) / 2.0
     w.paragraph_gap = gap
@@ -213,6 +214,8 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let (i, k, y) = t.locate(cursor)
         if history && i >= t.inherited { break }
         let f = font(theme, t.messages[i].blocks[k])
+        let prompt = construct && t.messages[i].blocks[k].kind == .User
+        if prompt { f = ftll.design.Theme { text_scale: theme.text_scale / 1.4, ..theme.clone() }.font(ftll.design.FONT_LEAD) }
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
         let author = !construct && k == 0 && turn_author(t, i)
@@ -231,7 +234,7 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
             else if k <= t.messages[i].plan.len() && t.messages[i].plan[k - 1] == .Running { f = theme.font(ftll.design.TEXT_UI_STRONG) }
         } else if i > 0 && k == 0 && !t.messages[i - 1].plan.is_empty() { gap += ftll.design.SPACE_X4 }
         let quoted = t.messages[i].quoted_prompt.is_some() && t.messages[i].blocks[k].kind == .Quote
-        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted) {
+        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted, prompt) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
             t.messages[i].heights.set(k, size)
@@ -290,6 +293,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     app.transcript.writing = !app.open_items.is_empty()
     if working { decision = ui.engine.units(ftll.design.SIZE_CONTROL_LG) }
     decision += ui.engine.units(pilot_activity_height(app))
+    if thread_lease(app).is_some() { decision += ui.engine.units(LEASE_HEIGHT) }
     if app.transcript.decision_height != decision {
         app.transcript.decision_height = decision
         changed = true

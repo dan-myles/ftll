@@ -147,3 +147,47 @@ priv fn machine_move_menu(app: App, mut v: ui.View<Msg>) {
         }
     }
 }
+
+priv fn thread_lease(app: App) -> Option<u64> {
+    if app.nav.page.is_some() || app.thread.value.is_empty() || app.demo { return .None }
+    let .Some(f) = app.machines.fleet else { return .None }
+    let .Some(a) = f.activity else { return .None }
+    for i in 0..a.leases.len() {
+        let l = a.leases[i]
+        if l.thread == app.thread && l.expires > app.now_ms { return .Some(i) }
+    }
+    .None
+}
+
+priv const LEASE_HEIGHT: f32 = 70.0
+
+priv fn lease_row(app: App,mut v: ui.View<Msg>,i: u64) {
+    let .Some(f) = app.machines.fleet else { return }
+    let .Some(a) = f.activity else { return }
+    let lease = a.leases[i]
+    let t = app.theme
+    let host = lease.host.value.clone()
+    for e in f.machines { if e.machine.id == lease.host { host = e.machine.display_name() } }
+    let system = if lease.platform == .Ios { "iOS" } else { "Android" }
+    let detail = if t.language == .Spanish { "$system · Asignado en $host" } else { "$system · Leased on $host" }
+    let elapsed = std.num.max(0,app.now_ms/1000-lease.since/1000)
+    let minutes = elapsed/60
+    let seconds = elapsed%60
+    let mm = if minutes < 10 { "0$minutes" } else { "$minutes" }
+    let ss = if seconds < 10 { "0$seconds" } else { "$seconds" }
+    v.col("lease",ui.Box { h: .Fixed(LEASE_HEIGHT) }) { mut v =>
+        ftll.design.rule(mut v,t,"divider")
+        v.row("device",ui.Box { h: .Fill,gap: 13.0,align: .Center }) { mut v =>
+            v.rect("live",ui.Box { w: .Fixed(7.0),h: .Fixed(7.0),style: v.style(ui.Style { bg: .Some(t.live) }) })
+            v.col("details",ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v,t,"model",lease.model,ftll.design.TEXT_UI_STRONG,t.ink)
+                ftll.design.label(mut v,t,"detail",detail,ftll.design.TEXT_UI,t.ink2)
+            }
+            ftll.design.label(mut v,t,"clock","$mm:$ss",ftll.design.TEXT_TURN_META,t.ink2)
+        }
+    }
+    if app.nav.panel is .Some(route) && route.area == .Machines && route.path == "devices" {
+        v.on_click(.CloseArea(.Panel))
+    } else { v.on_click(.Navigate(panel_route("device"))) }
+    v.describe_click_label(t.word("Thread devices"))
+}

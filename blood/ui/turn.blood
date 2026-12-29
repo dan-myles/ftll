@@ -40,10 +40,12 @@ priv fn paint_author(app: App, mut v: ui.View<Msg>, i: u64) {
 }
 
 priv fn thread_tail(app: App, mut v: ui.View<Msg>) {
-    if pilot_activity_height(app) == 0.0 { thread_status(app, mut v); return }
+    let device = thread_lease(app)
+    if device.is_none() && pilot_activity_height(app) == 0.0 { thread_status(app, mut v); return }
     v.col("tail", ui.Box { h: .Fixed(ui.engine.points(app.transcript.decision_height)) }) { mut v =>
         pilot_activity(app, mut v)
         thread_status(app, mut v)
+        if device is .Some(i) { lease_row(app,mut v,i) }
     }
 }
 

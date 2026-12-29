@@ -174,25 +174,36 @@ priv fn device_view(app: App, f: ftll.protocol.machine.Fleet, lease: ftll.protoc
     let watching = phone.id == lease.id && left > 0
     let ready = watching && phone.slot.is_some()
     let failed = s.unavailable.contains(lease.id)
-    v.col(lease.id,ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+    v.col(lease.id,ui.Box { align: .Center, gap: if s.thread_panel { 18.0 } else { ftll.design.SPACE_X3 } }) { mut v =>
         v.row("name",ui.Box { justify: .Center, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             if focus && !s.thread_panel {
                 machine_button(mut v,t,"close",t.word("All devices"),.Watch(""))
                 v.spacer("start",.Fill,.Hug)
             }
             if ready { v.rect("live",ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(t.live) }) }) }
-            ftll.design.label(mut v,t,"model",lease.model,ftll.design.TEXT_UI,t.ink)
+            if !s.thread_panel { ftll.design.label(mut v,t,"model",lease.model,ftll.design.TEXT_UI,t.ink) }
             let state = if ready { t.word("Live") } else if left <= 0 { t.word("Expired") } else if failed { t.word("Unavailable") } else if watching { t.word("Opening…") } else { t.word("Leased") }
             ftll.design.label(mut v,t,"status",state,ftll.design.TEXT_FIGURE,t.ink2)
             if focus {
                 v.spacer("end",.Fill,.Hug)
                 release_device(mut v,t,lease)
+                if s.thread_panel {
+                    icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,if t.language == .Spanish { "Abrir en Dispositivos" } else { "Open in Devices" },.Machines(.ExpandDevice(lease.id.clone())))
+                }
             }
         }
         if ready && s.thread_panel { phone_buttons(lease,phone.opening,t,phone.picture.w > phone.picture.h,mut v) }
         if ready { phone_mirror(app,phone,lease,focus,mut v) }
         if focus {
-            if s.thread_panel { ftll.design.label(mut v,t,"host",info,ftll.design.TEXT_FIGURE,t.ink2); return }
+            if s.thread_panel {
+                let caption = "${lease.model} · $system ${lease.os} · $host"
+                v.row("caption",ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    v.text_box("model",caption,.Fill,.Hug,v.style(ui.Style { color: .Some(t.ink2),font: t.font(ftll.design.TEXT_TURN_META) }))
+                    icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,t.word("Copy"),.Machines(.CopyFix(caption.clone())))
+                    icon_button(mut v,t,"collapse",ftll.design.GLYPH_PANEL_RIGHT,t.word("Close panel"),.CloseArea(.Panel))
+                }
+                return
+            }
             ftll.design.label(mut v,t,"link","$title · $info",ftll.design.TEXT_FIGURE,t.ink2)
             v.on_click(.WatchThread(lease.thread.clone()))
             return
@@ -214,7 +225,7 @@ priv fn phone_mirror(app: App, phone: Phone, lease: ftll.protocol.fleet.Lease, f
     let .Some(slot) = phone.slot else { return }
     let w = phone.picture.w
     let h = phone.picture.h
-    let available = if app.machines.thread_panel { v.height()-236.0 } else if focus { v.height()-278.0 } else { v.height()-412.0 }
+    let available = if app.machines.thread_panel { (v.height()-284.0).min(540.0) } else if focus { v.height()-278.0 } else { v.height()-412.0 }
     let scale = std.num.min(std.num.max(160.0,available)/h,(if app.machines.thread_panel { (panel_width(app,v.width()) ?? std.num.min(v.width(),ftll.design.SIZE_PANEL))-64.0 } else { v.width()*(if focus { 0.55 } else { 0.26 }) })/w)
     let touching = app.machines.touching
     let opening = phone.opening

@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 pub struct CountBar { low: f32, high: f32, help: str }
-pub struct CountChart { bars: Vec<CountBar>, dates: Vec<str>, labels: Vec<str>, values: Vec<str> }
+pub struct CountChart { period: str, bars: Vec<CountBar>, dates: Vec<str>, labels: Vec<str>, values: Vec<str> }
 
 // The chart worker has already checked category lengths and nonnegative stacks.
 // Missing values and explicit scale choices need the full plot and axes.
@@ -32,7 +32,7 @@ priv fn count_chart(spec: ftll.chart.Spec, width: u32) -> Option<CountChart> {
         bars.push(CountBar { low: (x / peak * 136.0).to_f32(), high: (y / peak * 136.0).to_f32(),
             help: "${spec.x.categories[i]} · ${lower.name} ${x.to_u64()} · ${upper.name} ${y.to_u64()}" })
     }
-    .Some(CountChart { bars: move bars, dates: [spec.x.categories[i * (n - 1) / 2].clone() for i in 0..3],
+    .Some(CountChart { period: spec.x.label.clone() ?? "", bars: move bars, dates: [spec.x.categories[i * (n - 1) / 2].clone() for i in 0..3],
         labels: [label.clone(), lower.name.clone(), upper.name.clone()],
         values: [ftll.chart.format(value, 1.0, .None) for value in [a + b, a, b]] })
 }
@@ -43,8 +43,8 @@ priv fn count_view(mut v: ui.View<Msg>, t: ftll.design.Theme, chart: CountChart)
             for i in 0..chart.bars.len() {
                 let bar = chart.bars[i]
                 v.col_ix(i, ui.Box { h: .Fill, justify: .End, gap: 3.0 }) { mut v =>
-                    if bar.high > 0.0 { v.rect("high", ui.Box { h: .Fixed(bar.high), style: v.style(ui.Style { bg: .Some(t.palette.chart_3), radius: 3.0 }) }) }
-                    if bar.low > 0.0 { v.rect("low", ui.Box { h: .Fixed(bar.low), style: v.style(ui.Style { bg: .Some(t.palette.chart_1), radius: 3.0 }) }) }
+                    if bar.high > 0.0 { v.rect("high", ui.Box { h: .Fixed(bar.high), style: v.style(ui.Style { bg: .Some(t.palette.chart_3), radius: 0.0 }) }) }
+                    if bar.low > 0.0 { v.rect("low", ui.Box { h: .Fixed(bar.low), style: v.style(ui.Style { bg: .Some(t.palette.chart_1), radius: 0.0 }) }) }
                 }
                 v.describe_label(bar.help)
             }
@@ -55,7 +55,8 @@ priv fn count_view(mut v: ui.View<Msg>, t: ftll.design.Theme, chart: CountChart)
                 ftll.design.label(mut v, t, "date-$i", chart.dates[i], ftll.design.TEXT_TURN_META, t.ink2)
             }
         }
-        v.row("totals", ui.Box { gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+        ftll.design.rule(mut v,t,"divider")
+        v.row("totals", ui.Box { gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.xy(0.0,8.0) }) }) { mut v =>
             for i in 0..3 {
                 v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
                     ftll.design.label(mut v, t, "label", chart.labels[i], ftll.design.TEXT_TURN_DETAIL, t.ink2)

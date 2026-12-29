@@ -134,6 +134,7 @@ pub enum MachinesMsg {
     Filter(ftll.protocol.flows.FlowKind)
     Tap(u64, u32, bool)
     Type(u64, str)
+    ExpandDevice(str)
     Watch(str)
     Input(u64, ftll.protocol.fleet.Input)
 }
@@ -406,6 +407,10 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
             app.machines.build = id.clone()
             let after = app.machines.offset
             machine_request(mut app, .Build(.Logs { build: move id, after }))
+        }
+        .ExpandDevice(id) => {
+            navigate(mut app, Route { area: .Machines, path: "devices" }, mut cmds)
+            cmds.send(.Machines(.Watch(move id)))
         }
         .Watch(id) => {
             app.machines.touching = false

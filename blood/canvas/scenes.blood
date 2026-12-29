@@ -119,6 +119,7 @@ wait = say "Wait for the review tomorrow morning"
     }
     if s.queue.is_empty() {
         s.queue.push(ftll.protocol.QueueEntry { key: "pair",kind: .Question,at: 0,title: "Pair a new machine",
+            project: .Some(ftll.protocol.ProjectId { value: "ftll" }),machine: .Some(ftll.protocol.MachineId { value: "Iris" }),
             detail: "Allow pairing links to last 30 minutes instead of 15?",thread: .Some(ftll.protocol.ThreadId { value: "pair" }),options: ["Keep 15 minutes","Allow 30 minutes"] })
     }
     s

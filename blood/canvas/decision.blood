@@ -124,4 +124,6 @@ pub fn confirms<M>(mut v: ui.View<M>,t: ftll.design.Theme,s: State,width: f32,se
             }
         }
     }
+    // Keep the conversation stationary when a second row of replies appears.
+    if rows.len() == 1 { v.spacer("choice-space",.Hug,.Fixed(36.0)) }
 }

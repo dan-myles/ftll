@@ -141,11 +141,14 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
     if app.construct.visuals.rows.is_empty() || app.transcript.messages.is_empty() || app.transcript.width <= 0.0 { return false }
     let (first, _, _) = app.transcript.locate(app.transcript.scroll)
     let (last, _, _) = app.transcript.locate(app.transcript.scroll + ui.engine.height_units(app.transcript.height))
-    let width = ((app.transcript.width / 40.0).floor() * 40.0).clamp(240.0, 1600.0).to_u32()
+    let width = app.transcript.width.clamp(240.0,1600.0).to_u32()
     let changed = false
     for row in first..=last {
         let .Some(entry) = app.construct.visuals.rows.remove(row) else { continue }
         if app.items.lookup(entry.id) != .Some(row) { continue }
+        // Charts follow the text column exactly. Keep remote renders in
+        // width buckets to avoid a request for every pixel of a resize.
+        let width = if entry.source is .Chart { .. } { width } else { width / 40 * 40 }
         if entry.width == 0 && !entry.png.is_empty() {
             entry.width = width
             entry.dark = app.theme.dark
@@ -172,7 +175,7 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
         }
         let height: f32 = if entry.source_open { 300.0 }
             else if entry.counts.is_some() { 340.0 }
-            else if entry.plot is .Some(plot) { plot.height.to_f32() + 52.0 }
+            else if entry.plot is .Some(plot) { plot.height.to_f32() + 80.0 }
             else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(720.0) + 52.0 }
             else { 160.0 }
         height += app.transcript.messages[row].blocks[0].layout.paragraph_gap
@@ -189,17 +192,23 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
 
 priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual, height: f32) {
     let t = app.theme
-    v.col("visual-$row", ui.Box { h: .Fixed(height), gap: 8.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "title", entry.source.title(), ftll.design.TEXT_UI_STRONG, t.ink)
+    let chart = entry.plot.is_some() || entry.counts.is_some()
+    v.col("visual-$row", ui.Box { h: .Fixed(height), gap: if entry.counts.is_some() { 4.0 } else if chart { 24.0 } else { 8.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("actions", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "title", entry.source.title(), if chart { ftll.design.BRAND_SECTION } else { ftll.design.TEXT_UI_STRONG }, t.ink)
             v.spacer("fill", .Fill, .Hug)
-            ftll.design.button(mut v, t, "source", if entry.source_open { t.word("Preview") } else { t.word("Source") }, .Construct(.Visual(.Source(row))))
-            if entry.source_open { ftll.design.button(mut v, t, "copy", t.word("Copy"), .Construct(.Visual(.Copy(row)))) }
-            else if entry.art.is_some() || entry.plot.is_some() || entry.counts.is_some() { ftll.design.button(mut v, t, "expand", t.word("Expand"), .Construct(.Visual(.Expand(row)))) }
+            icon_button(mut v,t,"open",ftll.design.GLYPH_EXTERNAL_LINK,t.word("Open in browser"),.Construct(.Visual(.Open(row))))
+            icon_button(mut v,t,"copy",ftll.design.GLYPH_COPY,t.word("Copy source"),.Construct(.Visual(.Copy(row))))
             if app.construct.visuals.saving == 0 {
                 icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, t.word("Save PNG"), .Construct(.Visual(.Save(row))))
             }
-            ftll.design.button(mut v, t, "open", t.word("Open"), .Construct(.Visual(.Open(row))))
+            icon_button(mut v,t,"source",ftll.design.GLYPH_FILE_TEXT,if entry.source_open { t.word("Preview") } else { t.word("Source") },.Construct(.Visual(.Source(row))))
+            if !entry.source_open && (chart || entry.art.is_some()) {
+                icon_button(mut v,t,"expand",ftll.design.GLYPH_MAXIMIZE_2,t.word("Expand"),.Construct(.Visual(.Expand(row))))
+            }
+            if entry.counts is .Some(counts) && !counts.period.is_empty() {
+                ftll.design.label(mut v,t,"period",counts.period,ftll.design.TEXT_TURN_META,t.ink2)
+            }
         }
         if entry.source_open {
             let source = visual_source(entry.source)

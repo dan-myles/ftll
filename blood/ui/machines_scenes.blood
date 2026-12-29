@@ -172,6 +172,8 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
     if name == "fleet-thread-device" {
         app.machines.page = .Devices
         activity.leases[0].thread = app.thread.clone()
+        activity.leases[0].host.value = "iris"
+        activity.leases[0].since = app.now_ms-720000
         app.machines.phones[0].id = "iPhone 16 Pro"
         app.machines.lease = "iPhone 16 Pro"
     }

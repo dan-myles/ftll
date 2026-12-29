@@ -50,7 +50,11 @@ priv fn chart_at(r: Box,p: ftll.chart.Plot,a: ftll.chart.Point) -> ui.canvas.Pt 
 
 priv fn chart_ink(t: ftll.design.Theme,tone: ftll.chart.Tone) -> ui.Color {
     match tone {
-        .Series(i) => match i { 0 => t.palette.silver,1 => t.palette.copper,2 => t.palette.sage,_ => t.palette.pink },
+        // Same four accessible series as the visual renderer's CSS tokens.
+        .Series(i) => {
+            let colors = if t.dark { [0x00b5b8u32,0xc64882,0x3aaf65,0x9c72de] } else { [0x007d81u32,0xa70e63,0x2e9052,0x7444b4] }
+            if i < 4 { ui.Color.from_rgb(colors[i],1.0) } else { t.ink3 }
+        },
         .Line => t.line,.LineStrong => t.line_strong,.Ink2 => t.ink2,.Ink3 => t.ink3,
     }
 }
