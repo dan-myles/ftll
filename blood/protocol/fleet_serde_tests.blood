@@ -1,0 +1,44 @@
+namespace ftll.protocol.fleet
+
+test "serde fleet Device" {
+    for line in [
+        r#"{"command":"device.catalog"}"#,
+        r#"{"command":"device.lease","lease":"example","thread":"sample","ask":{"platform":"ios"}}"#,
+        r#"{"command":"device.renew","lease":"example"}"#,
+        r#"{"command":"device.release","lease":"example"}"#,
+        r#"{"command":"device.run","lease":"example","tool":"example","args":[]}"#,
+        r#"{"command":"device.held"}"#,
+        r#"{"command":"device.setup","tool":"simlock"}"#,
+    ] {
+        let message = std.json.decode<Device>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde fleet Command" {
+    for line in [
+        r#"{"command":"fleet.release","lease":"example"}"#,
+        r#"{"command":"fleet.setup","machine":"sample","tool":"simlock"}"#,
+    ] {
+        let message = std.json.decode<Command>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+
+
+test "serde fleet Reply" {
+    for line in [
+        r#"{"reply":"device.catalog","catalog":{"n":1}}"#,
+        r#"{"reply":"device.leased","lease":{"id":"example","thread":"sample","host":"sample","platform":"ios","model":"example","os":"example","physical":false,"since":1,"expires":1}}"#,
+        r#"{"reply":"device.renewed","expires":1}"#,
+        r#"{"reply":"device.ran","ran":{"exit_code":1,"stdout":"example","stderr":"example","truncated":false}}"#,
+        r#"{"reply":"device.held","leases":[]}"#,
+        r#"{"reply":"device.set_up","steps":[]}"#,
+        r#"{"reply":"device.watching","ticket":{"lane":1,"kind":"blob","route":"link"}}"#,
+    ] {
+        let message = std.json.decode<Reply>(line)?
+        assert(std.json.encode(message) == line)
+    }
+}
+

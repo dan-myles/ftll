@@ -1,0 +1,291 @@
+namespace ftll.protocol.fleet
+
+@derive(std.Json)
+pub struct Label {
+    pub key: str,
+    @std.Json(omit_empty) pub value: Option<str> = .None,
+    @std.Json(omit_empty) pub detected: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct Roles {
+    pub threads: bool = true,
+    @std.Json(omit_empty) pub thread_slots: Option<u32> = .None,
+    pub build: bool,
+    pub build_slots: u32,
+    pub devices: bool,
+    @std.Json(rename: "3d") pub three_d: bool = false,
+    @std.Json(rename: "3d_slots") pub three_d_slots: u32 = 0,
+    @std.Json(omit_empty) pub cordon: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+pub enum Duty {
+    @std.Json(rename: "threads")
+    Threads,
+    @std.Json(rename: "builds")
+    Builds,
+    @std.Json(rename: "devices")
+    Devices,
+    @std.Json(rename: "3d")
+    ThreeD,
+}
+
+@derive(std.Json)
+pub struct Host {
+    pub roles: Roles,
+    pub labels: Vec<Label> = [],
+    pub builds_running: u32 = 0,
+    pub devices_leased: u32 = 0,
+    pub device_capacity: u32 = 0,
+    pub scenes_open: u32 = 0,
+    @std.Json(omit_empty) pub capabilities: Vec<Capability> = [],
+    @std.Json(omit_empty) pub problems: Vec<str> = [],
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum BuildState {
+    Queued,
+    Syncing,
+    Running,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Lost,
+}
+
+@derive(std.Json)
+pub struct Artifact {
+    pub path: str,
+    pub size: u64,
+    pub blob: ftll.protocol.BlobId,
+    @std.Json(omit_empty) pub dir: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy)
+pub struct BuildProgress {
+    pub completed: u32,
+    pub total: u32,
+}
+
+@derive(std.Json)
+pub struct Build {
+    pub id: str,
+    pub thread: ftll.protocol.ThreadId,
+    @std.Json(omit_empty) pub host: Option<ftll.protocol.MachineId> = .None,
+    pub command: str,
+    @std.Json(omit_empty) pub target: Option<str> = .None,
+    @std.Json(omit_empty) pub progress: Option<BuildProgress> = .None,
+    pub labels: Vec<str> = [],
+    pub commit: str = "",
+    pub dirty: bool = false,
+    pub state: BuildState,
+    @std.Json(omit_empty) pub exit_code: Option<i32> = .None,
+    pub queued_at: i64,
+    @std.Json(omit_empty) pub started_at: Option<i64> = .None,
+    @std.Json(omit_empty) pub ended_at: Option<i64> = .None,
+    pub artifacts: Vec<Artifact> = [],
+    pub log_len: u64 = 0,
+    pub project: ftll.protocol.ProjectId,
+    @std.Json(omit_empty) pub error: Option<str> = .None,
+    @std.Json(omit_empty) pub cancelling: Option<bool> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Platform {
+    Ios,
+    Android,
+}
+
+@derive(std.Json)
+pub struct Lease {
+    pub id: str,
+    pub thread: ftll.protocol.ThreadId,
+    pub host: ftll.protocol.MachineId,
+    pub platform: Platform,
+    pub model: str,
+    pub os: str,
+    pub physical: bool = false,
+    pub since: i64,
+    pub expires: i64,
+}
+
+@derive(std.Json)
+pub struct Activity {
+    @std.Json(omit_empty) pub builds: Vec<Build> = [],
+    @std.Json(omit_empty) pub leases: Vec<Lease> = [],
+}
+
+@derive(std.Json)
+pub struct DeviceAsk {
+    pub platform: Platform,
+    @std.Json(omit_empty) pub model: Option<str> = .None,
+    @std.Json(omit_empty) pub os: Option<str> = .None,
+    @std.Json(omit_empty) pub physical: Option<bool> = .None,
+}
+
+@derive(std.Json)
+pub struct Ran {
+    pub exit_code: i32,
+    pub stdout: str,
+    pub stderr: str,
+    pub truncated: bool = false,
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Device {
+    @std.Json(rename: "device.catalog")
+    Catalog,
+    @std.Json(rename: "device.lease")
+    Lease {
+        lease: str,
+        thread: ftll.protocol.ThreadId,
+        ask: DeviceAsk,
+    },
+    @std.Json(rename: "device.renew")
+    Renew {
+        lease: str,
+    },
+    @std.Json(rename: "device.release")
+    Release {
+        lease: str,
+    },
+    @std.Json(rename: "device.run")
+    Run {
+        lease: str,
+        tool: str,
+        args: Vec<str>,
+    },
+    @std.Json(rename: "device.held")
+    Held,
+    @std.Json(rename: "device.setup")
+    Setup {
+        tool: Tool = .Simlock,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum Command {
+    @std.Json(rename: "fleet.release")
+    Release {
+        lease: str,
+    },
+    @std.Json(rename: "fleet.setup")
+    Setup {
+        machine: ftll.protocol.MachineId,
+        tool: Tool = .Simlock,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Tool {
+    Simlock,
+    Baku,
+}
+
+@derive(std.Json)
+pub struct Capability {
+    pub key: str,
+    pub state: CapState,
+    @std.Json(omit_empty) pub reason: Option<str> = .None,
+    @std.Json(omit_empty) pub version: Option<str> = .None,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum CapState {
+    Available,
+    Off,
+    Unavailable,
+    Installing,
+    Failed,
+}
+
+@derive(std.Json)
+pub struct ToolState {
+    pub tool: Tool,
+    pub state: CapState,
+    @std.Json(omit_empty) pub reason: Option<str> = .None,
+    @std.Json(omit_empty) pub version: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum Reply {
+    @std.Json(rename: "device.catalog")
+    Catalog {
+        catalog: std.json.Value,
+    },
+    @std.Json(rename: "device.leased")
+    Leased {
+        lease: Lease,
+    },
+    @std.Json(rename: "device.renewed")
+    Renewed {
+        expires: i64,
+    },
+    @std.Json(rename: "device.ran")
+    Ran {
+        ran: Ran,
+    },
+    @std.Json(rename: "device.held")
+    Held {
+        leases: Vec<str>,
+    },
+    @std.Json(rename: "device.set_up")
+    SetUp {
+        steps: Vec<str>,
+    },
+    @std.Json(rename: "device.watching")
+    Watching {
+        ticket: ftll.protocol.LaneTicket,
+    },
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Touch {
+    Begin,
+    Move,
+    End,
+}
+
+@derive(std.Json, Copy, Eq, Hash, Ord)
+@std.Json(rename_all: "snake_case")
+pub enum Button {
+    Home,
+    AppSwitcher,
+    Lock,
+    Back,
+}
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum Input {
+    Touch {
+        phase: Touch,
+        x: f32,
+        y: f32,
+    },
+    Button {
+        button: Button,
+    },
+    Scroll {
+        dx: f32,
+        dy: f32,
+        x: f32,
+        y: f32,
+    },
+    Key {
+        down: bool,
+        usage: u32,
+    },
+    Orientation {
+        orientation: str,
+    },
+}
