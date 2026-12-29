@@ -8,9 +8,12 @@ import re
 import runpy
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import tempfile
+import time
+import traceback
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -258,7 +261,7 @@ def inventory(process, project, thread, machine, home, host, port, hello):
     return answers
 
 
-def run(binary, opencode, home, seed=None, seed_only=False):
+def run(binary, opencode, home, seed=None, seed_only=False, workflows=False):
     with ExitStack() as stack:
         data = Path(home) / "data"
         env = dict(
@@ -269,6 +272,9 @@ def run(binary, opencode, home, seed=None, seed_only=False):
             TMPDIR=home,
             FTLL_SIMLOCK_URL="http://127.0.0.1:1",
         )
+
+        if workflows:
+            env["GIT_ALLOW_PROTOCOL"] = "file"
 
         def launch(*args, stdin=subprocess.DEVNULL, **extra):
             program = binary
@@ -351,10 +357,166 @@ def run(binary, opencode, home, seed=None, seed_only=False):
                     print("Construct reported the installed satellite online")
                     if seed is None:
                         project = project_check(client, stream, home, machine["id"])
+                        if workflows:
+                            return exercise(client, stream, project, machine["id"], home)
                         seed = (project, live_turn(client, stream, project))
                     if seed_only:
                         return seed
                     return inventory(construct, *seed, machine["id"], home, host, port, hello)
+
+
+def exercise(client, stream, project, machine, home):
+    seq = iter(range(100, 50000))
+
+    def cmd(command, **kw):
+        i = next(seq)
+        return request(client, stream, i, f"fixture-{i}-{command}", command=command, **kw)
+
+    def snapshot(table, identity):
+        database = Path(home) / "data/satellite/ftlld.sqlite"
+        db = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)
+        try:
+            key = "thread" if table == "items" else "id"
+            rows = db.execute(f"SELECT json FROM {table} WHERE {key}=?", (identity,))
+            return [json.loads(row[0]) for row in rows]
+        finally:
+            db.close()
+
+    def attempt():
+        return cmd("provider.sign_in", machine=machine, provider="example", method="fixture")["sign_in"][
+            "attempt"
+        ]
+
+    def flow():
+        a = attempt()
+        assert a
+        result = cmd(
+            "provider.sign_in_code", provider="example", machine=machine, attempt=a, code="fixture-only"
+        )
+        assert result["state"]["state"] == "complete"
+        a = attempt()
+        result = cmd("provider.sign_in_cancel", provider="example", machine=machine, attempt=a)
+        assert result["reply"] == "accepted"
+        assert (Path(home) / "fixture-cancelled").exists()
+        a = attempt()
+        result = cmd("provider.sign_in_wait", provider="example", machine=machine, attempt=a)
+        assert result["state"]["state"] == "complete"
+        print("Provider sign-in completed by code and polling, and a third attempt was cancelled")
+
+    def turn(interrupted):
+        thread = cmd(
+            "thread.create",
+            project=project,
+            title="Fixture",
+            model="opencode/big-pickle",
+            workspace={"mode": "local"},
+        )["thread"]["id"]
+        wait_for_mirror(client, stream, next(seq), "thread", thread)
+        subscription = "trace" + str(next(seq))
+        request(client, stream, next(seq), subscription, kind="subscribe_thread", thread=thread)
+
+        def finished(run):
+            while True:
+                kind, payload = receive(client, stream)
+                if kind != 5:
+                    raise RuntimeError("missing turn frame")
+                item = json.loads(payload)
+                if item["subscription"] != subscription:
+                    continue
+                item = item["item"]
+                if item.get("event") == "run.finished" and item.get("run") == run:
+                    return item["outcome"]["status"]
+
+        sent = cmd(
+            "message.send",
+            thread=thread,
+            text="INTERRUPT_FIXTURE" if interrupted else "Respond ORCHID",
+            attachments=[],
+            delivery="queue",
+        )
+        outcome = finished(sent["run"])
+        print("Fixture turn", outcome)
+        if interrupted:
+            assert outcome == "interrupted"
+            result = cmd("thread.resume", thread=thread, after=1)
+            assert finished(result["run"]) == "completed"
+            print("Interrupted thread resumed and completed")
+            return
+        assert outcome == "completed"
+
+        def action(name):
+            kw = {"thread": thread}
+            if name == "thread.suggest":
+                kw["run"] = sent["run"]
+            if name == "thread.fork":
+                kw["item"] = None
+            if name == "git.message":
+                (Path(home) / "example" / "sample").write_text("changed")
+                kw["action"] = "commit"
+            res = cmd(name, **kw)
+            if name == "git.message":
+                assert res["message"]["commit"]["subject"] == "Update fixture"
+            if name == "thread.suggest":
+                assert res["text"] == "Compare the two branches"
+            if name in ("thread.side_chat", "thread.fork"):
+                assert res["thread"]["id"] != thread and res["thread"]["forked_from"]["thread"] == thread
+                items = snapshot("items", res["thread"]["id"])
+                assert any(row["body"].get("text") == "ORCHID" for row in items)
+            if name == "thread.regenerate_title":
+                assert snapshot("threads", thread)[0]["title"] == "Fixture title"
+            print(name, res["reply"])
+
+        for name in [
+            "thread.fork",
+            "thread.side_chat",
+            "thread.regenerate_title",
+            "thread.suggest",
+            "git.message",
+        ]:
+            action(name)
+
+    wait_for_mirror(client, stream, 10, "project", project)
+    cmd("project.trust.set", project=project, trust="trusted")
+    turn(False)
+    turn(True)
+    flow()
+    repo = Path(home).resolve() / "example"
+    bare = repo.parent / "upstream" / "remote.git"
+    bare.parent.mkdir()
+    dest = repo.parent / "clones"
+
+    def git(*args):
+        return subprocess.check_output(
+            ["git", *args],
+            cwd=repo,
+            env=dict(PATH="/usr/bin:/bin", HOME=home, GIT_ALLOW_PROTOCOL="file"),
+            timeout=60,
+        ).strip()
+
+    git("clone", "--quiet", "--bare", str(repo), str(bare))
+    job = cmd("clone.start", machine=machine, url=bare.as_uri(), parent=str(dest))["job"]
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        jobs = cmd("clone.list")["jobs"]
+        done = next((j for j in jobs if j["id"] == job["id"] and j["state"] != "running"), None)
+        if done:
+            break
+    else:
+        raise TimeoutError("clone did not finish")
+    assert done["state"] == "done" and done["project"]
+    assert Path(done["path"]).resolve() == dest / "remote"
+    assert (dest / "remote" / "sample").read_bytes() == b"sample"
+    assert git("-C", done["path"], "rev-parse", "HEAD") == git("rev-parse", "HEAD")
+    print("Cloned the local bare repository with the expected bytes and tip")
+
+    cmd("project.identity", project=project, name="Fixture project", icon=None)
+    cmd("project.pin", project=project, pinned=True)
+    updated = snapshot("projects", project)[0]
+    assert updated["name"] == "Fixture project" and updated["sidebar"]["pinned"]
+    cmd("project.archive", project=project, archived=True)
+    archived = snapshot("projects", project)[0]["sidebar"]
+    assert archived["archived"] and archived["archived_at"] > 0
+    print("Project identity, pin and archive persisted")
 
 
 def sweep(binary, opencode, live):
@@ -366,12 +528,27 @@ def sweep(binary, opencode, live):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("The audit requires Python assertions")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("reference", type=Path)
     parser.add_argument("candidate", type=Path)
     parser.add_argument("--opencode", required=True, type=Path)
     args = parser.parse_args()
     signal.signal(signal.SIGALRM, wire["timeout"])
+    agent = Path(__file__).with_name("blood-audit-agent").resolve()
+    failures = []
+    for role, binary in [("reference", args.reference), ("candidate", args.candidate)]:
+        signal.alarm(210)
+        try:
+            with tempfile.TemporaryDirectory() as home:
+                run(binary.resolve(), agent, home, workflows=True)
+            print(f"{role} completed all workflow checks")
+        except (RuntimeError, AssertionError, KeyError, OSError, sqlite3.Error):
+            failures.append(role)
+            traceback.print_exc()
+        finally:
+            signal.alarm(0)
     for live in (True, False):
         signal.alarm(900)
         expected = sweep(args.reference.resolve(), args.opencode.resolve(), live)
@@ -379,5 +556,11 @@ if __name__ == "__main__":
         signal.alarm(0)
         differences = [name for name in sorted(expected) if expected[name] != actual[name]]
         print(f"OpenCode enabled={live}, {len(actual)} replies, {len(differences)} differences")
+        accepted = [
+            key for key in differences if expected[key].startswith("ok.") and actual[key].startswith("err.")
+        ]
+        print(f"Only the reference accepted {len(accepted)} requests", *accepted)
         for name in differences:
             print(name, expected[name], actual[name])
+    if failures:
+        raise SystemExit("Failed workflow checks for " + ", ".join(failures))
