@@ -1,0 +1,43 @@
+namespace ftll.cli
+
+priv layer Pages(dir: str, registry: ftll.construct.Subjects, env: std.sys.EnvMap,
+    move state: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Pages
+    needs { Workers, ftll.construct.Handlers } {
+    let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
+    defer ftll.tools.close(move tools)
+
+    fn respond(live: ftll.construct.Live, request: ftll.construct.HttpRequest) -> ftll.construct.HttpReply
+        fails { ftll.construct.Rejected } {
+        if !ftll.scheduler.nearby(request.peer) { return ftll.construct.HttpReply { status: 403, body: "Forbidden" } }
+        provide { std.sys.Env.Fixed(env.clone()) } {
+            if request.path.starts_with("/hooks/") {
+                return webhook(dir,request) catch { _ => fail ftll.construct.Rejected { code: "internal", message: "Webhook storage failed" } }
+            }
+            if request.path.starts_with("/artifact/") || request.path.starts_with("/shared/") {
+                return ftll.tools.artifact_http(tools,dir,request)?
+            }
+            if request.path == "/mcp" {
+                let input = ftll.tools.HttpRequest { authorization: request.headers.get_cloned("authorization") ?? "",
+                    method: request.method.clone(), body: request.body.clone() }
+                let result = ftll.tools.serve_http(dir,registry,live,ftll.construct.http_peer(request),request.local,input)?
+                return ftll.construct.HttpReply { status: result.status, body: result.body.clone(), kind: if result.json { .Json } else { .Text } }
+            }
+            if request.method != "POST" && request.path.starts_with("/visual/") {
+                let token = request.path[8..request.path.len()]
+                if ftll.tools.page(tools,token,request.now) is .Some(html) {
+                    return ftll.construct.HttpReply { status: 200, body: move html, kind: .Html }
+                }
+            }
+            ftll.construct.HttpReply { status: 404, body: "Not found" }
+        }
+    }
+}
+
+priv fn webhook(dir: str, req: ftll.construct.HttpRequest) -> ftll.construct.HttpReply
+    needs { ftll.scheduler.Host } fails { ftll.store.Error } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000)?
+    let reply = ftll.scheduler.post(db,dir,req.peer,req.method,req.path,req.headers,req.body,req.now)?
+    ftll.construct.HttpReply { status: reply.status, body: reply.json.clone(), kind: .Json }
+}

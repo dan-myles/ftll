@@ -7,9 +7,10 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   up and update-watch. Use --no-opencode to run without agent supervision.
   subjects.blood registers the construct migrations and routes. handlers.blood
   connects tools, canvas, accounts, loadouts, secrets, setup, catalog,
-  executor commands, scheduler, builds, issues, Slack, local Autopilot commands, captain, chief,
+  executor commands, scheduler, builds, issues, Slack, repos, Autopilot jobs and commands, captain, chief,
   swarm and private answers. Startup migrates the vault and GitHub database. Remaining
   subjects, the visual worker and gateway listener still need wiring.
+  pages.blood routes nearby HTTP requests for MCP, hooks, visuals and artifacts.
 - up.rs, up.blood starts both roles in one process. The bound port passes
   from the construct to its satellite, including --port 0. Missing service
   ownership, log rotation, doctor, and update hooks.

@@ -1,23 +1,28 @@
 namespace ftll.cli
 
-priv bundle Workers = { std.sys.Threads, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+priv bundle Workers = { std.tasks.Tasks, std.sys.Threads, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
+    move repositories: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>>,
     move a: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>>, move g: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>>, move t: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let repos: std.sync.Shared<std.sync.Mutex<ftll.repos.Session>> = move repositories
     let accounts: std.sync.Shared<std.sync.Mutex<ftll.accounts.Session>> = move a
     let gateway: std.sync.Shared<std.sync.Mutex<ftll.gateway.Runtime>> = move g
     let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move t
+    defer ftll.repos.close(move repos)
     defer ftll.tools.close(move tools)
     defer ftll.gateway.close(move gateway)
     defer ftll.accounts.close(move accounts)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         provide { std.sys.Env.Fixed(environment.clone()), ftll.chief.DreamChief } {
             if subject == "slack" { return ftll.slack.serve_work(config.data_dir,work,live)? }
-            provide { Commands(config,environment) } {
+            if subject == "repos" { return ftll.repos.serve(repos,config,work,live)? }
+            provide { Commands(config,environment,tools.share()) } {
                 if subject == "credentials" { return ftll.accounts.serve(accounts,config.data_dir,work.clone(),live)? }
                 if subject == "executor" { return ftll.gateway.serve_executor(gateway,config.data_dir,work.clone(),live)? }
                 if live is .Some(link) {
+                    if subject == "autopilot" && work is .Job { .. } { return ftll.autopilot.serve_job(repos,config,work,link)? }
                     if subject == "canvas" { return ftll.tools.serve_canvas(config.data_dir,registry,work,link)? }
                     if subject == "tools" { return ftll.tools.serve_work(config.data_dir,registry,work,link,tools)? }
                     if subject == "chief" && work is .Job { .. } { return ftll.chief.serve_at(config.data_dir,registry,work,link,config.home)? }
@@ -28,11 +33,15 @@ priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, re
     }
 }
 
-priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap): ftll.construct.Handlers needs { Workers } {
+priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap,
+    move state: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>>): ftll.construct.Handlers needs { Workers } {
+    let tools: std.sync.Shared<std.sync.Mutex<ftll.tools.Runtime>> = move state
+    defer ftll.tools.close(move tools)
     fn handle(subject: str, work: ftll.construct.Work, live: Option<view ftll.construct.Live>) -> str fails { ftll.construct.Rejected } {
         let dir = config.data_dir
         provide { std.sys.Env.Fixed(environment.clone()) } {
             match subject {
+                "visual" => ftll.tools.serve_visual(dir,work,tools)?
                 "config" => ftll.loadouts.serve(dir,work.clone(),live)?
                 "secrets" => ftll.loadouts.serve_secrets(dir,work.clone(),live)?
                 "catalog" => ftll.gateway.serve_catalog(dir,work.clone())?
