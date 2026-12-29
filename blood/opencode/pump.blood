@@ -405,7 +405,7 @@ priv fn retire_if_idle(shared: view std.sync.Shared<std.sync.Mutex<State>>, rest
     }
 }
 
-priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+priv fn stream_once(wake: view std.sync.Channel<bool>, shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
     needs { std.tasks.Tasks, Network, http.Tls, ftll.backend.EventSink } fails { Error } {
     load_redactions(shared, c)?
     let stream = subscribe(c)?
@@ -415,16 +415,16 @@ priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     let work = std.sync.Channel.new<str>(4096)
     defer std.sync.Channel.release(move work)
     scope {
-        let one = fork { lookup_worker(shared, c, restricted, pending, work) }
-        let two = fork { lookup_worker(shared, c, restricted, pending, work) }
-        let result = try read_events(shared, c, restricted, pending, work, mut stream)
+        let one = fork { lookup_worker(wake,shared, c, restricted, pending, work) }
+        let two = fork { lookup_worker(wake,shared, c, restricted, pending, work) }
+        let result = try read_events(wake,shared, c, restricted, pending, work, mut stream)
         std.tasks.Task.cancel(move one)
         std.tasks.Task.cancel(move two)
         result?
     }
 }
 
-priv fn read_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
+priv fn read_events(wake: view std.sync.Channel<bool>, shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
     pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>, mut stream: http.HttpStream)
     needs { Network, http.Tls, ftll.backend.EventSink } fails { Error } {
     let parser = Decoder {}
@@ -453,7 +453,7 @@ priv fn read_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
         }
         let sink = producer.share()
         let result = provide { ftll.backend.Events(move sink) } {
-            try route_event(shared, restricted, pending, work, event)
+            try route_event(wake,shared, restricted, pending, work, event)
         }
         drain(mut batch, events, parser.at == parser.chunk.len())
         result?
@@ -462,11 +462,27 @@ priv fn read_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
 
 pub fn pump(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
     needs { std.tasks.Tasks, Network, ftll.backend.EventSink } fails { Error } {
+    // Keep one wake pending across stream reconnections. The two server
+    // modes have independent trackers, queues and shell readers.
+    let wake = std.sync.Channel.new<bool>(1)
+    defer wake.release()
+    scope {
+        let output = fork { shell_output(shared,restricted,wake) }
+        defer {
+            wake.close()
+            std.tasks.Task.cancel(move output)
+        }
+        pump_events(shared,c,restricted,wake)?
+    }
+}
+
+priv fn pump_events(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool, wake: view std.sync.Channel<bool>)
+    needs { std.tasks.Tasks, Network, ftll.backend.EventSink } fails { Error } {
     provide { http.TlsNone } {
         let delay: i64 = 250
         while !std.tasks.scope_cancelled() {
             let connected = std.sys.Clock.now()
-            stream_once(shared, c, restricted) catch {
+            stream_once(wake,shared, c, restricted) catch {
                 e => {
                     if e is .Busy { fail .Gap }
                     let _ = version(c) catch { failure => fail failure }

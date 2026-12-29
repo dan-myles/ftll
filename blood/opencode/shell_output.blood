@@ -78,13 +78,27 @@ priv fn poll_shells(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Clie
     }
 }
 
-pub fn shell_output(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool)
+priv fn needs_poll(t: Tracker) -> bool { !t.shells.is_empty() || !t.waiting.is_empty() }
+
+priv fn shell_output(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool, wake: view std.sync.Channel<bool>)
     needs { Network, ftll.backend.EventSink } {
     while !std.tasks.scope_cancelled() {
         let api: Option<Client> = std.sync.Shared.with_mutex(shared) { mut state =>
-            if state.deferred { .None } else if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
+            if state.deferred { return .None }
+            for key in state.tracked.keys_view() {
+                if key.starts_with(RESTRICTED) != restricted { continue }
+                let .Some(t) = state.tracked.get_view(key) else { continue }
+                if needs_poll(t) {
+                    return if restricted { state.restricted.clone() } else { .Some(state.normal.clone()) }
+                }
+            }
+            .None
         }
-        if api is .Some(c) { poll_shells(shared, c, restricted) }
-        std.sys.Clock.sleep(std.time.millis(150))
+        if api is .Some(c) {
+            poll_shells(shared, c, restricted)
+            std.sys.Clock.sleep(std.time.millis(150))
+        } else {
+            let _ = wake.recv() catch { std.sync.ChannelClosed {} => return }
+        }
     }
 }

@@ -206,10 +206,8 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
             }
             if external.is_some() {
                 let stream = fork { external_events(shared,external,jobs) }
-                let output = fork { ftll.opencode.shell_output(shared,false) }
                 defer {
                     listener.jobs.close()
-                    std.tasks.Task.cancel(move output)
                     std.tasks.Task.cancel(move stream)
                 }
                 let backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .Some(shared.share())
@@ -225,12 +223,8 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
             }
             let normal = fork { run_server(shared,native,runtime,ready,jobs,config.data_dir,context) }
             let limited = fork { run_server(shared,restricted,runtime,ready,jobs,config.data_dir,context) }
-            let shell = fork { ftll.opencode.shell_output(shared,false) }
-            let safe_shell = fork { ftll.opencode.shell_output(shared,true) }
             defer {
                 listener.jobs.close()
-                std.tasks.Task.cancel(move safe_shell)
-                std.tasks.Task.cancel(move shell)
                 std.tasks.Task.cancel(move limited)
                 std.tasks.Task.cancel(move normal)
             }

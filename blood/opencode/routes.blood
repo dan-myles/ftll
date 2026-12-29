@@ -65,21 +65,25 @@ priv fn owner(s: State, id: str, restricted: bool) -> Option<str> {
     .None
 }
 
-priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool,
+priv fn route_event(wake: view std.sync.Channel<bool>, shared: view std.sync.Shared<std.sync.Mutex<State>>, restricted: bool,
     pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>, event: std.json.Value) needs { Network, ftll.backend.EventSink } fails { Error } {
     let now = std.sys.Clock.now()
     let id = session_of(event)
     if !is_segment(id) {
         match string(event, "type") { "form.replied" | "permission.replied" | "form.cancelled" | "shell.exited" => (), _ => return }
-        std.sync.Shared.with_mutex(shared) { mut s =>
+        let active = std.sync.Shared.with_mutex(shared) { mut s =>
+            let found = false
             for key in s.tracked.keys() {
                 if key.starts_with(RESTRICTED) != restricted { continue }
                 if s.tracked.remove(key) is .Some(t) {
                     map_live(mut s, mut t, event, now)
+                    if needs_poll(t) { found = true }
                     s.tracked.insert(key.clone(), move t)
                 }
             }
+            found
         }
+        if active { let _ = wake.try_send(true) }
         return
     }
     let known = std.sync.Shared.with_mutex(shared) { mut s => owner(s, id, restricted) }
@@ -94,12 +98,16 @@ priv fn route_event(shared: view std.sync.Shared<std.sync.Mutex<State>>, restric
     if queued == .Some(2) && work.try_send(id.clone()) is .Err(_) { fail .Gap }
     if queued != .Some(0) { return }
     if known is .Some(key) {
-        std.sync.Shared.with_mutex(shared) { mut s =>
+        let active = std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
                 map_live(mut s, mut t, event, now)
+                let found = needs_poll(t)
                 s.tracked.insert(key.clone(), move t)
+                return found
             }
+            false
         }
+        if active { let _ = wake.try_send(true) }
     }
 }
 
@@ -132,7 +140,7 @@ priv fn ancestor(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client,
 
 // The queue stays registered during lookup and delivery. A newer event for
 // this child cannot bypass earlier ones just because the root claimed it.
-priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
+priv fn lookup_worker(wake: view std.sync.Channel<bool>, shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool,
     pending: view std.sync.Shared<std.sync.Mutex<Held>>, work: view std.sync.Channel<str>)
     needs { Network, ftll.backend.EventSink } {
     while !std.tasks.scope_cancelled() {
@@ -143,11 +151,11 @@ priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
         }
         let result = try ancestor(shared, c, restricted, id, std.json.Value.parse(first) ?? .Null)
         let now = std.sys.Clock.now()
-        std.sync.Shared.with_mutex(pending) { mut h =>
-            let .Some(queue) = h.queues.remove(id) else { return }
+        let active = std.sync.Shared.with_mutex(pending) { mut h =>
+            let .Some(queue) = h.queues.remove(id) else { return false }
             h.bytes -= queue.bytes
-            if result is .Err(_) || queue.dropped > 0 { h.missed = true; return }
-            let .Ok(.Some((key, trail))) = result else { return }
+            if result is .Err(_) || queue.dropped > 0 { h.missed = true; return false }
+            let .Ok(.Some((key, trail))) = result else { return false }
             std.sync.Shared.with_mutex(shared) { mut s =>
                 if s.tracked.remove(key) is .Some(t) {
                     for child in trail {
@@ -157,9 +165,13 @@ priv fn lookup_worker(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     while events.pop_front() is .Some(text) {
                         map_live(mut s, mut t, std.json.Value.parse(text) ?? .Null, now)
                     }
+                    let found = needs_poll(t)
                     s.tracked.insert(key.clone(), move t)
+                    return found
                 }
+                false
             }
         }
+        if active { let _ = wake.try_send(true) }
     }
 }

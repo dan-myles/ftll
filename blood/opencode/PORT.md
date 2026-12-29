@@ -45,9 +45,10 @@ servers. Capture `inherited()` before starting worker tasks. Call `launch_server
 with that environment in each supervisor task. Keep the initial clients in a
 shared mutex around `State`. Restore each session and its last checkpoint with
 `State.know`. Provide `ftll.backend.Events` and `OpenCode` with a shared handle.
-Provide `std.tasks.PoolTasks` for `pump` and `supervise`. Run `supervise` and
-`shell_output` for each server in the satellite task scope. The shell task also
-expires unclaimed child queues.
+Provide `std.tasks.PoolTasks` for `pump` and `supervise`. Each pump owns a shell
+reader across stream retries. Live events and child lookups wake it when a
+shell or an unclaimed child needs attention. It polls every 150 ms while
+work remains and waits on a channel when both sets are empty.
 The supervisor consumes its Server and closes it on exit. A caller taking over
 server management can use `hold_server`, `take_server` and `Adopted.close`.
 
