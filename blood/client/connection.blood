@@ -19,6 +19,7 @@ pub enum Op {
     ScreenInput(str, ftll.protocol.fleet.Input)
     StageInput(ftll.protocol.ThreadId, ftll.protocol.SceneUp)
     Send(Origin, ftll.protocol.CoreCommand)
+    Command(Origin, ftll.protocol.Command)
     Request(Origin, ftll.protocol.RequestId, ftll.protocol.Command, ftll.protocol.placement.Delivery)
     Watch(ftll.protocol.ThreadId)
     Terminal(ftll.protocol.ThreadId)
@@ -307,7 +308,16 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
             media_input(mut live, watch, message.framed())?
         }
         .Watch(thread) => {
-            if state.watched.contains(thread) { return }
+            // A second window has no transcript yet. Retire the old wire
+            // ID before resubscribing so late deltas cannot race the snapshot.
+            if state.watched.contains(thread) {
+                for id in live.subscriptions.keys() {
+                    if live.subscriptions.get_view(id) is .Some(.Thread(old)) && old == thread {
+                        let _ = live.subscriptions.remove(id)
+                        let _ = plain(mut live, stream, .Unsubscribe { subscription: id.clone() }, .Resize)?
+                    }
+                }
+            }
             state.watched.insert(thread.clone(), Cursor {})
             subscribe(mut live, stream, .Thread(move thread), Cursor {})?
         }
@@ -317,6 +327,9 @@ priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, 
                 _ => ?
             }
             send_command(mut state, mut live, stream, out, move origin, request_id()?, .Core(move command), .Now)?
+        }
+        .Command(origin, command) => {
+            send_command(mut state, mut live, stream, out, move origin, request_id()?, move command, .Now)?
         }
         .Request(origin, id, command, delivery) => {
             send_command(mut state, mut live, stream, out, move origin, move id, move command, delivery)?

@@ -18,9 +18,9 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood, quic.blood | TLS pin, QUIC identity, code pairing, approval, forget and LAN browser. Approval and relays unverified |
-| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and lane transfers need live verification |
+| connection.rs | connection.blood, feeds.blood, transfers.blood, lanes.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and backup export needs live verification |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Partial. Shell and selected thread. Missing ancillary views |
-| store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Partial. Queue and snapshot, missing some delivery events |
+| store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Queue, snapshots, usage, delivery, rewind, withdrawal, model and slot state |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
 | terminal.rs | terminal.blood, connection.blood | Partial. Attach, output, input, resize and reconnect. List and close requests. Missing multiple live terminals per thread |
 | device.rs | device.blood | Partial. Bounded attachments, preferences and command install. Scoped device worker and zone lookup. Host integration incomplete |
@@ -56,3 +56,13 @@ and reopening with its saved identity produced byte-identical snapshots.
 A terminal opened on a separate QUIC stream and printed `quic` after
 individual keypresses for `echo quic`. A bulk text injection through the
 GUI driver lost characters. The first resize now waits for attachment.
+
+A throwaway Blood caller used Op.Transfer to put and get 1,300,000
+random bytes on each of the saved TLS and direct QUIC connections.
+Both replies matched the original bytes, crossing the initial credit window.
+
+Send handles core commands with local attachment preparation. Command accepts
+any protocol command. Request takes an explicit request ID and delivery policy.
+Each returns Reply or Failed with the original window, thread and serial.
+Watch always requests a snapshot, including when a second window opens a
+thread. Automatic reconnect alone reuses the last cursor.

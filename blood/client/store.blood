@@ -119,6 +119,12 @@ priv fn change(mut row: ftll.protocol.Thread, event: ftll.protocol.CoreEvent, at
             let grants = std.mem.replace(mut row.grants, [])
             for held in move grants { if held != grant { row.grants.push(move held) } }
         }
+        .ThreadSlotWait { waiting, .. } => { row.sidebar.waiting_for_slot = .Some(waiting); return false }
+        .ThreadConfigured { model, variant, .. } => {
+            row.model = model.clone()
+            row.variant = variant.clone()
+            return false
+        }
         .ThreadPlaced { place, .. } => { row.sidebar.place(place, at); return false }
         .ThreadUnreadSet { unread, .. } => { row.sidebar.unread = unread; return false }
         .ThreadGroupSet { group, .. } => { row.group = group.clone(); return false }
