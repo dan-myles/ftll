@@ -1,0 +1,29 @@
+namespace ftll.opencode
+
+test "Step usage accumulates only the root run while context follows the last step" {
+    let t = Tracker { root: "root", restricted: false, run: .Some(ftll.protocol.RunId { value: "one" }) }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } {
+        let start = raw(r#"{"type":"session.execution.started","data":{"sessionID":"root"}}"#)?
+        let first = raw(r#"{"type":"session.step.ended","data":{"sessionID":"root","tokens":{"input":2,"output":1,"cache":{"read":3}}}}"#)?
+        let child = raw(r#"{"type":"session.step.ended","data":{"sessionID":"child","tokens":{"input":200}}}"#)?
+        let next = raw(r#"{"type":"session.step.ended","data":{"sessionID":"root","tokens":{"output":4,"cache":{"write":1}}}}"#)?
+        map_event(mut t,start)
+        map_event(mut t,first)
+        map_event(mut t,child)
+        map_event(mut t,next)
+        map_event(mut t,start)
+        assert t.total.is_none()
+    }
+    let .Ok(a) = events.try_recv() else { fail Error.Invalid }
+    assert a.kind is .Item { body: .Usage { usage }, .. } && usage.cache_read == 3
+    let .Ok(b) = events.try_recv() else { fail Error.Invalid }
+    assert b.kind is .Usage { context_tokens: 6 }
+    let .Ok(c) = events.try_recv() else { fail Error.Invalid }
+    assert c.kind is .Item { body: .Usage { usage: sum }, .. } && sum.input == 2 && sum.output == 5 && sum.cache_read == 3 && sum.cache_write == 1
+    let .Ok(d) = events.try_recv() else { fail Error.Invalid }
+    assert d.kind is .Usage { context_tokens: 5 }
+    assert events.try_recv().is_err()
+}

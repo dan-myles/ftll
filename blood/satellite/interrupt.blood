@@ -9,6 +9,18 @@ priv fn stop_delivery(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ft
     let args: Vec<ftll.store.Value> = [.Text(thread.value.clone()),.Text(run.value.clone())]
     let session = db.optional("SELECT s.session FROM sessions s JOIN runs r ON r.thread=s.thread WHERE s.thread=?1 AND r.id=?2 AND r.status='running'",args)?
     let .Some(id) = session else {
+        // With no root period running, only the latest turn can still
+        // have children waiting for an answer. Never stop a newer turn.
+        if db.last_run(thread.value)? == .Some(run.value.clone()) &&
+            db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND status='running')",[.Text(thread.value.clone())])? == 0 {
+            for raw in db.pending_requests(thread.value)? {
+                let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
+                if !(item.body is .ApprovalRequest { subagent: .Some(_), .. } || item.body is .UserInputRequest { subagent: .Some(_), .. }) { continue }
+                let .Some(root) = db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])? else { break }
+                db.commit()?
+                return ftll.backend.SessionId { value: root.clone() }
+            }
+        }
         fail ftll.protocol.RpcError { code: .Conflict, message: "This run is no longer active" }
     }
     let _ = db.execute("UPDATE outbox SET stopped=1 WHERE thread=?1 AND item IN (SELECT id FROM items WHERE thread=?1 AND run=?2)",args)?

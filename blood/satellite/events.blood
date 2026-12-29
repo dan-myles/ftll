@@ -24,6 +24,10 @@ priv fn upsert_item(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: Opti
     status: ftll.protocol.ItemStatus, body: ftll.protocol.TurnItemBody, parent: Option<str>, now: i64)
     needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
     let previous = slot(db,thread,key)?
+    let bind = previous.is_none()
+    if bind && parent.is_none() && body is .Compaction { .. } && run is .Some(active) {
+        previous = slot(db,thread,"ftll:idle-compact:${active.value}")?
+    }
     let owner: Option<ftll.protocol.TurnItemId> = .None
     if parent is .Some(k) {
         if slot(db,thread,k)? is .Some(found) { owner = .Some(found.id.clone()) }
@@ -50,7 +54,7 @@ priv fn upsert_item(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: Opti
     let request = item.body.request().is_some()
     let id = item.id.value.clone()
     let _ = append_event(db,.ItemUpserted(move item),now)?
-    if previous.is_none() {
+    if bind {
         let _ = db.execute("INSERT INTO item_keys(thread,key,item) VALUES(?1,?2,?3)",[.Text(thread.value.clone()),.Text(key.clone()),.Text(move id)])?
     }
     if request { refresh_status(db,thread,now,false)? }
@@ -76,6 +80,9 @@ priv fn apply_backend(db: ftll.store.Db, thread: ftll.protocol.ThreadId, event: 
         }
         .Item { key, status, body, parent } => {
             let name = key.clone()
+            if body is .Compaction { .. } && parent.is_none() && owner is .Some(active) {
+                name = "ftll:compaction:${active.value}:$key"
+            }
             if body is .Usage { .. } {
                 if owner is .Some(id) { name = "ftll:usage:${id.value}" }
                 else if db.last_run(thread.value)? is .Some(last) { name = "ftll:usage:$last" }

@@ -1,0 +1,98 @@
+namespace ftll.satellite
+
+// Only observe events committed during this process. Reopening a database
+// must never prompt a provider to bill for an old conversation.
+priv struct IdleTurn {
+    run: ftll.protocol.RunId
+    cached: bool = false
+    finished: Option<u64> = .None
+    claimed: bool = false
+}
+
+priv struct Idle {
+    turns: Map<ftll.protocol.ThreadId,IdleTurn> = Map.new()
+    delay: u64 = 300000000000
+    wake: u64 = std.u64.MAX
+}
+
+priv fn configure_idle(mut idle: Idle, settings: Option<ftll.protocol.settings.MachineSettings>) {
+    let config = settings.clone() ?? ftll.protocol.settings.MachineSettings {}
+    let minutes = config.get("threads.idle_compact_minutes",.None).as_u64() ?? 0
+    idle.delay = std.num.min(minutes,120)*60000000000
+    if idle.delay == 0 { idle.turns.clear() }
+    idle.wake = if idle.turns.is_empty() { std.u64.MAX } else { 0 }
+}
+
+priv fn observe_idle(mut idle: Idle, event: ftll.protocol.CoreEvent, now: u64) {
+    if idle.delay == 0 { return }
+    match event {
+        .RunStarted(run) => { let _ = idle.turns.remove(run.thread) }
+        .ItemUpserted(item) if item.parent.is_none() => {
+            let .Some(run) = item.run else { return }
+            match item.body {
+                .UserMessage { .. } => {
+                    if !idle.turns.contains(item.thread) { idle.turns.insert(item.thread.clone(),IdleTurn { run: run.clone() }) }
+                }
+                .Usage { usage } => {
+                    let .Some(turn) = idle.turns.remove(item.thread) else { return }
+                    if turn.run == run { turn.cached = usage.cache_read > 0 || usage.cache_write > 0 }
+                    idle.turns.insert(item.thread.clone(),move turn)
+                }
+                .Compaction { .. } => { let _ = idle.turns.remove(item.thread) }
+                _ => ()
+            }
+        }
+        .RunFinished { thread, run, outcome_ } => {
+            let .Some(turn) = idle.turns.remove(thread) else { return }
+            if turn.run == run {
+                if !(outcome_ is .Completed) || !turn.cached { return }
+                turn.finished = .Some(now)
+                idle.wake = std.num.min(idle.wake,now.saturating_add(idle.delay))
+            }
+            idle.turns.insert(thread.clone(),move turn)
+        }
+        .ThreadPlaced { thread, place } if !place.shelf.is_open() => { let _ = idle.turns.remove(thread) }
+        .ThreadDeleted { thread } | .ThreadLoginChanged { thread, .. } | .ThreadConfigured { thread, .. } |
+        .ThreadSessionStarted { thread, .. } | .ItemsRemoved { thread, .. } | .QueueAdded { thread, .. } |
+        .QueueReturned { thread, .. } => { let _ = idle.turns.remove(thread) }
+        _ => ()
+    }
+}
+
+priv fn claim_idle(mut run: Scheduler, now: u64) {
+    run.idle.wake = std.u64.MAX
+    let due: Vec<ftll.protocol.ThreadId> = []
+    for thread in run.idle.turns.keys_view() {
+        let .Some(turn) = run.idle.turns.get_view(thread) else { continue }
+        let .Some(end) = turn.finished else { continue }
+        if turn.claimed { continue }
+        let deadline = end.saturating_add(run.idle.delay)
+        if deadline > now { run.idle.wake = std.num.min(run.idle.wake,deadline); continue }
+        if due.len() >= 32 || run.pending.len()+due.len() >= 256 {
+            run.idle.wake = std.num.min(run.idle.wake,now+10000000000)
+            continue
+        }
+        due.push(thread.clone())
+    }
+    for thread in due {
+        let .Some(turn) = run.idle.turns.remove(thread) else { continue }
+        let request = ftll.protocol.RequestId { value: "idle-compact:${thread.value}:${turn.run.value}" }
+        if !turn.cached || run.pending.contains(request) { continue }
+        turn.claimed = true
+        let call = MachineCall { peer: .Client, request: request.clone(), command: .Core(.ThreadCompact { thread: thread.clone() }) }
+        run.pending.insert(request.clone(),WaitingCall { call: move call, thread: thread.clone(), replies: [], idle: .Some(turn.run.clone()) })
+        run.waiting.push_back(move request)
+        run.idle.turns.insert(thread.clone(),move turn)
+    }
+}
+
+priv fn idle_ready(idle: Idle, thread: ftll.protocol.ThreadId, after: ftll.protocol.RunId, now: u64) -> bool {
+    idle.delay != 0 && idle.turns.get_view(thread) is .Some(turn) && turn.run == after && turn.cached &&
+        turn.finished is .Some(end) && end.saturating_add(idle.delay) <= now
+}
+
+priv fn can_summarize(db: ftll.store.Db, thread: ftll.protocol.Thread, after: ftll.protocol.RunId) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if thread.status != .Idle || !thread.sidebar.shelf.is_open() || thread.resume_at.is_some() { return false }
+    db.integer("SELECT coalesce((SELECT id=?2 AND status='completed' FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1),0) AND NOT EXISTS(SELECT 1 FROM queue WHERE thread=?1) AND NOT EXISTS(SELECT 1 FROM outbox WHERE thread=?1 AND discarded=0)",[.Text(thread.id.value.clone()),.Text(after.value.clone())])? != 0
+}

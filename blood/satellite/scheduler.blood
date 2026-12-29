@@ -1,12 +1,14 @@
 namespace ftll.satellite
 
 priv struct WaitingCall {
+    idle: Option<ftll.protocol.RunId> = .None
     call: MachineCall
     replies: Vec<(u64,u64)>
     thread: ftll.protocol.ThreadId
 }
 
 priv struct Scheduler {
+    idle: Idle = Idle {}
     stopping: Map<ftll.protocol.RequestId,u64> = Map.new()
     upkeep: Vec<(ftll.protocol.ThreadId,bool)> = []
     retired: Vec<ftll.protocol.ThreadId> = []
@@ -83,6 +85,9 @@ priv fn submit(mut run: Scheduler, slot: u64, rpc: u64, call: MachineCall) -> Op
 priv fn complete(mut run: Scheduler, listener: Listener, request: ftll.protocol.RequestId, outcome: str)
     fails { ftll.link.LinkError, ftll.store.Error } {
     let .Some(current) = run.pending.remove(request) else { fail ftll.store.Error.Invalid }
+    if current.idle is .Some(after) && run.idle.turns.get_view(current.thread) is .Some(turn) && turn.run == after {
+        let _ = run.idle.turns.remove(current.thread)
+    }
     run.state.release(current.thread,request)
     for (slot,rpc) in current.replies {
         if run.clients.contains(slot) { listener.deliver(.Frames(slot,[replay(rpc,outcome)?],false))? }
@@ -333,6 +338,7 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             run.active -= 1
             let adjusted: Option<ftll.protocol.Reply> = if result is .Ok(.Machine(machine)) && machine.reply is .Config(.Applied { .. }) {
                 if run.pending.get_view(request) is .Some(applied) && applied.call.command is .Config(.Apply { bundle }) {
+                    configure_idle(mut run.idle,bundle.settings)
                     run.state.limit = thread_limit(bundle.settings)
                     let _ = queue.try_send(.InstallTools)
                 }
@@ -350,6 +356,18 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 .Err(error) => refusal(db,pending.call,error)?
                 .Ok(prepared) => {
                     if adjusted is .Some(reply) { return complete(mut run,listener,request,"{\"Ok\":${std.json.encode(reply)}}")? }
+                    if pending.idle is .Some(after) {
+                        if !idle_ready(run.idle,pending.thread,after,std.sys.Clock.now()) {
+                            let denied = refusal(db,pending.call,move_conflict("The thread is no longer idle"))?
+                            return complete(mut run,listener,request,denied)?
+                        }
+                        let .Message(original,delivery) = prepared else { fail ftll.store.Error.Invalid }
+                        let message = original.clone()
+                        message.idle = .Some(after.clone())
+                        let receipt = commit_message(db,request,message,delivery,now,run.state.limit)?
+                        if receipt.starts_with("{\"Ok\":") { dispatch_send(mut run,db,message,queue)? }
+                        return complete(mut run,listener,request,receipt)?
+                    }
                     let previous: Option<str> = if prepared is .Created(created) && created.relocation is .Some(change) {
                         db.optional("SELECT session FROM sessions WHERE thread=?1 AND backend=?2",[.Text(change.before.id.value.clone()),.Text(created.thread.backend.clone())])?
                     } else { .None }

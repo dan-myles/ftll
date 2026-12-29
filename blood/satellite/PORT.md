@@ -21,11 +21,11 @@ typed data for transfer landing when needed.
 | src/layout.rs | layout.blood and layout_tests.blood checkpoint and move the legacy database under both locks. |
 | src/approvals/files.rs | answer_files.blood and answer_files_tests.blood validate byte limits and save through pinned directories. |
 | src/store/schema.rs | schema.blood, schema_tests.blood |
-| src/store/mod.rs | store.blood handles transactions, receipts, bindings and slots. Missing relocation and clone completion. |
+| src/store/mod.rs | store.blood handles transactions, receipts, bindings and slots. relocate.blood handles relocation. Missing clone completion. |
 | src/store/tests.rs | store_tests.blood exercises legacy search migration, receipts and restart. |
 | src/store/messages.rs | store.blood reads backend message references. |
 | src/store/prs.rs | prs.blood |
-| src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. interrupt.blood stops replay before worker dispatch. recovery.blood marks stopped sends undelivered and ftll.opencode.pump withdraws uncertain inbox entries before sending. Missing child-only interruption. |
+| src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. interrupt.blood stops replay before worker dispatch. recovery.blood marks stopped sends undelivered and ftll.opencode.pump withdraws uncertain inbox entries before sending. interrupt.blood permits the last completed turn to stop children with pending requests only while no root run is active. |
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
 | src/approvals/managed.rs | managed.blood and policy_tests.blood |
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
@@ -54,7 +54,7 @@ The following files still need implementation or registration.
 | Rust satellite | Missing |
 | --- | --- |
 | src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for the supervised and --no-opencode roles. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Loopback and construct connections share a writer with separate reply queues. Missing remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
-| src/orchestrator/activity.rs, src/orchestrator/idle.rs | activity.blood keeps public labels for open items and coalesces shell updates to one per second. upkeep.blood schedules settlement scripts. Missing idle compaction. |
+| src/orchestrator/activity.rs, src/orchestrator/idle.rs | activity.blood keeps public labels for open items and coalesces shell updates to one per second. upkeep.blood schedules settlement scripts. idle.blood schedules cached user turns only during the current process. admission.blood verifies the latest run, input, shelf and slots before starting a summary. idle_tests.blood checks the timer and running divider. |
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. recovery.blood and ftll.opencode.pump retry an unacknowledged first text prompt only at an unchanged idle checkpoint after trust checks. Missing full reconciliation of attachments, login pins and steers. |
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
@@ -70,7 +70,7 @@ The following files still need implementation or registration.
 | src/terminal/mod.rs, src/terminal/pty.rs | terminals.blood reserves one ftll.terminals slot per thread and terminal. terminal_worker.blood canonicalizes the directory and runs one PTY and input writer per slot. service.blood closes deleted threads. |
 | src/terminal/serve.rs, src/terminal/history.rs | terminal_view.blood pumps credit-limited input and output through lane_bridge.blood with ftll.terminals history offsets, resets and mode replay. terminal_tests.blood verifies a real PTY through a socket. The Rust construct attached, sent input, half-closed and received the shell output and exit. Listing and closing succeeded. local_lanes.blood applies the same transitions per loopback socket. A direct CLI check shared a shell across two attaches, refused invalid resize, and verified input, output and close. |
 | src/scripts/mod.rs, src/scripts/ports.rs | scripts.blood and upkeep.blood use ftll.scripts for confined config reads, terminal commands and listening port discovery. User launches reserve a durable request before spawning. Automatic launches recheck the project, trust and checkout after reading config. A machine-wide queue waits up to ten minutes per settle script. script_tests.blood covers revocation. |
-| src/clone/mod.rs, src/create.rs | Missing clone and project creation dispatch. |
+| src/clone/mod.rs, src/create.rs | create.blood reserves the project leaf, initializes Git and a README on a worker and records registration with its receipt. create_tests.blood checks collisions. The isolated CLI created one commit across retries, rejected relative paths and symlinks and used ~/Developer by default. Missing clone dispatch. |
 
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
 the Rust construct accepted registration, announced the satellite in its

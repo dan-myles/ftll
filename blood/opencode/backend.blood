@@ -205,9 +205,15 @@ priv fn rejected(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: f
     backend_error(e)
 }
 
+priv fn waiting_children(t: Tracker) -> bool {
+    for req in t.open.values_view() { if req.session != t.root { return true } }
+    false
+}
+
 priv enum Stop {
     Gone,
     Busy,
+    Children,
     Ready(Option<str>, Set<str>),
 }
 
@@ -305,7 +311,11 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
         let r = route(shared, session)?
         let pending: Stop = std.sync.Shared.with_mutex(shared) { mut s =>
             let .Some(t) = s.tracked.remove(session.value) else { return .Gone }
-            let result = if t.run != .Some(run.clone()) { Stop.Gone }
+            let result = if t.run.is_none() && t.prompt.is_none() && !t.dispatching && waiting_children(t) {
+                t.dispatching = true
+                t.generation += 1
+                Stop.Children
+            } else if t.run != .Some(run.clone()) { Stop.Gone }
                 else if t.dispatching { .Busy }
                 else {
                     t.dispatching = true
@@ -317,6 +327,19 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
             result
         }
         if pending is .Busy { fail .Busy }
+        if pending is .Children {
+            defer dispatched(shared,session)
+            let children = session_tree(r.api,r.id) catch { e => fail backend_error(e) }
+            for child in children {
+                if child == r.id { continue }
+                let current = std.sync.Shared.with_mutex(shared) { mut s =>
+                    s.tracked.get_view(session.value) is .Some(t) && t.run.is_none() && t.prompt.is_none()
+                }
+                if !current { return }
+                let _ = ftll.opencode.interrupt(r.api,child) catch { e => fail backend_error(e) }
+            }
+            return
+        }
         let .Ready(primary, steers) = pending else { return }
         defer dispatched(shared, session)
         for id in steers.items_view() {

@@ -315,7 +315,9 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
             let outcome = terminal(t, kind, data)
             live_end(mut t, move outcome)
         },
-        "session.execution.started" if id == t.root && t.run is .None => {
+        "session.execution.started" if id == t.root => {
+            t.total = .None
+            if t.run.is_some() { return }
             let event_id = string(event, "id")
             if !event_id.is_empty() {
                 t.run = .Some(ftll.protocol.RunId { value: "opencode:$event_id" })
@@ -323,23 +325,30 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
             }
         },
         "session.step.ended" if id == t.root => {
-            if usage(data) is .Some(count) {
-                // The context meter describes the last step. The receipt and
-                // Autopilot budget need all steps of this run, including caches.
-                let total = count
-                if t.total is .Some(previous) {
-                    total.input = total.input.saturating_add(previous.input)
-                    total.output = total.output.saturating_add(previous.output)
-                    total.reasoning = total.reasoning.saturating_add(previous.reasoning)
-                    total.cache_read = total.cache_read.saturating_add(previous.cache_read)
-                    total.cache_write = total.cache_write.saturating_add(previous.cache_write)
-                    total.cost += previous.cost
-                }
-                t.total = .Some(total)
-                item(mut t, id, "usage", .Completed, .Usage { usage: move total })
-                let context = count.input.saturating_add(count.output).saturating_add(count.cache_read).saturating_add(count.cache_write)
-                if context > 0 { emit(t, .Usage { context_tokens: context }) }
+            // Live steps may omit zero counts. Generation responses use
+            // strict accounting, so leave their decoder unchanged.
+            let tokens = field(data, "tokens")
+            let cache = field(tokens, "cache")
+            let count = ftll.protocol.TokenUsage {
+                input: field(tokens, "input").as_u64() ?? 0, output: field(tokens, "output").as_u64() ?? 0,
+                reasoning: field(tokens, "reasoning").as_u64() ?? 0, cache_read: field(cache, "read").as_u64() ?? 0,
+                cache_write: field(cache, "write").as_u64() ?? 0, cost: field(data, "cost").as_f64() ?? 0.0,
             }
+            // The context meter describes the last step. The receipt and
+            // Autopilot budget need all steps of this run, including caches.
+            let total = count
+            if t.total is .Some(previous) {
+                total.input = total.input.saturating_add(previous.input)
+                total.output = total.output.saturating_add(previous.output)
+                total.reasoning = total.reasoning.saturating_add(previous.reasoning)
+                total.cache_read = total.cache_read.saturating_add(previous.cache_read)
+                total.cache_write = total.cache_write.saturating_add(previous.cache_write)
+                total.cost += previous.cost
+            }
+            t.total = .Some(total)
+            item(mut t, id, "usage", .Completed, .Usage { usage: move total })
+            let context = count.input.saturating_add(count.output).saturating_add(count.cache_read).saturating_add(count.cache_write)
+            if context > 0 { emit(t, .Usage { context_tokens: context }) }
         },
         _ if kind.starts_with("session.text.") || kind.starts_with("session.reasoning.") => {
             let reasoning = kind.starts_with("session.reasoning.")

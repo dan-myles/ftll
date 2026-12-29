@@ -54,6 +54,9 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
     }
     let waits = delivery == .Queue && (active.is_some() || waiting || draining)
     let blocked = !waits && active.is_none() && needs_slot(db,limit,prepared.source)?
+    if prepared.idle is .Some(after) {
+        if blocked || waits || !can_summarize(db,thread,after)? { fail move_conflict("The thread is no longer idle or has no free slot") }
+    }
     if prepared.retry is .Some(replay) {
         if active.is_some() { fail move_conflict("Retrying waits until the agent finishes. Stop it or wait.") }
         return retry_message(db,prepared,replay,blocked,now)?
@@ -95,16 +98,23 @@ priv fn admit(db: ftll.store.Db, prepared: PreparedMessage, delivery: ftll.proto
     }
     let ordinal = db.next_ordinal(id.value)?
     if ordinal < 0 { fail ftll.store.Error.Invalid }
-    let body: ftll.protocol.TurnItemBody = if prepared.operation is .Some(.Compact) {
+    let idle = prepared.idle.is_some()
+    let body: ftll.protocol.TurnItemBody = if idle {
+        .Compaction { reason: "idle" }
+    } else if prepared.operation is .Some(.Compact) {
         .SystemNotice { message: "Compacting the conversation to free the context window." }
     } else {
         .UserMessage { text: prepared.text.clone(), attachments: prepared.resolved.metas() }
     }
     let item = ftll.protocol.TurnItem {
-        id: prepared.item.clone(), thread: id.clone(), run: .Some(run.clone()), ordinal: ordinal.to_u64(), status: .Completed,
-        body: move body, started_at: .Some(now), ended_at: .Some(now),
+        id: prepared.item.clone(), thread: id.clone(), run: .Some(run.clone()), ordinal: ordinal.to_u64(),
+        status: if idle { .Running } else { .Completed },
+        body: move body, started_at: .Some(now), ended_at: if idle { .None } else { .Some(now) },
     }
     let _ = append_event(db,.ItemUpserted(move item),now)?
+    if idle {
+        let _ = db.execute("INSERT INTO item_keys(thread,key,item) VALUES(?1,?2,?3)",[.Text(id.value.clone()),.Text("ftll:idle-compact:${run.value}"),.Text(prepared.item.value.clone())])?
+    }
     if prepared.operation.is_some() { return .Core(.MessageSent { run: move run, item: prepared.item.clone() }) }
     let outbound = Outbound { item: prepared.item.clone(), thread: id.clone(), session: prepared.session.clone(), message: prepared.message.clone(),
         login: prepared.run.login.clone(), text: prepared.resolved.prompt_text(prepared.text), attachments: prepared.resolved.files.clone() }

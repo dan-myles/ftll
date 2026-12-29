@@ -379,3 +379,25 @@ test "a busy starter stays queued across a crash and cannot replace a later back
         assert outbox(db,thread,false)?[0].message == "msg2"
     }
 }
+
+test "Only the last run can stop waiting children after a turn ends" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let id = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: id.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let run = new_run(id,2)?
+        let _ = append_event(db,.RunStarted(run.clone()),2)?
+        finish_run(db,id,run.id,.Completed,3)?
+        let empty: Option<ftll.backend.SessionId> = try stop_delivery(db,id,run.id)
+        assert empty.is_none()
+        let child = ftll.protocol.TurnItemBody.ApprovalRequest { approval: ftll.protocol.ApprovalId { value: "waiting" },
+            action: "edit", resources: ["file"], subagent: .Some("helper") }
+        upsert_item(db,id,.Some(run.id.clone()),"child/approval",.Running,child,.None,4)?
+        assert stop_delivery(db,id,run.id)?.value == "s1"
+        let _ = append_event(db,.RunStarted(new_run(id,5)?),5)?
+        let stale: Option<ftll.backend.SessionId> = try stop_delivery(db,id,run.id)
+        assert stale.is_none()
+    }
+}

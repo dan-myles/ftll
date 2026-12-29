@@ -1,0 +1,56 @@
+namespace ftll.satellite
+
+// All folder and Git work happens on the preparation worker. A retry may
+// finish a partial init but must never adopt an arbitrary existing checkout.
+priv fn create_folder(data: str, name: str, parent: Option<str>, now: i64) -> Prepared
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Random, std.os.Libc }
+    fails { std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
+    let title = name.trim()
+    let count: u64 = 0
+    for _ in title.chars() { count += 1 }
+    if count == 0 || count > ftll.protocol.MAX_PROJECT_NAME {
+        fail ftll.protocol.RpcError.bad_request("A project's name is 1 to ${ftll.protocol.MAX_PROJECT_NAME} characters")
+    }
+    let .Some(leaf) = ftll.protocol.project_slug(title) else {
+        fail ftll.protocol.RpcError.bad_request("Use letters or digits in the project's name")
+    }
+    let base = (parent ?? "").trim()
+    if base.is_empty() {
+        let .Some(home) = std.sys.Env.var("HOME") else { fail ftll.protocol.RpcError.bad_request("Name a folder to make the project in") }
+        if home.is_empty() { fail ftll.protocol.RpcError.bad_request("Name a folder to make the project in") }
+        base = std.path.join(home,"Developer")
+    }
+    if !std.path.OsPath.from_str(base).is_absolute() || base.contains("\0") {
+        fail ftll.protocol.RpcError.bad_request("The folder must be an absolute path")
+    }
+    std.sys.Fs.make_dir_all(base)?
+    let canonical = resolve_project(base)?
+    let folder = std.path.join(canonical,leaf)
+    let lock = writer_lock(data,folder)?
+    defer std.os.close_quiet(move lock)
+    let dir = std.os.DirFd.open_dir_nofollow(canonical)?
+    defer dir.close_quiet()
+    let reserved = ftll.scripts.reserve(dir,title,true) catch {
+        _ => fail move_conflict("Cannot reserve $folder. Pick another name or folder")
+    }
+    if reserved != leaf || resolve_project(folder)? != folder { fail move_conflict("The project folder moved") }
+    let note = ftll.scripts.initialize(folder,title) catch {
+        _ => fail move_conflict("Could not initialize this project. Check the folder and Git configuration.")
+    }
+    let project = new_project(folder,now)?
+    inspect_project(mut project,true)?
+    .CreatedProject(move project,move note)
+}
+
+priv fn register_created(db: ftll.store.Db, request: ftll.protocol.RequestId, project: ftll.protocol.Project, note: Option<str>)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,request,{ =>
+        let previous = db.project_by_path(project.path) catch { e => return .Err(.Store(e)) }
+        if previous is .Some(json) {
+            let found = std.json.decode<ftll.protocol.Project>(json) catch { _ => return .Err(.Store(.Invalid)) }
+            return .Ok(.Repo(.Created { project: move found, note: note.clone() }))
+        }
+        let _ = append_event(db,.ProjectAdded(project.clone()),project.created_at) catch { e => return .Err(.Store(e)) }
+        .Ok(.Repo(.Created { project: project.clone(), note: note.clone() }))
+    })?
+}

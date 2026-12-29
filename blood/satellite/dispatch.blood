@@ -22,6 +22,7 @@ pub enum Preparation {
     PublishFolder(RegisteredFolder)
     Restore(RestoreJob)
     ApplyRestore(RestoreWrite)
+    Initialize(str,Option<str>)
     Add(str)
     Delete(Option<str>)
     Scratch(Option<str>,ftll.protocol.RuntimeMode)
@@ -51,6 +52,7 @@ pub enum Prepared {
     Registered(RegisteredFolder)
     Pinned(RestoreWrite)
     Restored(RestoreWrite,ftll.protocol.TurnItemId)
+    CreatedProject(ftll.protocol.Project,Option<str>)
     Project(ftll.protocol.Project)
     Files(ftll.protocol.Reply)
     Created(PreparedThread)
@@ -138,6 +140,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Delete(db.optional("SELECT session FROM sessions WHERE thread=?1",[.Text(thread.value.clone())])?)
         }
         .Core(.ScratchCreate { model }) => .Scratch(model.clone(),mode_for_creation(db)?)
+        .Repo(.ProjectCreate { name,parent,.. }) => .Initialize(name.clone(),parent.clone())
         .Core(.ProjectAdd { path }) => .Add(path.clone())
         .Core(.ThreadMoveProject { thread, project, model, .. }) => {
             let (source,target) = relocation(db,thread,project)?
@@ -147,9 +150,9 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             .Create(workspace_plan(db,project,call.request,workspace)?,project_record(db,project)?,title.clone(),model.clone(),[],mode_for_creation(db)?)
         }
         .Core(.ThreadImport { project, model, messages, repositories }) => {
-            if repositories is .Some(members) && !members.is_empty() { fail unsupported_feature("Repository group preparation is unavailable") }
             let title = import_title(messages)?
-            .Create(workspace_plan(db,project,call.request,.Local)?,project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
+            let layout = ftll.protocol.WorkspaceChoice.Repositories { members: repositories.clone() ?? [] }
+            .Create(workspace_plan(db,project,call.request,layout)?,project_record(db,project)?,.Some(move title),model.clone(),messages.clone(),mode_for_creation(db)?)
         }
         .Core(.DeliveryRetry { thread, item }) => retry_plan(db,thread,item,.None)?
         .Core(.QueueSendNow { thread, id }) => {
@@ -274,6 +277,10 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             }
             .Created(move prepared)
         }
+        .Initialize(name,parent) => create_folder(data,name,parent,now) catch {
+            ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+            _ => fail move_conflict("Could not prepare the project folder")
+        }
         .Add(path) => {
             let project = new_project(resolve_project(path)?,now) catch { _ => fail ftll.protocol.RpcError.internal("Could not allocate a project ID") }
             inspect_project(mut project,false) catch { _ => fail ftll.protocol.RpcError.internal("Could not inspect the project") }
@@ -375,6 +382,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             }
             "{\"Ok\":${std.json.encode(reply)}}"
         }
+        .CreatedProject(project,note) => register_created(db,call.request,project,note)?
         .Project(project) => register_project(db,call.request,project)?
         .Created(thread) => commit_thread(db,call.request,thread)?
         .Message(message,delivery) => commit_message(db,call.request,message,delivery,now,limit)?

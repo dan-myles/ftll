@@ -1,0 +1,35 @@
+namespace ftll.satellite
+
+test "Idle compaction only claims a cached completed user turn once and reuses the running divider" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let call = prepared(db)?
+        let _ = commit_message(db,ftll.protocol.RequestId { value: "send" },call,.Queue,2,.None)?
+        let usage = ftll.protocol.TokenUsage { input: 1, output: 2, reasoning: 0, cache_read: 3, cache_write: 0, cost: 0.0 }
+        upsert_item(db,thread,.Some(call.run.id.clone()),"usage",.Completed,.Usage { usage },.None,3)?
+        finish_run(db,thread,call.run.id,.Completed,4)?
+        let run = Scheduler { state: Orchestrator {}, agents: true }
+        run.idle.delay = 10
+        observe_commits(mut run,db,0,100)?
+        assert !idle_ready(run.idle,thread,call.run.id,109)
+        assert idle_ready(run.idle,thread,call.run.id,110)
+        claim_idle(mut run,110)
+        claim_idle(mut run,120)
+        assert run.pending.len() == 1
+        let summary = prepared(db)?
+        summary.operation = .Some(.Compact)
+        summary.idle = .Some(call.run.id.clone())
+        let reply = commit_message(db,ftll.protocol.RequestId { value: "idle" },summary,.Steer,5,.None)?
+        assert reply.contains(summary.item.value)
+        upsert_item(db,thread,.Some(summary.run.id.clone()),"compact",.Completed,.Compaction { reason: "auto", summary: .Some("short") },.None,6)?
+        let item = std.json.decode<ftll.protocol.TurnItem>(db.item(summary.item.value)? ?? "")?
+        assert item.body is .Compaction { reason: "idle", summary: .Some("short") }
+        assert !can_summarize(db,summary.thread,call.run.id)?
+        observe_idle(mut run.idle,.RunStarted(summary.run.clone()),130)
+        assert !idle_ready(run.idle,thread,call.run.id,140)
+    }
+}

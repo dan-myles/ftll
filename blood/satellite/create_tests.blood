@@ -1,0 +1,22 @@
+namespace ftll.satellite
+
+test "Creating a project cannot adopt a populated folder or follow a symlink" {
+    provide { std.sys.Host, std.os.Libc } {
+        let root = std.r#test.TempDir.new()?
+        defer root.close_quiet()
+        let parent = resolve_project(root.path())?
+        let existing = "$parent/existing"
+        std.sys.Fs.make_dir_all(existing)?
+        std.sys.write_text("$existing/keep","personal")?
+        let occupied: Option<Prepared> = try create_folder(parent,"Existing",.Some(parent.clone()),1)
+        assert occupied.is_none()
+        assert std.sys.Fs.read_text("$existing/keep")? == "personal"
+        assert !std.sys.Fs.exists("$existing/.git")?
+        let empty = "$parent/empty"
+        std.sys.Fs.make_dir_all(empty)?
+        std.sys.Fs.symlink(empty,"$parent/alias")?
+        let linked: Option<Prepared> = try create_folder(parent,"Alias",.Some(parent.clone()),2)
+        assert linked.is_none()
+        assert !std.sys.Fs.exists("$empty/.git")?
+    }
+}
