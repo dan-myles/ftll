@@ -1,0 +1,185 @@
+namespace ftll.canvas
+
+@derive(Copy)
+priv enum Instruction {
+    Constant(f32), Variable(u8), Live(u64), Apply { op: OpCode, count: u64 },
+}
+
+pub struct Program {
+    priv code: Vec<Instruction> = [],
+    priv reads: Vec<str> = [],
+    pub moves: bool = false,
+}
+
+pub fn Program.cost(p: Program) -> u64 { p.code.len() }
+
+pub fn Program.eval(p: Program, v: Vars, live: [f32]) -> f32 {
+    let stack: [f32; 64] = [0.0; 64]
+    let sp: u64 = 0
+    for ins in p.code {
+        let result = match ins {
+            .Constant(x) => x,
+            .Variable(name) => match name {
+                't' => v.t, 'i' => v.i, 'n' => v.n, 'u' => v.u, 'w' => v.w, _ => v.h,
+            },
+            .Live(k) => if k < live.len() { live[k] } else { 0.0 },
+            .Apply { op, count } => {
+                sp -= count
+                let b = if count > 1 { stack[sp+1] } else { 0.0 }
+                let c = if count > 2 { stack[sp+2] } else { 0.0 }
+                apply_op(op,stack[sp],b,c)
+            },
+        }
+        stack[sp] = result
+        sp += 1
+    }
+    if stack[0].is_finite() { stack[0] } else { 0.0 }
+}
+
+priv struct Parser { src: str, at: u64 = 0, out: Program = Program {} }
+
+priv fn Parser.peek(mut p: Parser) -> u8 {
+    while std.text.is_ascii_space(byte(p.src,p.at)) { p.at += 1 }
+    byte(p.src,p.at)
+}
+
+priv fn Parser.eat(mut p: Parser, c: u8) -> bool {
+    if p.peek() != c { return false }
+    p.at += 1
+    true
+}
+
+priv fn Parser.emit(mut p: Parser, i: Instruction) fails { Refused } {
+    if p.out.code.len() >= 64 { fail Refused { why: "An expression has at most 64 operations." } }
+    p.out.code.push(i)
+}
+
+priv fn function(name: str) -> (OpCode,u64) fails { Refused } {
+    match name {
+        "sin" => (.Sin,1), "cos" => (.Cos,1), "tan" => (.Tan,1), "abs" => (.Abs,1),
+        "min" => (.Min,2), "max" => (.Max,2), "clamp" => (.Clamp,3), "floor" => (.Floor,1),
+        "fract" => (.Fract,1), "sqrt" => (.Sqrt,1), "pow" => (.Pow,2),
+        "lerp" | "mix" => (.Lerp,3), "step" => (.Step,2), "smooth" => (.Smooth,3),
+        "noise" => (.Noise,3), "hash" => (.Hash,1), "ease" => (.Ease,2),
+        _ => fail Refused { why: "Unknown canvas function $name." },
+    }
+}
+
+priv fn Parser.name(mut p: Parser) -> str {
+    let start = p.at
+    while alpha(byte(p.src,p.at)) || digit(byte(p.src,p.at)) { p.at += 1 }
+    p.src[start..p.at].clone()
+}
+
+priv fn Parser.call(mut p: Parser, name: str, depth: u64) fails { Refused } {
+    let (op,arity) = function(name)?
+    let count: u64 = 0
+    if op == .Ease {
+        let _ = p.peek()
+        let kind: f32 = match p.name() {
+            "in" => 0.0, "out" => 1.0, "inout" => 2.0, "spring" => 3.0,
+            _ => fail Refused { why: "Use in, out, inout or spring." },
+        }
+        p.emit(.Constant(kind))?
+        count = 1
+        if !p.eat(',') { fail Refused { why: "Expected a value after the easing name." } }
+    }
+    loop {
+        p.expr(0,depth+1)?
+        count += 1
+        if p.eat(')') { break }
+        if !p.eat(',') || count >= arity { fail Refused { why: "Invalid arguments to $name." } }
+    }
+    if count != arity && op != .Noise { fail Refused { why: "$name needs $arity arguments." } }
+    p.emit(.Apply { op, count })?
+}
+
+priv fn Parser.atom(mut p: Parser, depth: u64) fails { Refused } {
+    let c = p.peek()
+    let start = p.at
+    if p.eat('(') {
+        p.expr(0,depth+1)?
+        if !p.eat(')') { fail Refused { why: "Missing closing parenthesis." } }
+    } else if digit(c) || c == '.' {
+        while digit(byte(p.src,p.at)) || byte(p.src,p.at) == '.' { p.at += 1 }
+        let x = std.num.parse_f64(p.src[start..p.at]) ?? std.f64.NAN
+        if !x.is_finite() { fail Refused { why: "Invalid expression number." } }
+        p.emit(.Constant(x.to_f32()))?
+    } else if p.eat('@') {
+        while name_byte(byte(p.src,p.at)) || byte(p.src,p.at) == ':' { p.at += 1 }
+        let text = p.src[start+1..p.at].clone()
+        let k: u64 = 0
+        while k < p.out.reads.len() && p.out.reads[k] != text { k += 1 }
+        if k == 8 { fail Refused { why: "An expression reads at most 8 live values." } }
+        if k == p.out.reads.len() { p.out.reads.push(text) }
+        p.emit(.Live(k))?
+    } else if alpha(c) {
+        let name = p.name()
+        if p.eat('(') { p.call(name,depth)? }
+        else {
+            match name {
+                "pi" => p.emit(.Constant(std.f32.PI))?,
+                "tau" => p.emit(.Constant(std.f32.TAU))?,
+                "t" | "i" | "n" | "u" | "w" | "h" => {
+                    if name == "t" { p.out.moves = true }
+                    p.emit(.Variable(c))?
+                },
+                _ => fail Refused { why: "Unknown variable $name." },
+            }
+        }
+    } else { fail Refused { why: "Expected an expression." } }
+}
+
+priv fn binary(c: u8, next_byte: u8) -> Option<(OpCode,u64,u64)> {
+    match c {
+        '|' if next_byte == '|' => .Some((.Or,2,2)),
+        '&' if next_byte == '&' => .Some((.And,3,2)),
+        '<' if next_byte == '=' => .Some((.Le,4,2)),
+        '>' if next_byte == '=' => .Some((.Ge,4,2)),
+        '=' if next_byte == '=' => .Some((.Eq,4,2)),
+        '!' if next_byte == '=' => .Some((.Ne,4,2)),
+        '<' => .Some((.Lt,4,1)), '>' => .Some((.Gt,4,1)),
+        '+' => .Some((.Add,5,1)), '-' => .Some((.Sub,5,1)),
+        '*' => .Some((.Mul,6,1)), '/' => .Some((.Div,6,1)), '%' => .Some((.Rem,6,1)),
+        '^' => .Some((.Pow,7,1)),
+        _ => .None,
+    }
+}
+
+priv fn Parser.expr(mut p: Parser, minimum: u64, depth: u64) fails { Refused } {
+    if depth > 24 { fail Refused { why: "The expression nests too deep." } }
+    let unary: Vec<OpCode> = []
+    loop {
+        if p.eat('-') { unary.push(.Neg) }
+        else if p.eat('!') { unary.push(.Not) }
+        else { break }
+    }
+    p.atom(depth)?
+    for j in 0..unary.len() {
+        p.emit(.Apply { op: unary[unary.len()-1-j], count: 1 })?
+    }
+    loop {
+        if minimum <= 1 && p.eat('?') {
+            p.expr(2,depth+1)?
+            if !p.eat(':') { fail Refused { why: "Expected a colon after the true branch." } }
+            p.expr(1,depth+1)?
+            p.emit(.Apply { op: .Choose, count: 3 })?
+            continue
+        }
+        let c = p.peek()
+        let .Some((op,prec,size)) = binary(c,byte(p.src,p.at+1)) else { break }
+        if prec < minimum { break }
+        p.at += size
+        p.expr(if op == .Pow { prec } else { prec+1 },depth+1)?
+        p.emit(.Apply { op, count: 2 })?
+    }
+}
+
+priv fn parse_expr(src: str) -> Program fails { Refused } {
+    if src.len() > 256 { fail Refused { why: "An expression has at most 256 bytes." } }
+    let p = Parser { src: src.clone() }
+    p.expr(0,1)?
+    let _ = p.peek()
+    if p.at != src.len() { fail Refused { why: "Unexpected expression suffix." } }
+    p.out
+}

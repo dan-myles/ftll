@@ -1,0 +1,68 @@
+namespace ftll.canvas
+
+@derive(Copy)
+pub struct Vars {
+    pub t: f32 = 0.0, pub i: f32 = 0.0, pub n: f32 = 0.0,
+    pub u: f32 = 0.0, pub w: f32 = 0.0, pub h: f32 = 0.0,
+}
+
+@overflow(wrap)
+pub fn hash(x: f32, y: f32, z: f32) -> f32 {
+    let h = (x.to_bits().to_u64() * 0x9E3779B97F4A7C15)
+        ^ (y.to_bits().to_u64() * 0xC2B2AE3D27D4EB4F)
+        ^ (z.to_bits().to_u64() * 0x165667B19E3779F9)
+    h = (h ^ (h >> 31)) * 0xBF58476D1CE4E5B9
+    h = h ^ (h >> 29)
+    (h >> 40).to_f32() / 16777216.0
+}
+
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b-a)*t }
+priv fn smooth(t: f32) -> f32 { t*t*(3.0-2.0*t) }
+
+pub fn noise(x: f32, y: f32, z: f32) -> f32 {
+    let sx = smooth(x-x.floor())
+    let sy = smooth(y-y.floor())
+    let sz = smooth(z-z.floor())
+    let c: [f32; 8] = [0.0; 8]
+    for k in 0..8 {
+        c[k] = hash((x+(k&1).to_f32()).floor(),(y+((k>>1)&1).to_f32()).floor(),(z+(k>>2).to_f32()).floor())
+    }
+    let low = mix(mix(c[0],c[1],sx),mix(c[2],c[3],sx),sy)
+    let high = mix(mix(c[4],c[5],sx),mix(c[6],c[7],sx),sy)
+    mix(low,high,sz)
+}
+
+pub fn ease(kind: u64, value: f32) -> f32 {
+    let x = value.clamp(0.0,1.0)
+    let y = 1.0-x
+    match kind {
+        0 => x*x*x,
+        1 => 1.0-y*y*y,
+        2 => if x < 0.5 { 4.0*x*x*x } else { 1.0-4.0*y*y*y },
+        _ => 1.0-(1.0+6.0*x)*(-6.0*x).exp(),
+    }
+}
+
+@derive(Copy, Eq)
+priv enum OpCode {
+    Add, Sub, Mul, Div, Rem, Pow, Lt, Gt, Le, Ge, Eq, Ne, And, Or, Neg, Not, Choose,
+    Sin, Cos, Tan, Abs, Min, Max, Clamp, Floor, Fract, Sqrt, Lerp, Step, Smooth, Noise, Hash, Ease,
+}
+
+priv fn truth(b: bool) -> f32 { if b { 1.0 } else { 0.0 } }
+
+priv fn apply_op(op: OpCode, a: f32, b: f32, c: f32) -> f32 {
+    match op {
+        .Add => a+b, .Sub => a-b, .Mul => a*b, .Div => a/b, .Rem => a%b, .Pow => a.pow(b),
+        .Lt => truth(a<b), .Gt => truth(a>b), .Le => truth(a<=b), .Ge => truth(a>=b),
+        .Eq => truth(a==b), .Ne => truth(a!=b), .And => truth(a!=0.0 && b!=0.0),
+        .Or => truth(a!=0.0 || b!=0.0), .Neg => -a, .Not => truth(a==0.0),
+        .Choose => if a != 0.0 { b } else { c },
+        .Sin => a.sin(), .Cos => a.cos(), .Tan => a.tan(), .Abs => a.abs(),
+        .Min => a.min(b), .Max => a.max(b), .Clamp => a.max(b.min(c)).min(b.max(c)),
+        .Floor => a.floor(), .Fract => a.fract(), .Sqrt => a.max(0.0).sqrt(),
+        .Lerp => mix(a,b,c), .Step => truth(b>=a),
+        .Smooth => smooth(((c-a)/(b-a)).clamp(0.0,1.0)),
+        .Noise => noise(a,b,c), .Hash => hash(a,0.0,0.0), .Ease => ease(a.to_u64(),b),
+    }
+}

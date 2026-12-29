@@ -1,0 +1,13 @@
+namespace ftll.canvas
+
+test "expressions have bounded depth, cost, input size and a closed function set" {
+    for src in ["(".repeat(25), "!".repeat(65), "1+".repeat(128)] {
+        assert (try parse_expr("${src}1")).is_err()
+    }
+    assert (try parse_expr("fetch(0)")).is_err()
+    assert (try parse_expr("noise(1,2,3,4)")).is_err()
+    let program = parse_expr("t>0 ? 2^3^2 : ease(in,0.5)")?
+    assert program.eval(Vars { t: 1.0 },[]) == 512.0
+    assert program.eval(Vars {},[]) == 0.125
+    assert parse_expr("1/0")?.eval(Vars {},[]) == 0.0
+}
