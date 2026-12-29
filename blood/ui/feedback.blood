@@ -206,7 +206,7 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
         }
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
             v.col("main", ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets.all(if wide { 36.0 } else { 14.0 }) }) { mut v =>
-                if f.issue is .Some(issue) { issue_view(mut v, t, f, issue, wide,app.now_ms) }
+                if f.issue is .Some(issue) { issue_view(mut v, app, issue, wide) }
                 else { feedback_list_view(mut v, t, f, wide,app.now_ms) }
             }
             if wide {
@@ -369,7 +369,10 @@ priv fn issue_controls(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPan
     }
 }
 
-priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, issue: ftll.protocol.feedback.Issue, wide: bool, now: i64) {
+priv fn issue_view(mut v: ui.View<Msg>, app: App, issue: ftll.protocol.feedback.Issue, wide: bool) {
+    let t = app.theme
+    let f = app.files.feedback
+    let now = app.now_ms
     let info = issue.summary
     let id = info.seq
     v.scroll("issue-$id", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
@@ -379,6 +382,24 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
         if age != "now" { reporter.push(" ago") }
         for report in issue.filed { if report.at_ == info.created { reporter.push(if t.language == .Spanish { " en ${report.machine.value}" } else { " on ${report.machine.value}" }); break } }
         ftll.design.paragraph(mut v,t,"reporter",reporter,t.ink2)
+        if info.task is .Some(link) && !link.done {
+            let es = t.language == .Spanish
+            let available = app.side.list.project_index.lookup(link.project)
+            let detail = if available is .Some(i) {
+                let project = app.side.list.projects[i].name
+                if es { "La tarea #${link.seq} está en el tablero de $project." } else { "Task #${link.seq} is on the $project swarm board." }
+            } else if es { "El proyecto de la tarea #${link.seq} no está disponible." } else { "The project for task #${link.seq} is unavailable." }
+            ftll.design.rule(mut v,t,"task-top")
+            v.row("linked-task",ui.Box { align: .Center,gap: 12.0,pad: ui.Insets.xy(0.0,6.0) }) { mut v =>
+                ftll.design.mark(mut v,t,"created",.Done)
+                v.col("description",ui.Box { w: .Fill,gap: 6.0 }) { mut v =>
+                    ftll.design.label(mut v,t,"title",if es { "Tarea creada" } else { "Task created" },ftll.design.TEXT_UI_STRONG,t.ink)
+                    ftll.design.paragraph(mut v,t,"detail",detail,t.ink2,ftll.design.TEXT_UI)
+                }
+                if available.is_some() { feedback_button(mut v,t,"board",if es { "Ver tablero" } else { "View board" },.Board(id,link.seq)) }
+            }
+            ftll.design.rule(mut v,t,"task-bottom")
+        }
         if info.cleanup is .Some(state) {
             ftll.design.label(mut v,t,"cleanup",cleanup_label(state),ftll.design.TEXT_UI,if state is .Fixed || state is .Fixing { t.live } else { t.palette.signal })
         }
