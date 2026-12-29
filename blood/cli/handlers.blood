@@ -1,6 +1,6 @@
 namespace ftll.cli
 
-priv bundle Workers = { ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
+priv bundle Workers = { std.sys.Threads, ftll.store.Sqlite, ftll.link.OpenSsl, ftll.vaults.Aes, ftll.secrets.Sodium,
     ftll.keychain.Security, ftll.gateway.Network, ftll.slack.Tls, std.sys.Process, std.sys.Random, std.sys.Fs }
 
 priv layer Routes(config: ftll.construct.Config, environment: std.sys.EnvMap, registry: ftll.construct.Subjects,
@@ -41,10 +41,15 @@ priv layer Commands(config: ftll.construct.Config, environment: std.sys.EnvMap):
                 "slack" => ftll.slack.serve_work(dir,work,live)?
                 "issues" => ftll.feedback.serve_work(dir,work,live)?
                 "build" => ftll.builds.serve_work(dir,work,live)?
-                "captain" | "chief" | "swarm" | "private_answers" => stored(config,subject,work) catch {
-                    ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
-                        fail ftll.construct.Rejected { code: "internal", message: "Cannot process $subject request" }
-                    _ => ?
+                "captain" | "chief" | "swarm" | "private_answers" => {
+                    let before: Option<u64> = if subject == "private_answers" { .Some(ftll.loadouts.before_edit(dir)?) } else { .None }
+                    let output = stored(config,subject,work) catch {
+                        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
+                            fail ftll.construct.Rejected { code: "internal", message: "Cannot process $subject request" }
+                        _ => ?
+                    }
+                    if before is .Some(revision) { ftll.loadouts.after_edit(dir,revision,live)? }
+                    move output
                 }
                 _ => fail unavailable(subject)
             }

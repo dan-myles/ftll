@@ -76,7 +76,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
 }
 
 priv fn serve(config: ftll.construct.Config, satellite: Option<ftll.satellite.Config>) -> u8
-    needs { std.sys.Threads, std.sys.Process, std.sys.TlsRoots, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
+    needs { std.sys.Process, std.sys.TlsRoots, ftll.satellite.Socket, ftll.release.Verify, ftll.satellite.InstallMode,
         ftll.keychain.Security, std.sys.Env, std.tasks.Tasks, std.sys.Poll,
         Workers, ftll.construct.Socket, std.sys.Fs, std.os.Libc, std.sys.Net,
         std.sys.Dns, std.sys.Clock, std.sys.Random, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Stdio } {
