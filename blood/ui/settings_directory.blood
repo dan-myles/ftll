@@ -1,0 +1,47 @@
+namespace ftll.ui
+
+priv fn settings_directory(p: Preferences, t: ftll.design.Theme, amount: f32, mut v: ui.View<Msg>) {
+    let width = std.num.min(ftll.design.SIZE_HOME_WIDTH + ftll.design.SPACE_X8, v.width() - ftll.design.SPACE_X8 * 2.0)
+    let height = v.height()
+    let top = ftll.design.palette_top(height)
+    let columns: u64 = if width < ftll.design.SIZE_PALETTE { 2 } else { 4 }
+    let groups = setting_groups()
+    let labels = if t.language == .Spanish { ["Aplicación", "Agentes", "Proyectos", "Flota"] } else { ["App", "Agents", "Projects", "Fleet"] }
+    let shade = v.style(ftll.design.palette_layer(t, amount))
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    v.stack("directory", ui.Box { h: .Fill, style: shade }) { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.Preferences(.Close))
+        v.col("center", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.spacer("top", .Hug, .Fixed(top))
+            v.col("panel", ui.Box { w: .Fixed(width + ftll.design.SPACE_X8), pad: ui.Insets.all(ftll.design.SPACE_X4), gap: ftll.design.SPACE_X4, style: panel }) { mut v =>
+                v.key(.Escape, ui.Mods {}, .Preferences(.Close))
+                v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
+                ftll.design.field(mut v, t, "search", if t.language == .Spanish { "Buscar un ajuste" } else { "Find a setting" }, p.query, |move q| .Preferences(.Query(move q)))
+                v.describe_label(t.word("Search settings"))
+                v.scroll("sections", ui.Box { max_h: std.num.max(ftll.design.SIZE_RAIL, height - top - ftll.design.SIZE_INBOX_ROW * 2.0) }) { mut v =>
+                    v.col("groups", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                        for line in 0..(groups.len() / columns) {
+                            v.row("line-$line", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                                for i in (line * columns)..((line + 1) * columns) {
+                                    v.col("group-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                                        v.col("section", ui.Box { pad: ui.Insets.xy(ftll.design.SPACE_X2, ftll.design.SPACE_X2) }) { mut v =>
+                                            ftll.design.label(mut v, t, "label", labels[i], ftll.design.TEXT_UI_STRONG, t.ink2)
+                                            v.describe_heading()
+                                        }
+                                        for page in groups[i] {
+                                            let title = t.word(page.title())
+                                            ftll.design.row(mut v, t, page.slug(), title, ftll.design.Row { selected: page == p.page, height: ftll.design.SIZE_ROW + ftll.design.SPACE_X2 })
+                                            v.on_click(.Preferences(.Page(page)))
+                                            v.describe_click_label(title)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

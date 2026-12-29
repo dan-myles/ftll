@@ -21,6 +21,12 @@ pub struct UnsentMessage {
 }
 
 pub struct Connection {
+    software: Option<str> = .None
+    since: str = ""
+    fingerprint: str = ""
+    busy: bool = false
+    forgetting: bool = false
+    confirming: bool = false
     visible: bool = false
     phase: LinkPhase = .Connecting
     route: ftll.protocol.machine.Route = .Local
@@ -35,6 +41,9 @@ pub struct Connection {
 
 @derive(Copy)
 pub enum ConnectionAction {
+    Change
+    Disconnect
+    Confirm
     DismissHost
     Card
     Details
@@ -48,6 +57,9 @@ pub enum ConnectionAction {
 
 pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds: ui.Cmds<Msg>) {
     p.connection.visible = true
+    if p.connection.forgetting { return }
+    p.connection.busy = false
+    p.connection.confirming = false
     p.connection.reason = move reason
     match p.connection.phase {
         .Connected | .Back => {
@@ -64,8 +76,14 @@ pub fn connection_lost(mut p: Preferences, now: u64, move reason: str, mut cmds:
 }
 
 pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol.machine.Route, rtt: Option<u32>, mut cmds: ui.Cmds<Msg>) {
+    if p.connection.forgetting { return }
     let back = p.construct == name && (p.connection.phase is .Offline || p.connection.phase is .Reconnecting)
     p.connection.generation += 1
+    p.connection.confirming = false
+    p.connection.busy = false
+    p.connection.since = ""
+    p.connection.fingerprint = ""
+    p.connection.software = .None
     p.connection.phase = if back { .Back } else { .Connected }
     p.connection.reason = ""
     p.connection.details = false
@@ -81,9 +99,45 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
     p.error = ""
     match move action {
         .DismissHost => { if p.connection.phase is .Upgrade { host: true, .. } { p.connection.visible = false } }
-        .Card => p.connection.card = !p.connection.card
+        .Card => {
+            p.connection.card = !p.connection.card
+            p.connection.confirming = false
+        }
+        .Change => {
+            if p.connection.busy || !p.connection.card { return }
+            if p.local {
+                p.connection.card = false
+                p.open = true
+                p.page = .ThisMac
+                p.refresh_rows()
+                load_service(mut p)
+            } else if p.host.active {
+                p.connection.confirming = true
+            } else {
+                p.connection.card = false
+                p.open = true
+                onboarding_update(mut p, .Begin)
+                onboarding_update(mut p, .Next)
+            }
+        }
+        .Disconnect => {
+            if !p.local && p.connection.card && !p.connection.busy { p.connection.confirming = !p.connection.confirming }
+        }
+        .Confirm => {
+            if p.local || !p.connection.card || !p.connection.confirming || p.connection.busy || p.construct.is_empty() { return }
+            if !p.host.active { p.error = "Disconnect requires a live connection."; return }
+            p.connection.busy = true
+            p.connection.forgetting = true
+            p.host.ask(.ForgetConstruct(p.construct.clone()), .ForgetConstruct(p.construct.clone(), p.connection.generation))
+        }
         .Details => p.connection.details = !p.connection.details
-        .Pause => { if p.connection.phase is .Connecting { p.connection.phase = .Paused } }
+        .Pause => {
+            if !(p.connection.phase is .Connecting) || p.connection.busy { return }
+            if p.host.active {
+                p.connection.busy = true
+                p.host.ask(.PauseConnecting, .PauseConnecting(p.connection.generation))
+            } else { p.connection.phase = .Paused }
+        }
         .Expire(generation) => {
             if p.connection.generation != generation { return }
             if p.connection.phase is .Back { p.connection.phase = .Connected }
@@ -184,12 +238,71 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
         .Ssh => "SSH"
         .Relayed | .RelayedCommander | .RelayedN0 => "Relay"
     }
-    let rtt = if c.round_trip is .Some(ms) { "$ms ms" } else { "" }
-    v.key(.Escape, ui.Mods {}, link_msg(.Card))
-    ftll.design.dialog(mut v, t, "facts", "Connected to your construct on ${p.construct}", "$route · $rtt", link_msg(.Card)) { mut v =>
-        ftll.design.button(mut v, t, "machines", "Machines", link_msg(.Settings(.Machines)))
-        ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
-        ftll.design.button(mut v, t, "close", "Close", link_msg(.Card))
+    let online = c.phase is .Connected || c.phase is .Back
+    let width = std.num.min(ftll.design.SIZE_MACHINE + ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X1, v.width() - ftll.design.SPACE_X6)
+    let left = std.num.max(0.0, std.num.min(ftll.design.SIZE_RAIL + ftll.design.SIZE_SWARM_AGENT + ftll.design.SPACE_X2, v.width() - width - ftll.design.SPACE_X3))
+    let height = std.num.max(ftll.design.SIZE_RAIL, v.height() - ftll.design.SIZE_RAIL)
+    let layer = v.style(ui.Style { overlay: true, blocks_input: true })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
+    v.stack("facts", ui.Box { h: .Fill, style: layer }) { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(link_msg(.Card))
+        v.row("anchor", ui.Box { h: .Fill, align: .End }) { mut v =>
+            v.spacer("inset", .Fixed(left), .Hug)
+            v.col("card", ui.Box { w: .Fixed(width) }) { mut v =>
+                v.scroll("scroll", ui.Box { max_h: height, style: panel }) { mut v =>
+                    v.key(.Escape, ui.Mods {}, link_msg(.Card))
+                    v.col("content", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X5), gap: ftll.design.SPACE_X4 }) { mut v =>
+                        let title = if !online { app.connection.clone() } else if p.local { "This Mac runs your construct" } else { "Connected to your construct on ${p.construct}" }
+                        v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                            ftll.design.lamp(mut v, t, "lamp", if online { .Live } else { .Offline }, ftll.design.SPACE_X2)
+                            ftll.design.label(mut v, t, "title", title, ftll.design.FONT_SUBHEAD, t.ink)
+                            v.describe_heading()
+                        }
+                        if !online {
+                            ftll.design.paragraph(mut v, t, "reason", c.reason, t.ink2)
+                            ftll.design.button(mut v, t, "retry", "Try again", link_msg(.Retry))
+                        } else {
+                            if p.local { ftll.design.paragraph(mut v, t, "keep", "Keep this Mac awake so your other devices can reach it.", t.ink2) }
+                            else if route == "Relay" { ftll.design.paragraph(mut v, t, "relay", "This Mac reaches ${p.construct} through a relay. FTLL switches to a direct connection when it can.", t.ink2) }
+                            connection_fact(mut v, t, "Route", if p.local { "Local" } else { route })
+                            if c.round_trip is .Some(ms) { connection_fact(mut v, t, "Round trip", "$ms ms") }
+                            if !c.since.is_empty() { connection_fact(mut v, t, "Connected since", c.since) }
+                            if !c.fingerprint.is_empty() { connection_fact(mut v, t, "Fingerprint", c.fingerprint) }
+                            v.row("version", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+                                if c.software is .Some(version) { ftll.design.paragraph(mut v, t, "version", "Your construct runs $version.", t.ink2) }
+                                ftll.design.button(mut v, t, "updates", "Updates", link_msg(.Settings(.Updates)))
+                            }
+                        }
+                        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                        if c.confirming {
+                            ftll.design.paragraph(mut v, t, "forget", "Forget the connection to ${p.construct} on this Mac?", t.ink)
+                            if !c.busy {
+                                ftll.design.button(mut v, t, "cancel", "Cancel", link_msg(.Disconnect))
+                                ftll.design.button(mut v, t, "confirm", "Disconnect", link_msg(.Confirm), ftll.design.Button { tone: .Destructive })
+                            }
+                        } else {
+                            v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                                ftll.design.button(mut v, t, "machines", if p.local { "Pair a device" } else { "Open Machines" },
+                                    .Preferences(.Machines(if p.local { "pair" } else { "machines" })), ftll.design.Button { tone: .Primary })
+                                if p.local { ftll.design.button(mut v, t, "settings", "Settings", link_msg(.Settings(.ThisMac))) }
+                                else { ftll.design.button(mut v, t, "disconnect", "Disconnect", link_msg(.Disconnect), ftll.design.Button { tone: .Quiet }) }
+                            }
+                            ftll.design.button(mut v, t, "change", "Change construct…", link_msg(.Change), ftll.design.Button { tone: .Quiet })
+                        }
+                    }
+                }
+                v.spacer("bottom", .Hug, .Fixed(ftll.design.SPACE_X12 + ftll.design.SPACE_X2))
+            }
+        }
+    }
+}
+
+priv fn connection_fact(mut v: ui.View<Msg>, t: ftll.design.Theme, label: str, value: str) {
+    v.row(label, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "label", label, ftll.design.TEXT_UI, t.ink2)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.label(mut v, t, "value", value, ftll.design.TEXT_CODE, t.ink)
     }
 }
 
@@ -206,6 +319,8 @@ priv fn upgrade_host(app: App, version: str, mut v: ui.View<Msg>) {
         }
         v.col("shade", ui.Box { h: .Fill, align: .Center, justify: .Center, style: shade, pad: ui.Insets.all(ftll.design.SPACE_X4) }) { mut v =>
             v.col("modal", ui.Box { max_w: ftll.design.SIZE_MEASURE_MIN + ftll.design.SPACE_X3, style: panel, gap: ftll.design.SPACE_X5, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
+                v.key(.Escape, ui.Mods {}, link_msg(.DismissHost))
+                v.key(.Enter, ui.Mods {}, link_msg(.DismissHost))
                 v.row("heading", ui.Box { align: .Center }) { mut v =>
                     ftll.design.label(mut v, t, "title", "Update your construct first", ftll.design.BRAND_PANEL_TITLE, t.ink)
                     v.describe_heading()

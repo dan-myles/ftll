@@ -22,7 +22,13 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
     v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
     v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     let side = app.sidebar && ftll.design.room(v.width()).sidebar
-    if preference_sheet(p) {
+    let directory = ftll.design.float_progress(mut v, t, "directory-motion", p.directory)
+    if p.directory {
+        v.stack("directory-layer", ui.Box.fill()) { mut v =>
+            preferences_body(app, t, side, mut v)
+            settings_directory(p, t, if app.headless { 1.0 } else { directory }, mut v)
+        }
+    } else if preference_sheet(p) {
         v.stack("settings-layer", ui.Box { h: .Fill }) { mut v =>
             preferences_body(app, t, side, mut v)
             settings_sheet(p, t, mut v)
@@ -51,7 +57,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                 icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close settings", .Preferences(.Close))
             }
             ftll.design.rule(mut v, t, "title-rule")
-            if p.searching || p.directory {
+            if p.searching {
                 ftll.design.field(mut v, t, "search", "Search settings", p.query, |move q| .Preferences(.Query(move q)))
             } else {
                 v.row("pages", ui.Box { min_h: ftll.design.SIZE_THREAD_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
@@ -76,8 +82,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                 v.scroll("page-${p.page.slug()}-${p.directory}", ui.Box { h: .Fill }) { mut v =>
                     v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
-                        if p.directory { settings_directory(p, t, mut v) }
-                        else if p.page == .Keybindings && p.query.is_empty() {
+                        if p.page == .Keybindings && p.query.is_empty() {
                             ftll.design.label(mut v, t, "keys", p.page.title(), ftll.design.BRAND_PAGE_TITLE, t.ink)
                             for command in commands(app) {
                                 if command.shortcut.is_empty() { continue }
@@ -90,20 +95,6 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                 }
             }
         }
-    }
-}
-
-priv fn settings_directory(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    ftll.design.label(mut v, t, "title", "All settings", ftll.design.BRAND_PAGE_TITLE, t.ink)
-    let query = std.text.lower(p.query.trim())
-    for group in setting_groups() {
-        for page in group {
-            if !std.text.lower("${page.title()} ${page.about()}").contains(query) { continue }
-            ftll.design.row(mut v, t, page.slug(), page.title(), ftll.design.Row { selected: page == p.page })
-            v.on_click(.Preferences(.Page(page)))
-            v.describe_click_label(page.title())
-        }
-        ftll.design.rule(mut v, t, "after-${group[0].slug()}")
     }
 }
 

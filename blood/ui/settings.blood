@@ -48,6 +48,8 @@ pub struct Preferences {
 }
 
 pub enum PreferenceRequest {
+    PauseConnecting
+    ForgetConstruct(str)
     Survey
     RevealData
     ChangeRole(u64, bool)
@@ -258,6 +260,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .PasteMasked => paste_masked(mut p, app.transcript.host)
         .Mac(event) => mac_action(mut p, move event)
         .Machines(path) => {
+            p.connection.card = false
             p.refresh_rows()
             p.open = false
             cmds.send(.Navigate(Route { area: .Machines, path }))
@@ -330,7 +333,12 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else { p.open = false }
         }
         .Page(page) => { p.select(page); load_service(mut p) }
-        .Directory => { let page = p.page; p.select(page); p.directory = true }
+        .Directory => {
+            let page = p.page
+            p.select(page)
+            p.directory = true
+            cmds.focus(ui.key("page").child("directory-layer").child("directory").child("center").child("panel").child("search"))
+        }
         .Search => {
             p.mac.review = .None; p.mac.typed = ""
             p.services.review = .None
@@ -339,7 +347,15 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.refresh_rows()
             cmds.focus(ui.key("page").child("preferences").child("settings").child("search"))
         }
-        .Query(q) => { p.query = move q; p.refresh_rows() }
+        .Query(q) => {
+            if p.directory && !q.is_empty() {
+                p.directory = false
+                p.searching = true
+                cmds.focus(ui.key("page").child("preferences").child("settings").child("search"))
+            }
+            p.query = move q
+            p.refresh_rows()
+        }
         .Target(level) => { p.level = move level; p.refresh_rows() }
         .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
         .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }

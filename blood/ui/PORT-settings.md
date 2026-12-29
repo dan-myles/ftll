@@ -5,7 +5,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | Reference | Blood implementation | Remaining differences |
 | --- | --- | --- |
 | settings/mod.rs | settings, settings_remote | Schema filtering, draft validation, revision-checked writes, refresh after conflict and window-specific replies. Cross-window change notifications missing. |
-| settings/navigation.rs | settings_view | Directory and search work. History, tab layout and focus restoration differ. |
+| settings/navigation.rs | settings_view, settings_directory | Two or four columns, search focus and keyboard handoff. History, tab layout and focus restoration differ. |
 | settings/view.rs | settings_view | Heading, scope selection, overrides and reset. Shell spacing, selection and narrow widths differ. |
 | settings/view/preferences.rs | settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. Shortcut editing and some translations missing. Sidebar rendering belongs to the shell. |
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
@@ -42,8 +42,8 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | onboarding/view/imports.rs | onboarding, onboarding_view | Scan, grouped selection, secret hints, apply and receipt. Conflict resolution and detailed review missing. |
 | onboarding/view/machine_step.rs | onboarding, onboarding_invite, onboarding_remote | Reads network policy, changes reach, requests a one-use link after a baseline roster, masks the command, checks expiry and follows new arrivals. QR, SSH and map handoff missing. Scripted scenes use a manual join check without an invitation. |
 | onboarding/view/project_step.rs | onboarding, onboarding_view | Repository entry and skip. Local folder selection and preview missing. |
-| connection.rs | connection, connection_scenes | Route, status and card. The shell now keeps Home and overlays mounted when connected. Connection detail and recovery layout differ. |
-| connection/recovery.rs | connection | Retry, pause and timer generation. Automatic host lifecycle and route repair missing. |
+| connection.rs | connection, connection_scenes | Route, status and card. The connection card stays over the shell. It shows route, latency, software when available and actions for Machines, Updates, pairing and reviewing disconnect. Live fingerprint and connection time missing. Pairing opens the role picker. |
+| connection/recovery.rs | connection | Retry, pause confirmation and generation-checked recovery timers. PauseConnecting and ForgetConstruct need desktop confirmation. Route repair incomplete. |
 | offline.rs | connection | Original request ID and 24-hour queue choice. Composer integration missing. |
 | app_update.rs | connection | Upgrade offer, joining, consent and failure state. Host installation and relaunch unverified. |
 
@@ -57,7 +57,7 @@ The tour uses design.tour_picture and design.topology. The desktop reads setup_i
 
 ## Verification
 
-In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard.
+In a scripted native window, keyboard navigation covered role selection, local checks, free account, import, tools, skipping a project, login and remote approval. Settings search, a machine override, reset, a device switch and machine account import with Return and Command-Return were exercised. VoiceOver speech and every branch remain unverified. A temporary scripted client exercise checked rejection, late reads, successful writes and a mismatched reset. It also checked the local role guard, ignoring late doctor and discovery replies after Back, importing only a selected account and preserving the current theme until device confirmation. A scripted desktop window also covered fleet retry and log inspection with Tab and Space. Return enabled local access, requested a scripted invitation, checked the incoming machine and continued to login. The isolated client exercise checked stale attempts, invalid prices, independent price reset, preserved preference fields and failed language saves. The Rust workspace checks passed. In a native window the accessibility action All settings focused the directory field. Typing merge carried all five letters into settings search. Escape closed the connection card and masked sign-in sheet. A disposable reference Construct with OpenCode disabled opened role selection. With setup marked finished in that temporary database, the empty Home, command palette, General and search for merge worked in the live window. No models, accounts or real credentials were used. Security checks cover conditional answers, late cancellation, response replay and the local removal confirmation guard.
 
 A temporary release runner at 1180 × 760 and 2× measured process CPU on Notifications, the longest schema page at 13 definitions. For 100 retained scroll events the 95th percentile was 0.390 ms and maximum 0.817 ms. For 100 typing events in attention.quiet_from the 95th percentile was 0.492 ms and maximum 0.598 ms. The next 100 idle turns produced zero draws. This sample does not bound arbitrary data-dependent lists or live workloads.
 
@@ -65,23 +65,23 @@ The render pass used the standard Blood desktop with the scripted client and bun
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
-| client-upgrade | 6.06 | 6.75 | Banner and pairing layout, status copy |
-| client-upgrade-failed | 8.88 | 9.66 | Banner and pairing layout, status copy |
-| client-upgrade-host | 9.86 | 11.71 | Machines content, type and modal surface |
-| client-upgrade-installing | 7.8 | 8.61 | Banner and pairing layout, status copy |
+| client-upgrade | 5.89 | 6.63 | Banner and pairing layout, status copy |
+| client-upgrade-failed | 8.71 | 9.54 | Banner and pairing layout, status copy |
+| client-upgrade-host | 9.77 | 11.65 | Machines content, type and modal surface |
+| client-upgrade-installing | 7.63 | 8.49 | Banner and pairing layout, status copy |
 | client-upgrade-join | 7.09 | 6.86 | Banner and pairing layout, status copy |
-| client-upgrade-staged | 10.92 | 11.25 | Banner and pairing layout, status copy |
-| client-upgrade-thread | 10.77 | 11.91 | Banner and pairing layout, status copy |
-| conn-back | 9.41 | 10.55 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-card | 14.32 | 37.72 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-client | 8.84 | 10.02 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-connecting | 9.09 | 9.58 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here | 8.83 | 10.01 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-here-card | 14.1 | 37.61 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-offline | 10.37 | 11.79 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-reconnecting | 10.53 | 11.92 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay | 8.85 | 10.03 | Sidebar, route card, thread fixtures and recovery banner |
-| conn-relay-card | 14.37 | 37.8 | Sidebar, route card, thread fixtures and recovery banner |
+| client-upgrade-staged | 10.75 | 11.13 | Banner and pairing layout, status copy |
+| client-upgrade-thread | 10.59 | 11.79 | Banner and pairing layout, status copy |
+| conn-back | 9.27 | 10.46 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-card | 10.07 | 11.45 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-client | 8.69 | 9.92 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-connecting | 8.94 | 9.47 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here | 8.69 | 9.91 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-here-card | 9.64 | 10.95 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-offline | 10.25 | 11.71 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-reconnecting | 10.34 | 11.78 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay | 8.7 | 9.92 | Sidebar, route card, thread fixtures and recovery banner |
+| conn-relay-card | 10.03 | 11.38 | Sidebar, route card, thread fixtures and recovery banner |
 | ob-account-usage | 9.09 | 8.61 | Provider choices, subscription sheets, meter detail |
 | ob-accounts | 9.21 | 8.71 | Provider choices, subscription sheets, meter detail |
 | ob-accounts-browser | 6.44 | 5.97 | Provider choices, subscription sheets, meter detail |
@@ -140,7 +140,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | ob-tour-swarm | 4.26 | 4.7 | Illustration position, notes, type and navigation |
 | ob-welcome | 7.77 | 7.28 | Topology scale, background, title bar and copy |
 | ob-welcome-starting | 6.49 | 5.73 | Topology scale, background, title bar and copy |
-| offline | 9.33 | 10.57 | Thread fixtures and queue controls |
+| offline | 9.19 | 10.48 | Thread fixtures and queue controls |
 | settings-account-usage | 11.3 | 12.16 | Account state, row actions, sheet geometry |
 | settings-accounts | 10.95 | 11.78 | Account state, row actions, sheet geometry |
 | settings-accounts-codex | 11.57 | 14.7 | Account state, row actions, sheet geometry |
@@ -153,7 +153,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-diagnostics | 8.07 | 9.75 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs | 7.06 | 8.16 | Sidebar, tabs, type, controls and section spacing |
 | settings-diffs-split | 7.25 | 8.24 | Sidebar, tabs, type, controls and section spacing |
-| settings-directory | 11.9 | 26.81 | Sidebar, tabs, type, controls and section spacing |
+| settings-directory | 8.08 | 8.22 | Sidebar, tabs, type, controls and section spacing |
 | settings-general | 8.17 | 9.09 | Sidebar, tabs, type, controls and section spacing |
 | settings-keybindings | 6.97 | 8.69 | Sidebar, tabs, type, controls and section spacing |
 | settings-machines | 7.89 | 9.12 | Machine list, network and role controls |

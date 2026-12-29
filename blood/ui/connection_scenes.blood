@@ -25,6 +25,10 @@ priv fn connection_scene(name: str, dark: bool) -> Option<App> {
         }
         _ => return .None
     }
+    c.software = .Some("0.2.1")
+    c.since = "18:16"
+    c.fingerprint = "8f3c2a91d4"
+    app.connection = if c.phase is .Connected { "Connected" } else { "Connecting" }
     app.preferences.local = c.route == .Local
     app.preferences.construct = "Iris"
     app.preferences.connection = move c

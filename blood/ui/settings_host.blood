@@ -13,6 +13,8 @@ impl Show for PreferenceEffect {
 }
 
 pub enum PreferenceWait {
+    PauseConnecting(u64)
+    ForgetConstruct(str, u64)
     Mac(MacTask)
     Read
     Write(str, Option<std.json.Value>, u64)
@@ -89,6 +91,12 @@ priv fn awaited(mut p: Preferences, serial: u64) -> Option<PreferenceWait> {
     }
     if wait is .Write { p.host.saving = false }
     if wait is .Install { p.host.installing = false }
+    if wait is .PauseConnecting || wait is .ForgetConstruct {
+        let generation = match wait { .PauseConnecting(x) | .ForgetConstruct(_, x) => x, _ => return .None }
+        if p.connection.generation != generation { return .None }
+        p.connection.busy = false
+        if wait is .ForgetConstruct { p.connection.forgetting = false }
+    }
     .Some(move wait)
 }
 
@@ -158,6 +166,12 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
                 app.preferences.connection.receipt = "1 message queued for ${item.machine}."
                 app.preferences.connection.unsent = .None
             }
+        }
+        .Completed if wait is .PauseConnecting && app.preferences.connection.phase is .Connecting => app.preferences.connection.phase = .Paused
+        .Completed if wait is .ForgetConstruct(name, _) && !app.preferences.local && app.preferences.construct == name => {
+            app.preferences.connection = Connection {}
+            app.preferences.construct = ""
+            app.preferences.setup = Onboarding { open: true }
         }
         .Completed if wait is .Login => app.preferences.setup.login = false
         .Completed if wait is .Install => {
