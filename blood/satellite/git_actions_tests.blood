@@ -1,0 +1,29 @@
+namespace ftll.satellite
+
+test "An interrupted Git request never commits subsequent edits on replay" {
+    provide { std.sys.Host, std.os.Libc, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let dir = std.path.join(resolve_project(tmp.path())?,"repo")
+        std.sys.Fs.make_dir_all(dir)?
+        ftll.worktree.initialize(dir,.None)?
+        std.sys.write_text("$dir/.git/config","[user]\n name = Test\n email = test@example.invalid\n[commit]\n gpgSign = false\n")?
+        let _ = db.execute("UPDATE projects SET json=json_set(json,'$.path',?1) WHERE id='p1'",[.Text(dir.clone())])?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let request = ftll.protocol.RequestId { value: "once" }
+        let call = MachineCall { peer: .Client, request, command: .Core(.GitAction { thread, action: .Commit, commit: .Some(ftll.protocol.CommitMessage { subject: "Selected" }), paths: .Some(["file"]) }) }
+        let .WriteGit(job) = plan_call(db,call)? else { fail ftll.store.Error.Invalid }
+        std.sys.write_text("$dir/file","one")?
+        std.sys.write_text("$dir/other","other")?
+        let first = write_git(tmp.path(),job)?
+        let id = ftll.worktree.revision(dir,"HEAD")?
+        std.sys.write_text("$dir/file","two")?
+        let replay = write_git(tmp.path(),job)?
+        assert std.json.encode(first) == std.json.encode(replay)
+        assert ftll.worktree.revision(dir,"HEAD")? == id
+        assert ftll.worktree.status(dir,false,0).untracked == 1
+    }
+}

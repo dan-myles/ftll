@@ -90,3 +90,19 @@ pub fn branch_records(dir: str) -> str needs { std.sys.Process, std.sys.Env, std
 pub fn worktree_records(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     read(dir, ["worktree", "list", "--porcelain", "-z"])?
 }
+
+pub fn repository_lock_key(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc }
+    fails { Error, std.sys.IoError } {
+    std.sys.Fs.resolve(read(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"])?.trim())?
+}
+
+pub fn branch_from(dir: str, name: str, base: Option<str>, stay: bool)
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
+    let .Some(start) = base else { return create_branch(dir,name,stay)? }
+    check_branch(dir,name)?
+    if start.starts_with("-") || start.is_empty() || start.len() > 1024 { fail .Invalid }
+    if !stay && !read(dir, ["status","--porcelain=v2","-z","--untracked-files=no"])?.is_empty() { fail .Invalid }
+    let oid = revision(dir,"$start^{commit}")?
+    let args = if stay { ["branch","--",name.clone(),oid] } else { ["switch","-c",name.clone(),oid] }
+    let _ = git(dir,args,60,[])?
+}

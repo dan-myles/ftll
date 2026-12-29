@@ -13,6 +13,7 @@ pub enum Preparation {
     Catalog(str,Catalog)
     Search(FileRoot,ftll.protocol.FilesCommand)
     Git(GitQuery)
+    WriteGit(GitJob)
     Add(str)
     Delete(Option<str>)
     Scratch(Option<str>,ftll.protocol.RuntimeMode)
@@ -34,6 +35,7 @@ pub enum Prepared {
     Diagnosis(ftll.protocol.Reply)
     Catalog(ftll.protocol.Reply)
     Git(ftll.protocol.Reply)
+    WroteGit(GitResult)
     Project(ftll.protocol.Project)
     Files(ftll.protocol.Reply)
     Created(PreparedThread)
@@ -77,6 +79,8 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
             let scope = ftll.protocol.FilesScope.Project(project.clone())
             .Search(file_root(db,scope)?,.Find { scope: move scope, query: query.clone(), limit })
         }
+        .Core(.GitAction { thread, .. } | .GitSwitch { thread, .. } | .GitBranchCreate { thread, .. }) |
+        .Repo(.GitPull { thread }) => plan_git_write(db,call,thread)?
         .Core(.GitPushPreview { thread }) => thread_git(db,thread,.Preview)?
         .Core(.GitDiff { thread, diff }) => thread_git(db,thread,.Diff(diff.clone()))?
         .Core(.GitRefs { thread, query, limit }) => thread_git(db,thread,.Refs(query.clone() ?? "",limit))?
@@ -186,6 +190,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             }
             .Files(.Core(.Files { files: matches.clone() }))
         }
+        .WriteGit(job) => .WroteGit(write_git(data,job)?)
         .Git(query) => .Git(git_read(data,query)?)
         .Files(root,command) => .Files(files_command(mut leases,data,root,command)?)
         .Question(pending,questions,files) => {
@@ -293,6 +298,7 @@ pub fn commit_call(db: ftll.store.Db, call: MachineCall, prepared: Prepared, now
             call.authorize()?
             "{\"Ok\":${std.json.encode(reply)}}"
         }
+        .WroteGit(result) => save_git_result(db,call,result)?
         .Catalog(reply) | .Diagnosis(reply) | .Git(reply) => "{\"Ok\":${std.json.encode(reply)}}"
         .Files(reply) => {
             if call.command is .Files(.Write { .. }) || call.command is .Files(.Open { .. }) {

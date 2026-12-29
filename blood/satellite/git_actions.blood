@@ -1,0 +1,153 @@
+namespace ftll.satellite
+
+pub struct GitJob {
+    request: ftll.protocol.RequestId
+    project: ftll.protocol.Project
+    thread: ftll.protocol.Thread
+    command: ftll.protocol.Command
+    remembered: Set<str> = Set.new()
+}
+
+@derive(std.Json)
+pub struct GitResult {
+    reply: ftll.protocol.Reply
+    remember: Vec<str> = []
+}
+
+priv fn plan_git_write(db: ftll.store.Db, call: MachineCall, id: ftll.protocol.ThreadId) -> Preparation
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    let project = project_record(db,thread.project)?
+    if thread.workspace is .Some(w) {
+        if !w.repositories.is_empty() { fail ftll.protocol.RpcError.bad_request("This action needs a single repository") }
+        if w.parked.is_some() { fail move_conflict("Restore the parked worktree first") }
+    }
+    if !(call.command is .Core(.GitAction { .. })) {
+        for row in db.query("SELECT json FROM threads WHERE json_extract(json,'$.status') IN ('running','needs_approval','needs_input')" ,[])? {
+            let other = std.json.decode<ftll.protocol.Thread>(row[0].text()?) catch { _ => fail ftll.store.Error.Invalid }
+            let same = match thread.workspace {
+                .None => other.workspace.is_none() && other.project == thread.project
+                .Some(w) => other.workspace is .Some(b) && b.path == w.path
+            }
+            if same { fail move_conflict("A thread is still working in this checkout") }
+        }
+    }
+    let job = GitJob { request: call.request.clone(), project: move project, thread: move thread, command: call.command.clone() }
+    for row in db.query("SELECT hash FROM push_hook_approvals WHERE project=?1",[.Text(job.project.id.value.clone())])? {
+        let _ = job.remembered.insert(row[0].text()?)
+    }
+    .WriteGit(move job)
+}
+
+priv fn execute_git_job(dir: str, job: GitJob, mut done: ftll.protocol.GitActionDone) -> GitResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.os.Libc }
+    fails { ftll.worktree.Error, std.sys.IoError, std.os.Errno, ftll.protocol.RpcError } {
+    let reply: ftll.protocol.Reply = match job.command {
+        .Core(.GitAction { action, commit, pr, paths, reviewed, approved_hooks, .. }) => {
+            let steps = ftll.worktree.Steps {
+                action, project: job.project.id.clone(), thread: job.thread.id.clone(),
+                message: ftll.protocol.GitMessage { commit: commit.clone(), pr: pr.clone() },
+                selection: paths.clone(), reviewed: reviewed.clone(), approval: approved_hooks.clone(),
+                managed: job.project.repo.is_some(), remembered: job.remembered.clone()
+            }
+            if action.opens_pr() { fail unsupported_feature("This checkout needs a pull request provider") }
+            if action.pushes() && ftll.worktree.upstream(dir,steps.managed)? {
+                fail unsupported_feature("This checkout needs the Construct to publish its branch")
+            }
+            match ftll.worktree.run_steps(dir,steps,mut done)? {
+                .Review(hooks) => .Core(.PushHooks { hooks: move hooks })
+                .Complete => .Core(.GitActionDone { done: done.clone() })
+                _ => fail ftll.worktree.Error.Invalid
+            }
+        }
+        .Core(.GitBranchCreate { name, from_, stay, .. }) => {
+            ftll.worktree.branch_from(dir,name,from_,stay ?? false)?
+            .Core(.Accepted)
+        }
+        .Core(.GitSwitch { branch, .. }) => {
+            ftll.worktree.switch_branch(dir,branch)?
+            .Core(.Accepted)
+        }
+        .Repo(.GitPull { .. }) => .Repo(.Pulled { pulled: ftll.worktree.pull(dir,job.project.repo.is_some(),.None)? })
+        _ => fail ftll.worktree.Error.Invalid
+    }
+    GitResult { reply: move reply }
+}
+
+priv fn write_git(data: str, job: GitJob) -> GitResult
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let project = resolve_project(job.project.path)?
+    if project != job.project.path { fail move_conflict("The project directory moved") }
+    let dir = if job.thread.workspace is .Some(w) { w.path.clone() } else { project.clone() }
+    let common = ftll.worktree.repository_lock_key(project) catch { _ => fail unsupported_feature("This project is not a Git repository") }
+    let stripes: Map<str,str> = Map.new()
+    for path in [common.clone(),project.clone(),dir.clone()] {
+        let hash = ftll.files.hash_hex(std.bytes.of_str(path))
+        stripes.insert(hash[0..2].clone(),path.clone())
+    }
+    let keys = stripes.keys()
+    keys.sort()
+    let locks = Vec.new_linear<std.os.Fd>()
+    defer Vec.drain_with(move locks) { move fd => std.os.close_quiet(move fd) }
+    for key in keys {
+        if stripes.lookup(key) is .Some(path) {
+            let fd = writer_lock(data,path) catch { _ => fail ftll.protocol.RpcError.internal("Cannot lock Git checkout") }
+            locks.push_linear(move fd)
+        }
+    }
+    ftll.worktree.validate_workspace(project,dir) catch { _ => fail move_conflict("The checkout no longer belongs to this repository") }
+    let journal = std.path.join(data,"git-actions")
+    let blocked = move_conflict("An earlier Git operation may already have changed this checkout. Review its status before trying again.")
+    std.sys.Fs.make_dir_all(journal) catch { _ => fail blocked }
+    let home = std.os.DirFd.open_dir_nofollow(journal) catch { _ => fail blocked }
+    defer home.close_quiet()
+    let key = ftll.files.hash_hex(std.bytes.of_str(job.request.value))
+    let input = ftll.files.hash_hex(std.bytes.of_str(std.json.encode(job.command)))
+    let saved = begin_git(home,key,input) catch { _ => fail blocked }
+    if saved is .Some(value) { return value.clone() }
+    let done = ftll.protocol.GitActionDone {}
+    let result = execute_git_job(dir,job,mut done) catch {
+        ftll.protocol.RpcError { code,message } => fail ftll.protocol.RpcError { code,message: message.clone() }
+        _ => {
+            if done.commit is .Some(oid) { fail move_conflict("Committed $oid, but the subsequent Git operation failed. Check the branch before retrying.") }
+            fail move_conflict("Git could not complete the request. Check the selected changes, branch and Git configuration.")
+        }
+    }
+    let record = GitRecord { input, result: .Some(result.clone()) }
+    atomic_config(home,key,std.bytes.of_str(std.json.encode(record)),false) catch { _ => fail blocked }
+    home.sync() catch { _ => fail blocked }
+    move result
+}
+
+@derive(std.Json)
+priv struct GitRecord {
+    input: str
+    result: Option<GitResult> = .None
+}
+
+// The store receipt is committed after the worker returns. Record intent
+// before spawning Git so a crash in that interval cannot repeat a write.
+priv fn begin_git(home: std.os.DirFd, key: str, input: str) -> Option<GitResult>
+    needs { std.sys.Fs, std.os.Libc } fails { std.os.Errno, std.sys.IoError } {
+    let fd = home.open_at_bytes(key,std.os.O_WRONLY | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC,384) catch {
+        std.os.Errno { code } => {
+            if code != std.os.EEXIST { fail std.os.Errno { code } }
+            let previous = home.open_at_bytes(key,std.os.O_RDONLY | std.os.o_nofollow() | std.os.O_NONBLOCK | std.os.O_CLOEXEC,0)?
+            defer std.os.close_quiet(move previous)
+            let bytes = std.sys.Fs.read_regular_bounded_fd(previous,ftll.protocol.MAX_FRAME_BYTES)?
+            let record = std.json.decode_bytes<GitRecord>(bytes.view_of()) catch { _ => fail std.os.Errno { code: std.os.EINVAL } }
+            if record.input != input || record.result.is_none() { fail std.os.Errno { code: std.os.EINVAL } }
+            return record.result.clone()
+        }
+    }
+    defer std.os.close_quiet(move fd)
+    std.os.write_all(fd,std.json.encode(GitRecord { input: input.clone() }))?
+    std.os.sync(fd)?
+    home.sync()?
+    .None
+}
+
+priv fn save_git_result(db: ftll.store.Db, call: MachineCall, result: GitResult) -> str
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,call.request,{ => .Ok(result.reply.clone()) })?
+}
