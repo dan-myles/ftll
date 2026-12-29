@@ -15,3 +15,18 @@ test "reject active content, remote resources, excess bytes and deep trees" {
     let clean = sanitize("<p>&lt;script&gt;</p><svg><path fill='url(#a)'/></svg>")?
     assert clean.body.contains("&lt;script&gt;")
 }
+
+test "style blocks and inline images stay local and bounded" {
+    let clean = sanitize("<style>.tile { color: #ffb224; padding: 8px }</style><div class='tile'>Local</div>")?
+    assert clean.sheet.contains("#ffb224") && !clean.body.contains("style")
+    for input in [
+        "<style>p { background: url(https://example.org) }</style>",
+        "<style>p { background: u\\72l(x) }</style>",
+        "<style>p { background: image-set('remote') }</style>",
+        "<style>p {color:red}</style><script/>",
+        "<img src='https://example.org/x'>",
+        "<img src='data:image/svg+xml;base64,PHN2Zy8+'/>",
+        "<img src='data:image/png;base64,AAAA'>",
+        "<style>${"p{color:red}".repeat(129)}</style>",
+    ] { assert (try sanitize(input)).is_err() }
+}

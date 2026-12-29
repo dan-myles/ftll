@@ -4,11 +4,11 @@ pub const MAX_HTML: u64 = 61440
 pub const MAX_ELEMENTS: u64 = 20000
 @derive(Copy, Eq)
 pub enum Error { Size, Depth, Malformed, Forbidden, Render, Width, Busy, TooSlow }
-pub struct Clean { priv body: str }
+pub struct Clean { priv body: str,priv sheet: str = "" }
 
 priv fn permitted(name: str) -> bool {
     match name {
-        "h1" | "h2" | "h3" | "h4" | "p" | "span" | "div" | "section" | "article" |
+        "style" | "img" | "h1" | "h2" | "h3" | "h4" | "p" | "span" | "div" | "section" | "article" |
         "header" | "footer" | "main" | "aside" | "b" | "em" | "i" | "strong" | "small" |
         "br" | "hr" | "ul" | "ol" | "li" | "dl" | "dt" | "dd" | "pre" | "code" |
         "kbd" | "samp" | "table" | "thead" | "tbody" | "tfoot" | "tr" | "th" | "td" |
@@ -51,13 +51,20 @@ pub fn sanitize(html: str) -> Clean fails { Error } {
     s.finish()
     let stack: Vec<str> = []
     let out = ""
+    let sheet = ""
+    let pixels: u64 = 0
+    let images: u64 = 0
     let elements: u64 = 0
     loop {
         let .Ok(step) = try s.next() else { fail .Malformed }
         let .Token(token) = step else { break }
         let buf = s.buffer()
         match token.kind {
-            .Text => out.push(ftll.chart.escape(xml.decode(token.content(buf)))),
+            .Text => {
+                let text = xml.decode(token.content(buf))
+                if !stack.is_empty() && stack[stack.len()-1] == "style" { sheet.push(text) }
+                else { out.push(ftll.chart.escape(text)) }
+            },
             .Comment => (),
             .StartTag | .EmptyTag => {
                 elements += 1
@@ -65,15 +72,30 @@ pub fn sanitize(html: str) -> Clean fails { Error } {
                 if stack.len() >= 64 { fail .Depth }
                 let name = xml.decode(token.qualified(buf))
                 if !permitted(name) { fail .Forbidden }
+                if !stack.is_empty() && stack[stack.len()-1] == "style" { fail .Forbidden }
+                if name == "style" {
+                    if token.kind == .StartTag { stack.push(name) }
+                    continue
+                }
+                let src = false
                 out.push("<$name")
                 let attrs = token.attrs(buf)
                 while attrs.next(buf) is .Some(a) {
                     let key = xml.decode(a.qualified(buf))
                     let value = a.value(buf)
-                    if !attribute(key,value) { fail .Forbidden }
+                    if name == "img" && key == "src" {
+                        if src || images >= 32 { fail .Size }
+                        let (_,header) = inline_bytes(value)?
+                        pixels += header.w.to_u64()*header.h.to_u64()
+                        if pixels > PIXEL_LIMIT { fail .Size }
+                        src = true
+                        images += 1
+                    } else if key == "style" { let _ = declarations(value)? }
+                    else if !(name == "img" && key == "alt") && !attribute(key,value) { fail .Forbidden }
                     out.push(" $key=\"${ftll.chart.escape(value)}\"")
                 }
-                if token.kind == .EmptyTag || name == "br" || name == "hr" { out.push("/>") }
+                if name == "img" && !src { fail .Forbidden }
+                if token.kind == .EmptyTag || name == "img" || name == "br" || name == "hr" { out.push("/>") }
                 else {
                     out.push(">")
                     stack.push(name)
@@ -82,11 +104,13 @@ pub fn sanitize(html: str) -> Clean fails { Error } {
             .EndTag => {
                 let name = xml.decode(token.qualified(buf))
                 if (stack.pop() ?? "") != name { fail .Malformed }
-                out.push("</$name>")
+                if name == "style" { sheet.push("\n") }
+                else { out.push("</$name>") }
             },
             _ => fail .Forbidden,
         }
     }
     if !stack.is_empty() { fail .Malformed }
-    Clean { body: out }
+    let _ = rules(sheet)?
+    Clean { body: out,sheet }
 }

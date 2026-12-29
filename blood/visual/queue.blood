@@ -2,7 +2,7 @@ namespace ftll.visual
 
 pub fn style_version() -> u64 {
     let version: u64 = 14695981039346656037
-    for s in [SHEET,DARK,LIGHT,"blood-svg-coretext-1"] {
+    for s in [SHEET,DARK,LIGHT,"blood-svg-coretext-2"] {
         for i in 0..s.len() { version = (version ^ s.byte(i).to_u64()).wrapping_mul(1099511628211) }
     }
     version

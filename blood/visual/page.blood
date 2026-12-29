@@ -30,7 +30,7 @@ pub fn resolve_vars(text: str, theme: Theme) -> str {
 
 pub fn browser_page(title: str, clean: Clean, theme: Theme) -> str {
     let policy = ftll.chart.escape(CSP)
-    let page = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta http-equiv='Content-Security-Policy' content='$policy'><title>${ftll.chart.escape(title)}</title><style>${theme.tokens()}</style><style>$SHEET</style></head><body>${clean.body}</body></html>"
+    let page = "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><meta http-equiv='Content-Security-Policy' content='$policy'><title>${ftll.chart.escape(title)}</title><style>${theme.tokens()}</style><style>$SHEET</style><style>${clean.sheet}</style></head><body>${clean.body}</body></html>"
     page
 }
 

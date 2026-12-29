@@ -1,0 +1,30 @@
+namespace ftll.visual
+
+priv const PIXEL_LIMIT: u64 = 4000000
+priv struct Raster { data: str,x: u64,y: u64,w: u64,h: u64 }
+
+priv fn inline_bytes(data: str) -> (Vec<u8>,image.Header) fails { Error } {
+    let .Ok(pair) = try data.split_once(",") else { fail .Forbidden }
+    let .Ok(bytes) = try std.enc.base64_decode_vec(pair.after,.Standard) else { fail .Malformed }
+    let .Some(header) = image.probe(bytes,image.Caps { max_pixels: PIXEL_LIMIT }) else { fail .Size }
+    match header.format { .Png | .Jpeg | .Gif | .Webp => (), _ => fail .Forbidden }
+    if pair.before != "data:${header.format.mime()};base64" { fail .Forbidden }
+    (move bytes,header)
+}
+
+priv fn paste(mut pixels: Vec<u8>,w: u64,h: u64,r: Raster) fails { Error } {
+    if r.x >= w || r.y >= h { return }
+    let (bytes,_) = inline_bytes(r.data)?
+    let .Ok(src) = try image.decode(bytes,image.Caps { max_pixels: PIXEL_LIMIT }) else { fail .Render }
+    let .Ok(img) = try image.resize_with_cap(src,r.w.to_u32(),r.h.to_u32(),PIXEL_LIMIT*4) else { fail .Render }
+    for y in 0..std.num.min(r.h,h-r.y) {
+        for x in 0..std.num.min(r.w,w-r.x) {
+            let i = (y*r.w+x)*4
+            let dst = ((r.y+y)*w+r.x+x)*4
+            let a = img.pixels[i+3].to_u64()
+            for c in 0..3 {
+                pixels[dst+c] = ((img.pixels[i+c].to_u64()*a+pixels[dst+c].to_u64()*(255-a)+127)/255).to_u8()
+            }
+        }
+    }
+}

@@ -1,7 +1,7 @@
 namespace ftll.visual
 
 priv struct Element {
-    name: str, attrs: Map<str,str> = Map.new(), text: str = "", children: Vec<Element> = [],
+    css: Map<str,str> = Map.new(),name: str, attrs: Map<str,str> = Map.new(), text: str = "", children: Vec<Element> = [],
 }
 
 priv fn parse(body: str) -> Element fails { Error } {
@@ -53,7 +53,7 @@ priv fn Element.num(e: Element, name: str, fallback: f64) -> f64 {
 }
 
 priv struct Page {
-    vars: Map<str,str>, shapes: str = "", labels: Vec<Label> = [], limit: f64,
+    rasters: Vec<Raster> = [],pixels: u64 = 0,failed: bool = false,vars: Map<str,str>, shapes: str = "", labels: Vec<Label> = [], limit: f64,
 }
 
 priv fn Page.token(p: Page, key: str) -> str { p.vars.get(key) ?? "" }
@@ -112,8 +112,8 @@ priv fn role(e: Element) -> str {
 
 priv fn paragraph(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
     let style = role(e)
-    let size = p.size("size-$style")
-    let line = p.size("line-$style")
+    let size = e.px("font-size",p.size("size-$style")).clamp(1.0,256.0)
+    let line = e.px("line-height",p.size("line-$style").max(size*1.15)).clamp(1.0,512.0)
     let text = e.words()
     let wrap = (w / (size * 0.54)).max(1.0).to_u64()
     let rows: Vec<str> = []
@@ -131,11 +131,13 @@ priv fn paragraph(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
     }
     if !row.is_empty() { rows.push(row) }
     let bottom = y
-    let right = e.has("num")
+    let right = e.has("num") || e.css.lookup("text-align") == .Some("right")
+    let centered = e.css.lookup("text-align") == .Some("center")
+    let mono = style == "code" || (e.css.get("font-family") ?? "").contains("mono")
     for t in rows {
-        p.labels.push(Label { text: t.clone(), size, colour: p.token(ink_role(e)), mono: style == "code",
-            x: if right { x+w } else { x }, y: bottom+line*0.5+size*0.35,
-            anchor: if right { "end" } else { "start" } })
+        p.labels.push(Label { text: t.clone(), size, colour: e.css.get("color") ?? p.token(ink_role(e)),mono,
+            x: if right { x+w } else if centered { x+w/2.0 } else { x }, y: bottom+line*0.5+size*0.35,
+            anchor: if right { "end" } else if centered { "middle" } else { "start" } })
         bottom += line
     }
     bottom
@@ -143,7 +145,29 @@ priv fn paragraph(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
 
 priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
     if y >= p.limit { return y+1.0 }
-    let gap = p.size("space-3")
+    if e.css.lookup("display") == .Some("none") { return y }
+    let left = x+e.px("margin-left",e.px("margin",0.0))
+    let top = y+e.px("margin-top",e.px("margin",0.0))
+    let width = (w-(left-x)-e.px("margin-right",e.px("margin",0.0))).max(1.0).min(e.px("max-width",w)).max(1.0)
+    let bottom = inner(mut p,e,left,top,width)
+    bottom+e.px("margin-bottom",e.px("margin",0.0))
+}
+
+priv fn inner(mut p: Page,e: Element,x: f64,y: f64,w: f64) -> f64 {
+    if e.name == "img" {
+        let data = e.attrs.get("src") ?? ""
+        let .Ok((_,header)) = try inline_bytes(data) else { p.failed = true
+            return y }
+        let width = e.px("width",e.num("width",header.w.to_f64())).clamp(1.0,w.max(1.0))
+        let height = e.px("height",e.num("height",width*header.h.to_f64()/header.w.to_f64())).clamp(1.0,4000.0)
+        let r = Raster { data,x: (x*2.0).to_u64(),y: (y*2.0).to_u64(),w: (width*2.0).to_u64(),h: (height*2.0).to_u64() }
+        p.pixels += r.w*r.h
+        if p.pixels > PIXEL_LIMIT*4 { p.failed = true
+            return y }
+        p.rasters.push(r)
+        return y+height
+    }
+    let gap = e.px("gap",p.size("space-3"))
     let pad = p.size("space-4")
     if e.name == "svg" {
         let scale = (w / e.num("width",w).max(1.0)).clamp(0.01,4.0)
@@ -156,7 +180,9 @@ priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
         return y+h
     }
     let n = e.children.len()
+    let display = e.css.get("display") ?? ""
     let row = e.name == "tr"
+    let flex = display == "flex" && e.css.lookup("flex-direction") != .Some("column")
     let flow = e.has("flow") || e.has("row")
     if flow && n > 0 {
         let left = x
@@ -177,10 +203,17 @@ priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
         }
         return bottom+gap
     }
-    if (e.has("grid") || e.has("cols") || row) && n > 0 {
+    if (e.has("grid") || e.has("cols") || row || flex || display == "grid") && n > 0 {
         let spacing = if e.has("cols") { p.size("space-6") } else { gap }
         let cols = if e.has("grid") { std.num.min(n,((w+gap)/(140.0+gap)).floor().max(1.0).to_u64()) }
             else if e.has("cols") { 2 } else { n }
+        if display == "grid" {
+            let spec = e.css.get("grid-template-columns") ?? "1fr"
+            if spec.starts_with("repeat(") {
+                if (try spec[7..].split_once(",")) is .Ok(pair) { cols = std.num.parse_u64(pair.before.trim()) ?? 1 }
+            } else { cols = spec.split_whitespace().len() }
+            cols = std.num.min(n,std.num.max(1,cols))
+        }
         let width = ((w+spacing)/cols.to_f64()-spacing).max(1.0)
         let top = y
         let bottom = y
@@ -195,15 +228,21 @@ priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
         }
         return bottom+gap
     }
+    let background = e.css.get("background-color") ?? (e.css.get("background") ?? "")
     let box = e.has("stat") || e.has("node") || e.has("callout") || e.has("card") || e.name == "pre"
     let inset = if e.has("node") { gap } else if box { pad } else { 0.0 }
     let space = if e.has("node") { p.size("space-2") } else if box { gap } else if e.name == "td" || e.name == "th" { p.size("space-1") } else { 0.0 }
+    inset = e.px("padding",inset)
+    space = e.px("padding",space)
     let bottom = y+space
+    let outer = ""
+    if box || !background.is_empty() { outer = std.mem.take(mut p.shapes) }
     let container = match e.name {
         "body" | "table" | "thead" | "tbody" | "tfoot" | "ul" | "ol" | "section" | "figure" => true,
         "div" => !e.has("callout") && !e.has("node") && !e.has("value") && !e.has("label") && !e.has("delta"),
         _ => false,
     }
+    for child in e.children { if child.name == "img" || child.name == "svg" { container = true } }
     if container {
         for child in e.children {
             bottom = layout(mut p,child,x+inset,bottom,(w-2.0*inset).max(1.0))
@@ -212,23 +251,37 @@ priv fn layout(mut p: Page, e: Element, x: f64, y: f64, w: f64) -> f64 {
         bottom = paragraph(mut p,e,x+inset,bottom,(w-2.0*inset).max(1.0))
     }
     bottom += space
-    if box {
+    bottom = bottom.max(y+e.px("min-height",0.0)).max(y+e.px("height",0.0))
+    if box || !background.is_empty() {
         let fill = if e.has("node") || e.has("card") { "none" }
             else if e.has("ok") { p.token("ok-wash") } else if e.has("fail") { p.token("fail-wash") } else { p.token("well") }
         let stroke = if e.has("live") { p.token("live") } else if e.has("node") { p.token("line-strong") } else { "none" }
-        let r = p.size("radius-control")
+        if !background.is_empty() { fill = ftll.chart.escape(background) }
+        let r = e.px("border-radius",p.size("radius-control"))
+        let inside = std.mem.take(mut p.shapes)
+        p.shapes = move outer
         p.shapes.push("<rect x='$x' y='$y' width='$w' height='${bottom-y}' rx='$r' fill='$fill' stroke='$stroke'/>")
+        p.shapes.push(inside)
     }
     if e.name == "p" || e.name == "h1" || e.name == "h2" || e.has("callout") { bottom += gap }
     bottom
 }
 
-priv fn arrange(body: str, theme: Theme, width: f64, cap: f64) -> (str,Vec<Label>,f64) fails { Error } {
-    let root = parse(resolve_vars(body,theme))?
+priv fn arrange(clean: Clean, theme: Theme, width: f64, cap: f64) -> (str,Vec<Label>,Vec<Raster>,f64) fails { Error } {
+    let root = parse(resolve_vars(clean.body,theme))?
+    let styles = rules(resolve_vars(clean.sheet,theme))?
+    let budget: u64 = 524288
+    cascade(mut root,styles,Map.new(),mut budget)?
     let p = Page { vars: theme.vars(), limit: cap }
     let pad = p.size("space-5")
     let h = layout(mut p,root,pad,pad,width-2.0*pad)+pad
     let ground = p.token("ground")
     let doc = "<svg width='$width' height='${h.min(cap).ceil()}'><rect width='100%' height='100%' fill='$ground'/>${p.shapes}</svg>"
-    (doc,p.labels,h)
+    if p.failed { fail .Size }
+    (doc,p.labels,p.rasters,h)
+}
+priv fn Element.px(e: Element,key: str,fallback: f64) -> f64 {
+    let .Some(raw) = e.css.lookup(key) else { return fallback }
+    let n = std.num.parse_f64(raw.strip_suffix("px") ?? raw.clone()) ?? fallback
+    if n.is_finite() { n.clamp(0.0,4096.0) } else { fallback }
 }

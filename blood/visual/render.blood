@@ -5,11 +5,12 @@ pub struct Png { pub bytes: Vec<u8>, pub width: u32, pub height: u32, pub cut: b
 pub fn render_blocking(clean: Clean, theme: Theme, width: u64, sans: [u8], mono: [u8]) -> Png needs { Typography } fails { Error } {
     if width < 240 || width > 1600 { fail .Width }
     let cap = std.num.min(4000,4000000/width).to_f64()
-    let (doc,labels,h) = arrange(clean.body,theme,width.to_f64(),cap)?
+    let (doc,labels,images,h) = arrange(clean,theme,width.to_f64(),cap)?
     let w = width*2
     let height = h.min(cap).ceil().to_u64()*2
     let .Ok(surface) = try svg.render(doc,w,height) else { fail .Render }
     let pixels = surface.pixels
+    for r in images { paste(mut pixels,w,height,r)? }
     paint_labels(mut pixels,w,height,labels,sans,mono)?
     let frame = image.Image { w: w.to_u32(), h: height.to_u32(), pixels }
     let .Ok(bytes) = try image.png_encode(frame) else { fail .Render }

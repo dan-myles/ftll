@@ -1,0 +1,93 @@
+namespace ftll.visual
+
+// A closed grammar shared by style attributes and style blocks. No resource
+// functions, escape sequences, imports, custom properties or nested rules.
+priv struct Rule { selector: str, declarations: Map<str,str>, specificity: u64 }
+
+priv fn declarations(text: str) -> Map<str,str> fails { Error } {
+    let out: Map<str,str> = Map.new()
+    if text.len() > 4096 { fail .Size }
+    for raw in text.split(";") {
+        if raw.trim().is_empty() { continue }
+        let .Ok(pair) = try raw.split_once(":") else { fail .Malformed }
+        let name = std.text.ascii_lower_str(pair.before.trim())
+        let value = pair.after.trim()
+        match name {
+            "color" | "background" | "background-color" | "font" | "font-family" | "font-weight" | "font-size" |
+            "font-style" | "text-align" | "line-height" | "letter-spacing" | "text-transform" | "text-decoration" |
+            "display" | "grid-template-columns" | "grid-column" | "gap" | "align-items" | "justify-content" |
+            "flex" | "flex-wrap" | "flex-direction" | "width" | "max-width" | "height" | "min-height" |
+            "margin" | "margin-top" | "margin-bottom" | "margin-left" | "margin-right" |
+            "padding" | "padding-top" | "padding-bottom" | "padding-left" | "padding-right" |
+            "border" | "border-radius" | "border-color" | "border-width" | "border-bottom" | "border-top" |
+            "border-left" | "border-right" | "border-collapse" | "box-sizing" | "box-shadow" |
+            "opacity" | "fill" | "stroke" | "stroke-width" | "white-space" | "overflow" => (),
+            _ => fail .Forbidden,
+        }
+        if value.len() > 512 || !attribute("style",value) { fail .Forbidden }
+        for c in value.chars() {
+            if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+                c == ' ' || c == '-' || c == '_' || c == '#' || c == '.' || c == ',' || c == '%' ||
+                c == '(' || c == ')' || c == '/' || c == '\'' || c == '"') { fail .Forbidden }
+        }
+        out.insert(name,value)
+    }
+    out
+}
+
+priv fn rules(sheet: str) -> Vec<Rule> fails { Error } {
+    let out: Vec<Rule> = []
+    let bytes: u64 = 0
+    for block in sheet.split("}") {
+        if block.trim().is_empty() { continue }
+        let .Ok(pair) = try block.split_once("{") else { fail .Malformed }
+        let values = declarations(pair.after)?
+        for raw in pair.before.split(",") {
+            let selector = raw.trim()
+            if selector.is_empty() || selector.len() > 96 { fail .Forbidden }
+            for c in selector.chars() {
+                if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' ||
+                    c == '-' || c == '_' || c == '.' || c == '#' || c == '*') { fail .Forbidden }
+            }
+            bytes += pair.after.len()
+            if out.len() >= 128 || bytes > MAX_HTML { fail .Size }
+            let specificity: u64 = if selector.starts_with("#") { 3 } else if selector.starts_with(".") { 2 } else if selector == "*" { 0 } else { 1 }
+            out.push(Rule { selector,declarations: values.clone(),specificity })
+        }
+    }
+    out
+}
+
+priv fn cascade(mut e: Element,styles: [Rule],parent: Map<str,str>,mut budget: u64) fails { Error } {
+    for key in ["color","font-family","font-size","text-align","line-height","font-weight"] {
+        if parent.lookup(key) is .Some(val) {
+            if val.len()+key.len() > budget { fail .Size }
+            budget -= val.len()+key.len()
+            e.css.insert(key.clone(),val.clone())
+        }
+    }
+    if !e.name.is_empty() {
+        for level in 0..4 {
+            for style in styles {
+                if style.specificity != level { continue }
+                let match_node = match level {
+                    0 => true, 1 => style.selector == e.name,
+                    2 => (e.attrs.get("class") ?? "").split_whitespace().contains(style.selector[1..]),
+                    _ => (e.attrs.get("id") ?? "") == style.selector[1..],
+                }
+                if !match_node { continue }
+                for key in style.declarations.keys_view() {
+                    let val = style.declarations.get(key) ?? ""
+                    if val.len()+key.len() > budget { fail .Size }
+                    budget -= val.len()+key.len()
+                    e.css.insert(key.clone(),val)
+                }
+            }
+        }
+        if e.attrs.lookup("style") is .Some(text) {
+            let vals = declarations(text)?
+            for key in vals.keys_view() { e.css.insert(key.clone(),vals.get(key) ?? "") }
+        }
+    }
+    for i in 0..e.children.len() { cascade(mut e.children[i],styles,e.css,mut budget)? }
+}
