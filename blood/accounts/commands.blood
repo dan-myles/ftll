@@ -48,6 +48,14 @@ priv fn clear_command(move cmd: ftll.protocol.credential.Command) {
     }
 }
 
+// The legacy loadout and account ciphers share a key. Never replace a missing
+// key while either table still has ciphertext, even on a fresh account setup.
+priv fn may_create(db: ftll.store.Db) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if db.integer("SELECT count(*) FROM credentials",[])? != 0 { return false }
+    if db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='config_secrets'",[])? == 0 { return true }
+    db.integer("SELECT count(*) FROM config_secrets WHERE length(sealed)>0",[])? == 0
+}
+
 pub fn command(db: ftll.store.Db, chain: ftll.keychain.Keychain, request: str, move cmd: ftll.protocol.credential.Command, now: i64)
     -> str needs { ftll.store.Sqlite, ftll.vaults.Aes, ftll.keychain.Security, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Clock }
     fails { ftll.store.Error, ftll.secrets.Error, ftll.keychain.Error, std.sys.IoError } {
@@ -62,14 +70,14 @@ pub fn command(db: ftll.store.Db, chain: ftll.keychain.Keychain, request: str, m
     }
     let id = match cmd {
         .AddKey { key,scope,integration,label } => {
-            let seal = ftll.vaults.load(chain,db.log()?,db.integer("SELECT count(*) FROM credentials",[])? == 0)?
+            let seal = ftll.vaults.load(chain,db.log()?,may_create(db)?)?
             defer ftll.vaults.clear(move seal)
             let value = ftll.protocol.credential.Value.key(key.expose().trim())
             defer value.value.zeroize()
             insert(db,seal,integration,label,scope,value,.None,.None,now)?
         }
         .AddEndpoint { key,scope,endpoint } => {
-            let seal = ftll.vaults.load(chain,db.log()?,db.integer("SELECT count(*) FROM credentials",[])? == 0)?
+            let seal = ftll.vaults.load(chain,db.log()?,may_create(db)?)?
             defer ftll.vaults.clear(move seal)
             let value = ftll.protocol.credential.Value.key(key.expose().trim())
             defer value.value.zeroize()

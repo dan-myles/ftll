@@ -23,8 +23,10 @@ priv fn ask(live: ftll.construct.Live, machine: str, push: ftll.protocol.credent
 
 priv fn sealer(db: ftll.store.Db, dir: str, create: bool) -> ftll.vaults.Sealer needs { Host } fails { ftll.construct.Rejected } {
     let log = db.log() catch { _ => fail refused() }
-    let empty = db.integer("SELECT count(*) FROM credentials",[]) catch { _ => fail refused() }
-    ftll.vaults.load(ftll.keychain.open(dir),log,create && empty == 0) catch { _ => fail refused() }
+    if create { db.batch("BEGIN IMMEDIATE") catch { _ => fail refused() } }
+    defer { if create { db.rollback() } }
+    let allowed = create && (may_create(db) catch { _ => fail refused() })
+    ftll.vaults.load(ftll.keychain.open(dir),log,allowed) catch { _ => fail refused() }
 }
 
 priv fn acknowledge(db: ftll.store.Db, machine: ftll.protocol.MachineId, push: ftll.protocol.credential.Push,
@@ -55,8 +57,9 @@ priv fn acknowledge(db: ftll.store.Db, machine: ftll.protocol.MachineId, push: f
             ON CONFLICT(account,machine) DO UPDATE SET version=?3,state=?4,at=?5 WHERE version<>?3 OR json_extract(state,'$.state')<>'failed' OR json_extract(?4,'$.state')<>'applied'",
             [.Text(result.id.value.clone()),.Text(machine.value.clone()),.Integer(result.version.to_i64()),.Text(std.json.encode(state)),.Integer(now)])?
     }
+    let seen: Set<str> = Set.new()
     for local in released {
-        if !release.contains(local) { fail .Invalid }
+        if !seen.insert(local.clone()) || !release.contains(local) { fail .Invalid }
         let _ = db.execute("DELETE FROM credential_releases WHERE machine=?1 AND local=?2",[.Text(machine.value.clone()),.Text(local.clone())])?
     }
     if released.len() != release.len() { complete = false }
@@ -69,6 +72,9 @@ priv fn acknowledge(db: ftll.store.Db, machine: ftll.protocol.MachineId, push: f
 
 pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: str, first: bool)
     needs { Host } fails { ftll.construct.Rejected } {
+    let slot = db.integer("SELECT rowid FROM machines WHERE id=?1",[.Text(machine.clone())]) catch { _ => fail refused() }
+    let guard = std.sys.Fs.lock_path("$dir/accounts-$slot") catch { _ => fail refused() }
+    defer std.sys.Fs.Lock.release(move guard)
     let id = ftll.protocol.MachineId { value: machine.clone() }
     let push = if (db.integer("SELECT count(*) FROM credentials",[]) catch { _ => fail refused() }) == 0 {
         let release = db.strings("SELECT local FROM credential_releases WHERE machine=?1 ORDER BY local",[.Text(machine.clone())]) catch { _ => fail refused() }
@@ -84,6 +90,9 @@ pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: 
         let previous = db.optional("SELECT hash FROM credential_pushed WHERE machine=?1",[.Text(machine.clone())]) catch { _ => fail refused() }
         if previous == .Some(hash.clone()) { return }
     }
+    // A dropped receipt leaves the remote state unknown, even if the next
+    // desired hash returns to the previously acknowledged one.
+    let _ = db.execute("DELETE FROM credential_pushed WHERE machine=?1",[.Text(machine.clone())]) catch { _ => fail refused() }
     let bytes = ask(live,machine,push,120000)?
     defer bytes.zeroize()
     let response = std.json.decode_bytes<ftll.protocol.credential.Reply>(bytes) catch { _ => fail refused() }
@@ -157,11 +166,13 @@ pub fn serve(state: view Session, dir: str, move work: ftll.construct.Work, link
     let .Some(live) = link else { return handle_at(dir,move work)? }
     let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail refused() }
     defer ftll.store.close(move db)
+    let refresh: Option<str> = .None
     let response = match move work {
         .Uplink { tag,machine,caller,json, .. } => {
             defer json.zeroize()
             if tag == "machine.ready" { deliver(db,dir,live,machine,true)?; return "" }
             let result = incoming(state,db,dir,caller,machine,json)?
+            if tag == "credential.rotated" { refresh = .Some(machine.clone()) }
             if tag == "credential.used" || tag == "credential.broken" { return move result }
             move result
         }
@@ -175,6 +186,10 @@ pub fn serve(state: view Session, dir: str, move work: ftll.construct.Work, link
         }
         _ => fail unavailable()
     }
-    for machine in live.online()? { deliver(db,dir,live,machine,false)? }
+    let incomplete = false
+    for machine in live.online()? {
+        if (try deliver(db,dir,live,machine,refresh == .Some(machine.clone()))).is_err() { incomplete = true }
+    }
+    if incomplete && refresh.is_none() { fail unavailable() }
     move response
 }

@@ -11,7 +11,7 @@ Consume each snapshot with clear_push. Never save a snapshot or capture to retry
 | store.rs | credentials.blood, store.blood, live.blood | |
 | mod.rs | commands.blood, store.blood, live.blood, attempts.blood | inbox notifications, expiring display |
 | vault.rs | commands.blood, sync.blood, uplink.blood | |
-| push.rs | sync.blood, live.blood | background retry and per-machine serialization, verify remote forgetting |
+| push.rs | sync.blood, live.blood | background retry, verify remote forgetting |
 | usage.rs | uplink.blood | requests are sequential within the time limit |
 
 An unsolicited login is refused, including a pending login lost on restart.

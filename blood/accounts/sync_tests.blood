@@ -46,6 +46,9 @@ test "capture is restricted to one pending attempt on its authenticated feed" {
         let db = ftll.construct.open(dir.join("commander.sqlite")?,subjects)?
         defer ftll.store.close(move db)
         db.batch("INSERT INTO machines(id,json) VALUES('one','{}'),('two','{}')")?
+        assert may_create(db)?
+        db.batch("CREATE TABLE config_secrets(sealed BLOB NOT NULL); INSERT INTO config_secrets VALUES(randomblob(48))")?
+        assert !may_create(db)?
         let state = session()
         defer close(move state)
         let pending = Attempt { machine: "one",provider: "openai",attempt: "flow",expires: std.i64.MAX,scope: .Machines { machines: [ftll.protocol.MachineId { value: "one" }] },label: .None,account: .None }
@@ -62,6 +65,9 @@ test "capture is restricted to one pending attempt on its authenticated feed" {
         let .Apply { accounts,hash,release, .. } = push else { fail ftll.store.Error.Invalid }
         assert accounts.len() == 1 && release == ["local"]
         let item = ftll.protocol.credential.Outcome { id: accounts[0].id.clone(),version: 1,applied: .Applied }
+        let forged = ftll.protocol.credential.Reply.Applied { hash: hash.clone(),results: [item.clone()],released: ["local","local"] }
+        assert (try acknowledge(db,ftll.protocol.MachineId { value: "one" },push,forged,2)).is_err()
+        assert db.integer("SELECT count(*) FROM credential_releases",[])? == 1
         assert acknowledge(db,ftll.protocol.MachineId { value: "one" },push,.Applied { hash: hash.clone(),results: [move item],released: ["local"] },2)?
         let other = snapshot(db,seal,.Owner,"two")?
         defer clear_push(move other)

@@ -55,12 +55,15 @@ priv fn applied(db: ftll.store.Db, machine: ftll.protocol.MachineId, rev: ftll.p
 
 pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: ftll.protocol.MachineId, force: bool)
     needs { Host } fails { ftll.store.Error,ftll.construct.Rejected } {
+    let slot = db.integer("SELECT rowid FROM machines WHERE id=?1",[.Text(machine.value.clone())])?
+    let guard = std.sys.Fs.lock_path("$dir/config-$slot") catch { _ => fail failed() }
+    defer std.sys.Fs.Lock.release(move guard)
     let (hash,rev,bytes) = {
         db.batch("BEGIN IMMEDIATE")?
         errdefer db.rollback()
         let planned = plan(db,dir,machine)?
         let hash = planned.bundle.hash.clone()
-        if !force && db.integer("SELECT count(*) FROM config_machines WHERE machine=?1 AND applied_hash=?2 AND json_extract(took,'$.state')<>'restart_waiting'",[.Text(machine.value.clone()),.Text(hash.clone())])? > 0 {
+        if !force && db.integer("SELECT count(*) FROM config_machines WHERE machine=?1 AND applied_hash=?2 AND error IS NULL AND json_extract(took,'$.state')<>'restart_waiting'",[.Text(machine.value.clone()),.Text(hash.clone())])? > 0 {
             db.rollback()
             return
         }
@@ -87,12 +90,15 @@ pub fn sync(db: ftll.store.Db, dir: str, live: ftll.construct.Live, target: Opti
     let online = live.online()?
     let pushed: Vec<ftll.protocol.MachineId> = []
     let offline: Vec<ftll.protocol.MachineId> = []
+    let incomplete = false
     for machine in ftll.construct.machines(db)? {
         if target is .Some(id) && id != machine.id { continue }
         if !online.contains(machine.id.value) { offline.push(machine.id.clone()); continue }
-        deliver(db,dir,live,machine.id,force)?
+        let delivered: Option<()> = try deliver(db,dir,live,machine.id,force)
+        if delivered.is_none() { incomplete = true; continue }
         pushed.push(machine.id.clone())
     }
+    if incomplete { fail failed() }
     if target.is_some() && offline.is_empty() && pushed.is_empty() { fail missing("Unknown machine") }
     .Synced { pushed: move pushed,offline: move offline }
 }
