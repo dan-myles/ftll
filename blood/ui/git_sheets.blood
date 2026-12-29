@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct GitComment {
+    remote: Option<u64> = .None
     path: str = ""
     line: u32 = 0
     left: bool = false
@@ -146,6 +147,43 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let g = app.git
     let path = route.path
+    if path == "review" {
+        let .Some(page) = g.reviews.page else {
+            ftll.design.button(mut v,t,"close",t.word("Close"),.CloseArea(.Sheet))
+            return
+        }
+        v.col("review",ui.Box { pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
+            v.row("heading",git_bar()) { mut v =>
+                git_title(mut v,t,t.word("Review changes"))
+                v.spacer("gap",.Fill,.Hug)
+                icon_button(mut v,t,"close",ftll.design.GLYPH_X,t.word("Close"),.CloseArea(.Sheet))
+            }
+            let options: Vec<ftll.protocol.Verdict> = [.Comment, .Approve, .RequestChanges]
+            let labels = [t.word("Comment"), t.word("Approve"), t.word("Request changes")]
+            v.col("options", ui.Box { gap: 4.0 }) { mut v =>
+                for i in 0..options.len() {
+                    if i > 0 && review_mine(g.reviews,page) { break }
+                    let on = options[i] == g.reviews.verdict
+                    v.row("verdict-$i", ui.Box { min_h: 48.0, pad: ui.Insets.xy(12.0, 0.0), align: .Center, gap: 10.0,
+                        style: v.style(t.interactive(t.row_ground, if on { .Focus } else { .Rest })) }) { mut v =>
+                        ftll.design.label(mut v,t,"radio",if on { "◉" } else { "○" },ftll.design.TEXT_READ,t.ink)
+                        ftll.design.label(mut v,t,"name",labels[i],ftll.design.TEXT_UI_STRONG,t.ink)
+                    }
+                    v.on_click(.Git(.Review(.ChooseVerdict(options[i]))))
+                    v.describe_radio(on)
+                }
+            }
+            ftll.design.label(mut v,t,"label",t.word("Review"),ftll.design.TEXT_UI_STRONG,t.ink)
+            if !g.error.is_empty() { ftll.design.paragraph(mut v,t,"error",g.error,t.failure) }
+            ftll.design.field(mut v,t,"summary",t.word("Leave a comment"),g.reviews.body,|move q| .Git(.Review(.Body(move q))))
+            v.row("actions",git_bar()) { mut v =>
+                v.spacer("gap",.Fill,.Hug)
+                ftll.design.button(mut v,t,"cancel",t.word("Cancel"),.CloseArea(.Sheet),ftll.design.Button { tone: .Quiet })
+                ftll.design.button(mut v,t,"preview",t.word("Preview review…"),.Git(.Review(.Verdict(g.reviews.verdict))),ftll.design.Button { tone: .Primary })
+            }
+        }
+        return
+    }
     let title = match path {
         "work" => t.word("Work on pull request")
         "pr" => if g.form.action.commits() { t.word("Commit, push and open PR") } else { t.word("Create pull request") }
@@ -159,7 +197,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         _ => t.word("Couldn’t switch branches")
     }
     let height: f32 = match path {
-        "pr" => if g.form.action.commits() { if g.form.details { 684.0 } else { 590.0 } } else { 540.0 }
+        "pr" => if g.form.action.commits() { if g.form.details { 684.0 } else { 590.0 } } else { 484.0 }
         "retry" => 388.0
         "create" => 384.0
         "branches" => if !g.error.is_empty() && g.workspace.refs.is_empty() { 180.0 } else { 556.0 }

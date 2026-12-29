@@ -305,7 +305,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     if g.actions_open {
         v.stack("actions", ui.Box { h: .Fill }) { mut v =>
             git_panel(app, mut v, place)
-            git_actions_menu(mut v, t)
+            git_actions_menu(mut v, t, g.workspace.forge)
         }
     } else { git_panel(app, mut v, place) }
 }
@@ -569,8 +569,9 @@ priv fn git_area_receive(mut app: App, input: AreaInput) {
                         app.git.form.reselect = false
                     }
                     app.git.form.loading_files = false
+                    app.git.reader.comparison = if diff.kind is .Branch { "${diff.from_} → ${diff.to}" } else { "" }
                     if app.git.reader.files == diff.files && diff.blob.is_none() { return }
-                    app.git.reader = PatchReader { split: app.git.reader.split, files: diff.files.clone() }
+                    app.git.reader = PatchReader { split: app.git.reader.split, files: diff.files.clone(), comparison: app.git.reader.comparison.clone() }
                     for f in diff.files {
                         app.git.reader.added += f.additions.to_u64()
                         app.git.reader.removed += f.deletions.to_u64()
@@ -626,9 +627,12 @@ priv fn git_area_prepare(mut app: App, host: u64, width: f32, _height: f32) -> b
     if git_modal(app) && (width > ftll.design.SIZE_PANEL || width == app.transcript.width) { return git_prepare_editors(mut app, host, width) }
     if app.git.screen == .Repositories { return false }
     let review = app.git.screen == .Pulls
-    let space = if review { width - review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) - ftll.design.SPACE_X8 - 1.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
+    let space = if review { width - (if review_single(app) { 0.0 } else { review_list_width(width + (if app.sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 })) + 1.0 }) - 48.0 } else if app.nav.page is .Some(page) && page.area == .Git { width } else { std.num.min(width, ftll.design.SIZE_PANEL) }
     let font = ftll.design.code_font(app.theme, .Plain)
-    if review { return patch_reflow(mut app.git.reader, space, font, []) }
+    if review {
+        if app.git.reviews.tab == .Files { return patch_reflow(mut app.git.reader, space, font, app.git.reviews.notes) }
+        return patch_reflow(mut app.git.reader, space, font, [])
+    }
     patch_reflow(mut app.git.reader, space, font, app.git.comments)
 }
 priv fn git_area_window(mut _app: App, mut _window: ui.Window) -> bool { false }

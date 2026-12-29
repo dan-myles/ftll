@@ -16,10 +16,20 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
     let r = app.git.reviews
     let labels: Vec<str> = if r.issues { [t.word("Open"), t.word("Assigned"), t.word("Mine"), t.word("Closed")] } else { [t.word("Open"), t.word("Needs my review"), t.word("Mine"), t.word("Closed")] }
     let orders: Vec<str> = [t.word("Newest"), t.word("Updated"), t.word("Oldest"), t.word("Largest"), t.word("Smallest"), t.word("Ready first"), t.word("Blocked first")]
-    v.col("browser", ui.Box { w: .Fixed(review_list_width(v.width())), h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
-        ftll.design.segmented(mut v, t, "filters", labels, r.filter, 340.0, |i| .Git(.Review(.Filter(i))))
+    let full = review_single(app)
+    v.col("browser", ui.Box { w: if full { .Fill } else { .Fixed(review_list_width(v.width())) }, h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(if full { 24.0 } else { ftll.design.SPACE_X4 }) }) { mut v =>
+        if full {
+            ftll.design.label(mut v,t,"heading",t.word("Pull requests"),ftll.design.TEXT_DISPLAY,t.ink)
+            if review_repo(app) is .Some(repo) { git_copy(mut v,t,"repo",repo) }
+            if !app.git.error.is_empty() { ftll.design.paragraph(mut v,t,"error",app.git.error,t.failure) }
+            if app.git.pending.is_some() { git_copy(mut v,t,"pending",t.word("Waiting for the machine…")) }
+            else if r.rows.is_empty() && app.git.error.is_empty() { git_copy(mut v,t,"empty",t.word("No matching results")) }
+        }
+        if full {
+            ftll.design.tabs(mut v,t,"filters",labels,r.filter,|i| .Git(.Review(.Filter(i))))
+        } else { ftll.design.segmented(mut v, t, "filters", labels, r.filter, 340.0, |i| .Git(.Review(.Filter(i)))) }
         v.row("search-field", ui.Box { align: .Center }) { mut v =>
-            ftll.design.field(mut v, t, "query", t.word("Search"), r.query, |move q| .Git(.Review(.Query(move q))))
+            ftll.design.field(mut v, t, "query", if full { t.word("Filter by number, author or label") } else { t.word("Search") }, r.query, |move q| .Git(.Review(.Query(move q))))
             v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Filter(r.filter))))
             if !r.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .Git(.Review(.Clear))) }
         }
@@ -123,6 +133,7 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
                 }
             } else {
                 for row in r.rows {
+                    if full { review_browser_row(mut v,t,row); continue }
                     let author = row.author.clone() ?? ""
                     let status: Option<ftll.design.Status> = match row.checks { .Failing => .Some(.Failed), .Pending => .Some(.Running), _ => .None }
                     let draft = if row.state == .Draft { "draft · " } else { "" }
@@ -204,8 +215,8 @@ priv fn review_description(app: App, mut v: ui.View<Msg>, url: str) {
             ftll.design.label(mut v, t, "body-$i", line.text, ftll.design.TEXT_READ, t.ink)
         } else {
             let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }
-            let pad = if app.git.reviews.issues { ftll.design.SPACE_X8 * 2.0 } else { ftll.design.SPACE_X8 }
-            let width = std.num.max(100.0, v.width() - side - (panel_width(app, v.width()) ?? 0.0) - review_list_width(v.width()) - pad - 1.0)
+            let pad = if app.git.reviews.issues { ftll.design.SPACE_X8 * 2.0 } else { 48.0 }
+            let width = std.num.max(100.0, v.width() - side - (panel_width(app, v.width()) ?? 0.0) - (if review_single(app) { 0.0 } else { review_list_width(v.width()) + 1.0 }) - pad)
             ftll.design.prose(mut v, t, "body-$i", width, runs)
         }
         for j in 0..line.links.len() {
@@ -350,51 +361,58 @@ priv fn review_content(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView
 priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView) {
     let t = app.theme
     let r = app.git.reviews
-    v.row("heading", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.paragraph(mut v, t, "title", p.row.title, t.ink, ftll.design.TEXT_TITLE)
-        git_copy(mut v, t, "number", "#${p.row.number}")
-        if p.url.starts_with("https://") {
-            icon_button(mut v, t, "open", ftll.design.GLYPH_EXTERNAL_LINK, t.word("Open pull request in browser"), .Git(.Review(.Web(p.url.clone()))))
+    let full = review_single(app)
+    if full { review_header(app, mut v, p) }
+    else {
+        v.row("heading", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", p.row.title, t.ink, ftll.design.TEXT_TITLE)
+            git_copy(mut v, t, "number", "#${p.row.number}")
+            if p.url.starts_with("https://") {
+                icon_button(mut v, t, "open", ftll.design.GLYPH_EXTERNAL_LINK, t.word("Open pull request in browser"), .Git(.Review(.Web(p.url.clone()))))
+            }
+        }
+        v.row("meta", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.chip(mut v, t, "state", review_state(p.row.state), .Rest, ftll.design.GLYPH_GIT_PULL_REQUEST)
+            let author = p.row.author.clone() ?? t.word("Someone")
+            let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
+            ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "$author $action ${p.row.head} en ${p.row.base}" } else { "$author $action ${p.row.head} into ${p.row.base}" }, t.ink, ftll.design.TEXT_UI)
+            ftll.design.label(mut v, t, "plus", "+${p.row.additions}", ftll.design.TEXT_UI, t.ok)
+            ftll.design.label(mut v, t, "minus", "−${p.row.deletions}", ftll.design.TEXT_UI, t.failure)
+            ftll.design.change_ratio(mut v, t, "ratio", p.row.additions, p.row.deletions)
         }
     }
-    v.row("meta", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.chip(mut v, t, "state", review_state(p.row.state), .Rest, ftll.design.GLYPH_GIT_PULL_REQUEST)
-        let author = p.row.author.clone() ?? t.word("Someone")
-        let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
-        ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "$author $action ${p.row.head} en ${p.row.base}" } else { "$author $action ${p.row.head} into ${p.row.base}" }, t.ink, ftll.design.TEXT_UI)
-        ftll.design.label(mut v, t, "plus", "+${p.row.additions}", ftll.design.TEXT_UI, t.ok)
-        ftll.design.label(mut v, t, "minus", "−${p.row.deletions}", ftll.design.TEXT_UI, t.failure)
-        ftll.design.change_ratio(mut v, t, "ratio", p.row.additions, p.row.deletions)
-    }
-    v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        git_button(mut v, t, "refresh", t.word("Refresh"), .Review(.Select(p.row.number)))
-        v.spacer("gap", .Fill, .Hug)
-        if p.row.state != .Merged { git_button(mut v, t, "state", if p.row.state == .Closed { t.word("Reopen…") } else { t.word("Close…") }, .Review(.State)) }
-        if p.row.state == .Draft { git_button(mut v, t, "ready", t.word("Ready for review…"), .Review(.Ready)) }
-        if p.row.state == .Open {
-            ftll.design.button(mut v, t, "merge", t.word("Merge…"), .Git(.Review(.MergeMenu)), ftll.design.Button {
-                tone: if review_ready(p) { .Primary } else { .Secondary }, look: if review_ready(p) { .Rest } else { .Disabled }
-            })
+    if !full || r.tab == .Conversation {
+        v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            git_button(mut v, t, "refresh", t.word("Refresh"), .Review(.Select(p.row.number)))
+            v.spacer("gap", .Fill, .Hug)
+            if p.row.state != .Merged { git_button(mut v, t, "state", if p.row.state == .Closed { t.word("Reopen…") } else { t.word("Close…") }, .Review(.State)) }
+            if p.row.state == .Draft { git_button(mut v, t, "ready", t.word("Ready for review…"), .Review(.Ready)) }
+            if p.row.state == .Open && !r.merge {
+                ftll.design.button(mut v, t, "merge", t.word("Merge…"), .Git(.Review(.MergeMenu)), ftll.design.Button {
+                    tone: if review_ready(p) { .Primary } else { .Secondary }, look: if review_ready(p) { .Rest } else { .Disabled }
+                })
+            }
         }
-    }
-    v.row("labels", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-        for i in 0..std.num.min(2,p.row.labels.len()) {
-            let label = p.row.labels[i].name
-            ftll.design.chip(mut v, t, "tag-$i", "$label  ×")
-            v.on_click(.Git(.Review(.Label(false, label.clone()))))
+        v.row("labels", ui.Box { gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            for i in 0..std.num.min(2,p.row.labels.len()) {
+                let label = p.row.labels[i].name
+                ftll.design.chip(mut v, t, "tag-$i", "$label  ×")
+                v.on_click(.Git(.Review(.Label(false, label.clone()))))
+            }
+            ftll.design.field(mut v, t, "add", t.word("Add a label"), r.label, |move text| .Git(.Review(.LabelName(move text))))
+            v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Label(true, ""))))
         }
-        ftll.design.field(mut v, t, "add", t.word("Add a label"), r.label, |move text| .Git(.Review(.LabelName(move text))))
-        v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Label(true, ""))))
+        if r.merge && review_ready(p) { review_merge(mut v,t,r,p) }
     }
-    if r.merge && review_ready(p) {
-        git_switch(mut v, t, "delete", t.word("Delete source branch after merge"), r.delete_branch, .Git(.Review(.Delete)))
-        let methods: Vec<ftll.protocol.PullsMethod> = [.Squash, .Merge, .Rebase]
-        for method in methods { git_button(mut v, t, method.name(), method.name(), .Review(.Merge(method))) }
+    let tab: u64 = match r.tab { .Checks => 1, .Files => 2, .Guide => 3, .Stack => 4, .Autopilot => 5, _ => 0 }
+    let tabs: Vec<str> = [if full { t.word("Overview") } else { t.word("Conversation") }, t.word("Checks"), t.word("Files"), t.word("Guide")]
+    let stack = (full && p.stack.is_some()) || r.tab == .Stack
+    if stack { tabs.push(t.word("Stack")) }
+    if r.tab == .Autopilot { tabs.push("Autopilot") }
+    ftll.design.tabs(mut v, t, "tabs", tabs, if r.tab == .Autopilot { tabs.len()-1 } else { tab }) { i =>
+        .Git(.Review(.Tab(match i { 1 => .Checks, 2 => .Files, 3 => .Guide, 4 if stack => .Stack, 4 | 5 => .Autopilot, _ => .Conversation })))
     }
-    let tab: u64 = match r.tab { .Checks => 1, .Files => 2, .Guide => 3, .Autopilot => 4, .Stack => 5, _ => 0 }
-    ftll.design.tabs(mut v, t, "tabs", [t.word("Conversation"), t.word("Checks"), t.word("Files"), t.word("Guide"), "Autopilot"], tab) { i =>
-        .Git(.Review(.Tab(match i { 1 => .Checks, 2 => .Files, 3 => .Guide, 4 => .Autopilot, _ => .Conversation })))
-    }
+    ftll.design.rule(mut v,t,"tab-rule")
     if r.tab == .Files {
         if r.cut { git_copy(mut v, t, "cut", t.word("The machine returned a partial diff")) }
         if r.tour is .Some(i) && i < r.stops.len() {
@@ -408,6 +426,7 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
             }
         }
         patch_view(app, mut v)
+        if full && !app.git.reader.listing { review_file_footer(app, mut v) }
         let reader = app.git.reader
         if reader.anchor.is_some() && reader.file < reader.files.len() && reader.cursor < reader.index.lines.len() {
             let row = reader.index.lines[reader.cursor]
@@ -423,7 +442,8 @@ priv fn review_detail(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView)
         }
     } else {
         let step = if r.tab == .Guide { r.tour ?? 0 } else { 0 }
-        v.scroll("detail-$tab-$step", ui.Box { h: .Fill, gap: ftll.design.SPACE_X3 }) { mut v => review_content(app, mut v, p) }
+        v.scroll("detail-$tab-$step", ui.Box { h: .Fill, gap: if full { 20.0 } else { ftll.design.SPACE_X3 } }) { mut v => review_content(app, mut v, p) }
+        if full && r.tab == .Guide && step < r.stops.len() { guide_footer(app, mut v, step) }
     }
 }
 
@@ -432,17 +452,26 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
     let g = app.git
     let r = g.reviews
     v.col("reviews", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base), clip_children: true }) }) { mut v =>
-        v.row("bar", git_bar()) { mut v =>
-            git_copy(mut v, t, "project", app.project)
+        let github = review_repo(app).is_some()
+        let full = github && !r.split
+        v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), gap: 12.0, pad: ui.Insets.xy(20.0,0.0), align: .Center }) { mut v =>
+            if full && !r.browsing { icon_button(mut v,t,"back",ftll.design.GLYPH_CHEVRON_LEFT,t.word("Pull requests"),.Git(.Review(.Back))) }
+            ftll.design.label(mut v,t,"project",if github { "${app.project} / GitHub" } else { app.project.clone() },ftll.design.TEXT_UI_STRONG,t.ink)
             v.spacer("space", .Fill, .Hug)
+            if github { icon_button(mut v,t,"layout",ftll.design.GLYPH_PANEL_RIGHT,if full { "Show list and detail" } else { "Show list" },.Git(.Review(.Layout))) }
             ftll.design.segmented(mut v, t, "kind", [t.word("Pull requests"), t.word("Issues")], if r.issues { 1 } else { 0 }, 240.0, |i| .Git(.Review(.Browse(i == 1))))
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(place))
         }
         ftll.design.rule(mut v, t, "border")
         v.row("columns", ui.Box { h: .Fill }) { mut v =>
-            review_sidebar(app, mut v)
-            v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
-            v.col("review", git_stack()) { mut v =>
+            if full && r.browsing { review_sidebar(app, mut v); return }
+            if !full {
+                review_sidebar(app, mut v)
+                v.rect("divider", ui.Box { w: .Fixed(1.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.line) }) })
+            }
+            let box = git_stack()
+            box.pad = ui.Insets.xy(24.0,if full { 32.0 } else { 24.0 })
+            v.col("review", box) { mut v =>
                 if !g.error.is_empty() { ftll.design.label(mut v, t, "problem", g.error, ftll.design.TEXT_UI, t.failure) }
                 if !g.result.is_empty() { git_copy(mut v, t, "result", g.result) }
                 if g.pending.is_none() && g.created is .Some(id) { ftll.design.button(mut v, t, "thread", t.word("Open new thread"), .WatchThread(id.clone())) }

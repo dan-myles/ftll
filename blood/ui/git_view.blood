@@ -9,6 +9,7 @@ pub enum PatchMsg {
     Find
     Query(str)
     Split
+    Layout(bool)
     Scroll(f32, f32, f32)
     Files(f32)
     Review
@@ -82,6 +83,17 @@ fn patch_update(mut app: App, move msg: PatchMsg) {
     }
 }
 
+priv fn patch_switch_layout(mut r: PatchReader, pitch: f32) {
+    let row = r.locate((r.scroll / pitch).to_u64())
+    let i = r.at_row(row, true) ?? (r.at_row(row, false) ?? 0)
+    r.tops.clear()
+    r.annotations.clear()
+    r.annotated = .None
+    r.split = !r.split
+    r.horizontal = 0.0
+    r.scroll = r.row(i).to_f32() * pitch
+}
+
 priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
     match move msg {
         .Review => {
@@ -113,16 +125,8 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Find => r.finding = !r.finding
         .Query(text) => r.query = move text
         .Note(text) => r.note = move text
-        .Split => {
-            let row = r.locate((r.scroll / pitch).to_u64())
-            let i = r.at_row(row, true) ?? (r.at_row(row, false) ?? 0)
-            r.tops.clear()
-            r.annotations.clear()
-            r.annotated = .None
-            r.split = !r.split
-            r.horizontal = 0.0
-            r.scroll = r.row(i).to_f32() * pitch
-        }
+        .Layout(value) => if value != r.split { patch_switch_layout(mut r, pitch) }
+        .Split => patch_switch_layout(mut r, pitch)
         .List => r.listing = !r.listing
         .Scroll(dy, height, x) => {
             r.horizontal = x
@@ -141,7 +145,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
     }
 }
 
-priv fn patch_input(r: PatchReader, pitch: f32, cell: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn patch_input(r: PatchReader, comments: Vec<GitComment>, pitch: f32, cell: f32, e: ui.InputEvent) -> ui.Reply<Msg> {
     let row = r.locate((std.num.max(0.0, r.scroll + e.y) / pitch).to_u64())
     match e.kind {
         .Wheel { dx, dy, .. } => {
@@ -152,7 +156,16 @@ priv fn patch_input(r: PatchReader, pitch: f32, cell: f32, e: ui.InputEvent) -> 
         }
         .Down { button: .Left, .. } => {
             if r.annotations.get_view(row) is .Some(notes) &&
-                r.scroll + e.y >= (r.top(row + 1) - notes.len()).to_f32() * pitch { return .Send(.Git(.Comments)) }
+                r.scroll + e.y >= (r.top(row + 1) - notes.len()).to_f32() * pitch {
+                let line = ((r.scroll + e.y) / pitch).to_u64()
+                if line >= r.top(row + 1) { return .Pass }
+                let offset = line + notes.len() - r.top(row + 1)
+                if offset >= notes.len() || notes[offset] >= comments.len() { return .Pass }
+                let note = comments[notes[offset]]
+                if r.split && (e.x < e.rect.w / 2.0) != note.left { return .Pass }
+                if note.remote is .Some(id) { return .Send(.Git(.Review(.Locate(id)))) }
+                return .Send(.Git(.Comments))
+            }
             let left = r.split && e.x < e.rect.w / 2.0
             let .Some(i) = r.at_row(row, left) else { return .Pass }
             let line = r.index.lines[i]
@@ -195,13 +208,14 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
     let g = app.git
     let r = g.reader
     let label = match g.scope { .Turn { .. } => t.word("Last turn"), .Commit { .. } => "Commits", .Uncommitted => t.word("Uncommitted"), .Branch => t.word("Branch") }
-    if g.scope is .Turn { run } {
+    if r.finding { label = t.word("Find in diff") } else if g.scope is .Turn { run } {
         for i in 0..g.turns.len() {
             if run == g.turns[i] && i + 1 < g.turns.len() { label = if t.language == .Spanish { "Turno ${i + 1}" } else { "Turn ${i + 1}" }; break }
         }
     }
     v.row("summary", ui.Box { h: .Fixed(46.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-        git_button(mut v, t, "scope", "$label  ⌄", .Show(.Scope))
+        if r.finding { git_button(mut v, t, "scope", "$label  ⌄", .Read(.Find)) }
+        else { git_button(mut v, t, "scope", "$label  ⌄", .Show(.Scope)) }
         v.spacer("gap", .Fill, .Hug)
         let count = if r.files.len() == 1 { t.word("1 file") } else { if t.language == .Spanish { "${r.files.len()} archivos" } else { "${r.files.len()} files" } }
         ftll.design.label(mut v, t, "count", count, ftll.design.TEXT_UI, t.ink3)
@@ -209,6 +223,11 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
         if r.added + r.removed > 0 {
             ftll.design.label(mut v, t, "added", "+${r.added}", ftll.design.TEXT_UI, t.ok)
             ftll.design.label(mut v, t, "removed", "−${r.removed}", ftll.design.TEXT_UI, t.failure)
+        }
+    }
+    if g.scope is .Branch && !r.comparison.is_empty() {
+        v.row("comparison", ui.Box { min_h: 26.0, pad: ui.Insets.xy(12.0,0.0) }) { mut v =>
+            git_copy(mut v,t,"refs",r.comparison)
         }
     }
     if g.scope is .Commit { sha } {
@@ -249,6 +268,11 @@ fn git_changes(app: App, mut v: ui.View<Msg>) {
 }
 
 fn patch_view(app: App, mut v: ui.View<Msg>) {
+    if app.git.screen == .Pulls { patch_content(app, mut v, app.git.reviews.notes) }
+    else { patch_content(app, mut v, app.git.comments) }
+}
+
+priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) {
     let r = app.git.reader
     let t = app.theme
     if r.files.is_empty() {
@@ -275,39 +299,41 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         }
     }
     let count = r.files.len()
-    if count > 4 && (r.listing || app.git.screen == .Pulls) {
-        git_button(mut v, t, "all", if r.listing { t.word("Back to patch") } else { if t.language == .Spanish { "Explorar los $count archivos" } else { "Browse all $count files" } }, .Read(.List))
-        if r.listing {
-            v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
-                for i in 0..count {
-                    let f = r.files[i]
-                    ftll.design.row(mut v, t, "file-$i", f.path, ftll.design.Row { selected: i == r.file, meta: "+${f.additions} −${f.deletions}" })
-                    v.on_click(.Git(.Read(.File(i))))
+    let review = app.git.screen == .Pulls
+    if review { review_file_controls(app, mut v) }
+    if r.listing {
+        if !review { git_button(mut v, t, "all", t.word("Back to patch"), .Read(.List)) }
+        v.scroll("file-list", ui.Box { h: .Fill }) { mut v =>
+            for i in 0..count {
+                let f = r.files[i]
+                ftll.design.row(mut v, t, "file-$i", f.path, ftll.design.Row { selected: i == r.file, meta: "+${f.additions} −${f.deletions}" })
+                v.on_click(.Git(.Read(.File(i))))
+            }
+        }
+        return
+    }
+    if !review {
+        let start = std.num.min(r.first_file, count - std.num.min(count, 4))
+        v.col("file-index", ui.Box { h: .Fixed(std.num.min(count, 4).to_f32() * ftll.design.SPACE_X8) }) { mut v =>
+            for i in start..std.num.min(count, start + 4) {
+                let f = r.files[i]
+                let style = v.style(t.interactive(if r.file == i { t.select } else { ui.Color.clear() }, .Rest))
+                v.row("path-$i", ui.Box { style, h: .Fixed(ftll.design.SPACE_X8), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+                    ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.palette.copper)
+                    v.text_box("path", f.path, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+                    ftll.design.label(mut v, t, "added", "+${f.additions}", ftll.design.TEXT_UI, t.ok)
+                    ftll.design.label(mut v, t, "deleted", "−${f.deletions}", ftll.design.TEXT_UI, t.failure)
+                    let status = match f.change { .Added => "A", .Deleted => "D", .Renamed => "R", .Copied => "C", _ => "M" }
+                    ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.palette.copper)
                 }
+                v.on_click(.Git(.Read(.File(i))))
             }
-            return
         }
-    }
-    let start = std.num.min(r.first_file, count - std.num.min(count, 4))
-    v.col("file-index", ui.Box { h: .Fixed(std.num.min(count, 4).to_f32() * ftll.design.SPACE_X8) }) { mut v =>
-        for i in start..std.num.min(count, start + 4) {
-            let f = r.files[i]
-            let style = v.style(t.interactive(if r.file == i { t.select } else { ui.Color.clear() }, .Rest))
-            v.row("path-$i", ui.Box { style, h: .Fixed(ftll.design.SPACE_X8), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
-                ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.palette.copper)
-                v.text_box("path", f.path, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
-                ftll.design.label(mut v, t, "added", "+${f.additions}", ftll.design.TEXT_UI, t.ok)
-                ftll.design.label(mut v, t, "deleted", "−${f.deletions}", ftll.design.TEXT_UI, t.failure)
-                let status = match f.change { .Added => "A", .Deleted => "D", .Renamed => "R", .Copied => "C", _ => "M" }
-                ftll.design.label(mut v, t, "status", status, ftll.design.TEXT_UI, t.palette.copper)
+        if count > 4 {
+            v.on_input { move e =>
+                if e.kind is .Wheel { dy, .. } { return .Send(.Git(.Read(.Files(dy)))) }
+                .Pass
             }
-            v.on_click(.Git(.Read(.File(i))))
-        }
-    }
-    if count > 4 {
-        v.on_input { move e =>
-            if e.kind is .Wheel { dy, .. } { return .Send(.Git(.Read(.Files(dy)))) }
-            .Pass
         }
     }
     if r.split {
@@ -327,9 +353,14 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
         let closed = r.folded.contains(r.file)
         icon_button(mut v, t, "fold", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN },
             if closed { t.word("Expand patch") } else { t.word("Collapse patch") }, .Git(.Read(.Fold)))
-        v.text_box("name", name, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
+        v.text_box("name", if review { file.path.clone() } else { name.clone() }, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
         v.on_click(.Git(.Read(.Fold)))
-        git_button(mut v, t, "mode", if r.split { t.word("Split") } else { t.word("Unified") }, .Read(.Split))
+        if review {
+            ftll.design.label(mut v,t,"added","+${file.additions}",ftll.design.TEXT_CODE,t.ok)
+            ftll.design.label(mut v,t,"removed","−${file.deletions}",ftll.design.TEXT_CODE,t.failure)
+        } else {
+            git_button(mut v, t, "mode", if r.split { t.word("Split") } else { t.word("Unified") }, .Read(.Split))
+        }
         icon_button(mut v, t, "prev", ftll.design.GLYPH_RAIL_UP, t.word("Previous change"), .Git(.Read(.Step(true))))
         icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_DOWN, t.word("Next change"), .Git(.Read(.Step(false))))
     }
@@ -343,11 +374,11 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     }
     if file.patch is .Some(s) {
         v.row("patch", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            if r.split { patch_column(mut v, t, r, s, true, language, app.git.comments) }
-            patch_column(mut v, t, r, s, false, language, app.git.comments)
+            if r.split { patch_column(mut v, t, r, s, true, language, comments) }
+            patch_column(mut v, t, r, s, false, language, comments)
         }
         let cell = v.measure_text("0", ftll.design.code_font(t, .Plain))
-        v.on_input { move e => patch_input(r, pitch, cell, e) }
+        v.on_input { move e => patch_input(r, comments, pitch, cell, e) }
     }
     if r.anchor.is_some() {
         v.row("selection", git_bar()) { mut v =>

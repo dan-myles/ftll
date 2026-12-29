@@ -53,9 +53,13 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
     }
     app.git.scope = scope.clone()
     app.git.pending = .Some(1)
-    git_area_receive(mut app, .Reply(1, .Core(.Diff { diff: ftll.protocol.Diff { kind: move scope, from_: "before", to: "after", files: move files } })))
+    git_area_receive(mut app, .Reply(1, .Core(.Diff { diff: ftll.protocol.Diff { kind: move scope, from_: "origin/main", to: "ftll/outbox-delivery", files: move files } })))
     app.git.reader.split = name == "git-diff-split"
-    app.git.reader.finding = name == "git-diff-find"
+    if name == "git-diff-find" {
+        app.git.reader.finding = true
+        app.git.reader.query = "answer"
+        app.git.reader.step(false, .Search, 20.0)
+    }
     git_action_scene(mut app, name)
     .Some(move app)
 }
@@ -63,7 +67,7 @@ fn git_scene(name: str, dark: bool) -> Option<App> {
 priv fn git_action_scene(mut app: App, name: str) {
     let w = GitWorkspace { current: "feat/outbox-delivery", checkout: .Some(ftll.protocol.Workspace { path: "ftll/feature", worktree: true }) }
     if name == "git-actions-menu" || name == "git-push-hooks" || name == "git-hook-preview" || name == "git-push-preview" || name == "git-review-comments" || name == "git-commit-changes" { w.current = "ftll/diff-view" }
-    if name == "git-actions-sheet" { w.current = "ftll/outbox-answers" }
+    if name == "git-actions-sheet" || name == "git-actions-no-gh" || name == "git-pr-create" { w.current = "ftll/outbox-answers" }
     let tree = name == "git-worktree-question" || name == "git-worktree-dirty" || name == "git-worktree-bar" || name == "git-actions-sheet"
     w.status = .Some(ftll.protocol.GitStatus {
         workspace: "ftll/feature", worktree: tree, repo: true, branch: .Some(w.current.clone()), upstream: .Some("origin/${w.current}"),
@@ -142,6 +146,12 @@ priv fn git_action_scene(mut app: App, name: str) {
             git_present(mut app, "commit")
         }
         "git-actions-sheet" | "git-pr-create" => {
+            if name == "git-pr-create" {
+                app.git.screen = .Linked
+                app.git.workspace.forge = .Ready { login: .Some("dan") }
+                app.nav.panel = .Some(Route { area: .Git, place: .Panel, path: "linked" })
+                git_edit(mut app,.Begin(.CreatePr))
+            }
             app.git.form.action = if name == "git-pr-create" { .CreatePr } else { .CommitPushPr }
             app.git.form.title = if name == "git-pr-create" { "Keep the active diff line in view" } else { "Deliver answers through the outbox" }
             app.git.form.description = git_document(if name == "git-pr-create" { "Share a scroll anchor between the two panes." } else { "## Summary\nAnswers reach the captain that asked, also after a restart.\n\n## Testing\n- cargo test -p ftll-commander" })
@@ -151,7 +161,7 @@ priv fn git_action_scene(mut app: App, name: str) {
                 app.git.workspace.status = .Some(move status)
             }
             app.git.form.base = pr_default_base(app.git.workspace)
-            git_present(mut app, "pr")
+            if name == "git-actions-sheet" { git_present(mut app, "pr") }
         }
         "git-worktree-bar" | "git-worktree-dirty" => {
             app.git.screen = .Worktrees

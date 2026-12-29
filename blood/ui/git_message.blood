@@ -18,7 +18,7 @@ priv fn commit_message(text: str) -> ftll.protocol.CommitMessage {
 }
 
 priv fn git_editor_height(f: GitForm, field: GitDocument) -> f32 {
-    if field == .Pull { return 136.0 }
+    if field == .Pull { return if f.action.commits() { 136.0 } else { 100.0 } }
     if f.action.opens_pr() { return 112.0 }
     if f.details || f.message.doc.text().contains("\n") { 124.0 } else { 40.0 }
 }

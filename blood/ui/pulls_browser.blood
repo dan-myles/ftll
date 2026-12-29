@@ -1,0 +1,107 @@
+namespace ftll.ui
+
+// Use the project's repository identity. A URL in a comment or in a
+// previously viewed PR must never determine another project's layout.
+priv fn review_repo(app: App) -> Option<str> {
+    if app.git.reviews.issues { return .None }
+    for project in app.construct.swarm.projects {
+        if project.id == app.project_id && project.repo is .Some(repo) && repo.as_str().starts_with("github.com/") {
+            return .Some(repo.short())
+        }
+    }
+    .None
+}
+
+priv fn review_single(app: App) -> bool {
+    !app.git.reviews.split && review_repo(app).is_some()
+}
+
+priv fn review_header(app: App, mut v: ui.View<Msg>, p: ftll.protocol.PullsView) {
+    let t = app.theme
+    v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("title", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", p.row.title, t.ink, ftll.design.TEXT_DISPLAY)
+            let author = p.row.author.clone() ?? "Someone"
+            let action = if p.row.state == .Merged { "merged" } else if p.row.state == .Closed { t.word("proposed merging") } else { t.word("wants to merge") }
+            ftll.design.paragraph(mut v, t, "source", if t.language == .Spanish { "#${p.row.number} · $author $action ${p.row.head} en ${p.row.base}" } else { "#${p.row.number} · $author $action ${p.row.head} into ${p.row.base}" }, t.ink2, ftll.design.TEXT_UI)
+        }
+        if p.url.starts_with("https://") {
+            ftll.design.button(mut v, t, "web", t.word("Open on GitHub"), .Git(.Review(.Web(p.url.clone()))))
+        }
+    }
+}
+
+priv fn review_merge(mut v: ui.View<Msg>, t: ftll.design.Theme, r: Reviews, p: ftll.protocol.PullsView) {
+    ftll.design.card(mut v, t, "merge-options") { mut v =>
+        ftll.design.label(mut v,t,"heading","Merge #${p.row.number} into ${p.row.base}",ftll.design.TEXT_UI_STRONG,t.ink)
+        let selected: u64 = match r.method { .Squash => 0, .Merge => 1, .Rebase => 2 }
+        ftll.design.segmented(mut v,t,"method",[t.word("Squash and merge"), t.word("Merge commit"), t.word("Rebase and merge")],selected,392.0) { i =>
+            .Git(.Review(.Method(match i { 1 => .Merge, 2 => .Rebase, _ => .Squash })))
+        }
+        git_switch(mut v,t,"delete","Delete branch ${p.row.head}",r.delete_branch,.Git(.Review(.Delete)))
+        ftll.design.paragraph(mut v,t,"safety",t.word("Branch rules and required checks may still block the merge."),t.ink2,ftll.design.TEXT_UI)
+        v.row("confirm",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.spacer("space",.Fill,.Hug)
+            git_button(mut v,t,"cancel",t.word("Cancel"),.Review(.MergeMenu))
+            ftll.design.button(mut v,t,"review",t.word("Review merge…"),.Git(.Review(.Merge(r.method))),ftll.design.Button { tone: .Primary })
+        }
+    }
+}
+
+priv fn review_browser_row(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.PullsRow) {
+    let author = row.author.clone() ?? "Someone"
+    let status: ftll.design.Status = if row.checks == .Failing { .Failed } else if row.checks == .Pending { .Running }
+        else if row.review == .ChangesRequested { .Waiting } else if row.review == .Approved { .Done } else { .Idle }
+    let state = if !row.state.is_open() || row.state == .Draft { review_state(row.state) }
+        else if row.checks == .Failing { t.word("Checks failed") } else if row.checks == .Pending { t.word("Checks running") }
+        else if row.review == .ChangesRequested { t.word("Changes requested") } else if row.review == .Approved { t.word("Approved") } else { t.word("Open") }
+    v.row("pr-${row.number}",ui.Box { min_h: 76.0, gap: 12.0, align: .Center, pad: ui.Insets.xy(8.0,12.0), style: v.style(t.interactive(t.row_ground,.Rest)) }) { mut v =>
+        ftll.design.mark(mut v,t,"status",status)
+        v.col("info",ui.Box { gap: 4.0 }) { mut v =>
+            ftll.design.paragraph(mut v,t,"title","#${row.number}  ${row.title}",t.ink,ftll.design.TEXT_READ_STRONG)
+            ftll.design.paragraph(mut v,t,"summary","$author · ${row.head} → ${row.base}",t.ink2,ftll.design.TEXT_UI)
+        }
+        ftll.design.chip(mut v,t,"state",state)
+    }
+    v.on_click(.Git(.Review(.Select(row.number))))
+    ftll.design.rule(mut v,t,"edge-${row.number}")
+}
+
+priv fn review_file_controls(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let r = app.git.reader
+    let n = r.files.len()
+    v.row("file-selector",ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+        ftll.design.button(mut v,t,"list",if r.listing { t.word("Back to patch") } else if n == 1 { "1 file" } else { "$n files  ⌄" },.Git(.Read(.List)))
+        if r.added + r.removed > 0 {
+            ftll.design.label(mut v,t,"plus","+${r.added}",ftll.design.TEXT_UI,t.ok)
+            ftll.design.label(mut v,t,"minus","−${r.removed}",ftll.design.TEXT_UI,t.failure)
+        }
+        v.spacer("gap",.Fill,.Hug)
+        icon_button(mut v,t,"find",ftll.design.GLYPH_SEARCH,t.word("Find in diff"),.Git(.Read(.Find)))
+        ftll.design.segmented(mut v,t,"mode",[t.word("Unified"),t.word("Split")],if r.split { 1 } else { 0 },180.0) { i =>
+            .Git(.Read(.Layout(i == 1)))
+        }
+    }
+}
+
+priv fn review_file_footer(app: App, mut v: ui.View<Msg>) {
+    let r = app.git.reviews
+    let reader = app.git.reader
+    if reader.file >= reader.files.len() { return }
+    let t = app.theme
+    let path = reader.files[reader.file].path
+    ftll.design.rule(mut v,t,"file-end")
+    v.row("file-review",git_bar()) { mut v =>
+        v.text_box("path","${r.visited.len()} of ${r.stops.len()} reviewed · $path",.Fill,.Fixed(ftll.design.TEXT_UI.line_height),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+        for i in 0..r.stops.len() {
+            if r.stops[i].path == path {
+                git_button(mut v,t,"mark",if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") },.Review(.Visit(i)))
+                break
+            }
+        }
+        if r.page is .Some(page) && page.row.state.is_open() {
+            ftll.design.button(mut v,t,"review",t.word("Review changes"),.Git(.Review(.Compose)),ftll.design.Button { tone: .Primary })
+        }
+    }
+}

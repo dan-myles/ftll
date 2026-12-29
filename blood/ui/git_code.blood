@@ -115,7 +115,10 @@ fn patch_column(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, s: st
                     let note = comments[notes[j]]
                     let at = (bottom + j).to_f32() * pitch - r.scroll
                     let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: at, w: width, h: pitch }, fill: t.signal_wash })
-                    if !r.split || left == note.left { patch_text(mut v, if t.language == .Spanish { "Tú · ${note.body}" } else { "You · ${note.body}" }, ftll.design.SPACE_X3, at, font, t.signal) }
+                    if !r.split || left == note.left {
+                        let author = if note.remote.is_some() { note.location.clone() } else if t.language == .Spanish { "Tú" } else { "You" }
+                        patch_text(mut v, "$author · ${note.body}", ftll.design.SPACE_X3, at, font, t.ink)
+                    }
                 }
             }
             let .Some(i) = r.at_row(row, left) else {

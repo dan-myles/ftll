@@ -476,3 +476,25 @@ priv fn sample_wake(summary: str, detail: str) -> str {
     let line = ftll.protocol.hub.inbox.wake_line(.ThreadCompleted, summary, detail)
     "<ftll-wake events=\"1\">\n$line</ftll-wake>\nRead what you need with ftll_thread (read, wait), then decide what happens next."
 }
+
+priv fn feed_workspace(mut app: App, step: u64) {
+    if step < 2 {
+        if !app.hub.snapshot.hubs.is_empty() { app.hub.snapshot.hubs[0].paused = step == 0 }
+        return
+    }
+    if step == 2 || step == 3 {
+        if app.files.inbox.rows.is_empty() { return }
+        app.nav.page = .Some(Route { area: .Hub, path: "inbox" })
+        app.hub.ticket = .Some(app.files.inbox.rows[0].revision)
+        if step == 3 { app.files.inbox.rows[0].choice = .Some(1) }
+        return
+    }
+    app.hub.ticket = .None
+    if step == 9 { app.nav.page = .None; return }
+    if step == 5 {
+        if hub_area_scene("hub-activity", app.theme.dark) is .Some(sample) { app.hub.activity = sample.hub.activity.clone() }
+    }
+    app.hub.activity.filter = if step == 6 { 1 } else { 0 }
+    let path = match step { 5 | 6 | 7 => "history", 10 => "threads", _ => "overview" }
+    app.nav.page = .Some(Route { area: .Hub, path: move path })
+}

@@ -13,6 +13,7 @@ pub struct ReviewSearch {
 
 pub struct Reviews {
     description: Message = Message {}
+    notes: Vec<GitComment> = []
     me: Option<str> = .None
     working: bool = false
     brief: str = ""
@@ -32,12 +33,16 @@ pub struct Reviews {
     path: str = ""
     location: Option<u64> = .None
     body: str = ""
+    verdict: ftll.protocol.Verdict = .Comment
     name: str = ""
     label: str = ""
     reply: Option<u64> = .None
     verifying: Option<ftll.protocol.PullsAct> = .None
     pilot_draft: Option<ftll.protocol.autopilot.Status> = .None
     pilot: Option<ftll.protocol.autopilot.Status> = .None
+    split: bool = false
+    browsing: bool = false
+    method: ftll.protocol.PullsMethod = .Squash
     merge: bool = false
     delete_branch: bool = false
     swarms: bool = false
@@ -83,8 +88,13 @@ pub enum ReviewMsg {
     Respond(Option<u64>)
     Post
     Line
+    ChooseVerdict(ftll.protocol.Verdict)
     Verdict(ftll.protocol.Verdict)
+    Layout
+    Back
+    Compose
     MergeMenu
+    Method(ftll.protocol.PullsMethod)
     Delete
     Merge(ftll.protocol.PullsMethod)
     State
@@ -145,6 +155,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
         app.git.reviews = Reviews { issues, order, query: query.clone(), saved: move saved }
     }
     app.git.screen = .Pulls
+    app.git.reviews.browsing = true
     app.git.reviews.swarms = false
     app.git.reviews.filter = index
     if issues {
@@ -158,6 +169,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
 }
 
 priv fn review_read(mut app: App, number: u64) {
+    app.git.reviews.browsing = false
     let project = app.project_id.clone()
     if app.git.reviews.number != number {
         pilot_leave(mut app)
@@ -381,7 +393,35 @@ fn review_update(mut app: App, move msg: ReviewMsg) {
             if tab == .Autopilot { pilot_update(mut app, .Refresh) }
         }
         .Pilot(action) => pilot_update(mut app, action)
-        .MergeMenu => app.git.reviews.merge = !app.git.reviews.merge
+        .ChooseVerdict(verdict) => app.git.reviews.verdict = verdict
+        .Compose => if app.git.reviews.page is .Some(page) && page.row.state.is_open() {
+            app.git.error = ""
+            app.git.reviews.verdict = .Comment
+            git_overlay(mut app,"review")
+        }
+        .Layout => {
+            pilot_leave(mut app)
+            app.git.reviews.split = !app.git.reviews.split
+            if app.git.reviews.split && app.git.reviews.page.is_none() && !app.git.reviews.rows.is_empty() {
+                let first = app.git.reviews.rows[0].number
+                review_read(mut app, first)
+            } else { app.git.reviews.browsing = !app.git.reviews.split }
+        }
+        .Back => {
+            pilot_leave(mut app)
+            app.git.reviews.browsing = true
+            app.git.reviews.merge = false
+            if app.git.reviews.rows.is_empty() {
+                let filter = app.git.reviews.filter
+                review_list(mut app, false, filter)
+            }
+        }
+        .Method(method) => if app.git.reviews.merge { app.git.reviews.method = method }
+        .MergeMenu => {
+            app.git.reviews.merge = !app.git.reviews.merge
+            app.git.reviews.method = .Squash
+            app.git.reviews.delete_branch = false
+        }
         .Delete => app.git.reviews.delete_branch = !app.git.reviews.delete_branch
         .Work => {
             app.git.reviews.working = !app.git.reviews.working
@@ -528,6 +568,14 @@ priv fn review_page(mut app: App, page: ftll.protocol.PullsView) {
     for i in 0..app.git.reviews.rows.len() {
         if app.git.reviews.rows[i].number == number { app.git.reviews.rows[i] = page.row.clone(); break }
     }
+    app.git.reviews.notes.clear()
+    app.git.reader.annotated = .None
+    for c in page.inline {
+        let .Some(line) = c.line else { continue }
+        let author = c.author.clone() ?? "Reviewer"
+        let end = c.body.find("\n") ?? c.body.len()
+        app.git.reviews.notes.push(GitComment { path: c.path.clone(), line, left: c.side == .Left, location: author, body: c.body[0..end].clone(), remote: .Some(c.id) })
+    }
     app.git.reviews.description = markdown(page.body)
     app.git.reviews.page = .Some(page.clone())
     if checking is .Some(act) {
@@ -558,6 +606,12 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             app.git.reviews.me = me.clone()
             app.git.reviews.rows = rows.clone()
             review_order(mut app.git.reviews)
+            if review_single(app) && app.git.reviews.browsing {
+                app.git.reviews.page = .None
+                app.git.reviews.number = 0
+                review_reset_diff(mut app.git)
+                return
+            }
             for row in rows { if app.git.reviews.page.is_some() && row.number == number { return } }
             if !rows.is_empty() { let first = app.git.reviews.rows[0].number; review_read(mut app, first) }
             else { app.git.reviews.page = .None; app.git.reviews.number = 0; review_reset_diff(mut app.git) }
@@ -642,7 +696,10 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
                 }
                 rows.push(move row)
             }
-            app.git.reader = PatchReader { files: move rows, split: app.git.reader.split }
+            let added: u64 = 0
+            let removed: u64 = 0
+            for row in rows { added += row.additions.to_u64(); removed += row.deletions.to_u64() }
+            app.git.reader = PatchReader { files: move rows, split: app.git.reader.split, added, removed }
             app.git.reader.select_file(0)
             app.git.reviews.cut = cut == .Some(true)
             app.git.reviews.loaded = true

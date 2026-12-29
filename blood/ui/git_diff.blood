@@ -124,6 +124,7 @@ pub struct PatchReader {
     left: bool = false
     dragging: bool = false
     finding: bool = false
+    comparison: str = ""
     query: str = ""
     note: str = ""
     added: u64 = 0

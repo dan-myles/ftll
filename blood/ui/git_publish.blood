@@ -155,11 +155,12 @@ priv fn pr_contents(app: App, mut v: ui.View<Msg>) {
     sheet_switch(mut v, t, "draft", t.word("Create as draft"), f.draft, .Git(.Edit(.Draft)))
 }
 
-priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme) {
+priv fn git_actions_menu(mut v: ui.View<Msg>, t: ftll.design.Theme, forge: ftll.protocol.Forge) {
+    let create = if forge.why().is_some() { "${t.word(forge_title(forge))}…" } else { t.word("Create pull request…") }
     let entries: Vec<ui.kit.MenuEntry> = [
         .Action { id: "commit", label: t.word("Commit changes…") },
         .Action { id: "push", label: t.word("Push branch…") },
-        .Action { id: "pr", label: t.word("Create pull request…") },
+        .Action { id: "pr", label: create },
         .Separator,
         .Action { id: "pulls", label: if t.language == .Spanish { "Trabajar en una PR" } else { "Work on a pull request" } },
         .Separator,

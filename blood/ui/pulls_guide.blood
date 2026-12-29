@@ -39,23 +39,30 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
     let written = !r.stops[0].title.is_empty()
     let oid = page.head_oid
     let short = if oid.len() >= 8 && oid.is_char_boundary(8) { oid[0..8].clone() } else { oid.clone() }
-    v.row("progress", ui.Box { align: .Center }) { mut v =>
-        ftll.design.label(mut v, t, "count", if t.language == .Spanish { "${i+1} de ${r.stops.len()} · Revisados: ${r.visited.len()} · $short" } else { "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short" }, ftll.design.TEXT_UI_STRONG, t.ink2)
-        v.spacer("space", .Fill, .Hug)
-        if !app.thread.value.is_empty() {
-            ftll.design.button(mut v, t, "rewrite", if written { t.word("Rewrite guide") } else { t.word("Write guide") }, .Git(.Review(.Guide)))
+    if review_single(app) {
+        v.row("progress", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            ftll.design.paragraph(mut v,t,"path",if t.language == .Spanish { "${i+1} de ${r.stops.len()} / ${stop.path}" } else { "${i+1} of ${r.stops.len()} / ${stop.path}" },t.ink,ftll.design.TEXT_UI_STRONG)
+            git_copy(mut v,t,"head",short)
         }
-    }
-    v.row("step", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-        ftll.design.button(mut v, t, "diff", t.word("Open diff"), .Git(.Review(.Stop(i))))
-        git_button(mut v, t, "mark", if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") }, .Review(.Visit(i)))
-        v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "prev", t.word("Previous"), .Git(.Review(.GuideStep(if i == 0 { 0 } else { i-1 }))), ftll.design.Button {
-            tone: .Quiet, look: if i == 0 { .Disabled } else { .Rest }
-        })
-        ftll.design.button(mut v, t, "next", t.word("Next"), .Git(.Review(.GuideStep(i+1))), ftll.design.Button {
-            look: if i+1 >= r.stops.len() { .Disabled } else { .Rest }
-        })
+    } else {
+        v.row("progress", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "count", if t.language == .Spanish { "${i+1} de ${r.stops.len()} · Revisados: ${r.visited.len()} · $short" } else { "${i+1} of ${r.stops.len()} · ${r.visited.len()} reviewed · $short" }, ftll.design.TEXT_UI_STRONG, t.ink2)
+            v.spacer("space", .Fill, .Hug)
+            if !app.thread.value.is_empty() {
+                ftll.design.button(mut v, t, "rewrite", if written { t.word("Rewrite guide") } else { t.word("Write guide") }, .Git(.Review(.Guide)))
+            }
+        }
+        v.row("step", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+            ftll.design.button(mut v, t, "diff", t.word("Open diff"), .Git(.Review(.Stop(i))))
+            git_button(mut v, t, "mark", if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") }, .Review(.Visit(i)))
+            v.spacer("space", .Fill, .Hug)
+            ftll.design.button(mut v, t, "prev", t.word("Previous"), .Git(.Review(.GuideStep(if i == 0 { 0 } else { i-1 }))), ftll.design.Button {
+                tone: .Quiet, look: if i == 0 { .Disabled } else { .Rest }
+            })
+            ftll.design.button(mut v, t, "next", t.word("Next"), .Git(.Review(.GuideStep(i+1))), ftll.design.Button {
+                look: if i+1 >= r.stops.len() { .Disabled } else { .Rest }
+            })
+        }
     }
     if !written {
         let hint = if app.thread.value.is_empty() { t.word("Select a thread in this project to write a guide.") }
@@ -92,4 +99,23 @@ priv fn guide_view(app: App, mut v: ui.View<Msg>, page: ftll.protocol.PullsView)
         } else { git_copy(mut v, t, "missing", t.word("No text patch available")) }
     }
     if r.cut { git_copy(mut v, t, "partial", t.word("The machine returned a partial diff")) }
+}
+
+priv fn guide_footer(app: App, mut v: ui.View<Msg>, i: u64) {
+    let t = app.theme
+    let r = app.git.reviews
+    ftll.design.rule(mut v,t,"guide-end")
+    v.row("guide-actions",git_bar()) { mut v =>
+        git_button(mut v,t,"open",t.word("Open diff"),.Review(.Stop(i)))
+        git_button(mut v,t,"mark",if r.visited.contains(i) { t.word("Reviewed ✓") } else { t.word("Mark reviewed") },.Review(.Visit(i)))
+        if !app.thread.value.is_empty() {
+            git_button(mut v,t,"rewrite",if r.stops[0].title.is_empty() { t.word("Write guide") } else { t.word("Rewrite guide") },.Review(.Guide))
+        }
+        v.spacer("space",.Fill,.Hug)
+        git_button(mut v,t,"exit",t.word("Exit guide"),.Review(.Tab(.Conversation)))
+        if i > 0 { git_button(mut v,t,"prev",t.word("Previous"),.Review(.GuideStep(i-1))) }
+        if i+1 < r.stops.len() {
+            ftll.design.button(mut v,t,"next",t.word("Next file"),.Git(.Review(.GuideStep(i+1))),ftll.design.Button { tone: .Primary })
+        }
+    }
 }

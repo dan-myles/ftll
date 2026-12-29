@@ -17,6 +17,9 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
             for i in 1..15 { times.push(3200 + i.to_i64() * 100) }
             "side-nested"
         }
+        "motion-pulls" => { times = [300,1200,1700,1800,2600,3400,4300,4800,4900]; "pulls" }
+        "motion-pulls-guide" => { times = [300,900,1600,2200]; "pulls-tour" }
+        "motion-workspace" => { times = [400,1100,1800,2500,3200,3900,4600,5300,6000,6700,7400,8100]; "hub-overview" }
         "motion-approval" => { times = [400]; "approval-command" }
         "motion-mentions" => { times = [300, 600, 1200, 1900]; "composer-idle" }
         "motion-references" => { times = [300, 1100]; "composer-idle" }
@@ -41,6 +44,7 @@ priv fn motion_scene(name: str, dark: bool) -> Option<App> {
             caret: app.draft.len(), revision: app.prompts.revision, query, project: app.project_id.clone() })
         if files { app.models.request = .Some(2); app.models.available.clear() }
     }
+    if name == "motion-pulls" { app.git.reviews.body = "The totals row reads well. Ship it." }
     if name == "motion-composer" { app.draft = "Check the event log." }
     .Some(move app)
 }
@@ -130,6 +134,8 @@ priv fn feed_side(mut app: App, ms: i64) {
 priv fn feed_event(mut app: App, step: u64) {
     match app.feed.name {
         "motion-fleet-map" => fleet_event(mut app.machines,step)
+        "motion-pulls" | "motion-pulls-guide" => feed_review(mut app, step)
+        "motion-workspace" => feed_workspace(mut app, step)
         "motion-approval" => {
             apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem { id: ftll.protocol.TurnItemId { value: "decision" },
                 thread: app.thread.clone(), ordinal: 2, status: .Completed, body: .ApprovalRequest {

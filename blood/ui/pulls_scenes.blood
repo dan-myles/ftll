@@ -62,6 +62,8 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         inline: [ftll.protocol.LineComment { id: 1, author: .Some("cy"), path: "src/hub.rs", line: .Some(42), side: .Right, body: "Does this include archived threads?", at: app.now_ms - 1800000 }]
     }
     if scene_name.starts_with("github-") {
+        let repo = ftll.protocol.RepoKey.remote("https://github.com/dan/ftll.git")
+        app.construct.swarm.projects = [ftll.protocol.Project { id: app.project_id.clone(), name: "ftll", path: "ftll", created_at: 0, repo }]
         row.title = "Keep running totals for each swarm"
         row.additions += 3
         page.row = row.clone()
@@ -74,6 +76,18 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
             page.remarks = [ftll.protocol.Remark { id: "2", author: .Some("cy"), body: "The migration is separate now.", verdict: .Some(.Approve), at: app.now_ms - 3600000 }]
         }
     }
+    let path = "crates/ftll-commander/src/hub/overview.rs"
+    if name == "pulls-files" || name == "pulls-inline" || name == "pulls-tour" {
+        page.files[0].path = path.clone()
+        page.files[0].additions = 3
+        page.files[0].deletions = 2
+        if name == "pulls-inline" {
+            page.inline[0].path = path.clone()
+            page.inline[0].line = .Some(10)
+            page.inline[0].body = "Do we update this count on rollback too?"
+            page.inline[0].author = .Some("ana")
+        } else { page.inline.clear() }
+    }
     app.git.reviews.number = 96
     app.git.reviews.rows = [row, sample_pull(app.now_ms, 95, "Clients watching hubs share one read per change", "bo"), sample_pull(app.now_ms, 94, "Composer gaps to parity", "you"), sample_pull(app.now_ms, 93, "Many strays during a held write make one more", "cy"), sample_pull(app.now_ms, 91, "The swarm page finished", "ana")]
     if scene_name.starts_with("pulls-swarm") || scene_name == "github-browser" {
@@ -85,6 +99,7 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         if scene_name == "github-browser" {
             app.git.reviews.rows = [page.row.clone(), sample_pull(app.now_ms, 95, "Speed up Inbox counts", "bo"),
                 sample_pull(app.now_ms, 93, "Add the totals table", "cy"), sample_pull(app.now_ms, 92, "Preserve the diff cursor", "dan")]
+            app.git.reviews.browsing = true
             app.git.reviews.number = 0
             return .Some(move app)
         }
@@ -98,10 +113,14 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         "pulls-files" | "pulls-inline" | "pulls-tour" => {
             app.git.reviews.tab = .Files
             app.git.pending = .Some(2)
-            git_area_receive(mut app, .Reply(2, .Pulls(.Diff { files: [ftll.protocol.Patch { path: "src/hub.rs",
-                patch: .Some("@@ -40,4 +40,5 @@ impl Store {\n     fn count(&self) -> usize {\n-        self.rows.len()\n+        let totals = self.totals();\n+        totals.open\n     }\n }\n") }] })))
+            let patches: Vec<ftll.protocol.Patch> = [ftll.protocol.Patch { path: path.clone(),
+                patch: .Some("@@ -10,2 +10,3 @@\n-    let events = store.history(hub)?;\n-    events.iter().fold(Counts::default(), count)\n+    // One row per hub, kept with each write.\n+    let totals = store.totals(hub)?;\n+    Counts::from(totals)\n") }]
+            if scene_name.starts_with("github-") {
+                patches.push(ftll.protocol.Patch { path: "crates/ftll-store/src/hub.rs", patch: .Some("@@ -0,0 +1,3 @@\n+fn totals(hub: HubId) -> Counts {\n+    store.totals(hub)\n+}\n") })
+            }
+            git_area_receive(mut app, .Reply(2, .Pulls(.Diff { files: move patches })))
             if name == "pulls-tour" {
-                app.git.reviews.stops = [ftll.protocol.PullsStop { path: "src/hub.rs", title: "Read the totals", note: "Start with the counter that replaces a scan of every row." }]
+                app.git.reviews.stops = [ftll.protocol.PullsStop { path: path.clone(), title: "Read the totals", note: "Start with the counter that replaces a scan of every row." }]
                 review_update(mut app, .Stop(0))
             }
             if name == "pulls-inline" { app.git.reader.jump(4, 20.0); app.git.reader.note = "Can we cover archived threads in the migration?" }
@@ -109,7 +128,6 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         "pulls-merge" => app.git.reviews.merge = true
         "pulls-checks" => app.git.reviews.tab = .Checks
         "pulls-guide" => {
-            let path = "crates/ftll-commander/src/hub/overview.rs"
             let other = "src/hub.rs"
             if app.git.reviews.page is .Some(page) {
                 let p = page.clone()
@@ -173,7 +191,8 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
     if scene_name == "autopilot-settings" { pilot_update(mut app, .Settings) }
     if scene_name == "github-review" {
         app.git.reviews.body = "The migration is separate now."
-        review_update(mut app, .Verdict(.Approve))
+        review_update(mut app, .Compose)
+        review_update(mut app, .ChooseVerdict(.Approve))
     }
     if scene_name == "github-work" {
         review_update(mut app, .Work)
@@ -184,4 +203,40 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
         app.git.reviews.brief = "Check how the totals handle rollbacks."
     }
     .Some(move app)
+}
+
+// Only advance the sample data. A scene must never submit a review or merge.
+priv fn feed_review(mut app: App, step: u64) {
+    if app.feed.name == "motion-pulls-guide" {
+        if step == 0 {
+            app.git.reviews.tab = .Guide
+            app.git.reviews.stops.clear()
+            app.git.pending = .Some(1)
+        } else if step == 1 {
+            if review_scene("pulls-guide", app.theme.dark) is .Some(sample) { app.git = sample.git.clone() }
+        } else if app.git.reviews.stops.len() == 2 {
+            review_update(mut app, .GuideStep(if step == 2 { 1 } else { 0 }))
+        }
+        return
+    }
+    let .Some(current) = app.git.reviews.page else { return }
+    if current.row.number != 96 || app.git.reviews.rows.is_empty() || app.git.reviews.rows[0].number != 96 { return }
+    match step {
+        0 | 5 => { app.git.reviews.merge = false; app.git.pending = .Some(1) }
+        1 | 6 => { app.git.pending = .None; app.git.reviews.body = "" }
+        2 | 7 => {
+            let page = current.clone()
+            if step == 2 {
+                page.row.review = .Approved
+                page.requested.clear()
+                page.remarks.push(ftll.protocol.Remark { id: "approved", author: .Some("you"),
+                    body: "The totals row reads well. Ship it.", verdict: .Some(.Approve), at: app.now_ms })
+            } else { page.row.state = .Merged }
+            app.git.reviews.page = .Some(move page)
+        }
+        3 => app.git.reviews.rows[0] = current.row.clone()
+        4 => app.git.reviews.merge = true
+        8 => { let _ = app.git.reviews.rows.remove(0) catch { std.NotFound {} => return } }
+        _ => ()
+    }
 }

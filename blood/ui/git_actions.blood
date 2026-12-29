@@ -198,7 +198,10 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.form = GitForm { action: kind }
             if kind.opens_pr() {
                 app.git.form.base = pr_default_base(app.git.workspace)
-                git_present(mut app, "pr")
+                if kind == .CreatePr && app.git.screen == .Linked {
+                    app.git.error = ""
+                    git_overlay(mut app, "pr")
+                } else { git_present(mut app, "pr") }
             }
             if kind == .Push {
                 git_present(mut app, "push")
