@@ -1,0 +1,168 @@
+namespace ftll.client
+
+pub fn preferences_dir() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("FTLL_CONFIG_DIR") is .Some(dir) { return .Some(dir.clone()) }
+    let .Some(home) = std.sys.Env.var("HOME") else { return .None }
+    if std.os.macos() { return .Some("$home/Library/Application Support/FTLL") }
+    let base = std.sys.Env.var("XDG_CONFIG_HOME") ?? "$home/.config"
+    .Some("$base/ftll")
+}
+
+pub fn save_preferences(contents: str) needs { std.sys.Fs, std.sys.Env } fails { std.sys.IoError, ftll.link.LinkError } {
+    let .Some(dir) = preferences_dir() else { fail .Protocol("Missing preferences folder") }
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/prefs.json.tmp", contents)?
+    std.sys.Fs.rename("$dir/prefs.json.tmp", "$dir/prefs.json")?
+}
+
+priv fn execute(tool: str, move args: Vec<str>) -> str needs { std.sys.Process } fails { ftll.link.LinkError } {
+    let cmd = std.sys.command(tool)
+    cmd.args = move args
+    cmd.timeout_ns = 20000000000
+    let output = std.sys.run_bytes(cmd, 65536) catch { _ => fail .Protocol("Cannot start $tool") }
+    if output.timed_out { fail .Protocol("$tool timed out") }
+    if output.truncated || output.status != (.Code { code: 0 }) { fail .Protocol("$tool failed") }
+    output.stdout.to_str() catch { _ => fail .Protocol("Invalid response from $tool") }
+}
+
+pub fn install_service(dir: str, port: u16) -> str needs { std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+    execute(binary(), ["service", "install", "--role", "up", "--replace", "--data-dir", dir.clone(), "--", "--port", "$port"])?
+}
+
+pub fn install_cli() -> str needs { std.sys.Process, std.sys.Fs } fails { ftll.link.LinkError } {
+    let text = execute(binary(), ["path", "install", "--json"])?
+    let report = std.json.Cursor.new(text)
+    if (try report.opt_str("error")) is .Ok(.Some(reason)) { fail .Protocol(reason.clone()) }
+    let shim = report.str_or("shim", "ftll") catch { _ => fail .Protocol("Cannot verify installation") }
+    let next = report.str_or("next", "") ?? ""
+    "Installed the ftll command at $shim. $next".trim()
+}
+
+pub fn show_in_finder() needs { std.sys.Process, std.sys.Env } fails { ftll.link.LinkError } {
+    let .Some(dir) = root() else { fail .Protocol("No data directory") }
+    if !std.os.macos() { fail .Protocol("Finder is only available on macOS") }
+    let _ = execute("/usr/bin/open", ["-R", dir.clone()])?
+}
+
+pub struct Footprint {
+    pub device: str
+    pub choice: Option<Choice>
+    pub folders: Map<str, u64> = Map.new()
+    pub accounts: Vec<str>
+    pub services: Vec<str> = []
+    pub shim: Option<str> = .None
+    pub port: Option<u16> = .None
+    priv dir: str
+    priv home: str
+}
+
+priv fn description() -> str needs { std.sys.Process } {
+    if !std.os.macos() { return "" }
+    let text = execute("/usr/sbin/system_profiler", ["SPHardwareDataType", "-detailLevel", "mini", "-timeout", "5", "-json"]) ?? ""
+    let parts: Vec<str> = []
+    let hardware = std.json.Cursor.new(text)
+    if (try hardware.field("SPHardwareDataType")) is .Ok(items) && (try items.index(0)) is .Ok(info) {
+        let name = info.str_or("machine_name", info.str_or("machine_model", "") ?? "") ?? ""
+        let chip = info.str_or("chip_type", info.str_or("cpu_type", "") ?? "") ?? ""
+        if !name.is_empty() { parts.push(move name) }
+        if !chip.is_empty() { parts.push(move chip) }
+    }
+    let version = execute("/usr/bin/sw_vers", ["-productVersion"]) ?? ""
+    if !version.is_empty() { parts.push("macOS ${version.trim()}") }
+    std.text.join(parts, " · ")
+}
+
+priv fn folder_size(path: str) -> u64 needs { std.sys.Fs } {
+    let work: Vec<str> = [path.clone()]
+    let total: u64 = 0
+    while !work.is_empty() {
+        let dir = work.pop() catch { std.NotFound {} => break }
+        let .Ok(info) = try std.sys.Fs.lstat(dir) else { continue }
+        if info.kind != .Dir { total += info.len; continue }
+        for entry in std.sys.Fs.list(dir) ?? [] { work.push(std.path.join(dir, entry.name)) }
+    }
+    total
+}
+
+priv fn listening(port: u16) -> Option<u32> needs { std.sys.Process } {
+    let text = execute("lsof", ["-nP", "-iTCP:$port", "-sTCP:LISTEN", "-t"]) ?? ""
+    for line in text.lines() {
+        let pid = std.num.parse_u64(line.trim()) ?? 0
+        if pid < 2 || pid > std.i32.MAX.to_u64() { continue }
+        let name = execute("ps", ["-o", "comm=", "-p", "$pid"]) ?? ""
+        if (std.path.file_name(name.trim()) ?? "") == "ftll" { return .Some(pid.to_u32()) }
+    }
+    .None
+}
+
+pub fn survey() -> Footprint needs { std.sys.Fs, std.sys.Process, std.sys.Env, ftll.keychain.Security } fails { ftll.link.LinkError } {
+    let .Some(dir) = root() else { fail .Protocol("Missing data directory") }
+    let .Some(home) = std.sys.Env.var("HOME") else { fail .Protocol("Missing home directory") }
+    let keys = ftll.keychain.open(dir)
+    let config = choice(dir)?
+    let found = Footprint { device: description(), choice: config.clone(), accounts: keys.accounts() ?? [], dir: dir.clone(), home: home.clone() }
+    for path in [dir.clone(), preferences_dir() ?? ""] {
+        if !path.is_empty() && (std.sys.Fs.exists(path) ?? false) { found.folders.insert(path.clone(), folder_size(path)) }
+    }
+    let services = if std.os.macos() { "$home/Library/LaunchAgents" } else { "$home/.config/systemd/user" }
+    for entry in std.sys.Fs.list(services) ?? [] {
+        let suffix = if std.os.macos() { ".plist" } else { ".service" }
+        if entry.name.starts_with("dev.ftll.") && entry.name.ends_with(suffix) {
+            found.services.push(entry.name[0..entry.name.len()-suffix.len()].clone())
+        }
+    }
+    found.services.sort()
+    if !(config is .Some(Choice { role: .Client, .. })) && listening(local_port()).is_some() { found.port = .Some(local_port()) }
+    let text = execute(binary(), ["path", "status", "--json"]) ?? ""
+    let status = std.json.Cursor.new(text)
+    if status.bool_or("installed", false) ?? false { found.shim = status.opt_str("shim") ?? .None }
+    move found
+}
+
+priv fn stop(found: Footprint) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ftll.link.LinkError } {
+    for label in found.services {
+        if !label.starts_with("dev.ftll.") || label.contains("/") { fail .Protocol("Unexpected service name") }
+        let _ = execute(binary(), ["service", "uninstall", "--label", label.clone()])?
+    }
+    if found.port is .Some(port) && listening(port) is .Some(pid) {
+        let _ = execute("kill", ["-TERM", "$pid"])?
+        let until = std.sys.Clock.now() + 30000000000
+        while listening(port) == .Some(pid) {
+            if std.sys.Clock.now() >= until { fail .Protocol("FTLL did not stop within 30 seconds") }
+            std.tasks.sleep(std.time.millis(100)) catch { _ => fail .Closed }
+        }
+    }
+}
+
+pub fn stop_commander(found: Footprint) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } fails { ftll.link.LinkError, std.sys.IoError } {
+    stop(found)?
+    choose(found.dir, Choice { role: .Client })?
+}
+
+pub fn remove_local(found: Footprint) needs {
+    std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, std.sys.Env, ftll.keychain.Security
+} fails { ftll.link.LinkError, std.sys.IoError, ftll.keychain.Error } {
+    if root() != .Some(found.dir.clone()) || std.sys.Env.var("HOME") != .Some(found.home.clone()) {
+        fail .Protocol("The data folder changed. Review this Mac again")
+    }
+    for path in found.folders.keys_view() {
+        let normalized = std.path.normalize(path)
+        let home = std.path.normalize(found.home)
+        if !normalized.starts_with("/") || normalized == "/" || normalized == home ||
+            home.starts_with("$normalized/") || path != normalized ||
+            (path != found.dir && preferences_dir() != .Some(path.clone())) {
+            fail .Protocol("Refusing to remove an unexpected folder")
+        }
+        let parent = normalized.clone()
+        while parent != "/" {
+            if std.sys.Fs.lstat(parent)?.kind != .Dir { fail .Protocol("Refusing to remove a linked folder") }
+            parent = std.path.parent(parent) catch { _ => fail .Protocol("Invalid folder") }
+        }
+    }
+    stop(found)?
+    if found.shim.is_some() { let _ = execute(binary(), ["path", "uninstall"])? }
+    let _ = ftll.keychain.open(found.dir).forget_all()?
+    for path in found.folders.keys_view() {
+        if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? }
+    }
+}
