@@ -76,3 +76,36 @@ test "an unattended rollback blocks the same version until retry and a successfu
         assert current.failed.is_none() && !std.sys.Fs.exists(mark)?
     }
 }
+
+test "default paired apps can fetch the verified archive without control of fleet updates" {
+    provide { std.sys.Host, ftll.link.OpenSsl, ftll.release.Verify } {
+        let client = Caller.Device { id: "paired", scopes: ["read","operate"] }
+        let admin = Caller.Device { id: "manager", scopes: ["read","admin"] }
+        let reader = Caller.Device { id: "reader", scopes: ["read"] }
+        let satellite = Caller.Device { id: "node", scopes: [] }
+        let subject = update_subject()
+        for tag in subject.commands {
+            let body = std.json.Value.parse("{\"kind\":\"command\",\"command\":\"$tag\"}")?
+            admin.allow(body)?
+            assert (try reader.allow(body)) is .Err(Rejected { code: "forbidden",.. })
+            assert (try satellite.allow(body)) is .Err(Rejected { code: "forbidden",.. })
+            if tag == "update.app" { client.allow(body)? }
+            else { assert (try client.allow(body)) is .Err(Rejected { code: "forbidden",.. }) }
+        }
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let blob = blobs(dir).store(std.bytes.of_str("zip"))?
+        let app = VerifiedApp { blob: blob.clone(),size: 3,build: "build" }
+        let data = ReleaseState { app: .Some(move app),retry_app: 60000 }
+        assert app_bundle(mut data,dir,1)? == std.json.encode(ftll.protocol.CoreReply.AppBundle { blob: blob.clone(),size: 3,build: "build" })
+        let session = Session { slot: 1,caller: client,name: "app",satellite: false,lanes: ftll.link.Lanes.new(false,ftll.protocol.DEFAULT_WINDOW) }
+        let get = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: "get" },.Plain(.BlobGet { blob: blob.clone() }))
+        let frames: Vec<ftll.link.Frame> = []
+        assert file_request(mut session,dir,3,std.bytes.of_str(std.json.encode(get)),mut frames)?
+        assert session.files[0].size == 3
+        assert ftll.release.MAX_ASSET <= ftll.protocol.MAX_BLOB
+        std.sys.Fs.remove(blobs(dir).path(blob))?
+        assert (try app_bundle(mut data,dir,2)) is .Err(Rejected { code: "conflict",.. })
+    }
+}

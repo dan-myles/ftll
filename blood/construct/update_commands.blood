@@ -5,7 +5,22 @@ priv fn update_status_reply(db: ftll.store.Db,apps: Vec<Desktop>,data: ReleaseSt
     std.json.encode(ftll.protocol.UpdateReply.Status { status: release_status(db,apps,data)? })
 }
 
-priv fn app_bundle(dir: str) -> str needs { ftll.release.Verify,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random,ftll.link.OpenSsl } fails { Rejected } {
+// One signed archive per running Construct. Keep only its identity in memory.
+// The update writer serializes misses and retains the cooldown even on failure.
+priv struct VerifiedApp { blob: ftll.protocol.BlobId, size: u64, build: str }
+
+priv fn VerifiedApp.reply(app: VerifiedApp) -> str {
+    std.json.encode(ftll.protocol.CoreReply.AppBundle { blob: app.blob.clone(),size: app.size,build: app.build.clone() })
+}
+
+priv fn app_bundle(mut data: ReleaseState,dir: str,now: i64) -> str needs { ftll.release.Verify,std.sys.Process,std.sys.Env,std.sys.Fs,std.sys.Random,ftll.link.OpenSsl } fails { Rejected } {
+    if data.app is .Some(app) {
+        if (try std.sys.Fs.lstat(blobs(dir).path(app.blob))) is .Ok(info) && info.kind == .File && info.len == app.size {
+            return app.reply()
+        }
+    }
+    if now < data.retry_app { fail board_conflict("Please wait before retrying the app download.") }
+    data.retry_app = now + 60000
     let exe = std.sys.Process.self_path() catch { _ => fail unsupported() }
     if !ftll.release.Target.of(exe).bundle { fail unsupported() }
     let build = ftll.link.file_digest(exe) catch { _ => fail unsupported() }
@@ -14,7 +29,9 @@ priv fn app_bundle(dir: str) -> str needs { ftll.release.Verify,std.sys.Process,
     let embedded = ftll.release.app_digest(bytes,dir) catch { _ => fail update_error("Could not check the app's embedded build.") }
     if embedded != build { fail board_conflict("The signed app does not match this Construct's build.") }
     let blob = blobs(dir).store(bytes) catch { _ => fail update_error("Could not store the app archive.") }
-    std.json.encode(ftll.protocol.CoreReply.AppBundle { blob,size: bytes.len(),build })
+    let app = VerifiedApp { blob,size: bytes.len(),build }
+    data.app = .Some(app.clone())
+    app.reply()
 }
 
 priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut data: ReleaseState,config: Config,db: ftll.store.Db,live: Live,request: str,cmd: ftll.protocol.UpdateCommand)
@@ -27,7 +44,7 @@ priv fn update_command(state: view std.sync.Shared<std.sync.Mutex<Updates>>,mut 
     match cmd {
         .Status => return update_status_reply(db,apps,data)?
         .Apply { .. } | .Release { .. } => fail board_invalid("Only the Construct can send a release to its satellites.")
-        .App => return app_bundle(dir)?
+        .App => return app_bundle(mut data,dir,now)?
         .Opencode { machine,.. } => {
             let pin = pin_feed(live,machine.value)?
             let bytes = send_update(live,"$request/opencode",machine.value,cmd,pin.generation)?
@@ -127,7 +144,7 @@ pub fn serve_updates(state: view std.sync.Shared<std.sync.Mutex<Updates>>,config
                 s.data = data.clone()
                 s.busy = false
                 if job { s.next_tick = now+5000 }
-                else if !(command is .Some(.Status)) { s.next_tick = 0 }
+                else if !(command is .Some(.Status) | .Some(.App)) { s.next_tick = 0 }
             }
         }
     }

@@ -89,6 +89,7 @@ priv fn command_scope(tag: str, command: std.json.Value) -> str fails { Rejected
         "thread.restore" | "thread.resume" | "thread.resume_at" => "operate"
         "thread.rewind" | "thread.runtime_mode.set" | "thread.shelve" => "operate"
         "thread.side_chat" | "thread.suggest" | "tool.answer" => "operate"
+        "update.app" => "operate"
         "account.activate" | "account.add_endpoint" | "account.add_key" => "admin"
         "account.import" | "account.remove" | "account.rename" => "admin"
         "account.set_machines" | "account.sign_in" | "artifact.share" => "admin"
@@ -122,7 +123,7 @@ priv fn command_scope(tag: str, command: std.json.Value) -> str fails { Rejected
         "setup.fix" | "setup.import_apply" | "setup.import_scan" => "admin"
         "setup.save" | "tool.secret_answer" | "transfer.abandon" => "admin"
         "transfer.export" | "transfer.freeze" | "transfer.import" => "admin"
-        "transfer.release" | "transfer.thaw" | "update.app" => "admin"
+        "transfer.release" | "transfer.thaw" => "admin"
         "update.apply" | "update.check" | "update.fleet" => "admin"
         "update.logs" | "update.machine" | "update.now" => "admin"
         "update.opencode" | "update.release" | "update.retry" => "admin"
@@ -193,7 +194,9 @@ priv fn describe_request(request: std.json.Value) -> str fails { Rejected } {
 pub fn Caller.allow(caller: Caller, request: std.json.Value) fails { Rejected } {
     let scope = required(request)?
     if caller is .Device { scopes, .. } {
-        if !scopes.contains(scope) {
+        // Admin and operate are independent. Keep existing admin-only apps working.
+        let admin_app = scope == "operate" && scopes.contains("admin") && field(request,"kind")? == "command" && field(request,"command")? == "update.app"
+        if !scopes.contains(scope) && !admin_app {
             fail Rejected { code: "forbidden", message: "this device may not ${describe_request(request)?}: that needs the $scope scope, and it has ${std.text.join(scopes, " and ")}" }
         }
     }

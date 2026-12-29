@@ -25,6 +25,8 @@ pub fn update_subject() -> Subject {
 
 priv struct ReleaseState {
     loaded: bool = false
+    app: Option<VerifiedApp> = .None
+    retry_app: i64 = 0
     next_check: i64 = 0
     published: i64 = 0
     retry_publish: i64 = 0
