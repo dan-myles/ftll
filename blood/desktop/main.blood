@@ -303,6 +303,8 @@ priv fn run_window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool,
             }
             if live {
                 ftll.ui.load_logins(mut desk.pages[i].state)
+                ftll.ui.load_allowance(mut desk.pages[i].state)
+                allowance_clock(mut desk.pages[i].state)
                 let id = desk.pages[i].state.thread
                 if !id.value.is_empty() && !desk.threads.contains(id) { desk.threads.insert(id.clone(), true) }
                 if desk.pages[i].state.terminal.is_some() && !desk.terminals.contains(id) {

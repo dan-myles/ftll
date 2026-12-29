@@ -52,6 +52,8 @@ priv fn create_thread(mut app: App, prompt: str) needs { Client } {
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
 pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool needs { Client } {
+    if app.allowance.reading == .Some(serial) { allowance_reply(mut app, reply); return false }
+    if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; return false }
     if app.models.accounts.read == .Some(serial) { login_reply(mut app.models, reply); return false }
     if app.clear_request == .Some(serial) {
         app.clear_request = .None
@@ -94,6 +96,8 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.allowance.reading == .Some(serial) { app.allowance.reading = .None; return }
+    if app.allowance.saving == .Some(serial) { app.allowance.saving = .None; app.problem = reason.clone(); return }
     if files_trust_required(mut app, serial, reason) { return }
     if app.models.accounts.read == .Some(serial) {
         app.models.accounts.read = .None

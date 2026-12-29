@@ -1,0 +1,119 @@
+namespace ftll.ui
+
+pub struct Allowance {
+    refresh: bool = false
+    reading: Option<u64> = .None
+    saving: Option<u64> = .None
+    project: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
+    known: Option<i64> = .None
+    meter: Option<ftll.protocol.UsageMeter> = .None
+    clock_at: Option<i64> = .None
+    clock: str = ""
+    scripted_after: Option<u64> = .None
+    scripted_resume: Option<ftll.protocol.ResumeAt> = .None
+}
+
+priv fn stopped_after(app: App) -> Option<u64> {
+    if app.run.is_some() { return .None }
+    let .Some(i) = app.side.list.index.lookup(app.thread) else { return app.allowance.scripted_after }
+    let row = app.side.list.rows[i].data
+    if row.status == .Failed || row.status == .Interrupted { .Some(row.sidebar.finished) } else { .None }
+}
+
+priv fn resume_time(app: App) -> Option<i64> {
+    let .Some(after) = stopped_after(app) else { return .None }
+    let resume = if app.side.list.index.lookup(app.thread) is .Some(i) {
+        app.side.list.rows[i].data.resume_at
+    } else { app.allowance.scripted_resume }
+    if resume is .Some(r) && r.after == after { .Some(r.at) } else { .None }
+}
+
+priv fn shows_allowance(app: App) -> bool {
+    app.allowance.project == app.project_id && app.models.accounts.current.pin.is_none() && app.models.accounts.running.is_none()
+}
+
+pub fn allowance_time(app: App) -> Option<i64> {
+    if !shows_allowance(app) { return .None }
+    if resume_time(app) is .Some(at) { return .Some(at) }
+    if app.allowance.meter is .Some(m) && m.limited { return m.resets_at }
+    .None
+}
+
+pub fn load_allowance(mut app: App) needs { Client } {
+    if !app.allowance.refresh || app.allowance.reading.is_some() || app.thread.value.is_empty() || app.project_id.value.is_empty() { return }
+    app.allowance.refresh = false
+    if app.allowance.project != app.project_id {
+        app.allowance = Allowance { project: app.project_id.clone() }
+    }
+    if !shows_allowance(app) { return }
+    if app.allowance.known is .Some(at) && app.now_ms >= at && app.now_ms - at < 60000 { return }
+    app.serial += 1
+    let ctx = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: 0, serial: app.serial }
+    let _ = Client.dispatch(.UsageLimits { project: app.project_id.clone() }, ctx) catch { Unavailable { .. } => return }
+    app.allowance.reading = .Some(app.serial)
+}
+
+priv fn allowance_reply(mut app: App, reply: ftll.protocol.Reply) {
+    app.allowance.reading = .None
+    if app.allowance.refresh || !shows_allowance(app) { return }
+    let .Core(.UsageLimits { limits }) = reply else { return }
+    app.allowance.known = .Some(app.now_ms)
+    app.allowance.meter = .None
+    if limits is .Some(value) && value.fullest() is .Some(meter) { app.allowance.meter = .Some(meter.to_owned()) }
+}
+
+// The machine checks the finished-run count again when it accepts a retry.
+priv fn schedule_retry(mut app: App, after: u64, at: i64, cancel: bool) needs { Client } {
+    if !shows_allowance(app) || app.allowance.saving.is_some() || stopped_after(app) != .Some(after) { return }
+    if allowance_time(app) != .Some(at) || resume_time(app).is_some() != cancel { return }
+    let resume: Option<ftll.protocol.ResumeAt> = if cancel { .None } else { .Some(ftll.protocol.ResumeAt { after, at }) }
+    let cmd: ftll.protocol.CoreCommand = .ThreadResumeAt { thread: app.thread.clone(), resume }
+    if request(mut app, move cmd) && app.preferences.host.active { app.allowance.saving = .Some(app.serial) }
+}
+
+priv fn allowance_height(app: App) -> f32 {
+    if !shows_allowance(app) { return 0.0 }
+    let .Some(meter) = app.allowance.meter else { return 0.0 }
+    if !meter.limited && meter.percent < 75.0 { return 0.0 }
+    if meter.limited && !app.allowance.clock.is_empty() && allowance_time(app).is_some() && stopped_after(app).is_some() {
+        return ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SPACE_X3
+    }
+    ftll.design.TEXT_UI.line_height * app.theme.text_scale
+}
+
+priv fn allowance_view(app: App, mut v: ui.View<Msg>) {
+    if !shows_allowance(app) { return }
+    let .Some(meter) = app.allowance.meter else { return }
+    if !meter.limited && meter.percent < 75.0 { return }
+    let t = app.theme
+    let es = t.language == .Spanish
+    let label = meter.label
+    let percent = (meter.percent + 0.5).to_i64()
+    let title = if meter.limited { if es { "Se alcanzó el límite de $label" } else { "$label limit reached" } }
+        else if es { "$label $percent% usado" } else { "$label $percent% used" }
+    let when = app.allowance.clock
+    if meter.limited && !when.is_empty() && allowance_time(app) is .Some(at) && stopped_after(app) is .Some(after) {
+        let cancel = resume_time(app).is_some()
+        let heading = if cancel { if es { "Se reanudará a las $when" } else { "Resuming at $when" } } else { title.clone() }
+        let detail = if cancel { if es { "FTLL lo reintentará cuando se restablezca el límite." } else { "FTLL will retry when the allowance resets." } }
+            else if es { "El límite se restablece a las $when." } else { "The next allowance resets at $when." }
+        let action = if cancel { if es { "Cancelar reintento" } else { "Cancel retry" } }
+            else if es { "Reanudar a las $when" } else { "Resume at $when" }
+        ftll.design.rule(mut v, t, "limit-rule")
+        v.row("limit", ui.Box { h: .Fixed(allowance_height(app) - ftll.design.SPACE_X3 - 2.0), align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+            ftll.design.icon(mut v, "clock", ftll.design.GLYPH_CLOCK, t.ink2)
+            v.col("words", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_UI_STRONG, t.ink)
+                ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, t.ink2)
+            }
+            ftll.design.button(mut v, t, "retry", action, .ScheduleRetry(after, at, cancel))
+        }
+        ftll.design.rule(mut v, t, "limit-bottom")
+        v.spacer("limit-gap", .Hug, .Fixed(ftll.design.SPACE_X3))
+    } else {
+        let words = if meter.limited && !when.is_empty() {
+            if es { "$title. Se restablece a las $when" } else { "$title, resets at $when" }
+        } else { title.clone() }
+        ftll.design.label(mut v, t, "limit", words, ftll.design.TEXT_UI, t.ink2)
+    }
+}

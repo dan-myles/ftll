@@ -20,3 +20,19 @@ priv fn tomorrow_morning() -> Option<i64> needs { std.sys.Clock } {
     }
     .None
 }
+
+priv fn allowance_clock(mut app: ftll.ui.App) needs { std.sys.Clock } {
+    let target = ftll.ui.allowance_time(app)
+    if target == app.allowance.clock_at { return }
+    app.allowance.clock_at = target
+    app.allowance.clock = ""
+    let .Some(at) = target else { return }
+    if at < 0 || at > 9223372036854 { return }
+    let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: at * 1000000 }) catch { std.sys.IoError { .. } => return }
+    let minutes = (at / 1000 + offset + 86400) % 86400 / 60
+    let h = minutes / 60
+    let m = minutes % 60
+    let hour = if h < 10 { "0$h" } else { "$h" }
+    let minute = if m < 10 { "0$m" } else { "$m" }
+    app.allowance.clock = "$hour:$minute"
+}

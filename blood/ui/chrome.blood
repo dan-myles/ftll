@@ -89,6 +89,11 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             ftll.design.mark(mut v, t, "mark", .Running)
             ftll.design.label(mut v, t, "status", "Running", ftll.design.TEXT_UI_STRONG, t.live)
         }
+        if app.run.is_none() && !files_waiting(app) && stopped_after(app).is_some() && allowance_time(app).is_some() && !app.allowance.clock.is_empty() {
+            ftll.design.icon(mut v, "paused", ftll.design.GLYPH_CLOCK, t.ink2)
+            let when = app.allowance.clock
+            ftll.design.label(mut v, t, "pause", if t.language == .Spanish { "En pausa hasta las $when" } else { "Paused until $when" }, ftll.design.TEXT_UI, t.ink2)
+        }
         v.spacer("fill", .Fill, .Hug)
         icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, "Find in thread", .FindOpen(find))
         icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, "Toggle terminal", .Terminal(screen))
@@ -176,6 +181,7 @@ priv fn thread_view(app: App, mut v: ui.View<Msg>, screen: ui.Id) {
             if app.quit_until != 0 { v.label("Hold ⌘Q or press it again to quit") }
             queue_view(app, mut v)
             transport(app, mut v)
+            allowance_view(app, mut v)
             composer(app, mut v)
         }
         if !app.terminal_hidden && app.terminal is .Some(pane) {

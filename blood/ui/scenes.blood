@@ -69,6 +69,16 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
         return .Some(move app)
     }
+    if name == "composer-limits" || name == "composer-limits-resuming" {
+        composer_scene(mut app, name)
+        let at: i64 = 24360000
+        app.allowance = Allowance {
+            project: app.project_id.clone(), scripted_after: .Some(1), clock: "06:46", clock_at: .Some(at),
+            meter: .Some(ftll.protocol.UsageMeter { label: "Rolling", percent: 100.0, limited: true, resets_at: .Some(at) })
+        }
+        if name == "composer-limits-resuming" { app.allowance.scripted_resume = .Some(ftll.protocol.ResumeAt { after: 1, at }) }
+        return .Some(move app)
+    }
     if name == "composer-logins" || name == "composer-logins-reduced" || name == "composer-login-running" || name == "composer-login-missing" {
         composer_scene(mut app, name)
         composer_login_scene(mut app, name)

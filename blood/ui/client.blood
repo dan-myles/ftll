@@ -52,6 +52,7 @@ pub layer Scripted: Client {
                 }
                 [submitted(thread, context, text, move metadata)]
             }
+            .ThreadResumeAt { thread, resume } => [.Core(.ThreadResumeSet { thread: thread.clone(), resume })]
             .RunInterrupt { thread, run } => [.Core(.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: .Interrupted { reason: "Stopped" } })]
             .QueueRemove { thread, id } => [.Core(.QueueRemoved { thread: thread.clone(), id: id.clone() })]
             .QueueMove { thread, id, to } => [.Core(.QueueMoved { thread: thread.clone(), id: id.clone(), to })]
@@ -129,7 +130,11 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
             if thread == app.thread && app.editing == .Some(id.clone()) { cancel_edit(mut app) }
         }
         .ThreadRuntimeModeSet { thread, mode } => { if thread == app.thread { app.runtime_mode = mode } }
+        .ThreadResumeSet { thread, resume } => {
+            if thread == app.thread && app.allowance.scripted_after.is_some() { app.allowance.scripted_resume = resume }
+        }
         .ThreadLoginChanged { thread, login } => {
+            if thread == app.thread { app.allowance.refresh = true; app.allowance.known = .None; app.allowance.meter = .None }
             if thread == app.thread {
                 app.models.accounts.current = login.clone()
                 app.models.accounts.changing = .None
@@ -180,6 +185,9 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                         sync_height(mut app.transcript, row)
                     }
                 }
+                app.allowance.refresh = true
+                app.allowance.known = .None
+                app.allowance.meter = .None
                 reply_footer(mut app.transcript, run)
                 app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
@@ -290,6 +298,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
             app.models.accounts.running = run.login.clone()
         }
     }
+    app.allowance.refresh = true
     app.project_id = snapshot.thread.project.clone()
     app.status = snapshot.thread.title.clone()
     app.model = snapshot.thread.model.clone() ?? snapshot.thread.backend.clone()
