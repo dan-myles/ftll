@@ -47,7 +47,7 @@ priv fn finding(verdict: ftll.protocol.setup.Verdict, move sentence: str) -> ftl
     ftll.protocol.machine.Finding { verdict, sentence: move sentence }
 }
 
-priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost } {
+priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost, ftll.store.Sqlite } {
     let opts = doctor_args(args) catch { e => { std.sys.Stdio.eprintln("ftll doctor: ${e.message}\n$DOCTOR_USAGE"); return 2 } }
     let findings: Vec<ftll.protocol.machine.Finding> = [agent_check(opts.binary),github_check()]
     let running = service_checks(opts.label,mut findings)
@@ -58,6 +58,7 @@ priv fn doctor_command(args: [str]) -> u8 needs { Client, ServiceHost } {
         if !reason.is_empty() { findings.push(finding(.Fail,reason.trim())); break }
     }
     privacy(opts.root,mut findings)
+    if recent_runs(opts.root) is .Some(summary) { findings.push(finding(.Note,summary.clone())) }
     if opts.port != 0 { connection_checks(opts,running,mut findings) }
     app_checks(opts.app,mut findings)
     findings.push(deadbolt_check())

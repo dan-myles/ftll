@@ -42,6 +42,11 @@ priv fn request(local: Local, name: str, move command: ftll.protocol.Command) ->
     let payload = std.json.encode(request)
     defer payload.zeroize()
     let timeout: u32 = if taking_backup { 1800000 } else if name == "ftll accounts" { 90000 } else { 60000 }
+    exchange(mut link,stream,payload,timeout)?
+}
+
+priv fn exchange(mut link: ftll.link.Link,stream: ftll.link.Stream,payload: str,timeout: u32) -> Vec<u8>
+    needs { std.sys.Clock,std.os.Libc,ftll.link.OpenSsl } fails { ftll.link.LinkError } {
     let id = link.request(stream,std.bytes.of_str(payload),timeout)?
     loop {
         match move link.next_frame(stream)? {
@@ -55,8 +60,8 @@ priv fn request(local: Local, name: str, move command: ftll.protocol.Command) ->
     }
 }
 
-priv fn problem(error: ftll.link.LinkError) -> u8 needs { std.sys.Stdio } {
-    let reason = match error {
+priv fn link_reason(error: ftll.link.LinkError) -> str {
+    match error {
         .Protocol(s) => s.clone()
         .Refused(r) => r.reason.clone()
         .PinMismatch => "Construct fingerprint mismatch"
@@ -64,6 +69,9 @@ priv fn problem(error: ftll.link.LinkError) -> u8 needs { std.sys.Stdio } {
         .Closed => "Connection closed"
         _ => "Construct connection failed"
     }
-    std.sys.Stdio.eprintln("ftll: $reason")
+}
+
+priv fn problem(error: ftll.link.LinkError) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("ftll: ${link_reason(error)}")
     1
 }

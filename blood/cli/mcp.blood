@@ -1,0 +1,78 @@
+namespace ftll.cli
+
+priv fn read_lines(queue: std.sync.Channel<str>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.new()
+    defer line.zeroize()
+    loop {
+        let chunk = std.bytes.Bytes.new()
+        defer chunk.zeroize()
+        let n = std.sys.Stdio.read_in(mut chunk)?
+        for i in 0..n {
+            let b = chunk.byte(i)
+            if b == 10 {
+                let text = std.bytes.to_str(line) ?? "!"
+                if !text.trim().is_empty() && queue.send(move text) is .Err(_) { return }
+                line.zeroize()
+                line.clear()
+            } else if line.len() <= 16777216 { line.push_byte(b) }
+        }
+        if n == 0 {
+            if !line.is_empty() { let _ = queue.send(std.bytes.to_str(line) ?? "!") }
+            return
+        }
+    }
+}
+
+priv fn agent_worker(env: std.sys.EnvMap,local: Local,dir: str,input: std.sync.Channel<str>,output: std.sync.Channel<str>)
+    needs { Client,std.sys.Dns,std.sys.Process,ftll.keychain.Security,std.tasks.Tasks } {
+    provide { std.sys.Env.Fixed(env.clone()) } {
+        while (try input.recv()) is .Ok(line) {
+            if mcp_reply(local,dir,line) is .Some(reply) { let _ = output.send(reply.clone()) }
+        }
+    }
+}
+
+priv fn mcp_reply(local: Local,dir: str,line: str) -> Option<str> needs { PairHost } {
+    match ftll.mcp.receive(.Outside,line) {
+        .Notification => .None
+        .Reply(body) => .Some(body.clone())
+        .Invoke { id,call } => {
+            let result = tool_result(local,.Some(dir.clone()),call.tool,call.arguments) catch {
+                e => ftll.protocol.ToolResult { text: "FTLL's construct couldn't be reached: ${link_reason(e)}. Nothing ran; retry in a moment.",error: .Some(true) }
+            }
+            .Some(ftll.mcp.rendered(id,result))
+        }
+    }
+}
+
+priv fn mcp_serve(args: Args) -> u8 needs { PairHost } fails { Usage } {
+    only(args,["--agent"])?
+    let .Some(name) = args.flags.get_cloned("--agent") else { fail Usage { message: "name the paired agent with --agent NAME (pair one on the construct with `ftll pair --agent NAME`)" } }
+    let dir = agent_dir(name)?
+    let input = std.sync.Channel.new<str>(32)
+    defer std.sync.Channel.release(move input)
+    let output = std.sync.Channel.new<str>(32)
+    defer std.sync.Channel.release(move output)
+    let env = std.sys.Env.snapshot()
+    scope {
+        let writer = fork {
+            let status: u8 = 0
+            while (try output.recv()) is .Ok(text) {
+                if print_line(text) != 0 { status = 1 }
+            }
+            status
+        }
+        let calls = fork {
+            let _ = std.tasks.for_n_bounded(8,8) { _ =>
+                agent_worker(env,args.local,dir,input,output)
+            }
+        }
+        let read = try read_lines(input)
+        input.close()
+        std.tasks.Task.join_ok(move calls)
+        output.close()
+        let status = std.tasks.Task.join_ok(move writer)
+        if read.is_err() { std.sys.Stdio.eprintln("ftll: reading stdin failed"); return 1 }
+        return status
+    }
+}

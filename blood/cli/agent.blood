@@ -1,0 +1,87 @@
+namespace ftll.cli
+
+priv const SERVE_USAGE: str = "ftll mcp serve --agent NAME [--port N] [--data-dir D]"
+
+priv fn agent_dir(name: str) -> str needs { std.sys.Env } fails { Usage } {
+    if name.is_empty() || name == "." || name == ".." || name.len() > 64 || !ftll.protocol.is_plain(name) {
+        fail Usage { message: "an agent's name is 1 to 64 letters, digits, `.`, `_` or `-`, not ${std.json.encode(name)}" }
+    }
+    let root = ftll.satellite.default_data_dir() catch { e => fail Usage { message: e.message.clone() } }
+    "$root/agents/$name"
+}
+
+priv fn agent_token(dir: str,record: ftll.link.Joined) -> str needs { PairHost } fails { ftll.link.LinkError } {
+    let keys = ftll.keychain.open(dir)
+    let .Some(bytes) = keys.get(record.account()) catch { _ => fail .Protocol("could not read the agent's token") }
+        else { fail .Protocol("the agent's token is missing; pair it again") }
+    defer bytes.zeroize()
+    let text = std.text.from_utf8(bytes) catch { _ => fail .InvalidHandshake }
+    if !ftll.link.is_token(text) { fail .InvalidHandshake }
+    move text
+}
+
+priv fn agent_record(dir: str) -> ftll.link.Joined needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let .Some(record) = ftll.link.Joined.load(dir) catch { _ => fail .Protocol("could not read $dir") }
+        else { fail .Protocol("no agent is paired in $dir. Pair one with `ftll pair --agent NAME` on the construct") }
+    if record.role != .Client { fail .InvalidHandshake }
+    move record
+}
+
+priv fn agent_link(dir: str) -> (ftll.link.Stream,ftll.link.Link) needs { PairHost } fails { ftll.link.LinkError } {
+    let record = agent_record(dir)?
+    let .Some(digest) = record.pin() else { fail .Protocol("this agent paired over iroh; pair it with `ftll pair --agent NAME` (TLS) to use it here") }
+    let pin = ftll.link.Pin.exact(move digest)?
+    let token = agent_token(dir,record)?
+    defer token.zeroize()
+    let endpoint = ftll.link.Endpoint.parse(record.commander) catch { _ => fail .InvalidHandshake }
+    let fd = endpoint.connect() catch { _ => fail .Protocol("the construct at ${record.commander} didn't answer") }
+    let stream = ftll.link.Stream.take_tls(move fd,mut pin)?
+    errdefer stream.close()
+    let welcome = stream.dial(hello(.Client,record.name,"token:$token"))?
+    if welcome.role != .Commander { fail .InvalidHandshake }
+    let link = ftll.link.Link.new(true,ftll.protocol.MAX_FRAME,welcome.max_frame)?
+    (move stream,move link)
+}
+
+priv fn tool_result(local: Local,dir: Option<str>,tool: str,arguments: str) -> ftll.protocol.ToolResult
+    needs { PairHost } fails { ftll.link.LinkError } {
+    let req = ftll.protocol.ClientRequest { id: request_id()?,request: .Command(.Tool(.Call { tool: tool.clone(),arguments: arguments.clone() })) }
+    let payload = std.json.encode(req)
+    defer payload.zeroize()
+    let until = std.sys.Clock.now()+60000000000
+    loop {
+        let (stream,link) = if dir is .Some(path) { agent_link(path)? } else { local_link(local,"ftll-call")? }
+        defer stream.close()
+        let bytes = exchange(mut link,stream,payload,960000) catch {
+            ftll.link.LinkError.Protocol(message) => fail .Protocol(message.clone())
+            e => { if std.sys.Clock.now() >= until { fail e }; continue }
+        }
+        defer bytes.zeroize()
+        let .Ok(.ToolResult { result_ }) = try std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) else { fail .Protocol("Expected a tool result") }
+        return result_.clone()
+    }
+}
+
+priv fn pair_agent(options: Trust,name: str,pairing: ftll.protocol.machine.Pairing) needs { PairHost } fails { ftll.link.LinkError } {
+    let serve = "ftll mcp serve --agent $name"
+    let scopes = scope_names(pairing.scopes)
+    if options.remote {
+        let expires = span(pairing.expires-std.time.wall_ns()/1000000)
+        let line = "Pairing link for the agent $name with $scopes. It works once, and expires $expires:\n\n  ${pairing.link}\n\nOn the agent's machine, run:\n\n  ftll join --agent $name '${pairing.link}'\n\nThen give the agent `$serve` as an MCP server (docs/MCP.md)."
+        defer line.zeroize()
+        if print_line(line) != 0 { fail .Closed }
+        return
+    }
+    let .Ok(.Link(endpoint,_,_)) = try ftll.link.Join.parse(pairing.link) else { fail .Protocol("the construct handed out a pairing link this can't redeem") }
+    let dir = agent_dir(name) catch { e => fail .Protocol(e.message.clone()) }
+    join(Trust { dir: .Some(dir.clone()),role: .Client,name: .Some(name.clone()),target: .Some(pairing.link.clone()) })?
+    let text = "\nThe agent $name may $scopes. Give it FTLL's tools as an MCP server:\n\n  Claude Code, in .mcp.json:\n    { \"mcpServers\": { \"ftll\": { \"command\": \"ftll\", \"args\": [\"mcp\", \"serve\", \"--agent\", \"$name\"] } } }\n\n  Codex, in ~/.codex/config.toml:\n    [mcp_servers.ftll]\n    command = \"ftll\"\n    args = [\"mcp\", \"serve\", \"--agent\", \"$name\"]\n\n  Any other MCP client: `$serve` speaks MCP on stdin and stdout."
+    defer text.zeroize()
+    if options.http {
+        let token = agent_token(dir,agent_record(dir)?)?
+        defer token.zeroize()
+        text.push("\n\n  Over HTTP: POST http://127.0.0.1:${endpoint.port}/mcp with this header. It is shown once; keep it like a password:\n                 Authorization: Bearer $token")
+    }
+    text.push("\n  A script: ftll call thread '{\"action\":\"list\"}' --agent $name")
+    if print_line(text) != 0 { fail .Closed }
+}

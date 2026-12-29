@@ -15,13 +15,17 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
   from the construct to its satellite, including --port 0. Both roles run service log rotation when configured.
 - trust.rs, rpc.blood, trust.blood and join.blood issue and redeem coded
   satellite and client links over TCP/TLS and iroh. Missing QR output,
-  approval without a code and agents. fleet.blood, roles.blood and ssh.blood
+  approval without a code. fleet.blood, roles.blood and ssh.blood
   handle devices, machines list, remirror, role, add and rm. Verified pairing
   duties and role updates with both constructs. SSH failure and repeated
   progress matched Rust. Successful SSH add still needs a Blood CLI check.
   Some output and error strings still differ.
 - agent.rs, commands.blood implements tools, tools --json and owner call.
-  Named agents, MCP stdio and reconnect with request replay are missing.
+  agent.blood and mcp.blood handle paired calls and concurrent MCP stdio.
+  Mixed Rust and Blood agent pairings and calls passed. Each call opens a
+  fresh link and reuses its request ID on retry. Forced disconnect remains
+  unverified. Agent names "." and ".." are rejected to protect the parent
+  folder.
   help.blood lists the full reference interface, including pending commands.
 - accounts.rs and providers.rs, accounts.blood, account_ops.blood and
   providers.blood implement credential and provider commands. Sign-in and
@@ -49,7 +53,7 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - doctor/, doctor*.blood checks local services, data permissions, SQLite
   integrity, the listening process, network, accounts, Executor, OpenCode,
   GitHub CLI and app signing. SQLite checks need the sqlite3 command.
-  Missing trace, Simlock, Baku and some relay diagnostics. JSON and exit
+  Missing Simlock, Baku and some relay diagnostics. JSON and exit
   codes matched Rust on a fresh folder and an isolated running up.
 - transfer.rs, transfer.blood and backup.blood handle export, import, backup
   list, now and restore. Verified bundles in both directions with Rust,
@@ -58,3 +62,6 @@ Use a throwaway HOME and FTLL_DATA_DIR with FTLL_KEYCHAIN=file.
 - settings.rs and secret.rs, settings.blood implements settings and secret
   commands. Tested reads, writes, resets, hidden input over a pipe, repeated
   secret storage and removal with both constructs on disposable data.
+- trace.rs, trace.blood shows the satellite timing summary and supplies the
+  last day of run statistics to doctor. Text, JSON, time window, limit and
+  error cases matched Rust on isolated SQLite data.

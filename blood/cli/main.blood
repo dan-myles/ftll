@@ -12,6 +12,7 @@ pub fn main() -> u8 {
             "path" => path_command(rest)
             "service" => service_command(rest)
             "doctor" => doctor_command(rest)
+            "trace" => trace(rest)
             "backup" | "backups" | "export" | "import" => transfer_command(args[0],rest)
             "providers" | "provider" => {
                 if !rest.is_empty() && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") { return print_line(PROVIDERS_USAGE) }
@@ -51,6 +52,11 @@ pub fn main() -> u8 {
                 fleet(parse(args[0],rest)?,device) catch {
                     Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $usage"); 2 }
                     e => problem(e)
+                }
+            }
+            "mcp" if !rest.is_empty() && rest[0] == "serve" => {
+                mcp_serve(parse("serve",rest[1..])?) catch {
+                    Usage { message } => { std.sys.Stdio.eprintln("ftll: $message\nusage: $SERVE_USAGE"); 2 }
                 }
             }
             "call" => {

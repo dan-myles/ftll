@@ -4,6 +4,9 @@ priv struct Trust {
     dir: Option<str> = .None
     port: u16 = 7420
     role: ftll.protocol.Role = .Satellite
+    agent: Option<str> = .None
+    remote: bool = false
+    http: bool = false
     name: Option<str> = .None
     target: Option<str> = .None
     host: Option<str> = .None
@@ -32,6 +35,8 @@ priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails
     while i < args.len() {
         let flag = args[i]
         i += 1
+        if !join && flag == "--remote" { options.remote = true; continue }
+        if !join && flag == "--http" { options.http = true; continue }
         if join && !flag.starts_with("--") {
             if options.target.is_some() { fail Usage { message: "unexpected second link" } }
             options.target = .Some(flag.clone())
@@ -41,6 +46,7 @@ priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails
         let value = args[i]
         i += 1
         match flag {
+            "--agent" => options.agent = .Some(value.clone())
             "--data-dir" => options.dir = .Some(value.clone())
             "--as" | "--roles" => {
                 if flag == "--as" && value != "thread-satellite" && value != "build-machine" {
@@ -62,6 +68,18 @@ priv fn trust_args(args: [str], join: bool) -> Trust needs { std.sys.Env } fails
             _ => fail Usage { message: "unknown argument $flag" }
         }
     }
+    if options.agent is .Some(name) {
+        let dir = agent_dir(name)?
+        options.role = .Client
+        if join {
+            options.name = .Some(name.clone())
+            options.dir = .Some(move dir)
+        } else {
+            if options.scopes.is_empty() { options.scopes = [.Read,.Operate] }
+            options.transport = .Some("tcp")
+            if options.http && options.remote { fail Usage { message: "--http prints the token of an agent paired here; pair a remote one with `ftll join --agent`" } }
+        }
+    } else if options.remote || options.http { fail Usage { message: "--remote and --http are for --agent" } }
     if options.fleet.is_some() && options.role != .Satellite {
         fail Usage { message: if join { "--as and --roles are for a satellite" } else { "--as and --roles are for a satellite's pairing" } }
     }
@@ -78,7 +96,7 @@ priv fn span(ms: i64) -> str {
 }
 
 priv fn pair(options: Trust)
-    needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Random, std.os.Libc, ftll.link.OpenSsl }
+    needs { PairHost }
     fails { ftll.link.LinkError } {
     let dir = options.dir.clone() ?? (ftll.construct.default_data_dir() catch { e => fail .Protocol(e.message.clone()) })
     let local = Local { dir, port: options.port }
@@ -86,6 +104,7 @@ priv fn pair(options: Trust)
         ttl_secs: options.ttl, fleet: options.fleet.clone(), host: options.host.clone(), transport: options.transport.clone() }))?
     defer bytes.zeroize()
     let .Ok(.Pairing { pairing }) = try std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) else { fail .Protocol("Expected a pairing link") }
+    if options.agent is .Some(name) { return pair_agent(options,name,pairing)? }
     let what = if pairing.role == .Client { "a client with ${scope_names(pairing.scopes)}" }
         else if options.fleet is .Some(duties) { "a satellite that starts with ${duty_words(duties)}" } else { "a satellite" }
     let flag = if pairing.role == .Client { " --role client" } else { "" }

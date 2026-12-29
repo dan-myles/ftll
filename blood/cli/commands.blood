@@ -58,6 +58,7 @@ priv fn parse(command: str, args: [str]) -> Args needs { std.sys.Env } fails { U
             "--port" => options.local.port = std.num.parse_u16(value) catch { _ => fail Usage { message: "--port needs a number" } }
             "--data-dir" => options.local.dir = value.clone()
             _ if (command == "accounts" || command == "providers" || command == "settings" || command == "secret" || command == "role") => options.flags.insert(flag.clone(),value.clone())
+            "--agent" if command == "call" || command == "serve" => options.flags.insert(flag.clone(),value.clone())
             "--ssh" | "--name" | "--remote-dir" if command == "machines" => options.flags.insert(flag.clone(),value.clone())
             "--scopes" if command == "devices" => options.scopes = .Some(parse_scopes(value)?)
             _ => fail Usage { message: "unknown argument $flag" }
@@ -74,15 +75,15 @@ priv fn rpc(local: Local, name: str, move command: ftll.protocol.Command) -> ftl
     std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail .Protocol("Unexpected construct response") }
 }
 
-priv fn call(args: Args) -> u8 needs { Client } fails { Usage, ftll.link.LinkError } {
+priv fn call(args: Args) -> u8 needs { PairHost } fails { Usage, ftll.link.LinkError } {
     if args.words.is_empty() || args.words.len() > 2 { fail Usage { message: "give a tool and, optionally, its arguments as JSON" } }
     let tool = args.words[0]
     let arguments = if args.words.len() == 2 { args.words[1].clone() } else { "{}" }
     let value = std.json.Value.parse(arguments) catch { _ => fail Usage { message: "the arguments are not JSON" } }
     if !value.is_object() { fail Usage { message: "the arguments are a JSON object" } }
     if !ftll.mcp.names(.Outside).contains(tool) { fail Usage { message: "FTLL has no tool $tool; `ftll tools` lists them" } }
-    let reply = rpc(args.local,"ftll-call",.Tool(.Call { tool: tool.clone(), arguments: move arguments }))?
-    let .ToolResult { result_ } = reply else { fail ftll.link.LinkError.Protocol("Expected a tool result") }
+    let dir: Option<str> = if args.flags.get_cloned("--agent") is .Some(name) { .Some(agent_dir(name)?) } else { .None }
+    let result_ = tool_result(args.local,dir,tool,arguments)?
     let body = if (try std.json.Value.parse(result_.text)).is_ok() { result_.text.clone() } else { "{\"text\":${std.json.encode(result_.text)}}" }
     let error = result_.error ?? false
     let result = if error { "{\"error\":$body}" } else { move body }

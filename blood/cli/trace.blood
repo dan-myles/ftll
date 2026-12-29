@@ -1,0 +1,79 @@
+namespace ftll.cli
+
+priv const TRACE_USAGE: str = "usage: ftll trace [summary] [--since 30m|2h|7d] [--limit N] [--data-dir PATH] [--json]"
+
+priv fn since(window: str) -> Option<i64> needs { std.sys.Clock } {
+    if window.len() < 2 { return .None }
+    let scale: i64 = match window.byte(window.len()-1) {
+        115 => 1000
+        109 => 60000
+        104 => 3600000
+        100 => 86400000
+        _ => return .None
+    }
+    let n = std.num.parse_i64(window[0..window.len()-1]) ?? 0
+    if n <= 0 || n > std.i64.MAX/scale { return .None }
+    .Some(std.time.wall_ns()/1000000-n*scale)
+}
+
+priv fn seconds_text(ms: i64) -> str {
+    let tenths = ms/100
+    if ms%100 > 50 || (ms%100 == 50 && tenths%2 == 1) { tenths += 1 }
+    "${tenths/10}.${tenths%10}"
+}
+
+priv fn recent_runs(dir: str) -> Option<str> needs { std.sys.Fs,std.sys.Clock,ftll.store.Sqlite } {
+    let .Some(report) = ftll.satellite.trace_summary(dir,since("1d")) ?? .None else { return .None }
+    for run in report.spans {
+        if run.name != "run" { continue }
+        let cap = if report.truncated { " (recent sample)" } else { "" }
+        return .Some("In the past day, ${run.count} runs finished$cap. Median time ${seconds_text(run.p50_ms)} s, 90th percentile ${seconds_text(run.p90_ms)} s. ${run.failed} failed, ${run.interrupted} interrupted.")
+    }
+    .None
+}
+
+priv fn trace_row(fields: [str]) -> str {
+    let widths: Vec<u64> = [12,8,10,10,10,12,8]
+    let line = ""
+    for i in 0..fields.len() {
+        let pad = " ".repeat(widths[i]-std.num.min(fields[i].len(),widths[i]))
+        if i == 0 { line.push("${fields[i]}$pad") } else { line.push(" $pad${fields[i]}") }
+    }
+    move line
+}
+
+priv fn trace(args: [str]) -> u8 needs { std.sys.Env,std.sys.Fs,std.sys.Clock,std.sys.Stdio,ftll.store.Sqlite } {
+    let i: u64 = if !args.is_empty() && args[0] == "summary" { 1 } else { 0 }
+    let limit: u64 = 20
+    let window: Option<i64> = .None
+    let json = false
+    let root: Option<str> = .None
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--help" || flag == "-h" { return print_line(TRACE_USAGE) }
+        if flag == "--json" { json = true; continue }
+        if i >= args.len() { std.sys.Stdio.eprintln(TRACE_USAGE); return 2 }
+        match flag {
+            "--data-dir" => root = .Some(args[i].clone())
+            "--since" => window = since(args[i])
+            "--limit" => limit = std.num.parse_u64(args[i]) ?? 0
+            _ => { std.sys.Stdio.eprintln(TRACE_USAGE); return 2 }
+        }
+        if limit == 0 || (flag == "--since" && window.is_none()) { std.sys.Stdio.eprintln(TRACE_USAGE); return 2 }
+        i += 1
+    }
+    let dir = root ?? (ftll.satellite.default_data_dir() catch { e => { std.sys.Stdio.eprintln("ftll trace: ${e.message}"); return 1 } })
+    let .Some(report) = ftll.satellite.trace_summary(dir,window) catch { _ => { std.sys.Stdio.eprintln("ftll trace: could not read satellite timings"); return 1 } }
+        else { std.sys.Stdio.eprintln("ftll trace: no satellite database here. Use --data-dir to select one."); return 1 }
+    if report.spans.len() > limit { report.truncated = true; report.spans.truncate(limit) }
+    if json { return print_line(std.json.encode(report)) }
+    let text = if report.truncated { "Showing a sample. FTLL reads at most the newest 100,000 runs and 100,000 items.\n" } else { "" }
+    if report.spans.is_empty() { return print_line("${text}No timed operations finished in this window.") }
+    text.push(trace_row(["Operation","Count","p50 ms","p90 ms","Max ms","Interrupted","Failed"]))
+    for s in report.spans {
+        text.push("\n")
+        text.push(trace_row([s.name.clone(),"${s.count}","${s.p50_ms}","${s.p90_ms}","${s.max_ms}","${s.interrupted}","${s.failed}"]))
+    }
+    print_line(text)
+}
