@@ -77,6 +77,13 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     let .Some(i) = decision_index(r, revision) else { return .None }
     if action is .Select { r.selected = .Some(revision); r.notice = ""; return .None }
     if r.selected != .Some(revision) || r.rows[i].sending.is_some() { return .None }
+    if action is .RemoveFile(field, n) {
+        if field < r.rows[i].fields.len() {
+            let _ = r.rows[i].fields[field].files.remove(n) catch { std.NotFound {} => return .None }
+        }
+        return .None
+    }
+    if action is .Attach { return .None }
     r.rows[i].error = ""
     if action is .Highlight(field, n) { r.rows[i].highlight = .Some((field, n)); return .None }
     r.rows[i].highlight = .None

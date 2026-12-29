@@ -33,7 +33,7 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
     if name.starts_with("files-") { return workspace_scene(name, dark) }
     let inbox = name == "inbox-queue" || name == "inbox-question" || name == "inbox-brief"
         || name == "git-push-inbox" || name == "autopilot-decision" || name == "inbox-private"
-    let question = name == "question" || name == "question-single" || name == "inbox-question"
+    let question = name == "question" || name == "question-files" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
     let app = App {
         theme: ftll.design.theme(dark), project: "ftll", status: "Event log in SQLite", model: "Big pickle",
@@ -79,7 +79,7 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
         } else if name == "inbox-private" {
             ftll.protocol.QueueEntry { key: "ask:1", at: 0, title: "Connect the preview environment", kind: .Question, secret_name: .Some("Preview token") }
         } else {
-            ftll.protocol.QueueEntry { key: "first", at: 0, title: "Run this command?", machine: .Some(ftll.protocol.MachineId { value: "studio" }), thread: .Some(app.thread.clone()), kind: if question { .Question } else { .Approval }, item: .Some(request) }
+            ftll.protocol.QueueEntry { key: "first", at: 0, title: if question { "SQLite settings" } else { "Run this command?" }, machine: .Some(ftll.protocol.MachineId { value: "studio" }), thread: .Some(app.thread.clone()), kind: if question { .Question } else { .Approval }, item: .Some(request) }
         }
         if name == "inbox-brief" {
             app.files.overview.open = true
@@ -92,7 +92,13 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
             ftll.protocol.QueueEntry { key: "second", at: 1, title: "Which lands first?", kind: .Question, options: ["Protocol", "Client"], other: .Some(true) },
             ftll.protocol.QueueEntry { key: "third", at: 2, title: "Offline, 2 messages waiting", kind: .Notice }
         ])
-    } else { apply(mut app, .Core(.ItemUpserted { item: request })) }
+    } else {
+        apply(mut app, .Core(.ItemUpserted { item: request }))
+        if name == "question-files" && app.files.inline.selected is .Some(id) {
+            let _ = begin_file(mut app.files.inline, id, 0, 7)
+            files_area_receive(mut app, .AnswerFile(7, .Some(.Inline { name: "settings.txt", mime: "text/plain", data: ftll.protocol.InlineBytes { bytes: std.bytes.of_str("WAL") } })))
+        }
+    }
     .Some(move app)
 }
 

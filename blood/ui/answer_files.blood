@@ -1,0 +1,57 @@
+namespace ftll.ui
+
+priv fn file_budget(t: Ticket) -> Option<u64> {
+    let left = ftll.protocol.MAX_MESSAGE_BYTES
+    let count: u64 = 0
+    for field in t.fields {
+        for file in field.files {
+            let .Inline { data, .. } = file else { return .None }
+            if data.bytes.len() > left { return .None }
+            left -= data.bytes.len()
+            count += 1
+        }
+    }
+    if count >= ftll.protocol.MAX_ATTACHMENTS || left == 0 { .None } else { .Some(left) }
+}
+
+priv fn begin_file(mut r: Requests, id: u64, field: u64, serial: u64) -> Option<u64> {
+    let .Some(i) = decision_current(r) else { return .None }
+    let row = r.rows[i]
+    if row.revision != id || row.reading.is_some() || row.sending.is_some() || row.item.is_none() { return .None }
+    let .Questions(q) = row.ask else { return .None }
+    if field >= q.len() || !q[field].custom { return .None }
+    let .Some(left) = file_budget(row) else { r.rows[i].error = "The attachment limit has been reached."; return .None }
+    r.rows[i].reading = .Some((serial, field))
+    r.rows[i].error = ""
+    .Some(left)
+}
+
+priv fn finish_file(mut r: Requests, serial: u64, file: Option<ftll.protocol.Attachment>, reason: str) -> bool {
+    for i in 0..r.rows.len() {
+        let .Some((read, field)) = r.rows[i].reading else { continue }
+        if read != serial { continue }
+        r.rows[i].reading = .None
+        if !reason.is_empty() { r.rows[i].error = reason.clone(); return true }
+        let .Some(value) = file else { return true }
+        if value is .Inline { data, .. } && file_budget(r.rows[i]) is .Some(left)
+            && data.bytes.len() <= left && data.bytes.len() <= ftll.protocol.MAX_ATTACHMENT_BYTES {
+            r.rows[i].fields[field].files.push(value.clone())
+            r.rows[i].error = ""
+        } else { r.rows[i].error = "Choose a regular file within the attachment limit." }
+        return true
+    }
+    false
+}
+
+priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inbox: bool, field: u64) {
+    if row.reading is .Some((_, active)) {
+        if field == active { ftll.design.label(mut v, t, "reading-$field", "Reading file…", ftll.design.TEXT_UI, t.ink2) }
+    } else {
+        ftll.design.button(mut v, t, "add-$field", "Attach file", respond(inbox, row.revision, .Attach(field)), ftll.design.Button { tone: .Quiet })
+    }
+    for n in 0..row.fields[field].files.len() {
+        if row.fields[field].files[n] is .Inline { name, .. } {
+            ftll.design.button(mut v, t, "remove-$field-$n", "Remove $name", respond(inbox, row.revision, .RemoveFile(field, n)))
+        }
+    }
+}

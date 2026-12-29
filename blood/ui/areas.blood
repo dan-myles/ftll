@@ -17,6 +17,7 @@ pub struct Navigation {
 }
 
 pub enum AreaInput {
+    AnswerFile(u64, Option<ftll.protocol.Attachment>)
     Import(u64, Option<SessionPreview>)
     Shell(ftll.protocol.ShellSnapshot)
     Sidebar(ftll.protocol.EventRecord)

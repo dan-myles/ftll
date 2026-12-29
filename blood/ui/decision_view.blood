@@ -76,6 +76,7 @@ priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool
                     if keys && i == 0 && n < 9 { v.key(.Char { ch: '1' + n.to_u32() }, ui.Mods { ctrl: true }, respond(inbox, id, .Choose(i, n))) }
                 }
                 if q.custom {
+                    if row.item.is_some() { answer_files(mut v, t, row, inbox, i) }
                     ftll.design.field(mut v, t, "custom-$i", "Or type your own", row.fields[i].custom, { move s => respond(inbox, id, .Write(i, move s)) })
                 }
             }

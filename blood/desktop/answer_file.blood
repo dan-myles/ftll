@@ -1,0 +1,30 @@
+namespace ftll.desktop
+
+priv fn choose_answer_file(mut app: ftll.ui.App, serial: u64, left: u64,
+    requests: std.sync.Channel<ftll.client.DeviceRequest>, live: bool) -> bool needs { ui.desktop.Host } {
+    let .Some(area) = app.area_pending.lookup(serial) else { return false }
+    let reason = "Choose a file in a connected window."
+    if live {
+        let options = ui.desktop.OpenFileOptions { title: .Some("Attach a file to this answer"), prompt: .Some("Attach") }
+        match try ui.desktop.open_files(options) {
+            .Ok(.Some(paths)) if !paths.is_empty() => {
+                let origin = area_origin(app, serial)
+                if requests.try_send(.Read(origin.clone(), paths[0].clone(), left)).is_ok() {
+                    // Each read has its own origin. The UI tracks the combined limit across questions.
+                    let _ = requests.try_send(.DropDraft(move origin))
+                    return false
+                }
+                reason = "Local file reader is busy."
+            }
+            .Err(_) => reason = "Could not open the file picker."
+            _ => {
+                let _ = app.area_pending.remove(serial)
+                ftll.ui.area_receive(mut app, .AnswerFile(serial, .None), .Some(area))
+                return true
+            }
+        }
+    }
+    let _ = app.area_pending.remove(serial)
+    ftll.ui.area_receive(mut app, .Failed(serial, reason), .Some(area))
+    true
+}

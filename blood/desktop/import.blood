@@ -39,6 +39,7 @@ priv fn device_event(mut desk: Desktop, move event: ftll.client.DeviceEvent) -> 
             if local_failed(mut desk, origin, reason.clone()) { return true }
             area_result(mut desk, origin, .Failed(origin.serial, move reason))
         }
+        .File(origin, attachment) => area_result(mut desk, origin, .AnswerFile(origin.serial, .Some(move attachment)))
         _ => false
     }
 }

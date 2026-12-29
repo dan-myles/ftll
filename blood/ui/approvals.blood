@@ -2,6 +2,7 @@ namespace ftll.ui
 
 priv struct FormAnswer {
     picked: Vec<u64> = []
+    files: Vec<ftll.protocol.Attachment> = []
     custom: str = ""
 }
 
@@ -30,6 +31,7 @@ priv struct Ticket {
     fields: Vec<FormAnswer> = []
     highlight: Option<(u64, u64)> = .None
     choice: Option<u64> = .None
+    reading: Option<(u64, u64)> = .None
     sending: Option<u64> = .None
     error: str = ""
 }
@@ -45,6 +47,8 @@ pub enum DecisionAction {
     Highlight(u64, u64)
     Choose(u64, u64)
     Write(u64, str)
+    Attach(u64)
+    RemoveFile(u64, u64)
     Submit
     Deny
     Permit(ftll.protocol.ApprovalDecision)
@@ -140,12 +144,13 @@ priv fn decision_choose(mut t: Ticket, field: u64, index: u64) {
 
 priv fn decision_answers(t: Ticket) -> Option<Map<str, Vec<str>>> {
     let .Questions(q) = t.ask else { return .None }
+    if t.reading.is_some() { return .None }
     let answers: Map<str, Vec<str>> = Map.new()
     for i in 0..q.len() {
         let values = [q[i].options[n].value.clone() for n in t.fields[i].picked]
         let text = t.fields[i].custom.trim()
         if !text.is_empty() { values.push(text.clone()) }
-        if q[i].required && values.is_empty() { return .None }
+        if q[i].required && values.is_empty() && t.fields[i].files.is_empty() { return .None }
         if !values.is_empty() { answers.insert(q[i].key.clone(), move values) }
     }
     .Some(move answers)
@@ -180,7 +185,21 @@ priv fn decision_response(t: Ticket, action: DecisionAction) -> Option<ftll.prot
                     if t.review.oid.is_empty() { return .None }
                     ftll.protocol.autopilot.allow(t.review.oid)
                 } else { .Text { text: values[0].clone() } }
-            } else { .Answers { answers } }
+            } else {
+                let .Some(item) = t.item else { return .None }
+                let .Questions(questions) = t.ask else { return .None }
+                let files: Map<str, Vec<ftll.protocol.Attachment>> = Map.new()
+                for n in 0..questions.len() {
+                    if questions[n].custom && !t.fields[n].files.is_empty() {
+                        files.insert(questions[n].key.clone(), t.fields[n].files.clone())
+                    }
+                }
+                if !files.is_empty() {
+                    let .Some(request) = item.body.request() else { return .None }
+                    return .Some(.Core(.QuestionRespond { thread: item.thread.clone(), request, answers: .Some(answers), files }))
+                }
+                .Answers { answers }
+            }
         }
     }
     if !t.source.is_empty() { return .Some(.Queue(.Answer { entry: t.source.clone(), answer })) }

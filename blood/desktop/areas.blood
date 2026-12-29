@@ -34,6 +34,10 @@ priv fn area_effects(mut app: ftll.ui.App, mut watching: Map<ftll.client.Watch, 
         }
         let follow = effect is .Follow
         let op: ftll.client.Op = match move effect {
+            .ChooseAnswerFile(serial, left) => {
+                if choose_answer_file(mut app, serial, left, requests, live) { failed = true }
+                continue
+            }
             .Import(serial) => {
                 if choose_session(mut app, serial, requests, live) { failed = true }
                 continue

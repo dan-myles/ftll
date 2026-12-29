@@ -71,6 +71,17 @@ priv fn answer_request(mut app: App, inbox: bool, id: u64, move action: Decision
     let review = action is .Select || action is .Next || action is .Choose || action is .Write
     if !review && app.connection != "Connected" { return }
     if !inbox && app.files.thread != app.thread.value { return }
+    if action is .Attach(field) {
+        let serial = app.serial + 1
+        let room = if inbox { begin_file(mut app.files.inbox, id, field, serial) }
+            else { begin_file(mut app.files.inline, id, field, serial) }
+        if room is .Some(left) {
+            app.serial = serial
+            app.area_pending.insert(serial, .Files)
+            app.area_ops.push(.ChooseAnswerFile(serial, left))
+        }
+        return
+    }
     let result = if inbox { decide(mut app.files.inbox, id, move action) } else { decide(mut app.files.inline, id, move action) }
     let .Some(command) = result else { return }
     let serial = area_request(mut app, .Files, move command)
@@ -207,7 +218,12 @@ priv fn files_area_receive(mut app: App, input: AreaInput) {
             app.files.loaded = false
             app.files.inbox = Requests { notice: reason.clone() }
         }
+        .AnswerFile(id, file) => {
+            let _ = finish_file(mut app.files.inline, id, file, "")
+            let _ = finish_file(mut app.files.inbox, id, file, "")
+        }
         .Failed(id, reason) => {
+            if finish_file(mut app.files.inline, id, .None, reason) || finish_file(mut app.files.inbox, id, .None, reason) { return }
             if trust_result(mut app, id, reason) { return }
             if app.files.overview.pending == .Some(id) { app.files.overview.pending = .None; app.files.overview.error = reason.clone(); return }
             if app.files.permissions.pending == .Some(id) { app.files.permissions.pending = .None; app.files.permissions.error = reason.clone(); return }
