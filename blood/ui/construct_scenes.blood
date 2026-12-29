@@ -2,6 +2,8 @@ namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     if !name.starts_with("canvas") && !name.starts_with("commander") && name != "construct-live" { return swarm_scene(name, dark) }
+    let names: Vec<str> = ["commander", "commander-decision", "commander-pause", "commander-catch-up", "commander-morning", "commander-ideas", "commander-activity", "commander-memory"]
+    if name.starts_with("commander") && !names.contains(name) { return .None }
     let app = App { theme: ftll.design.theme(dark), sidebar: false, status: "Construct", project: "ftll" }
     app.nav.page = .Some(Route { area: .Construct, path: "construct" })
     app.construct.active = true
@@ -22,6 +24,25 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     app.construct.pause = name == "commander-pause"
     app.construct.overview = name == "commander-memory" || name == "commander-activity"
     app.construct.tab = if name == "commander-memory" { 1 } else { 2 }
+    if name == "commander-catch-up" || name == "commander-morning" {
+        app.construct.brief = .Some(ftll.protocol.QueueBrief { from_: 0, to: 3600000, dnd: .Some(name == "commander-morning"),
+            decisions: [ftll.protocol.QueueLine { text: "Allow a 30-minute pairing link?", thread: .Some(ftll.protocol.ThreadId { value: "pair" }) }],
+            completed: [ftll.protocol.QueueLine { text: "The diff view now wraps long lines." }, ftll.protocol.QueueLine { text: "Text layout tests passed." }],
+            blocked: [ftll.protocol.QueueLine { text: "Forge is waiting for a base image." }] })
+    }
+    if name == "commander-memory" {
+        app.construct.drive = CaptainDrive { path: "memory/USER.md", text: "Keep changes small. Check the desktop in both appearances.", revision: 3, latest: 3 }
+        app.construct.chief = .Some(ftll.protocol.chief.Chief { state: .Idle, at_: 0,
+            today: ftll.protocol.chief.Today { running: [], batches: 0, waiting_on_you: 1, issues: [], online: 2, offline: 0 },
+            proposals: [ftll.protocol.chief.Proposal { id: 11, run: 7, path: "memory/USER.md", text: "Check the desktop in light and dark mode before merging UI changes." }] })
+    }
+    if name == "commander-activity" || name == "commander-ideas" {
+        app.construct.overview = true
+        app.construct.activity.push(ftll.protocol.chief.Activity { action: "Suggested an idea", summary: "Keep pairing links open longer.", reason: "Two setup sessions timed out.", outcome: "Waiting for review", at_: 0, idea: .Some(1) })
+        if name == "commander-activity" {
+            app.construct.activity.push(ftll.protocol.chief.Activity { action: "Checked Forge", summary: "Started a clean desktop build.", reason: "The base image changed.", outcome: "Running", at_: 0 })
+        }
+    }
     .Some(move app)
 }
 
@@ -66,6 +87,7 @@ priv fn swarm_scene(name: str, dark: bool) -> Option<App> {
         }
         if name == "named-swarm-drive" {
             app.construct.swarm.tab = 2
+            app.construct.drive.captain = ftll.protocol.captain.CaptainId { value: "parity" }
             for path in ["NOTES.md", "CREW.md", "AGENTS.md"] {
                 app.construct.drive.files.push(ftll.protocol.captain.DriveFile { path: path.clone(), revision: 1, bytes: 64, actor: .Captain, at_: 0 })
             }

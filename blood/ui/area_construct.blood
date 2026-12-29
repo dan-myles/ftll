@@ -24,6 +24,11 @@ pub struct ConstructArea {
     sidebar: bool = true
     active: bool = false
     overview: bool = false
+    tools: bool = false
+    brief: Option<ftll.protocol.QueueBrief> = .None
+    read_through: Option<i64> = .None
+    full_brief: bool = false
+    dismissing: u64 = 0
     tab: u64 = 0
     pause: bool = false
     duration: u64 = 0
@@ -39,6 +44,9 @@ pub enum ConstructMsg {
     Command(u32)
     Retry
     CopyReply
+    Tools
+    FullBrief
+    ReadBrief(bool)
     Overview
     Tab(u64)
     Pause
@@ -159,6 +167,8 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.session.thread = .None
             app.construct.session.state.queue.clear()
             app.construct.pending.clear()
+            app.construct.brief = .None
+            app.construct.full_brief = false
             app.construct.active = false
             app.construct.previous = .None
             app.construct.pause = false
@@ -168,6 +178,16 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.canvas_feed = 0
             app.construct.queue_feed = 0
             app.construct.fleet_feed = 0
+        }
+        .Tools => app.construct.tools = !app.construct.tools
+        .FullBrief => app.construct.full_brief = !app.construct.full_brief
+        .ReadBrief(dismiss) => {
+            let .Some(brief) = app.construct.brief else { return }
+            if dismiss && app.construct.dismissing == 0 {
+                app.construct.dismissing = area_request(mut app, .Construct, .Queue(.BriefDismiss))
+            }
+            app.construct.read_through = .Some(brief.to)
+            app.construct.full_brief = false
         }
         .CopyReply => {
             let n = app.transcript.messages.len()
@@ -270,6 +290,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 app.construct.hubs = value.clone()
             }
             if !app.construct.active { return }
+            if id == app.construct.queue_feed && item is .Plain(.Queue { value }) { app.construct.brief = value.brief.clone() }
             let size = app.construct.size
             match try app.construct.session.ingest(item, std.perf.now_ns() / 1000000, size) {
                 .Ok(.Some(.SubscribeThread { thread })) => app.watch = .Some(thread.clone())
@@ -303,6 +324,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Reply(serial, reply) => {
+            if serial == app.construct.dismissing { app.construct.dismissing = 0 }
             launch_done(mut app, serial, "")
             if serial == app.construct.swarm.creating_id {
                 app.construct.swarm.creating = false
@@ -310,6 +332,9 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
             if serial == app.construct.control {
                 app.construct.control = 0
+                if app.construct.active && app.construct.tab == 1 && !app.construct.drive.editing && !app.construct.drive.path.is_empty() {
+                    drive_update(mut app, .Read(app.construct.drive.path.clone(), .None))
+                }
                 let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
             }
             if serial == app.construct.opening && !(reply is .Chief(.Chief { .. })) {
@@ -337,6 +362,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .Failed(serial, reason) => {
+            if serial == app.construct.dismissing { app.construct.dismissing = 0; app.construct.read_through = .None }
             launch_done(mut app, serial, reason)
             if serial == app.construct.opening { app.construct.opening = 0 }
             if serial == app.construct.control { app.construct.control = 0 }

@@ -2,19 +2,37 @@ namespace ftll.ui
 
 priv fn thread_details(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    let project_only = app.thread.value.is_empty()
     v.scroll("details", ui.Box { h: .Fill, pad: ui.Insets.all(18.0), gap: 12.0 }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "title", "Thread details", ftll.design.TEXT_UI_STRONG, t.ink)
+            ftll.design.label(mut v, t, "title", if project_only { "Project details" } else { "Thread details" }, ftll.design.TEXT_UI_STRONG, t.ink)
             v.spacer("gap", .Fill, .Hug)
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close details", .CloseArea(.Panel))
         }
-        ftll.design.paragraph(mut v, t, "name", app.status, t.ink, ftll.design.TEXT_TITLE)
+        ftll.design.paragraph(mut v, t, "name", if project_only { app.project.clone() } else { app.status.clone() }, t.ink, ftll.design.TEXT_TITLE)
+        for project in app.construct.swarm.projects {
+            if project.id != app.project_id { continue }
+            ftll.design.paragraph(mut v, t, "path", project.path, t.ink2)
+            let trust = match project.trust { .Undecided => "Undecided", .Trusted => "Trusted", .WithoutProjectConfig => "Disabled" }
+            ftll.design.row(mut v, t, "config", "Project configuration", ftll.design.Row { meta: trust })
+            ftll.design.row(mut v, t, "copies", "Checkouts", ftll.design.Row { meta: "${project.checkouts.len()}" })
+        }
+        if project_only { return }
         ftll.design.rule(mut v, t, "rule")
-        ftll.design.row(mut v, t, "state", "Status", ftll.design.Row { meta: if app.run.is_some() { "Running" } else { "Idle" } })
+        let state = if app.run.is_some() { "Running" } else if app.construct.details is .Some(thread) && thread.id == app.thread {
+            match thread.status { .Running => "Running", .Failed => "Failed", .Interrupted => "Interrupted", .NeedsApproval => "Needs approval", .NeedsInput => "Needs input", .Idle => "Idle" }
+        } else { "Idle" }
+        ftll.design.row(mut v, t, "state", "Status", ftll.design.Row { meta: state })
         ftll.design.row(mut v, t, "project", "Project", ftll.design.Row { meta: app.project.clone() })
         if app.construct.details is .Some(thread) && thread.id == app.thread {
             if thread.machine is .Some(machine) { ftll.design.row(mut v, t, "machine", "Machine", ftll.design.Row { meta: machine.value.clone() }) }
             ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: thread.backend.clone() })
+            if thread.variant is .Some(variant) { ftll.design.row(mut v, t, "variant", "Effort", ftll.design.Row { meta: variant.clone() }) }
+            if thread.issue is .Some(issue) { ftll.design.row(mut v, t, "issue", "Issue", ftll.design.Row { meta: "#${issue.number}  ${issue.title}" }) }
+            if thread.forked_from is .Some(origin) {
+                ftll.design.row(mut v, t, "parent", "Forked from", ftll.design.Row { meta: origin.title.clone() })
+                v.on_click(.WatchThread(origin.thread.clone()))
+            }
             if thread.workspace is .Some(work) {
                 ftll.design.row(mut v, t, "work", if work.worktree { "Worktree" } else { "Workspace" }, ftll.design.Row { meta: work.path.clone() })
             }

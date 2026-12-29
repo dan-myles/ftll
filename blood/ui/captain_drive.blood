@@ -11,10 +11,15 @@ pub struct CaptainDrive {
     revision: u64 = 0
     editing: bool = false
     historical: bool = false
+    latest: u64 = 0
+    current: str = ""
 }
 
 pub enum DriveMsg {
     List
+    New(str)
+    Restore
+    Review(u64, bool)
     Read(str, Option<u64>)
     History
     Edit
@@ -24,6 +29,7 @@ pub enum DriveMsg {
 }
 
 priv fn drive_list(mut app: App, captain: ftll.protocol.captain.CaptainId) {
+    if app.construct.drive.editing && app.construct.drive.captain == captain { return }
     let id = captain.clone()
     let request = area_request(mut app, .Construct, .Captain(.DriveList { captain: id.clone() }))
     app.construct.drive = CaptainDrive { captain: id, request }
@@ -36,6 +42,27 @@ priv fn drive_update(mut app: App, move action: DriveMsg) {
     app.construct.error = ""
     match move action {
         .List => drive_list(mut app, captain)
+        .New(file) => {
+            app.construct.drive.path = move file
+            app.construct.drive.editing = true
+        }
+        .Restore => {
+            if !app.construct.drive.historical || app.construct.drive.latest == 0 { return }
+            app.construct.drive.historical = false
+            app.construct.drive.editing = true
+            app.construct.drive.revision = app.construct.drive.latest
+            app.construct.drive.saved = app.construct.drive.current.clone()
+        }
+        .Review(proposal, accept) => {
+            if !app.construct.active || captain != construct_id() || app.construct.drive.historical || app.construct.control != 0 { return }
+            let .Some(chief) = app.construct.chief else { return }
+            for change in chief.proposals {
+                if change.id != proposal || change.path != path { continue }
+                let revision: Option<u64> = if accept { .Some(app.construct.drive.revision) } else { Option<u64>.None }
+                app.construct.control = area_request(mut app, .Construct, .Chief(.Review { proposal, revision }))
+                return
+            }
+        }
         .Read(file, revision) => {
             app.construct.drive.historical = revision.is_some()
             app.construct.drive.request = area_request(mut app, .Construct, .Captain(.DriveRead { captain, path: move file, revision }))
@@ -64,6 +91,10 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
         .File { captain, path, revision, text } if captain == app.construct.drive.captain => {
             app.construct.drive.path = path.clone()
             app.construct.drive.revision = revision
+            if !app.construct.drive.historical {
+                app.construct.drive.current = text.clone()
+                app.construct.drive.latest = revision
+            }
             app.construct.drive.saved = text.clone()
             app.construct.drive.text = text.clone()
             app.construct.drive.editing = false
@@ -71,6 +102,8 @@ priv fn drive_receive(mut app: App, serial: u64, reply: ftll.protocol.captain.Re
         }
         .Written { captain, path, revision } if captain == app.construct.drive.captain && path == app.construct.drive.path => {
             app.construct.drive.revision = revision
+            app.construct.drive.latest = revision
+            app.construct.drive.current = app.construct.drive.text.clone()
             app.construct.drive.saved = app.construct.drive.text.clone()
             app.construct.drive.editing = false
         }
@@ -88,7 +121,11 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     if d.request != 0 { ftll.design.label(mut v, t, "busy", "Updating Drive…", ftll.design.TEXT_UI, t.ink2); return }
     if d.path.is_empty() {
         ftll.design.heading(mut v, t, "drive", "Drive")
-        if d.files.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No files yet.", t.ink2) }
+        let roots: Vec<str> = if d.captain == construct_id() { ["memory/USER.md", "AGENTS.md"] } else { ["AGENTS.md", "CREW.md", "NOTES.md"] }
+        for path in roots {
+            let existing = for f in d.files { if f.path == path { break true } } else { false }
+            if !existing { ftll.design.button(mut v, t, "create-$path", "Create $path", .Construct(.Drive(.New(path.clone())))) }
+        }
         for f in d.files {
             ftll.design.row(mut v, t, f.path, f.path, ftll.design.Row { meta: "v${f.revision}" })
             v.on_click(.Construct(.Drive(.Read(f.path.clone(), .None))))
@@ -106,7 +143,8 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
     } else {
         v.row("file-actions", ui.Box { gap: 8.0 }) { mut v =>
             ftll.design.button(mut v, t, "back", "All files", .Construct(.Drive(.List)))
-            if !d.historical { ftll.design.button(mut v, t, "edit", "Edit", .Construct(.Drive(.Edit))) }
+            if d.historical { ftll.design.button(mut v, t, "restore", "Restore as draft", .Construct(.Drive(.Restore))) }
+            else { ftll.design.button(mut v, t, "edit", "Edit", .Construct(.Drive(.Edit))) }
             ftll.design.button(mut v, t, "history", "History", .Construct(.Drive(.History)))
         }
         for r in d.revisions {
@@ -114,5 +152,18 @@ priv fn drive_view(app: App, mut v: ui.View<Msg>) {
             v.on_click(.Construct(.Drive(.Read(d.path.clone(), .Some(r.revision)))))
         }
         ftll.design.paragraph(mut v, t, "text", d.text, t.ink)
+        if app.construct.active && !d.historical && app.construct.chief is .Some(chief) {
+            for change in chief.proposals {
+                if change.path != d.path { continue }
+                v.col_ix(change.id, ui.Box { gap: 8.0 }) { mut v =>
+                    ftll.design.heading(mut v, t, "proposed", "Suggested update", "Dream ${change.run}")
+                    ftll.design.paragraph(mut v, t, "proposal", change.text, t.ink)
+                    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+                        ftll.design.button(mut v, t, "accept", "Apply", .Construct(.Drive(.Review(change.id, true))), ftll.design.Button { tone: .Primary })
+                        ftll.design.button(mut v, t, "dismiss", "Dismiss", .Construct(.Drive(.Review(change.id, false))))
+                    }
+                }
+            }
+        }
     }
 }

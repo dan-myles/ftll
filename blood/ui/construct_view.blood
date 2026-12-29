@@ -20,6 +20,14 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         ftll.design.row(mut v, t, "issues", "Open issues", ftll.design.Row { meta: "${today.open_issues}" })
                         ftll.design.row(mut v, t, "machines", "Machines", ftll.design.Row { meta: "${today.online} online · ${today.offline} offline" })
                         ftll.design.row(mut v, t, "tokens", "Tokens", ftll.design.Row { meta: "${today.tokens}" })
+                        ftll.design.row(mut v, t, "batches", "Batches", ftll.design.Row { meta: "${today.batches}" })
+                        ftll.design.row(mut v, t, "ideas", "Ideas", ftll.design.Row { meta: "${today.ideas_today}" })
+                        if today.budget > 0 {
+                            ftll.design.row(mut v, t, "budget", "Reserved", ftll.design.Row { meta: "${today.reserved} of ${today.budget}" })
+                        }
+                        for issue in today.issues {
+                            ftll.design.row(mut v, t, "issue-${issue.first}", issue.third, ftll.design.Row { meta: "#${issue.first}" })
+                        }
                         for pair in today.running {
                             ftll.design.row(mut v, t, "run-${pair.first}", pair.first, ftll.design.Row { meta: "${pair.second}" })
                         }
@@ -105,6 +113,9 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
         v.col("conversation", ui.Box { w: .Fixed(chat.w - 52.0), h: .Fixed((chat.h - 84.0).max(100.0)), gap: 12.0, justify: .Center }) { mut v =>
             if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
             if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
+            if c.brief is .Some(brief) && c.read_through != .Some(brief.to) {
+                return construct_brief(app, mut v, brief)
+            }
             let h = ui.engine.points(app.transcript.heights.total()).min(app.transcript.height)
             construct_history(app, mut v, h)
             v.col("reply", ui.Box { pad: ui.Insets { left: 56.0 }, gap: 8.0 }) { mut v =>
@@ -119,15 +130,24 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                     }
                 }
                 queue_view(app, mut v)
-                let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
-                v.row("composer", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, style }) { mut v =>
-                    let input = v.style(ui.Style { bg: .Some(t.panel), font: t.font(ftll.design.TEXT_READ), color: .Some(if app.draft.is_empty() { t.ink3 } else { t.ink }) })
-                    v.field("draft", "Message your construct", app.draft, ui.FieldSpec { style: input, h: .Fixed(36.0) }, |move text| .Edit(move text))
-                    v.on_key(.Enter, ui.Mods {}, .Submit)
-                    v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
-                    if !app.draft.is_empty() { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
-                    else if app.run.is_some() { icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop) }
-                    else { ftll.design.label(mut v, t, "type", "Aa", ftll.design.TEXT_UI_STRONG, t.ink2) }
+                if c.tools {
+                    composer(app, mut v)
+                    ftll.design.button(mut v, t, "compact", "Hide controls", .Construct(.Tools))
+                } else {
+                    let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
+                    v.row("composer", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, style }) { mut v =>
+                        let input = v.style(ui.Style { bg: .Some(t.panel), font: t.font(ftll.design.TEXT_READ), color: .Some(if app.draft.is_empty() { t.ink3 } else { t.ink }) })
+                        v.field("draft", "Message your construct", app.draft, ui.FieldSpec { style: input, h: .Fixed(36.0) }, |move text| .Edit(move text))
+                        v.on_key(.Enter, ui.Mods {}, .Submit)
+                        v.on_key(.Enter, ui.Mods { cmd: true }, .Steer)
+                        if !app.draft.is_empty() { icon_button(mut v, t, "send", ftll.design.GLYPH_ARROW_UP, "Send", .Submit) }
+                        else if app.run.is_some() { icon_button(mut v, t, "stop", ftll.design.GLYPH_SQUARE, "Stop", .Stop) }
+                        else {
+                            ftll.design.label(mut v, t, "type", "Aa", ftll.design.TEXT_UI_STRONG, t.ink2)
+                            v.on_click(.Construct(.Tools))
+                            v.describe_click_label("Show composer controls")
+                        }
+                    }
                 }
                 ftll.canvas.confirms(mut v, t, c.session.state, width, canvas_message)
             }
@@ -205,7 +225,7 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
     let (chat, _) = ftll.canvas.chat_place(app.construct.session.state.doc.chat, app.construct.session.state.hold, size)
     let scale = conversation_theme(app.theme)
     let bottom: f32 = if ftll.canvas.has_choices(app.construct.session.state) { 248.0 } else if !app.construct.session.state.queue.is_empty() { 356.0 } else { 164.0 }
-    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app)).max(40.0)) || resized
+    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app) - (if app.construct.tools { 116.0 } else { 0.0 })).max(40.0)) || resized
 }
 
 priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {

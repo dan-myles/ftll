@@ -9,6 +9,7 @@ pub enum PictureSource {
 @derive(Copy)
 pub enum PictureTarget {
     Ground
+    Artifact
     Visual(u64)
     Frame(ftll.protocol.FrameHead)
 }
@@ -61,6 +62,13 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             app.construct.stage.serial = 0
             if result.pixels is .Some(pixels) { let _ = stage_frame(mut app, mut window, head, pixels) }
             else { app.construct.stage.error = "The scene frame couldn’t be decoded." }
+        }
+        .Artifact if app.hub.reader.preview == result.serial => {
+            app.hub.reader.preview = 0
+            if app.hub.reader.picture is .Some(old) { window.release_image(old.id) }
+            app.hub.reader.picture = .None
+            if result.pixels is .Some(pixels) { app.hub.reader.picture = ftll.design.upload(mut window, pixels) }
+            if app.hub.reader.picture.is_none() { app.hub.problem = "Couldn’t display the artifact preview." }
         }
         .Visual(row) => {
             let .Some(entry) = app.construct.visuals.rows.remove(row) else { return }

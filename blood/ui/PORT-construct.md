@@ -8,12 +8,12 @@ shell routes these to Construct pages `construct`, `swarms` and
 | --- | --- | --- |
 | chief/mod, shell, view, pause | area_construct, construct_view | Voice and formatting actions, undo, errand UI and full Today metrics. Live switching and pause still need a connected comparison. |
 | chief/canvas and children | ftll.canvas.Session and construct_view | Drag placement, additional live bindings and motion differences listed in the canvas port. |
-| chief/brief, scenes | construct_scenes and construct_pending | Catch-up, morning, proposal and detailed review variants. |
+| chief/brief, scenes | construct_scenes, construct_brief, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms | Repository editing, scheduling and model settings, promotion, demotion and deletion. |
-| captains/drive | captain_drive | New files, multiline editing and restoring history. |
+| captains/drive | captain_drive | Arbitrary file creation and multiline editing. Standard files can be created and older revisions restored as drafts. |
 | captains/swarm and children | swarm_batches, swarm_launch | Filters, result collection and inline decisions. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Full tree and activity times. |
-| details/mod, keys, scenes | construct_details | Project details, more metadata, links and shortcuts. |
+| details/mod, keys, scenes | construct_details | Further metadata, links and shortcuts. |
 | visual/mod, chart, scenes | construct_visual and viewport | Local chart and diagram fallback, save and fixture comparisons. |
 | three_d/mod, view, scenes | construct_stage | Frame transitions, automatic tool detection and connected orbit verification. |
 

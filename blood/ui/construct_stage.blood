@@ -15,6 +15,7 @@ pub struct SceneTab {
     pitch: f32 = 0.42
     zoom: f32 = 1.0
     drag: Option<OrbitPoint> = .None
+    panel_width: f32 = 0.0
     width: u32 = 0
     error: str = ""
 }
@@ -94,7 +95,7 @@ priv fn stage_receive(mut app: App, thread: ftll.protocol.ThreadId, down: ftll.p
 priv fn stage_window(mut app: App) -> bool {
     let .Some(thread) = app.construct.stage.thread else { return false }
     if thread != app.thread { stage_stop(mut app); return true }
-    let side = ((app.construct.size.w - 48.0).max(160.0) * 2.0).min(720.0).to_u32()
+    let side = ((app.construct.stage.panel_width - 48.0).max(160.0) * 2.0).min(720.0).to_u32()
     if app.construct.stage.width != side && !app.construct.stage.closed {
         app.construct.stage.width = side
         app.area_ops.push(.StageInput(thread.clone(), .View { width: side, height: side }))
@@ -134,7 +135,7 @@ priv fn stage_input(e: ui.InputEvent, dragging: bool) -> ui.Reply<Msg> {
 priv fn stage_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.construct.stage
-    let side = (app.construct.size.w - 48.0).max(160.0)
+    let side = (app.construct.stage.panel_width - 48.0).max(160.0)
     v.scroll("scene", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 16.0 }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
             ftll.design.label(mut v, t, "name", s.stage.name.clone() ?? "3D scene", ftll.design.FONT_SUBHEAD, t.ink)
@@ -166,4 +167,11 @@ priv fn stage_view(app: App, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+
+priv fn construct_panel_prepare(mut app: App, width: f32) -> bool {
+    if app.construct.stage.panel_width == width { return false }
+    app.construct.stage.panel_width = width
+    true
 }

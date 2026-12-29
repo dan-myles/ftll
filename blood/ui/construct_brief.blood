@@ -1,0 +1,32 @@
+namespace ftll.ui
+
+priv fn brief_group(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, lines: Vec<ftll.protocol.QueueLine>, full: bool) {
+    if lines.is_empty() { return }
+    v.col(title, ui.Box { gap: 6.0 }) { mut v =>
+        ftll.design.label(mut v, t, "title", "$title · ${lines.len()}", ftll.design.TEXT_UI_STRONG, t.ink2)
+        for i in 0..lines.len() {
+            if !full && i > 0 { break }
+            ftll.design.paragraph(mut v, t, "line-$i", lines[i].text, t.ink)
+            if lines[i].thread is .Some(thread) { v.on_click(.WatchThread(thread.clone())) }
+        }
+    }
+}
+
+priv fn construct_brief(app: App, mut v: ui.View<Msg>, brief: ftll.protocol.QueueBrief) {
+    let t = app.theme
+    let full = app.construct.full_brief
+    v.scroll("brief", ui.Box { h: .Fill, gap: 16.0, pad: ui.Insets { left: 56.0, top: 42.0, bottom: 24.0 } }) { mut v =>
+        ftll.design.label(mut v, t, "title", if brief.dnd ?? false { "While you were away" } else { "Catch up" }, ftll.design.TEXT_TITLE, t.ink)
+        brief_group(mut v, t, "Waiting on you", brief.decisions, full)
+        brief_group(mut v, t, "Finished", brief.completed, full)
+        brief_group(mut v, t, "Merged", brief.merged, full)
+        brief_group(mut v, t, "Failed", brief.failed, full)
+        brief_group(mut v, t, "Blocked", brief.blocked, full)
+        brief_group(mut v, t, "Unread", brief.unread, full)
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.button(mut v, t, "brief", if full { "Summary" } else { "Read full brief" }, .Construct(.FullBrief))
+            ftll.design.button(mut v, t, "chat", "Open the chat", .Construct(.ReadBrief(false)))
+            ftll.design.button(mut v, t, "dismiss", "Dismiss", .Construct(.ReadBrief(true)), ftll.design.Button { tone: .Quiet })
+        }
+    }
+}
