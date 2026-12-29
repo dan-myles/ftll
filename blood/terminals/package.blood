@@ -1,0 +1,8 @@
+Package {
+    name: "ftll.terminals"
+    deps: [
+        Dep { name: "ftll.protocol" }
+        Dep { name: "pty", source: .Blood, allow_ffi: true }
+    ]
+    ffi: Ffi {}
+}

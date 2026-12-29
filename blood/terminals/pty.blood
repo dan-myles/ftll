@@ -1,0 +1,41 @@
+namespace ftll.terminals
+
+priv fn dimensions(cols: u16, rows: u16) -> pty.WinSize fails { std.sys.IoError } {
+    if cols == 0 || cols > 1000 || rows == 0 || rows > 500 {
+        fail std.sys.io(.Invalid, "terminal size")
+    }
+    pty.WinSize { rows, cols }
+}
+
+pub fn spawn(cwd: str, program: str, args: [str], cols: u16, rows: u16, command: Option<str>) -> pty.Pty
+    needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    if command is .Some(line) {
+        if line.len() > 8192 || line.contains("\0") { fail std.sys.io(.Invalid, "terminal command") }
+    }
+    let options = pty.SpawnOptions {
+        cwd: cwd.clone(),
+        size: dimensions(cols, rows)?,
+        env: .Overlay { set: [("TERM", "xterm-256color"), ("COLORTERM", "truecolor"), ("TERM_PROGRAM", "FTLL")] },
+    }
+    let shell = pty.Pty.spawn(program, args, options)?
+    errdefer { let _ = shell.kill_and_close() }
+    if command is .Some(line) { shell.write_all("$line\r")? }
+    move shell
+}
+
+pub fn resize(shell: pty.Pty, cols: u16, rows: u16)
+    needs { pty.PtySys } fails { std.sys.IoError } {
+    shell.resize(dimensions(cols, rows)?)?
+}
+
+pub fn label(command: str) -> str {
+    let line = (command.lines().get_cloned(0) ?? "").trim()
+    let count: u64 = 0
+    for i in 0..line.len() {
+        if line.is_char_boundary(i) {
+            if count == 48 { return "${line[0..i]}…" }
+            count += 1
+        }
+    }
+    line
+}
