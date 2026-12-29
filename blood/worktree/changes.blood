@@ -52,7 +52,7 @@ pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.s
 }
 
 pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
-    if subject.trim().is_empty() || subject.len() > 256 || body.len() > 65536 ||
+    if subject.trim().is_empty() || subject.len() > ftll.protocol.MAX_SUBJECT || body.len() > ftll.protocol.MAX_BODY ||
         subject.contains("\0") || body.contains("\0") || subject.contains("\n") { fail .Invalid }
     let args: Vec<str> = ["commit", "--quiet", "-m", subject.trim()]
     if !body.trim().is_empty() {

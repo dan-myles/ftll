@@ -1,0 +1,96 @@
+namespace ftll.worktree
+
+priv fn count(s: str) -> u32 {
+    let n = std.num.parse_u64(s) ?? 0
+    if n > 4294967295 { return 0 }
+    n.to_u32()
+}
+
+priv fn base_branch(dir: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let symbolic = read(dir, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) ?? ""
+    if !symbolic.trim().is_empty() { return .Some(symbolic.trim()) }
+    let out = read(dir, ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/main",
+        "refs/heads/main", "refs/remotes/origin/master", "refs/heads/master"]) ?? ""
+    let names = out.lines()
+    for name in ["origin/main", "main", "origin/master", "master"] {
+        if names.contains(name) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+priv fn remote(dir: str, upstream: Option<str>) -> Option<str> needs { std.sys.Env, std.sys.Process } {
+    let names = (read(dir, ["remote"]) ?? "").lines()
+    let full = upstream ?? ""
+    let best = ""
+    for name in names {
+        if name.len() > best.len() && full.starts_with("$name/") { best = name.clone() }
+    }
+    if !best.is_empty() { return .Some(best) }
+    if names.contains("origin") { return .Some("origin") }
+    if names.len() == 1 && !names[0].is_empty() { return .Some(names[0].clone()) }
+    .None
+}
+
+pub fn status(dir: str, worktree: bool, at: i64) -> ftll.protocol.GitStatus needs { std.sys.Process, std.sys.Env } {
+    let s = ftll.protocol.GitStatus { workspace: dir.clone(), worktree, at, repo: false,
+        ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0 }
+    let records: Option<str> = try status_records(dir)
+    let .Some(out) = records else { return s }
+    s.repo = true
+    let skip = false
+    for row in out.split("\0") {
+        if skip { skip = false; continue }
+        if row.starts_with("# branch.oid ") && !row.ends_with("(initial)") {
+            let id = row[13..row.len()].clone()
+            s.head = .Some(id[0..id.floor_char_boundary(std.num.min(7, id.len()))].clone())
+        } else if row.starts_with("# branch.head ") && !row.ends_with("(detached)") {
+            s.branch = .Some(row[14..row.len()].clone())
+        } else if row.starts_with("# branch.upstream ") {
+            s.upstream = .Some(row[18..row.len()].clone())
+        } else if row.starts_with("# branch.ab ") {
+            for field in row.split(" ") {
+                if field.starts_with("+") { s.ahead = count(field[1..field.len()]) }
+                if field.starts_with("-") { s.behind = count(field[1..field.len()]) }
+            }
+        } else if row.starts_with("1 ") || row.starts_with("2 ") {
+            if row.len() >= 4 {
+                if row.byte(2) != 46 { s.staged += 1 }
+                if row.byte(3) != 46 { s.unstaged += 1 }
+            }
+            skip = row.starts_with("2 ")
+        } else if row.starts_with("u ") { s.conflicted += 1 }
+        else if row.starts_with("? ") { s.untracked += 1 }
+    }
+    s.remote = remote(dir, s.upstream)
+    s.base = base_branch(dir)
+    if s.base is .Some(base) {
+        if s.head.is_some() {
+            let n = read(dir, ["rev-list", "--count", "$base..HEAD", "--"]) ?? ""
+            if !n.is_empty() { s.ahead_of_base = .Some(count(n.trim())) }
+        }
+    }
+    s
+}
+
+pub fn worktrees(dir: str, ours: Option<str>) -> Vec<ftll.protocol.WorktreeInfo>
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let result: Vec<ftll.protocol.WorktreeInfo> = []
+    let home = ours ?? ""
+    let main = true
+    for record in worktree_records(dir)?.split("\0\0") {
+        if !record.starts_with("worktree ") { continue }
+        let fields = record.split("\0")
+        let raw = fields[0][9..fields[0].len()].clone()
+        let path = std.sys.Fs.resolve(raw) ?? raw.clone()
+        let owned = !home.is_empty() && (path == home || path.starts_with("$home/"))
+        let item = ftll.protocol.WorktreeInfo { path: path.clone(), main, ours: owned }
+        main = false
+        if owned && (path == "$home/.groups" || path.starts_with("$home/.groups/")) { continue }
+        for field in fields {
+            if field.starts_with("HEAD ") { item.head = .Some(field[5..field.len()].clone()) }
+            if field.starts_with("branch refs/heads/") { item.branch = .Some(field[18..field.len()].clone()) }
+        }
+        result.push(item)
+    }
+    result
+}
