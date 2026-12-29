@@ -1,6 +1,6 @@
 Package {
     name: "ftll.video.play"
-    caps: [.Fs, .Stdio]
+    caps: [.Fs, .Stdio, .Scheduler]
     deps: [
         Dep { name: "ftll.video", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }

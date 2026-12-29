@@ -3,7 +3,10 @@ namespace ftll.video
 @repr(C) @derive(Copy)
 pub struct Time { value: i64, scale: i32, flags: u32, epoch: i64 }
 
-pub extern service VT {
+// The service is stateless. Each linear Decoder owns its session on one
+// worker. Its callback slot lives through VT.wait. Only retained pixel
+// buffers cross to the main thread, which owns window binding.
+pub shareable extern service VT {
     fn data(alloc: u64, @ptr bytes: [u8], len: u64) -> u64 = "CFDataCreate"
     fn pointer(data: u64) -> u64 = "CFDataGetBytePtr"
     fn retain(handle: u64) -> u64 = "CFRetain"

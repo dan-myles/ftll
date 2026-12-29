@@ -10,7 +10,10 @@
 | src/oh264.rs | dropped for macOS, no software decoder for other targets yet |
 | tests/fixtures/screen.h264 | examples/screen.h264, examples/play.blood |
 
-Provide VT. Feed splitter().push chunks into decoder().push, then present
+VT is a stateless, shareable service. Keep each decoder and its session on
+one worker and bind the retained picture on the UI thread.
+
+Feed splitter().push chunks into decoder().push, then present
 the current buffer to an external slot and draw mirror in a ui.View.
 Clear the slot on unmount and close the linear decoder. The decoder owns
 the retained picture, so keep it alive through present. For a worker handoff,
@@ -21,5 +24,6 @@ RGBA readback API or live-session diagnostic yet.
 
 Run ftll.video.play.main with .snaps present. It decodes the Annex B fixture
 through Simlock framing and VideoToolbox and presents each frame offscreen.
-Its timer covers the picture push through synchronous output, excluding
+Before timing, a worker decodes a picture and closes its decoder. The UI
+then binds and releases that retained buffer. The timer covers the picture push through synchronous output, excluding
 configuration, presentation and disk writes.

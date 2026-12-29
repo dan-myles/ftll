@@ -4,8 +4,18 @@ priv fn draw(slot: ui.ExternalSlot, mut v: ui.View<u64>) {
     ftll.video.mirror(mut v,"screen",slot,ui.Size { w: 360.0, h: 780.0 })
 }
 
+// Exercise a worker handoff after the session itself has closed.
+priv fn first_pixel(frames: [ftll.video.Frame]) -> u64 needs { ftll.video.VT } fails { ftll.video.Error } {
+    let decoder = ftll.video.decoder()
+    defer decoder.close()
+    for frame in frames {
+        if decoder.push(frame)?.is_some() { return decoder.retain_pixel() }
+    }
+    fail .Missing
+}
+
 pub fn main() fails { std.sys.IoError, ftll.video.Error } {
-    provide { std.sys.Host, ftll.video.VT, ui.WindowHost, ui.MacUnsafeHost } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ftll.video.VT, ui.WindowHost, ui.MacUnsafeHost } {
         let clip = std.sys.Fs.read("blood/video/examples/screen.h264")?
         let stream = ftll.video.simlock_frames_from_annexb(clip,360,780,20)?
         let splitter = ftll.video.splitter()
@@ -17,6 +27,14 @@ pub fn main() fails { std.sys.IoError, ftll.video.Error } {
         let window = ui.Window.open(360.0,780.0,"Mirror",.Dark,.Headless {})
         defer window.close()
         let .Some(slot) = ui.ExternalSlot.new(1) else { fail .Unsupported }
+        let retained = scope {
+            let worker = fork { first_pixel(frames)? }
+            std.tasks.Task.join(move worker)?
+        }
+        if retained == 0 { fail .Missing }
+        let ready = window.bind_external(slot,.PixelBuffer,retained,true)
+        ftll.video.VT.release(retained)
+        if !ready { fail .Unsupported }
         let count: u64 = 0
         let total: u64 = 0
         for frame in frames {
