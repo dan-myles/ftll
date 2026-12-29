@@ -37,8 +37,10 @@ typed data for transfer landing when needed.
 | src/orchestrator/composer.rs | admission.blood commits new messages. queue.blood edits, moves, removes and discards. Missing retries, send now and slash commands. |
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. Missing worker scheduling. |
 | src/orchestrator/import.rs | import.blood |
-| src/server/mod.rs | handshake.blood accepts loopback clients. Missing dispatch and lifecycle. |
+| src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
 | src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
+| src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. Missing reconnect and scheduling. |
+| tests/it/uplink.rs | uplink_tests.blood exercises role refusal, registration and scoped log delivery over a socket pair. Missing live reconnect tests. |
 | tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. |
 
 A Rust satellite on an ephemeral loopback port created a project and imported
@@ -50,7 +52,7 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs, src/uplink.rs | Host loop, registration, channel dispatch and shutdown |
+| src/lib.rs, src/server/mod.rs | Host loop, channel dispatch and shutdown |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | Backend supervision and reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |

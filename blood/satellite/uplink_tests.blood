@@ -1,0 +1,41 @@
+namespace ftll.satellite
+
+test "only a construct can register a satellite and follow its log" {
+    provide { std.sys.Host, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let info = registration(db,ftll.protocol.MachineId { value: "test" },"test")?
+        let hello = satellite_hello(info,.None)
+        assert hello.role == .Satellite && hello.machine == .Some(info.machine.clone())
+        let (a,b) = ftll.link.memory_pair()?
+        defer std.sys.Net.close_quiet(move a)
+        defer std.sys.Net.close_quiet(move b)
+        let satellite = ftll.link.Stream.socket(a)?
+        defer satellite.close()
+        let construct = ftll.link.Stream.socket(b)?
+        defer construct.close()
+        let limit = ftll.protocol.MAX_FRAME
+        let peer = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Client, name: "other" }
+        let link = ftll.link.Link.new(true,hello.max_frame,limit)?
+        let denied: Option<()> = try register(mut link,satellite,peer,info)
+        assert denied.is_none()
+        peer.role = .Commander
+        let until = std.sys.Clock.now()+ftll.link.HANDSHAKE_NS
+        construct.send(answer(1,.Core(.Accepted)),limit,until)?
+        register(mut link,satellite,peer,info)?
+        let .Request(1,_,body) = construct.read_frame(limit,until)? else { fail ftll.link.LinkError.InvalidHandshake }
+        let .Register { value } = std.json.decode<ftll.protocol.machine.Request>(std.text.from_utf8(body)?)? else { fail ftll.link.LinkError.InvalidHandshake }
+        assert value.log == info.log && value.machine == info.machine
+        let request = ftll.protocol.PlainRequest.SubscribeLog {}
+        let id = ftll.protocol.RequestId { value: "mirror" }
+        let client = Connection { peer: .Client, limit }
+        let invalid: Option<Vec<ftll.link.Frame>> = try client.subscribe(db,2,id,request)
+        assert invalid.is_none()
+        let conn = Connection { peer: .Commander, limit }
+        assert conn.subscribe(db,2,id,request)?[0] == answer(2,.Core(.Subscribed))
+        assert conn.follow(db)?.len() == 2
+        assert conn.follow(db)?.is_empty()
+        assert conn.subscribe(db,3,id,.Unsubscribe { subscription: id.clone() })?[0] == answer(3,.Core(.Accepted))
+    }
+}

@@ -1,0 +1,71 @@
+namespace ftll.satellite
+
+pub struct Connection {
+    pub peer: Peer
+    pub limit: u32
+    priv feeds: Map<ftll.protocol.RequestId,Subscription> = Map.new()
+}
+
+pub fn client_request(bytes: Vec<u8>) -> ftll.protocol.ClientRequest fails { ftll.protocol.RpcError } {
+    let text = std.text.from_utf8(bytes) catch { _ => fail ftll.protocol.RpcError.bad_request("Expected UTF-8") }
+    std.json.decode<ftll.protocol.ClientRequest>(text) catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid request") }
+}
+
+pub fn failure(id: u64, error: ftll.protocol.RpcError) -> ftll.link.Frame {
+    .Error(id,std.bytes.of_str(std.json.encode(error)))
+}
+
+pub fn answer(id: u64, reply: ftll.protocol.Reply) -> ftll.link.Frame {
+    .Reply(id,std.bytes.of_str(std.json.encode(reply)))
+}
+
+pub fn replay(id: u64, outcome: str) -> ftll.link.Frame fails { ftll.store.Error } {
+    if outcome.starts_with("{\"Ok\":") && outcome.ends_with("}") {
+        return .Reply(id,std.bytes.of_str(outcome[6..outcome.len()-1]))
+    }
+    if outcome.starts_with("{\"Err\":") && outcome.ends_with("}") {
+        return .Error(id,std.bytes.of_str(outcome[7..outcome.len()-1]))
+    }
+    fail .Invalid
+}
+
+pub fn Connection.subscribe(mut conn: Connection, db: ftll.store.Db, rpc: u64, id: ftll.protocol.RequestId, request: ftll.protocol.PlainRequest)
+    -> Vec<ftll.link.Frame> needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    if request is .Unsubscribe { subscription } {
+        if conn.feeds.remove(subscription).is_none() { fail ftll.protocol.RpcError { code: .NotFound, message: "No such subscription" } }
+        return [answer(rpc,.Core(.Accepted))]
+    }
+    if conn.feeds.contains(id) { fail ftll.protocol.RpcError { code: .Conflict, message: "Subscription ID is in use" } }
+    let cursor: Option<ftll.protocol.Seq> = .None
+    let time: Option<i64> = .None
+    let topic: Topic = match request {
+        .SubscribeShell { after } => { cursor = after; .Shell }
+        .SubscribeThread { thread, after, .. } => { cursor = after; .Thread(thread.clone()) }
+        .SubscribeLog { after, at } => {
+            if conn.peer != .Commander { fail ftll.protocol.RpcError.bad_request("Only a construct may follow this log") }
+            cursor = after
+            time = at
+            .Log
+        }
+        _ => fail ftll.protocol.RpcError { code: .Unsupported, message: "Unsupported subscription" }
+    }
+    let sub = Subscription { id: id.clone(), topic: move topic, max_frame: conn.limit }
+    let notices = sub.start(db,cursor,time)?
+    let frames: Vec<ftll.link.Frame> = [answer(rpc,.Core(.Subscribed))]
+    for notice in notices { frames.push(.Notify(std.bytes.of_str(notice))) }
+    conn.feeds.insert(id.clone(),move sub)
+    move frames
+}
+
+pub fn Connection.follow(mut conn: Connection, db: ftll.store.Db) -> Vec<ftll.link.Frame>
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let frames: Vec<ftll.link.Frame> = []
+    let keys: Vec<ftll.protocol.RequestId> = []
+    for id in conn.feeds.keys_view() { keys.push(id.clone()) }
+    for id in keys {
+        let .Some(sub) = conn.feeds.remove(id) else { continue }
+        for notice in sub.poll(db)? { frames.push(.Notify(std.bytes.of_str(notice))) }
+        conn.feeds.insert(id.clone(),move sub)
+    }
+    move frames
+}

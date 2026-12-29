@@ -1,0 +1,52 @@
+namespace ftll.satellite
+
+pub const HEARTBEAT_NS: u64 = 10000000000
+
+pub fn machine_load(db: ftll.store.Db) -> ftll.protocol.machine.Load needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT count(*),count(DISTINCT thread) FROM runs WHERE status='running'",[])?
+    ftll.protocol.machine.Load {
+        running_runs: std.num.min(rows[0][0].integer()?.to_u64(),std.u32.MAX.to_u64()).to_u32(),
+        running_threads: std.num.min(rows[0][1].integer()?.to_u64(),std.u32.MAX.to_u64()).to_u32(),
+    }
+}
+
+pub fn registration(db: ftll.store.Db, machine: ftll.protocol.MachineId, software: str) -> ftll.protocol.machine.Registration
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let arch = match std.os.host_cpu() { .Aarch64 => "aarch64", .X86_64 => "x86_64" }
+    let os = if std.os.macos() { "macos" } else { "linux" }
+    ftll.protocol.machine.Registration { machine: machine.clone(), log: ftll.protocol.LogId { value: db.log()? },
+        os, arch, software: software.clone(), load: machine_load(db)? }
+}
+
+pub fn satellite_hello(info: ftll.protocol.machine.Registration, auth: Option<str>) -> ftll.protocol.Hello {
+    ftll.protocol.Hello { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Satellite, name: info.machine.value.clone(),
+        machine: .Some(info.machine.clone()), auth: auth.clone(), software: .Some(info.software.clone()),
+        max_frame: std.num.max(ftll.protocol.MAX_FRAME,ftll.protocol.MAX_FRAME_BYTES.to_u32()) }
+}
+
+// Registration is the only outgoing request until the construct accepts.
+// Once accepted, the worker switches the link to readiness-driven writes.
+pub fn register(mut link: ftll.link.Link, stream: ftll.link.Stream, peer: ftll.protocol.Welcome, info: ftll.protocol.machine.Registration)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    if peer.role != .Commander { fail .Protocol("Expected a construct") }
+    let request = ftll.protocol.machine.Request.Register { value: info.clone() }
+    let id = link.request(stream,std.bytes.of_str(std.json.encode(request)),ftll.link.REQUEST_MS)?
+    let frame = link.next_frame(stream)?
+    let .Reply(found,body) = frame else { fail .Protocol("Construct refused registration") }
+    if found != id { fail .Protocol("Unexpected registration reply") }
+    let json = std.text.from_utf8(body) catch { _ => fail .Protocol("Invalid registration reply") }
+    let reply = std.json.decode<ftll.protocol.Reply>(json) catch { _ => fail .Protocol("Invalid registration reply") }
+    if !(reply is .Core(.Accepted)) { fail .Protocol("Construct did not accept registration") }
+    link.queue_writes()
+}
+
+pub fn heartbeat(load: ftll.protocol.machine.Load, backend: Option<ftll.protocol.machine.BackendHealth>) -> Vec<ftll.link.Frame> {
+    let frames: Vec<ftll.link.Frame> = []
+    let notice = ftll.protocol.machine.UplinkNotice.Load { value: load }
+    frames.push(.Notify(std.bytes.of_str(std.json.encode(notice))))
+    if backend is .Some(health) {
+        let status = ftll.protocol.machine.UplinkNotice.Backend { value: health.clone() }
+        frames.push(.Notify(std.bytes.of_str(std.json.encode(status))))
+    }
+    move frames
+}
