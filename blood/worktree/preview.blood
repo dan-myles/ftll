@@ -30,7 +30,7 @@ priv fn outgoing(raw: str) -> Vec<ftll.protocol.OutgoingCommit> {
     commits
 }
 
-pub fn preview(dir: str) -> ftll.protocol.PushPreview needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn preview(dir: str) -> ftll.protocol.PushPreview needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let state = status(dir, false, 0)
     let .Some(source) = state.branch else { fail .Invalid }
     let .Some(name) = state.remote else { fail .Invalid }

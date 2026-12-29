@@ -8,12 +8,12 @@ pub enum Error {
 }
 
 priv fn git(dir: str, args: [str], seconds: u64, extra: [str]) -> str
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     execute(dir, args, seconds, extra, ftll.protocol.DIFF_MAX_BYTES, false)?
 }
 
 priv fn execute(dir: str, args: [str], seconds: u64, extra: [str], cap: u64, allow_missing: bool) -> str
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     run_git(command(dir, args, seconds, extra)?, cap, allow_missing)?
 }
 
@@ -41,8 +41,8 @@ priv fn command(dir: str, args: [str], seconds: u64, extra: [str]) -> std.sys.Co
 }
 
 priv fn run_git(cmd: std.sys.Command, cap: u64, allow_missing: bool) -> str
-    needs { std.sys.Process } fails { Error, std.sys.IoError } {
-    let out = std.sys.run_bytes(cmd, cap)?
+    needs { std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
+    let out = pinned_run(cmd, cap)?
     if out.timed_out { fail .Timeout }
     if out.truncated { fail .TooLarge }
     if allow_missing && out.status == (.Code { code: 1 }) && out.stderr.is_empty() { return "" }
@@ -56,12 +56,12 @@ priv fn run_git(cmd: std.sys.Command, cap: u64, allow_missing: bool) -> str
     std.text.from_utf8_lossy(out.stdout)
 }
 
-priv fn read(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn read(dir: str, args: [str]) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     git(dir, args, 20, [])?
 }
 
 pub fn validate_workspace(project: str, workspace: str)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     if std.sys.Fs.resolve(workspace)? != workspace { fail .Invalid }
     let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
     let owner = std.sys.Fs.resolve(read(project, args)?.trim())?
@@ -69,24 +69,24 @@ pub fn validate_workspace(project: str, workspace: str)
     if actual != owner { fail .Invalid }
 }
 
-priv fn check_branch(dir: str, branch: str) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn check_branch(dir: str, branch: str) needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     if branch.is_empty() || branch.starts_with("-") || branch.len() > 200 { fail .Invalid }
     let _ = read(dir, ["check-ref-format", "--branch", branch.clone()])?
 }
 
-pub fn revision(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn revision(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     read(dir, ["rev-parse", "--verify", "--quiet", "--end-of-options", spec.clone()])?.trim()
 }
 
-pub fn status_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn status_records(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     read(dir, ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal"])?
 }
 
-pub fn branch_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn branch_records(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     read(dir, ["for-each-ref", "--format=%(refname)%00%(HEAD)%00%(worktreepath)%00%(upstream:short)%00%(committerdate:unix)",
         "--sort=-committerdate", "refs/heads", "refs/remotes"])?
 }
 
-pub fn worktree_records(dir: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn worktree_records(dir: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     read(dir, ["worktree", "list", "--porcelain", "-z"])?
 }

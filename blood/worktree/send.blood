@@ -3,7 +3,7 @@ namespace ftll.worktree
 // Feed a bounded revision list without an argv limit or two competing pipe buffers.
 // Only the fixed redirection is shell syntax. Git receives every argument verbatim.
 priv fn git_input(dir: str, args: [str], input: str) -> str
-    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     let temp = std.r#test.TempDir.with_prefix("ftll-revisions")?
     defer temp.close_quiet()
     let file = "${temp.path()}/input"
@@ -18,7 +18,7 @@ priv fn git_input(dir: str, args: [str], input: str) -> str
 
 // The caller owns the repository lock and supplies an unused name in private staging.
 pub fn send_bundle(dir: str, branch: str, exclude: [str], staged: str) -> (str, bool)
-    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     if !ftll.protocol.branch_ok(branch) || !staged.starts_with("/") || std.sys.Fs.exists(staged)? { fail .Invalid }
     let local = "refs/heads/$branch"
     let commit = revision(dir, local)?

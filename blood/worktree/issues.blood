@@ -44,7 +44,7 @@ priv fn issue_row(item: Issue) -> ftll.protocol.IssuesRow {
 }
 
 pub fn GitLab.issues(repo: GitLab, filter: ftll.protocol.IssuesFilter, query: str, limit: u32) -> Vec<ftll.protocol.IssuesRow>
-    needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     if query.len() > ftll.protocol.MAX_PULL_QUERY { fail .Invalid }
     let scope = match filter {
         .Closed => "state=closed&scope=all", .Created => "state=opened&scope=created_by_me",
@@ -61,7 +61,7 @@ pub fn GitLab.issues(repo: GitLab, filter: ftll.protocol.IssuesFilter, query: st
     rows
 }
 
-pub fn GitLab.issue(repo: GitLab, number: u64) -> ftll.protocol.IssuesView needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+pub fn GitLab.issue(repo: GitLab, number: u64) -> ftll.protocol.IssuesView needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     if number == 0 { fail .Invalid }
     let path = "/issues/$number"
     let item = std.json.decode<Issue>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
@@ -80,7 +80,7 @@ pub fn GitLab.issue(repo: GitLab, number: u64) -> ftll.protocol.IssuesView needs
 }
 
 pub fn GitLab.issue_act(repo: GitLab, number: u64, act: ftll.protocol.IssuesAct)
-    needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     if number == 0 { fail .Invalid }
     let path = "/issues/$number"
     if act.invalid().is_some() { fail .Invalid }

@@ -25,7 +25,7 @@ priv fn tag(request: ftll.protocol.RequestId) -> str {
 }
 
 priv fn listed(project: str, path: str) -> ftll.protocol.WorktreeInfo
-    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     validate_workspace(project, path)?
     for item in worktrees(project, .None)? {
         if !item.main && item.path == path { return item.clone() }
@@ -88,7 +88,7 @@ pub fn create_worktree(project: str, parent: str, options: WorktreeRequest) -> f
 }
 
 pub fn remove_worktree(project: str, path: str, force: bool)
-    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     let _ = listed(project, path)?
     let args: Vec<str> = ["worktree", "remove"]
     if force { args.push("--force") }

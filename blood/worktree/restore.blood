@@ -1,7 +1,7 @@
 namespace ftll.worktree
 
 priv fn changes(dir: str, from_tree: str, to_tree: str) -> Vec<ftll.protocol.RestoreFile>
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     check_oid(from_tree)?
     check_oid(to_tree)?
     let raw = execute(dir, ["diff", "--name-status", "--no-renames", "-z", from_tree.clone(), to_tree.clone(), "--"],

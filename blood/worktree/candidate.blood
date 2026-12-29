@@ -11,7 +11,7 @@ pub linear struct Candidate {
 }
 
 pub fn candidate(project: str, head: str, trusted: bool) -> Candidate
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     if !trusted || head.len() != 40 { fail .Invalid }
     check_oid(head)?
     let root = std.r#test.TempDir.with_prefix("ftll-autopilot-")?
@@ -27,7 +27,7 @@ pub fn candidate(project: str, head: str, trusted: bool) -> Candidate
 pub fn Candidate.path(c: Candidate) -> str { c.dir.clone() }
 
 pub fn Candidate.discard(move c: Candidate, drop_ref: bool)
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     let Candidate { project, head, root, dir, .. } = move c
     defer root.close_quiet()
     let _ = git(project, ["-c", "core.hooksPath=/dev/null", "worktree", "remove", "--force", "--", dir], 60, [])?
@@ -47,20 +47,22 @@ pub fn checks(config: ftll.protocol.RepoConfig) -> Vec<ftll.protocol.RepoScript>
     selected
 }
 
-priv fn unchanged(c: Candidate) -> bool needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn unchanged(c: Candidate) -> bool needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     revision(c.dir, "HEAD")? == c.head &&
         execute(c.dir, ["status", "--porcelain", "--untracked-files=normal"], 20, [], 1024, false)?.is_empty()
 }
 
 pub fn Candidate.start(c: Candidate, script: ftll.protocol.RepoScript, trusted: bool) -> std.sys.IoChild
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     if !trusted || script.command.contains("\0") || script.command.len() > ftll.protocol.MAX_SCRIPT_COMMAND ||
         script.command.trim().is_empty() || !unchanged(c)? { fail .Invalid }
     let now = std.perf.now_ns()
     if now >= c.deadline { fail .Timeout }
     let cmd = std.sys.command("sh")
     cmd.args = ["-c", script.command.clone()]
-    cmd.cwd = c.dir.clone()
+    let pinned = pin_cwd(c.dir) catch { _ => fail .Invalid }
+    defer pinned.close_quiet()
+    cmd.cwd = pinned_path(pinned) catch { _ => fail .Invalid }
     let path = std.sys.Env.var("PATH") ?? ""
     cmd.env = .Some(["PATH=$path", "HOME=${c.root.path()}", "CI=true", "GIT_TERMINAL_PROMPT=0"])
     cmd.timeout_ns = c.deadline - now
@@ -72,7 +74,7 @@ pub fn Candidate.start(c: Candidate, script: ftll.protocol.RepoScript, trusted: 
 // Always abort the handle after polling, including on cancellation, so children
 // left behind by a completed shell are reaped with its group.
 pub fn Candidate.poll(c: Candidate, mut child: std.sys.IoChild, trusted: bool) -> Option<bool>
-    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     if !trusted { fail .Invalid }
     let now = std.perf.now_ns()
     if now >= c.deadline { fail .Timeout }

@@ -11,7 +11,7 @@ pub struct TurnTrees {
     ended: bool,
 }
 
-priv fn parent_or_empty(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn parent_or_empty(dir: str, spec: str) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let found: Option<str> = try revision(dir, spec)
     if found is .Some(id) { return id.clone() }
     read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim()

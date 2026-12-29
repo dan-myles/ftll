@@ -30,7 +30,7 @@ priv fn dry_run(dir: str, plan: Plan, skip: bool, branch: str, previous: str, ca
 }
 
 priv fn origin_key(dir: str) -> Option<ftll.protocol.RepoKey>
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let saved = execute(dir, ["config", "--get", "remote.origin.url"], 20, [], 1048576, true)?.trim()
     if saved.is_empty() { return .None }
     let .Some(key) = ftll.protocol.RepoKey.remote(saved) else { fail .Invalid }
@@ -68,7 +68,7 @@ pub fn prepare_publication(dir: str, project: ftll.protocol.ProjectId, thread: O
 
 // Call under the repository lock, before handing the checkout to the bundle sender.
 pub fn register_origin(dir: str, publication: Publication, repo: ftll.protocol.RepoKey)
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     if repo.parts()[0] != "github.com" || publication.origin != origin_key(dir)? { fail .Invalid }
     if publication.origin.is_none() {
         let _ = read(dir, ["remote", "add", "origin", "https://${repo.as_str()}.git"])?

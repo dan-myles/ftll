@@ -1,14 +1,14 @@
 namespace ftll.worktree
 
 priv fn attempted(scratch: Candidate, script: ftll.protocol.RepoScript) -> bool
-    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     let child = scratch.start(script, false)?
     std.sys.IoChild.abort(move child)
     true
 }
 
 test "candidate checks require trust and reject a modified checkout" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("ftll-checks")?
         defer temp.close_quiet()
         let dir = temp.path()

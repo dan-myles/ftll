@@ -6,7 +6,7 @@ priv fn millis(text: str) -> i64 {
     seconds * 1000
 }
 
-priv fn tracking(mut refs: Vec<ftll.protocol.GitRef>, dir: str) needs { std.sys.Env, std.sys.Process } {
+priv fn tracking(mut refs: Vec<ftll.protocol.GitRef>, dir: str) needs { std.sys.Env, std.sys.Process, std.os.Libc } {
     let args: Vec<str> = ["for-each-ref", "--format=%(refname)%00%(upstream)%00%(upstream:track,nobracket)", "--"]
     for item in refs {
         if item.upstream.is_some() { args.push("refs/heads/${item.name}") }
@@ -33,7 +33,7 @@ priv fn tracking(mut refs: Vec<ftll.protocol.GitRef>, dir: str) needs { std.sys.
 }
 
 pub fn refs(dir: str, query: str, limit: u32) -> (Vec<ftll.protocol.GitRef>, bool)
-    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     let rows = branch_records(dir)?.lines()
     let base = base_branch(dir) ?? ""
     let start = base.find("/") ?? base.len()

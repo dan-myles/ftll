@@ -3,7 +3,7 @@ namespace ftll.worktree
 @derive(Copy, Eq)
 pub enum ForgeError { Invalid, Missing, Timeout, RateLimited, Failed, TooLarge, Unsupported }
 
-priv fn cli(bin: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+priv fn cli(bin: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     let cmd = std.sys.command(bin)
     cmd.cwd = dir.clone()
     cmd.timeout_ns = 45000000000
@@ -21,7 +21,7 @@ priv fn cli(bin: str, dir: str, args: Vec<str>) -> str needs { std.sys.Process, 
         if arg.contains("\0") { fail .Invalid }
         cmd.args.push(arg.clone())
     }
-    let out = std.sys.run_bytes(cmd, 8388608) catch {
+    let out = pinned_run(cmd, 8388608) catch {
         std.sys.IoError { kind: .NotFound, .. } | std.sys.IoError { kind: .Denied, .. } => fail .Missing,
         _ => fail .Failed,
     }
@@ -82,7 +82,7 @@ pub struct GitLab {
     priv project: str,
 }
 
-pub fn gitlab(dir: str) -> GitLab needs { std.sys.Process, std.sys.Env } fails { ForgeError, Error, std.sys.IoError } {
+pub fn gitlab(dir: str) -> GitLab needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError, Error, std.sys.IoError } {
     let host = std.sys.Env.var("FTLL_GITLAB_HOST") ?? "gitlab.com"
     if host.is_empty() || host.starts_with("-") { fail ForgeError.Invalid }
     let tracking = (read(dir, ["rev-parse", "--abbrev-ref", "@{upstream}"]) ?? "").trim()
@@ -92,7 +92,7 @@ pub fn gitlab(dir: str) -> GitLab needs { std.sys.Process, std.sys.Env } fails {
     GitLab { bin: std.sys.Env.var("FTLL_GLAB") ?? "glab", dir: dir.clone(), host, project }
 }
 
-priv fn api(repo: GitLab, suffix: str, method: str, fields: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+priv fn api(repo: GitLab, suffix: str, method: str, fields: [str]) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     let path = "projects/${encode_query(repo.project)}$suffix"
     let args: Vec<str> = ["api", "--hostname", repo.host.clone(), "--method", method.clone(), path]
     for field in fields {
@@ -103,7 +103,7 @@ priv fn api(repo: GitLab, suffix: str, method: str, fields: [str]) -> str needs 
     cli(repo.bin, repo.dir, args)?
 }
 
-pub fn gh_view(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env } fails { ForgeError } {
+pub fn gh_view(dir: str, number: u64) -> str needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { ForgeError } {
     if number == 0 { fail .Invalid }
     let fields = "number,url,title,state,updatedAt,closedAt,isDraft,headRefName,baseRefName,headRefOid,reviewDecision,reviewRequests,statusCheckRollup,reviews,comments,author,body,isCrossRepository,additions,deletions,changedFiles"
     cli(std.sys.Env.var("FTLL_GH") ?? "gh", dir, ["pr", "view", "$number", "--json", fields])?

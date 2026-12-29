@@ -43,12 +43,12 @@ priv fn check_oid(id: str) fails { Error } {
     }
 }
 
-pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn diff(dir: str, before: str, after: str) -> str needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     compare_trees(dir, before, after, ftll.protocol.DIFF_MAX_BYTES, "")?
 }
 
 priv fn compare_trees(dir: str, before: str, after: str, cap: u64, folder: str) -> str
-    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     check_oid(before)?
     check_oid(after)?
     execute(dir, ["-c", "diff.suppressBlankEmpty=false", "diff", "--find-renames", "--no-color",
@@ -56,12 +56,12 @@ priv fn compare_trees(dir: str, before: str, after: str, cap: u64, folder: str) 
         before.clone(), after.clone(), "--"], 20, [], cap, false)?
 }
 
-pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn commit_all(dir: str, subject: str, body: str) -> str needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     commit(dir, subject, body, .None)?
 }
 
 pub fn commit(dir: str, subject: str, body: str, selection: Option<Vec<str>>) -> str
-    needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     if subject.trim().is_empty() || subject.len() > ftll.protocol.MAX_SUBJECT || body.len() > ftll.protocol.MAX_BODY ||
         subject.contains("\0") || body.contains("\0") || subject.contains("\n") { fail .Invalid }
     let args: Vec<str> = ["commit", "--quiet", "-m", subject.trim()]
@@ -94,7 +94,7 @@ priv fn validate_paths(paths: [str]) fails { Error } {
     }
 }
 
-pub fn restore_tracked(dir: str, tree: str, paths: [str]) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn restore_tracked(dir: str, tree: str, paths: [str]) needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     check_oid(tree)?
     validate_paths(paths)?
     let args: Vec<str> = ["restore", "--source=$tree", "--worktree", "--"]
@@ -102,7 +102,7 @@ pub fn restore_tracked(dir: str, tree: str, paths: [str]) needs { std.sys.Env, s
     let _ = git(dir, args, 60, ["GIT_LITERAL_PATHSPECS=1"])?
 }
 
-pub fn create_branch(dir: str, name: str, stay: bool) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn create_branch(dir: str, name: str, stay: bool) needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     check_branch(dir, name)?
     let args = if stay { ["branch", "--", name.clone()] } else { ["switch", "-c", name.clone()] }
     let _ = git(dir, args, 60, [])?

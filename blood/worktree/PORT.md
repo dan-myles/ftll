@@ -1,11 +1,11 @@
 # Git services
 
-Run on blocking workers with a trusted repository directory. A path comparison before launching Git cannot pin its working directory. Do not accept arbitrary client working directories. Satellite core: own workspace locks, resolve projects, persist approvals and call authorize before combined actions.
+Run on blocking workers with a trusted repository directory. Pass canonical absolute paths only. Each process pins its working directory through spawn. Keep project identity stable across multi-command operations. Satellite core: own workspace locks, resolve projects, persist approvals and call authorize before combined actions.
 
 | Rust satellite source | Blood and remaining work |
 | --- | --- |
 | git/mod.rs | run.blood and status.blood expose repository operations. Satellite core: dispatch and subscriptions. |
-| git/run.rs | run.blood launches Git with bounded output and deadlines. Missing descriptor-pinned cwd. |
+| git/run.rs | run.blood launches Git with bounded output and deadlines. cwd.blood walks without symlinks and launches from the held inode on macOS or descriptor on Linux. |
 | git/ops.rs | status.blood, refs.blood, history.blood and changes.blood provide status, refs, commits, branch creation and switching, worktrees and tree diffs. comparison.blood compares branches, commits, turns and working trees, including grouped paths. Satellite core: supply checkpoint sets and store returned diff blobs. |
 | git/parse.rs | status.blood, refs.blood, diff.blood and history.blood parse Git output. |
 | git/checkpoint.rs | changes.blood captures a private index and history.blood pins a tree. Satellite core: checkpoints by event and run. |

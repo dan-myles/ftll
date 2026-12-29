@@ -1,6 +1,6 @@
 namespace ftll.worktree
 
-priv fn prepare(dir: str, paths: [str]) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn prepare(dir: str, paths: [str]) needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     validate_paths(paths)?
     let head: Option<str> = try revision(dir, "HEAD")
     let base = if head is .Some(id) { id.clone() } else { read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim() }
@@ -27,7 +27,7 @@ priv fn prepare(dir: str, paths: [str]) needs { std.sys.Process, std.sys.Env } f
 }
 
 pub fn selected_tree(dir: str, now: str, before: str, paths: [str]) -> str
-    needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     validate_paths(paths)?
     check_oid(now)?
     check_oid(before)?

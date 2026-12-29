@@ -11,7 +11,7 @@ priv fn github(url: str) -> bool {
 }
 
 // Check saved and expanded URLs before choosing the Construct route.
-pub fn upstream(dir: str, managed: bool) -> bool needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn upstream(dir: str, managed: bool) -> bool needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     let origins: Vec<str> = []
     let other = false
     for line in read(dir, ["remote", "-v"])?.lines() {
@@ -35,7 +35,7 @@ pub fn upstream(dir: str, managed: bool) -> bool needs { std.sys.Env, std.sys.Pr
     true
 }
 
-pub fn heads(dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn heads(dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     if !std.sys.Fs.exists("$dir/.git")? { return [] }
     let raw = git(dir, ["for-each-ref", "--format=%(objectname)", "refs/heads", "refs/remotes/origin", "refs/tags"], 600, [])?
     let seen = Set.new<str>()
@@ -49,7 +49,7 @@ pub fn heads(dir: str) -> Vec<str> needs { std.sys.Env, std.sys.Process, std.sys
 
 // For first checkout the caller supplies a private staging directory beside the destination.
 pub fn apply_bundle(dir: str, key: ftll.protocol.RepoKey, url: str, blob_path: Option<str>,
-    branch: Option<str>, fresh: bool) needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    branch: Option<str>, fresh: bool) needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     if ftll.protocol.RepoKey.remote(url) != .Some(key.clone()) || url != url.trim() { fail .Invalid }
     if fresh {
         if blob_path.is_none() { fail .Invalid }
@@ -75,7 +75,7 @@ pub fn apply_bundle(dir: str, key: ftll.protocol.RepoKey, url: str, blob_path: O
     }
 }
 
-pub fn removable(dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn removable(dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { Error, std.sys.IoError } {
     if !read(dir, ["status", "--porcelain=v2", "-z", "--untracked-files=normal"])?.is_empty() { return .None }
     let branch = (read(dir, ["symbolic-ref", "--quiet", "--short", "HEAD"]) ?? "").trim()
     if branch.is_empty() { return .None }
@@ -87,7 +87,7 @@ pub fn removable(dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process }
     .None
 }
 
-pub fn initialize(dir: str, origin: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+pub fn initialize(dir: str, origin: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     if origin is .Some(url) && (url.trim() != url || ftll.protocol.RepoKey.remote(url).is_none()) { fail .Invalid }
     if !std.sys.Fs.exists("$dir/.git")? { let _ = git(dir, ["init", "--quiet"], 60, [])? }
     if origin is .Some(url) {
@@ -98,7 +98,7 @@ pub fn initialize(dir: str, origin: Option<str>) needs { std.sys.Process, std.sy
 
 // For a Construct fetch the caller supplies the fetched tip after updating tracking refs.
 pub fn pull(dir: str, managed: bool, fetched: Option<str>) -> ftll.protocol.Pulled
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let state = status(dir, false, 0)
     let .Some(branch) = state.branch else { fail .Invalid }
     if state.upstream.is_none() { fail .Invalid }

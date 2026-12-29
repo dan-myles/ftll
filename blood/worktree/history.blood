@@ -1,7 +1,7 @@
 namespace ftll.worktree
 
 pub fn commits(dir: str, limit: u32) -> Vec<ftll.protocol.Commit>
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let resolved: Option<str> = try revision(dir, "HEAD^{commit}")
     let .Some(head) = resolved else { return [] }
     let range = head.clone()
@@ -23,7 +23,7 @@ pub fn commits(dir: str, limit: u32) -> Vec<ftll.protocol.Commit>
 }
 
 pub fn checkpoint(dir: str, thread: ftll.protocol.ThreadId, seq: u64, tree: str)
-    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     check_oid(tree)?
     let name = std.bytes.Bytes.new()
     for c in thread.value.chars() {
@@ -34,7 +34,7 @@ pub fn checkpoint(dir: str, thread: ftll.protocol.ThreadId, seq: u64, tree: str)
     let _ = git(dir, ["update-ref", "refs/ftll/checkpoints/$id/$seq", tree.clone()], 60, [])?
 }
 
-pub fn switch_branch(dir: str, name: str) needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+pub fn switch_branch(dir: str, name: str) needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     check_branch(dir, name)?
     let rows = branch_records(dir)?.lines()
     let local = name.clone()

@@ -14,7 +14,7 @@ pub struct Plan {
     priv configured: Vec<str> = [],
 }
 
-priv fn configs(dir: str) -> Map<str, Config> needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+priv fn configs(dir: str) -> Map<str, Config> needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { Error, std.sys.IoError } {
     let raw = execute(dir, ["config", "--null", "--get-regexp", r"^hook\..*\.(command|event|enabled)$"], 20, [], 1048576, true)?
     let result = Map.new<str, Config>()
     for row in raw.split("\0") {

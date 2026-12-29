@@ -1,7 +1,7 @@
 namespace ftll.worktree
 
 test "reject a worktree swapped for a symlink before running Git" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("swap")?
         defer temp.close_quiet()
         let root = temp.path()
@@ -28,7 +28,7 @@ test "restore uses distinct project paths and an object id" {
 
 
 test "literal selection leaves unrelated staged changes alone" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("selection")?
         defer temp.close_quiet()
         let dir = temp.path()
@@ -48,7 +48,7 @@ test "literal selection leaves unrelated staged changes alone" {
 }
 
 test "a push URL cannot redirect a GitHub origin" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc } {
         let temp = std.r#test.TempDir.with_prefix("origin")?
         defer temp.close_quiet()
         let dir = temp.path()
@@ -106,5 +106,27 @@ test "worktree retries reuse only their own branch and removal protects dirty wo
         std.sys.Fs.remove("${first.path}/untracked")?
         remove_worktree(dir, first.path, false)?
         assert !std.sys.Fs.exists(first.path)?
+    }
+}
+
+test "a directory swapped after pinning cannot redirect a Git process" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.with_prefix("pinned")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let path = "$base/project"
+        std.sys.Fs.make_dir_all("$path/tree")?
+        std.sys.Fs.make_dir_all("$base/other/tree")?
+        let _ = read("$path/tree", ["init", "-b", "original"])?
+        let _ = read("$base/other/tree", ["init", "-b", "outside"])?
+        let pinned = pin_cwd("$path/tree")?
+        defer pinned.close_quiet()
+        std.sys.Fs.rename(path, "$base/moved")?
+        std.sys.Fs.symlink("$base/other", path)?
+        let bad: Option<str> = try read("$path/tree", ["symbolic-ref", "--short", "HEAD"])
+        assert bad.is_none()
+        let cmd = command(pinned_path(pinned)?, ["symbolic-ref", "--short", "HEAD"], 20, [])?
+        let out = std.sys.run_bytes(cmd, 1024)?
+        assert std.text.from_utf8_lossy(out.stdout).trim() == "original"
     }
 }

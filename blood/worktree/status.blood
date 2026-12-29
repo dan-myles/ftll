@@ -6,7 +6,7 @@ priv fn count(s: str) -> u32 {
     n.to_u32()
 }
 
-priv fn base_branch(dir: str) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+priv fn base_branch(dir: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.os.Libc } {
     let symbolic = read(dir, ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"]) ?? ""
     if !symbolic.trim().is_empty() { return .Some(symbolic.trim()) }
     let out = read(dir, ["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin/main",
@@ -18,7 +18,7 @@ priv fn base_branch(dir: str) -> Option<str> needs { std.sys.Process, std.sys.En
     .None
 }
 
-priv fn remote(dir: str, upstream: Option<str>) -> Option<str> needs { std.sys.Env, std.sys.Process } {
+priv fn remote(dir: str, upstream: Option<str>) -> Option<str> needs { std.sys.Env, std.sys.Process, std.os.Libc } {
     let names = (read(dir, ["remote"]) ?? "").lines()
     let full = upstream ?? ""
     let best = ""
@@ -31,7 +31,7 @@ priv fn remote(dir: str, upstream: Option<str>) -> Option<str> needs { std.sys.E
     .None
 }
 
-pub fn status(dir: str, worktree: bool, at: i64) -> ftll.protocol.GitStatus needs { std.sys.Process, std.sys.Env } {
+pub fn status(dir: str, worktree: bool, at: i64) -> ftll.protocol.GitStatus needs { std.sys.Process, std.sys.Env, std.os.Libc } {
     let s = ftll.protocol.GitStatus { workspace: dir.clone(), worktree, at, repo: false,
         ahead: 0, behind: 0, staged: 0, unstaged: 0, untracked: 0, conflicted: 0 }
     let records: Option<str> = try status_records(dir)
@@ -73,7 +73,7 @@ pub fn status(dir: str, worktree: bool, at: i64) -> ftll.protocol.GitStatus need
 }
 
 pub fn worktrees(dir: str, ours: Option<str>) -> Vec<ftll.protocol.WorktreeInfo>
-    needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError } {
     let result: Vec<ftll.protocol.WorktreeInfo> = []
     let home = ours ?? ""
     let main = true

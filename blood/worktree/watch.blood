@@ -9,7 +9,7 @@ pub linear struct Monitor {
 }
 
 pub fn monitor(dir: str, worktree: bool) -> Monitor
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { std.sys.IoError, Error } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError, Error } {
     let paths = read(dir, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])?.lines()
     if paths.len() < 2 { fail .Invalid }
     let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
@@ -44,12 +44,12 @@ pub fn Monitor.close(move m: Monitor) needs { std.sys.Fs } {
 }
 
 priv fn sampled_status(dir: str, worktree: bool, move env: std.sys.EnvMap) -> ftll.protocol.GitStatus
-    needs { std.sys.Process, std.sys.Clock } {
+    needs { std.sys.Process, std.sys.Clock, std.os.Libc } {
     provide { std.sys.Env.Fixed(move env) } { status(dir, worktree, std.time.wall_ns() / 1000000) }
 }
 
 pub fn status_worker(dir: str, worktree: bool) -> std.sys.Thread<ftll.protocol.GitStatus>
-    needs { std.sys.Threads, std.sys.Env, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Threads, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
     match std.sys.Thread.spawn((dir.clone(), worktree, std.sys.Env.snapshot()), { move input =>
         let (path, linked, env) = move input
         sampled_status(path, linked, move env)
