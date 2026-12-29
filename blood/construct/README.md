@@ -80,3 +80,17 @@ The returned bytes contain a Reply. Use `defer bytes.zeroize()` for sensitive
 replies. The worker owns any additional decoded copies. The broker never
 writes these requests to the outbox or retries them on a replacement link.
 A timeout does not establish whether a satellite applied the command.
+
+Register incoming satellite request tags in `Subject.uplinks`. The listener
+sends `Work.Uplink { machine, generation, caller, tag, json }` after
+registration. Use this machine and caller for authorization. The local token
+authenticates Caller.Owner. A paired satellite has Caller.Device and its
+registration must match the device name. Each request tag has one owner.
+
+Return an encoded reply or raise Rejected. For `config.blob`, authorize the
+requested digest against a loadout and return its full path as a plain
+string. The broker verifies it against its own blob store and sends the lane
+ticket. No file path is sent to the satellite. Subscribe to `config.applied`
+for configuration notices and `machine.ready` to send a full snapshot after
+registration. Multiple subjects can register `machine.ready`. Both hooks
+return an empty string.

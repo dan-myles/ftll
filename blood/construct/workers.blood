@@ -22,6 +22,8 @@ priv struct Task {
     stamp: u64
     subject: str
     work: Work
+    notice: bool = false
+    blob: Option<ftll.protocol.BlobId> = .None
 }
 
 priv struct Done {
@@ -29,6 +31,8 @@ priv struct Done {
     id: u64
     stamp: u64
     frame: ftll.link.Frame
+    notice: bool
+    blob: Option<ftll.protocol.BlobId>
 }
 
 priv fn handler(live: Live, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
@@ -40,7 +44,7 @@ priv fn handler(live: Live, jobs: std.sync.Channel<Task>, results: std.sync.Chan
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
-        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, frame }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, blob: task.blob.clone(), frame }
         if results.send(move done) is .Err(_) { return }
         wake.wake()
     }
@@ -129,62 +133,79 @@ priv fn drive(live: Live, mut host: ftll.link.Host, mut socket: std.os.Fd, bridg
             if input is .Frame(.Cancel(id)) { let _ = pending.remove((slot, id)) }
             if input is .Frame(.Request(id, timeout, bytes)) {
                 if pending.contains((slot, id)) { disconnect_peer(mut host, mut transport, slot); continue }
-                if state.sessions.get_view(slot) is .Some(session) && !session.satellite {
+                if state.sessions.get_view(slot) is .Some(session) && (!session.satellite || session.feed.is_some()) {
                     if session.caller is .Device { id: device, .. } && db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(device.clone())])? == 0 {
                         disconnect_peer(mut host, mut transport, slot)
                         continue
                     }
                     stamp += 1
-                    let task = task_for(listener, session, id, stamp, bytes) catch {
+                    let task = try {
+                        if session.feed is .Some(feed) {
+                            if state.feeds.links.lookup(feed.machine) != .Some(feed.cursor.generation) {
+                                disconnect_peer(mut host, mut transport, slot)
+                                continue
+                            }
+                            incoming(listener.subjects, session, feed, id, stamp, bytes)?
+                        } else { task_for(listener, session, id, stamp, bytes)? }
+                    } catch {
                         Rejected { code, message } => { send_peer(mut host, mut transport, slot, error_frame(id, code, message)); continue }
                     }
                     if task.is_some() {
                         let .Some(job) = move task else { continue }
-                        let account = match session.caller {
-                            .Owner => "owner"
-                            .Device { id: device, .. } => "device:$device"
-                        }
-                        let used: u64 = 0
-                        for key in charges.keys_view() {
-                            if charges.get_view(key) is .Some(value) && value == account { used += 1 }
-                        }
-                        if used >= DEVICE_LIMIT || charges.len() >= HANDLER_LIMIT {
-                            erase_task(move job)
+                        if submit(jobs, mut charges, account_of(session), move job) {
+                            pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
+                        } else {
                             send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Too many requests in flight. Try again later."))
-                            continue
-                        }
-                        charges.insert(stamp, account)
-                        pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
-                        let submitted = jobs.try_send(move job)
-                        if submitted is .Err(_) {
-                            match move submitted {
-                                .Err(.Full { item } | .Closed { item }) => erase_task(move item)
-                                _ => ()
-                            }
-                            let _ = charges.remove(stamp)
-                            let _ = pending.remove((slot, id))
-                            send_peer(mut host, mut transport, slot, error_frame(id, "internal", "Request queue full. Try again later."))
                         }
                         continue
                     }
                 }
             }
+            if input is .Frame(.Notify(bytes)) && state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) {
+                if state.feeds.links.lookup(feed.machine) != .Some(feed.cursor.generation) || !still_active(db, state, slot) {
+                    disconnect_peer(mut host, mut transport, slot)
+                    continue
+                }
+                if (try std.json.decode_bytes<ftll.protocol.machine.UplinkNotice>(bytes)) is .Ok(notice) && notice is .ConfigApplied { .. } {
+                    if !notify_workers(listener.subjects, session, feed, "config.applied", std.json.encode(notice), jobs, mut charges, mut stamp) {
+                        disconnect_peer(mut host, mut transport, slot)
+                    }
+                    continue
+                }
+            }
+            let registering = input is .Frame(.Request(_, _, _)) && state.sessions.get_view(slot) is .Some(before) && before.satellite && before.feed.is_none()
             let result = turn(mut state, slot, input, listener, db)?
             deliver(mut host, mut transport, slot, result, welcome)
+            if registering && state.sessions.get_view(slot) is .Some(session) && session.feed is .Some(feed) {
+                if !notify_workers(listener.subjects, session, feed, "machine.ready", "{}", jobs, mut charges, mut stamp) {
+                    disconnect_peer(mut host, mut transport, slot)
+                }
+            }
         }
         loop {
             let .Ok(done) = results.try_recv() else { break }
             defer erase_input(.Frame(move done.frame))
             let _ = charges.remove(done.stamp)
+            state.fleet = .None
+            state.revision += 1
+            if done.notice { continue }
             let key = (done.slot, done.id)
             let .Some((serial, expires)) = pending.lookup(key) else { continue }
             if serial != done.stamp { continue }
             let _ = pending.remove(key)
-            if std.sys.Clock.now() < expires && state.sessions.contains(done.slot) {
-                send_peer(mut host, mut transport, done.slot, done.frame)
+            if std.sys.Clock.now() >= expires { continue }
+            let .Some(session) = state.sessions.get_view(done.slot) else { continue }
+            if session.caller is .Device { id, .. } && db.integer("SELECT count(*) FROM devices WHERE id=?1 AND status='active'", [.Text(id.clone())])? == 0 {
+                disconnect_peer(mut host, mut transport, done.slot)
+                continue
             }
-            state.fleet = .None
-            state.revision += 1
+            if session.feed is .Some(feed) && state.feeds.links.lookup(feed.machine) != .Some(feed.cursor.generation) { continue }
+            if done.blob is .Some(blob) && done.frame is .Reply(_, path) {
+                let .Some(target) = state.sessions.remove(done.slot) else { continue }
+                let frame = offer_config(mut target, listener.dir, done.id, blob, path)
+                state.sessions.insert(done.slot, move target)
+                send_peer(mut host, mut transport, done.slot, frame)
+            } else { send_peer(mut host, mut transport, done.slot, done.frame) }
         }
         let now = std.sys.Clock.now()
         drive_hubs(mut state, db, listener.dir, now >= refresh)?

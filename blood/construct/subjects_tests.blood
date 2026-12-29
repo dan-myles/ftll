@@ -30,3 +30,16 @@ test "subject commands carry the authenticated device and cannot bypass scopes" 
         assert subjects.dispatch(admin, "b", request)? == "catalog/b/admin"
     }
 }
+
+test "satellite hooks use the registered identity and only readiness fans out" {
+    let subjects = Subjects.new()
+    subjects.register(Subject { name: "one", steps: [], commands: [], uplinks: ["machine.ready", "credential.used"], events: [], jobs: [] })?
+    subjects.register(Subject { name: "two", steps: [], commands: [], uplinks: ["machine.ready"], events: [], jobs: [] })?
+    assert (try subjects.register(Subject { name: "three", steps: [], commands: [], uplinks: ["credential.used"], events: [], jobs: [] })).is_err()
+    let session = Session { slot: 1, caller: .Device { id: "paired", scopes: [] }, name: "display", satellite: true, lanes: ftll.link.Lanes.new(false, ftll.protocol.DEFAULT_WINDOW) }
+    let feed = Feed { machine: "registered", log: "log", cursor: Cursor { generation: 3, seq: 1, at: .None, diverged: false }, subscription: "sub", subscribe: .None }
+    let bytes = std.bytes.of_str(r#"{"uplink":"credential.used","machine":"spoof","caller":"owner"}"#)
+    let .Some(task) = incoming(subjects, session, feed, 1, 1, bytes)? else { fail bad_request() }
+    assert task.subject == "one"
+    assert task.work is .Uplink { machine: "registered", generation: 3, caller: .Device { id: "paired", .. }, .. }
+}

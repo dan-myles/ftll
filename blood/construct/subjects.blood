@@ -4,12 +4,14 @@ pub struct Subject {
     pub name: str
     pub steps: Vec<str>
     pub commands: Vec<str>
+    pub uplinks: Vec<str> = []
     pub events: Vec<str>
     pub jobs: Vec<str>
 }
 
 pub enum Work {
     Command { request: str, device: Option<str>, json: str }
+    Uplink { machine: str, generation: u64, caller: Caller, tag: str, json: str }
     Event { log: str, seq: u64, json: str }
     Job { name: str }
 }
@@ -39,6 +41,12 @@ pub fn Subjects.register(mut subjects: Subjects, move subject: Subject) fails { 
             fail Rejected { code: "bad_request", message: "Invalid or duplicate command $tag" }
         }
     }
+    let incoming: Set<str> = Set.new()
+    for tag in subject.uplinks {
+        if tag.is_empty() || tag == "machine.register" || !incoming.insert(tag.clone()) || (tag != "machine.ready" && uplink_owner(subjects, tag).is_some()) {
+            fail Rejected { code: "bad_request", message: "Invalid or duplicate uplink $tag" }
+        }
+    }
     for entry in subjects.entries {
         if entry.name == subject.name {
             fail Rejected { code: "bad_request", message: "Duplicate subject ${subject.name}" }
@@ -48,6 +56,14 @@ pub fn Subjects.register(mut subjects: Subjects, move subject: Subject) fails { 
         fail Rejected { code: "bad_request", message: "Missing subject name" }
     }
     subjects.entries.push(move subject)
+}
+
+priv fn uplink_owner(subjects: Subjects, tag: str) -> Option<str> {
+    if tag == "machine.ready" { return .None }
+    for entry in subjects.entries {
+        if entry.uplinks.contains(tag) { return .Some(entry.name.clone()) }
+    }
+    .None
 }
 
 pub fn Subjects.owner(subjects: Subjects, tag: str) -> Option<str> {

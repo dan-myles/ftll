@@ -37,7 +37,7 @@ priv fn erase_input(move input: Input) {
 
 priv fn erase_task(move task: Task) {
     match move task.work {
-        .Command { json, .. } => std.text.zeroize(mut json)
+        .Command { json, .. } | .Uplink { json, .. } => std.text.zeroize(mut json)
         _ => ()
     }
 }

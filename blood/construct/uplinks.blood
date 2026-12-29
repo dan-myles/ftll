@@ -1,0 +1,68 @@
+namespace ftll.construct
+
+priv fn uplink_task(session: Session, feed: Feed, move subject: str, tag: str, move json: str, id: u64, stamp: u64, notice: bool) -> Task {
+    let work = Work.Uplink { machine: feed.machine.clone(), generation: feed.cursor.generation, caller: session.caller.clone(), tag: tag.clone(), json }
+    Task { slot: session.slot, id, stamp, subject, work, notice }
+}
+
+priv fn incoming(subjects: Subjects, session: Session, feed: Feed, id: u64, stamp: u64, bytes: Vec<u8>) -> Option<Task> fails { Rejected } {
+    let raw = std.json.Value.parse_bytes(bytes) catch { _ => fail bad_request() }
+    defer wipe_json(move raw)
+    let tag = field(raw, "uplink")?
+    if tag == "config.applied" { fail bad_request() }
+    if tag == "machine.register" { fail Rejected { code: "conflict", message: "this link is already registered" } }
+    let .Some(name) = uplink_owner(subjects, tag) else { return .None }
+    let task = uplink_task(session, feed, move name, tag, raw.encode(), id, stamp, false)
+    if tag == "config.blob" {
+        let .Some(blob) = ftll.protocol.BlobId.parse(field(raw, "blob")?) else { fail bad_request() }
+        task.blob = .Some(move blob)
+    }
+    .Some(move task)
+}
+
+priv fn account_of(session: Session) -> str {
+    match session.caller {
+        .Owner => "owner"
+        .Device { id, .. } => "device:$id"
+    }
+}
+
+priv fn submit(jobs: std.sync.Channel<Task>, mut charges: Map<u64, str>, move account: str, move task: Task) -> bool {
+    let used: u64 = 0
+    for key in charges.keys_view() {
+        if charges.get_view(key) is .Some(value) && value == account { used += 1 }
+    }
+    if used >= DEVICE_LIMIT || charges.len() >= HANDLER_LIMIT {
+        erase_task(move task)
+        return false
+    }
+    let stamp = task.stamp
+    match jobs.try_send(move task) {
+        .Err(.Full { item } | .Closed { item }) => { erase_task(move item); false }
+        .Ok(_) => { charges.insert(stamp, move account); true }
+    }
+}
+
+priv fn notify_workers(subjects: Subjects, session: Session, feed: Feed, tag: str, json: str, jobs: std.sync.Channel<Task>, mut charges: Map<u64, str>, mut stamp: u64) -> bool {
+    for subject in subjects.all() {
+        if !subject.uplinks.contains(tag) { continue }
+        stamp += 1
+        let task = uplink_task(session, feed, subject.name.clone(), tag, json.clone(), 0, stamp, true)
+        if !submit(jobs, mut charges, account_of(session), move task) { return false }
+    }
+    true
+}
+
+priv fn offer_config(mut session: Session, dir: str, id: u64, blob: ftll.protocol.BlobId, reply: Vec<u8>) -> ftll.link.Frame needs { std.sys.Clock, std.sys.Fs } {
+    let store = blobs(dir)
+    let path = store.path(blob)
+    if reply != std.bytes.of_str(path) || !store.has(blob) { return error_frame(id, "not_found", "No such loadout blob") }
+    if session.files.len() >= 32 { return error_frame(id, "conflict", "Too many file transfers") }
+    let .Ok(info) = try std.sys.Fs.lstat(path) else { return error_frame(id, "not_found", "No such loadout blob") }
+    let size = info.len
+    if size > ftll.protocol.MAX_BLOB { return error_frame(id, "bad_request", "Blob too large") }
+    let now = std.sys.Clock.now() / 1000000
+    let ticket = session.lanes.offer(.Blob, .Some(size), now)
+    session.files.push(FileLane { lane: ticket.lane.value, path, size, request: id, digest: std.crypto.Sha256.new(), deadline: now + ftll.protocol.TICKET_TTL_MS })
+    .Reply(id, std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Blob { ticket, size })))
+}
