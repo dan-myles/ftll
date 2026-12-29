@@ -7,6 +7,7 @@ pub struct Origin {
 }
 
 pub enum Op {
+    Transfer(Origin, Transfer)
     Follow(u64, ftll.protocol.PlainRequest)
     Unfollow(u64)
     ListTerminals(Origin)
@@ -23,6 +24,8 @@ pub enum Op {
 }
 
 pub enum Update {
+    Stored(Origin, ftll.protocol.BlobId)
+    Bytes(Origin, Vec<u8>)
     Feed(u64, ftll.protocol.StreamItem)
     FeedStopped(u64, str)
     Screen(str, Vec<u8>)
@@ -52,6 +55,7 @@ priv struct Pending {
 }
 
 priv struct State {
+    jobs: Map<ftll.protocol.RequestId, TransferJob> = Map.new()
     feeds: Map<u64, ftll.protocol.PlainRequest> = Map.new()
     media: Map<Watch, Option<ftll.protocol.SceneUp>> = Map.new()
     shells: Map<ftll.protocol.ThreadId, Pty> = Map.new()
@@ -60,7 +64,7 @@ priv struct State {
     pending: Map<ftll.protocol.RequestId, Pending> = Map.new()
 }
 
-priv enum Purpose { Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
+priv enum Purpose { Transfer(u32), Follow(u64), Media(Watch), Subscribe, Resize, Command(Origin), Terminal(ftll.protocol.ThreadId) }
 
 priv struct Flight {
     id: ftll.protocol.RequestId
@@ -69,6 +73,8 @@ priv struct Flight {
 }
 
 priv struct Session {
+    uploads: Map<u64, Sender> = Map.new()
+    downloads: Map<u64, Receiver> = Map.new()
     media: Map<u64, Media> = Map.new()
     limit: u32
     next: u64 = 1
@@ -90,8 +96,10 @@ priv fn write(stream: ftll.link.Stream, limit: u32, move frame: ftll.link.Frame)
 priv fn issue(mut live: Session, stream: ftll.link.Stream, id: ftll.protocol.RequestId, move purpose: Purpose, move body: Vec<u8>) needs { std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     let key = live.next
     live.next += 1
-    let deadline = std.sys.Clock.now() + ftll.link.REQUEST_MS.to_u64() * 1000000
-    write(stream, live.limit, .Request(key, ftll.link.REQUEST_MS, move body))?
+    let ms = ftll.link.REQUEST_MS
+    if purpose is .Transfer(extra) { ms += extra }
+    let deadline = std.sys.Clock.now() + ms.to_u64() * 1000000
+    write(stream, live.limit, .Request(key, ms, move body))?
     live.flights.insert(key, Flight { id: id.clone(), deadline, purpose: move purpose })
 }
 
@@ -142,6 +150,9 @@ priv fn resume(mut state: State, mut live: Session, stream: ftll.link.Stream, we
     for watch in state.media.keys_view() { watch_media(mut live, stream, watch)? }
     for thread in state.shells.keys_view() {
         if state.shells.get_view(thread) is .Some(pty) { attach(mut live, stream, thread, pty)? }
+    }
+    for id in state.jobs.keys_view() {
+        if state.jobs.get_view(id) is .Some(job) { start_transfer(mut live, stream, id, job)? }
     }
     for id in state.pending.keys_view() {
         if state.pending.get_view(id) is .Some(pending) {
@@ -201,6 +212,21 @@ priv fn incoming(stream: ftll.link.Stream, deadline: u64) -> Option<ftll.link.Fr
 
 priv fn dispatch(mut state: State, mut live: Session, stream: ftll.link.Stream, move op: Op, out: std.sync.Channel<Update>) needs { std.sys.Random, std.sys.Fs, std.os.Libc, ftll.link.OpenSsl, std.sys.Clock } fails { ftll.link.LinkError } {
     match move op {
+        .Transfer(origin, action) => {
+            let blob = match action {
+                .Get(id) => id.clone()
+                .Backup(archive, _) => archive.blob.clone()
+                .Put(bytes) => {
+                    if bytes.len() > ftll.protocol.MAX_BLOB { emit(out, .Failed(move origin, "File exceeds upload limit"))?; return }
+                    let .Some(hash) = ftll.protocol.BlobId.parse(std.enc.hex_str(ftll.link.sha256(bytes)?)) else { fail .InvalidHandshake }
+                    hash
+                }
+            }
+            let id = request_id()?
+            let job = TransferJob { origin, blob, action }
+            state.jobs.insert(id.clone(), move job)
+            if state.jobs.get_view(id) is .Some(pending) { start_transfer(mut live, stream, id, pending)? }
+        }
         .Follow(handle, request) => {
             match request {
                 .SubscribeGrep | .SubscribeFleet | .SubscribeHub | .SubscribeAutomations | .SubscribeQueue |
@@ -290,7 +316,10 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     let text = std.text.from_utf8(data) catch { _ => fail .InvalidHandshake }
     if failed {
         let reason = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .Protocol("Invalid error reply") }
-        if flight.purpose is .Follow(handle) {
+        if flight.purpose is .Transfer(_) {
+            if state.jobs.get_view(flight.id) is .Some(job) { emit(out, .Failed(job.origin.clone(), reason.message.clone()))? }
+            retire(mut state, mut live, flight.id)
+        } else if flight.purpose is .Follow(handle) {
             if live.subscriptions.remove(flight.id).is_some() {
                 let _ = state.feeds.remove(handle)
                 emit(out, .FeedStopped(handle, reason.message.clone()))?
@@ -303,6 +332,7 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     }
     let reply = std.json.decode<ftll.protocol.Reply>(text) catch { _ => fail .Protocol("Invalid command reply") }
     match flight.purpose {
+        .Transfer(_) => transfer_reply(mut state, mut live, stream, flight.id, reply, out)?
         .Media(watch) => media_reply(mut live, stream, state, watch, reply)?
         .Resize => ()
         .Follow(_) | .Subscribe => if !(reply is .Core(.Subscribed)) { fail .Protocol("Expected subscription acknowledgement") }
@@ -347,10 +377,12 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             let .Ok(op) = ops.try_recv() else { break }
             dispatch(mut state, mut live, stream, move op, out)?
         }
+        flush_uploads(state, mut live, stream)?
         flush_media(mut live, stream)?
         flush_input(mut state, mut live, stream)?
         let .Some(frame) = incoming(stream, idle)? else { continue }
         idle = std.sys.Clock.now() + ftll.link.IDLE_NS
+        let complete = frame is .LaneEnd(_)
         match move frame {
             .Ping(n) => write(stream, live.limit, .Pong(n))?
             .Goodbye(_) => fail .Closed
@@ -358,9 +390,23 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
             .Notify(bytes) => notify(mut state, live, bytes, out)?
             .Reply(key, bytes) => answer(mut state, mut live, stream, key, bytes, false, out)?
             .Error(key, bytes) => answer(mut state, mut live, stream, key, bytes, true, out)?
+            .LaneAccept(id, window) => {
+                let ack = live.lanes.confirm(id, window, now / 1000000)?
+                write(stream, live.limit, move ack)?
+                if live.uploads.remove(id) is .Some(sender) {
+                    sender.ready = true
+                    live.uploads.insert(id, move sender)
+                }
+            }
             .LaneCredit(id, amount) => live.lanes.grant(id, amount, now / 1000000)?
             .LaneData(id, data) => {
                 if !live.lanes.receive(id, data.len())? { continue }
+                if live.downloads.remove(id) is .Some(receiver) {
+                    if data.len() > receiver.size - receiver.bytes.len() { fail .Protocol("Download exceeded its declared size") }
+                    receiver.bytes.append_copy(data)
+                    receiver.deadline = now + ftll.link.REQUEST_MS.to_u64() * 1000000
+                    live.downloads.insert(id, move receiver)
+                }
                 if live.terminals.remove(id) is .Some(terminal) {
                     terminal_data(mut state, mut terminal, data, out)?
                     live.terminals.insert(id, move terminal)
@@ -372,6 +418,9 @@ priv fn serve(mut state: State, stream: ftll.link.Stream, welcome: ftll.protocol
                 if live.lanes.consume(id, data.len())? is .Some(credit) { write(stream, live.limit, move credit)? }
             }
             .LaneEnd(id) | .LaneReset(id, _) => {
+                if live.downloads.remove(id) is .Some(receiver) { received(mut state, move receiver, complete, out)? }
+                if complete && live.uploads.contains(id) { let _ = live.lanes.end(id, true)?; continue }
+                let _ = live.uploads.remove(id)
                 live.lanes.reset(id)
                 let _ = live.terminals.remove(id)
                 if live.media.remove(id) is .Some(lane) {

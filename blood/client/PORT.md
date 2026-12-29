@@ -18,7 +18,7 @@ rows block cutover.
 | role.rs | role.blood | Role discovery, choice and service detection |
 | local.rs | local.blood | Detached startup and handover checks. Service install in this_mac.blood |
 | remote.rs | remote.blood | Partial. TLS code pairing, saved pin and forget. LAN browser worker. Missing QUIC and ask |
-| connection.rs | connection.blood, feeds.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Missing blob transfers |
+| connection.rs | connection.blood, feeds.blood, transfers.blood | Partial. Shell and thread resume, command retry, terminal lanes, fleet and workspace streams, grep. Blob uploads, downloads and verified atomic backup saves. Backup buffers in memory and lane transfers need live verification |
 | store.rs | store.blood, connection.blood, ../ui/client.blood | Partial. Shell and selected thread. Missing ancillary views |
 | store/composer.rs | ../ui/client.blood, ../protocol/composer.blood | Partial. Queue and snapshot, missing some delivery events |
 | store/sidebar.rs | store.blood | Projects, lifecycle, concurrent runs, placement, unread, groups, permissions and git events |
@@ -35,3 +35,18 @@ rows block cutover.
 needs ftll.link: MachineKey import and export for keychain base32 values.
 needs ftll.protocol: a public TerminalDecoder constructor to reuse the wire decoder.
 needs ftll.ui: asynchronous preference replies, navigation by thread ID. Live preferences currently return Unavailable.
+
+## Reference run
+
+An isolated Rust reference ran up on TCP 37489 with relay off, a temporary
+home and file keychain. A separate client data directory paired over pinned
+TLS. The live window showed project `project` and thread `Blood client check`.
+The free opencode/big-pickle model replied `orange`. Opening the terminal
+produced a shell prompt at 32 rows by 75 columns. During a second run the
+reference reported a running assistant with partial text. Killing the test
+Construct and restarting it on the same data interrupted that generation.
+The same window retained the partial list through Birch and received
+`reconnected` on the next turn. Dropping fruit.txt and asking about the
+file returned `pineapple`, a word only in the file. This used an inline
+attachment. A subsequent live snapshot restored all three turns and showed
+the attached file. The separate demo scene retained its scripted client.

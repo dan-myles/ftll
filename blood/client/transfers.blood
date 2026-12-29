@@ -1,0 +1,119 @@
+namespace ftll.client
+
+pub enum Transfer {
+    Get(ftll.protocol.BlobId)
+    Put(Vec<u8>)
+    Backup(ftll.protocol.backup.Archive, str)
+}
+
+priv struct TransferJob {
+    origin: Origin
+    blob: ftll.protocol.BlobId
+    action: Transfer
+}
+
+priv struct Receiver {
+    id: ftll.protocol.RequestId
+    size: u64
+    bytes: Vec<u8> = []
+    deadline: u64
+}
+
+priv struct Sender {
+    id: ftll.protocol.RequestId
+    ready: bool = false
+    offset: u64 = 0
+}
+
+priv fn start_transfer(mut live: Session, stream: ftll.link.Stream, id: ftll.protocol.RequestId, job: TransferJob) needs {
+    std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    let extra: u32 = 0
+    let request: ftll.protocol.PlainRequest = match job.action {
+        .Get(_) => .BlobGet { blob: job.blob.clone() }
+        .Backup(_, _) => .BackupGet { blob: job.blob.clone() }
+        .Put(bytes) => {
+            let size = bytes.len()
+            extra = (size / 1000000).to_u32() * 1000
+            let ticket = live.lanes.offer(.Blob, .Some(size), std.sys.Clock.now() / 1000000)
+            live.uploads.insert(ticket.lane.value, Sender { id: id.clone() })
+            .BlobPut { blob: job.blob.clone(), size, ticket }
+        }
+    }
+    let envelope = ftll.protocol.ClientRequest.new(id.clone(), .Plain(move request))
+    issue(mut live, stream, id, .Transfer(extra), std.bytes.of_str(std.json.encode(envelope)))?
+}
+
+priv fn transfer_reply(mut state: State, mut live: Session, stream: ftll.link.Stream, id: ftll.protocol.RequestId, reply: ftll.protocol.Reply, out: std.sync.Channel<Update>) needs {
+    std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    let .Some(job) = state.jobs.get_view(id) else { return }
+    if job.action is .Put(_) {
+        if !(reply is .Core(.Accepted)) { fail .Protocol("Unexpected upload reply") }
+        emit(out, .Stored(job.origin.clone(), job.blob.clone()))?
+        retire(mut state, mut live, id)
+        return
+    }
+    let .Core(.Blob { size, ticket }) = reply else { fail .Protocol("Expected a blob") }
+    if size > ftll.protocol.MAX_BLOB || ticket.kind != .Blob || (ticket.size.is_some() && ticket.size != .Some(size)) {
+        fail .Protocol("Invalid blob size or ticket")
+    }
+    if job.action is .Backup(archive, _) && archive.bytes != size { fail .Protocol("Backup size changed. Export it again") }
+    let now = std.sys.Clock.now()
+    let accept = live.lanes.accept(ticket, now / 1000000)?
+    write(stream, live.limit, move accept)?
+    let lane = ticket.lane.value
+    live.downloads.insert(lane, Receiver { id: id.clone(), size, deadline: now + ftll.link.REQUEST_MS.to_u64() * 1000000 })
+    if live.lanes.end(lane, false)? is .Some(end) { write(stream, live.limit, move end)? }
+}
+
+priv fn retire(mut state: State, mut live: Session, id: ftll.protocol.RequestId) {
+    let _ = state.jobs.remove(id)
+    for lane in live.uploads.keys() {
+        if live.uploads.get_view(lane) is .Some(upload) && upload.id == id {
+            let _ = live.uploads.remove(lane)
+            live.lanes.reset(lane)
+        }
+    }
+}
+
+priv fn flush_uploads(state: State, mut live: Session, stream: ftll.link.Stream) needs {
+    std.sys.Clock, std.os.Libc, ftll.link.OpenSsl
+} fails { ftll.link.LinkError } {
+    for lane in live.downloads.keys_view() {
+        if live.downloads.get_view(lane) is .Some(receiver) && receiver.deadline <= std.sys.Clock.now() { fail .Timeout }
+    }
+    for lane in live.uploads.keys() {
+        let .Some(sender) = live.uploads.remove(lane) else { continue }
+        let .Some(job) = state.jobs.get_view(sender.id) else { continue }
+        let .Put(bytes) = job.action else { fail .InvalidHandshake }
+        if sender.ready {
+            for _ in 0..4 {
+                if sender.offset == bytes.len() { break }
+                let end = std.num.min(sender.offset + ftll.protocol.DATA_CHUNK, bytes.len())
+                let .Some(frame) = live.lanes.send(lane, bytes.view_of()[sender.offset..end])? else { break }
+                write(stream, live.limit, move frame)?
+                sender.offset = end
+            }
+            if sender.offset == bytes.len() {
+                if live.lanes.end(lane, false)? is .Some(end) { write(stream, live.limit, move end)? }
+                continue
+            }
+        }
+        live.uploads.insert(lane, move sender)
+    }
+}
+
+priv fn received(mut state: State, move receiver: Receiver, complete: bool, out: std.sync.Channel<Update>) needs { std.sys.Fs, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    let .Some(job) = state.jobs.remove(receiver.id) else { return }
+    if !complete || receiver.bytes.len() != receiver.size || std.enc.hex_str(ftll.link.sha256(receiver.bytes)?) != job.blob.as_str() {
+        emit(out, .Failed(job.origin.clone(), "Download interrupted or checksum mismatch"))?
+        return
+    }
+    if job.action is .Backup(_, path) {
+        ftll.link.write_private(path, receiver.bytes) catch {
+            std.sys.IoError { .. } => { emit(out, .Failed(job.origin.clone(), "Cannot save the backup"))?; return }
+        }
+        emit(out, .Stored(job.origin.clone(), job.blob.clone()))?
+    } else { emit(out, .Bytes(job.origin.clone(), move receiver.bytes))? }
+}
