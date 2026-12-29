@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-pub enum StoreAction { History(str), Options, Helper(str), External, BuiltIn, Check, Recover }
+pub enum StoreAction { History(str), Options, Helper(str), External, BuiltIn, Check }
 
 impl Show for StoreAction {
     fn show(_x: Self, mut s: str) { s.push("Vault settings (redacted)") }
@@ -19,18 +19,13 @@ priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client
             p.vault.recovery = recovery
             p.vault.options = show
         }
-        .Recover => {
-            let show = !p.vault.recovery
-            clear_vault(mut p.vault)
-            p.vault.recovery = show
-            p.vault.options = show
-        }
         .Helper(text) => {
             if !p.vault.options { return }
             p.vault.helper.zeroize()
             p.vault.helper = move text
         }
         .Check => {
+            if !p.previous_host.is_empty() { p.vault.recovery = true; p.vault.options = true }
             if p.remote.live { p.remote.queue(.Secret(.Overview), .Secrets) }
             else {
                 let result = try Client.preferences(.Policy(.Overview), p)
@@ -78,11 +73,17 @@ priv fn store_overview(mut p: Preferences, value: ftll.protocol.secret.Overview)
     if p.page == .Secrets && !p.setup.open && (p.external_store != external || p.store != value.describe || (!p.store_locked && value.status is .Locked)) {
         clear_vault(mut p.vault)
     }
+    rows.sort_by { a, b => a.name.cmp(b.name) }
+    p.one_password = value.store is .Helper { argv } && !argv.is_empty() && (argv[0] == "ftll-op-helper" || argv[0].ends_with("/ftll-op-helper"))
+    p.store_portable = value.portable
+    p.unauthorized = value.status is .NotAuthorized
     p.store_locked = value.status is .Locked
     p.external_store = external
     p.secrets = move rows
     p.store = value.describe.clone()
     p.previous_host = if value.store is .Helper && value.status is .NotAuthorized && value.previous_host is .Some(host) { host.name.clone() } else { "" }
+    p.previous_use = if !p.previous_host.is_empty() && value.previous_host is .Some(host) { host.last_used_at } else { 0 }
+    if p.previous_host.is_empty() && p.vault.recovery { p.vault.recovery = false; p.vault.options = false }
     p.blocked = match value.status {
         .Ok => ""
         .Locked { hint } | .NotAuthorized { hint } => hint.clone()
@@ -90,7 +91,8 @@ priv fn store_overview(mut p: Preferences, value: ftll.protocol.secret.Overview)
     }
 }
 
-priv fn store_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+priv fn store_controls(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) -> bool {
+    let p = app.preferences
     if p.store.is_empty() && p.remote.live {
         ftll.design.paragraph(mut v, t, "waiting", t.word("Asking the Construct…"), t.ink2)
         ftll.design.button(mut v, t, "reload", t.word("Check again"), .Preferences(.Store(.Check)))
@@ -99,22 +101,17 @@ priv fn store_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
     if !p.previous_host.is_empty() {
         let host = if p.construct.is_empty() { t.word("the new machine") } else { p.construct.clone() }
         ftll.design.rule(mut v, t, "before-verify")
-        v.row("verify", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.row("verify", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_RAIL }) { mut v =>
+            ftll.design.lamp(mut v, t, "attention", .Signal, ftll.design.SPACE_X2)
             ftll.design.row(mut v, t, "moved", if t.language == .Spanish { "Verifica tu constructo en $host" } else { "Verify your construct on $host" }, ftll.design.Row {
                 detail: if t.language == .Spanish { "La bóveda necesita confiar en $host para abrir los secretos guardados." } else { "The vault needs to trust $host before it can open saved secrets." }, height: ftll.design.SIZE_ROW_TWO })
             ftll.design.button(mut v, t, "check", t.word("Verify"), .Preferences(.Store(.Check)), ftll.design.Button { tone: .Primary })
         }
         ftll.design.rule(mut v, t, "before-host")
-        ftll.design.row(mut v, t, "previous", t.word("Previous host"), ftll.design.Row { detail: p.previous_host.clone(), meta: t.word("Locked"), height: ftll.design.SIZE_ROW_TWO })
-        ftll.design.button(mut v, t, "recover", if p.vault.recovery { t.word("Hide recovery") } else { t.word("Show recovery options") }, .Preferences(.Store(.Recover)))
+        ftll.design.row(mut v, t, "previous", t.word("Previous host"), ftll.design.Row { detail: previous_use(app, t), glyph: ftll.design.GLYPH_LOCK,
+            meta: t.word("Locked"), height: ftll.design.SIZE_SWARM_AGENT, indent: 0.0 })
         if !p.vault.recovery { return false }
-    }
-    v.row("store", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.row(mut v, t, "vault", p.store, ftll.design.Row { detail: if p.blocked.is_empty() { t.word("Ready") } else { p.blocked.clone() },
-            status: .Some(if p.blocked.is_empty() { .Online } else { .Offline }) })
-        if !p.blocked.is_empty() && p.previous_host.is_empty() { ftll.design.button(mut v, t, "check", t.word("Check again"), .Preferences(.Store(.Check))) }
-        ftll.design.button(mut v, t, "change", if p.vault.options { t.word("Cancel") } else { t.word("Change vault…") }, .Preferences(.Store(.Options)))
-    }
+    } else { store_status(p, t, mut v) }
     if p.vault.options {
         if p.external_store {
             ftll.design.paragraph(mut v, t, "existing", t.word("Choose FTLL Vault to add agent secrets. Existing values stay in their original vault."), t.ink2)
@@ -129,4 +126,75 @@ priv fn store_controls(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
         }
     }
     true
+}
+
+priv fn previous_use(app: App, t: ftll.design.Theme) -> str {
+    let host = app.preferences.previous_host
+    let ms = app.preferences.previous_use
+    if ms <= 0 || ms > 9223200000000 || app.now_ms <= 0 || app.now_ms > 9223200000000 { return host.clone() }
+    let offset = app.zone_seconds * 1000
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: (ms + offset) * 1000000 })
+    let now = std.time.format_rfc3339(std.time.Timestamp { ns: (app.now_ms + offset) * 1000000 })
+    let same = date[0..4] == now[0..4]
+    if t.language == .Spanish {
+        let year = if same { "" } else { "/${date[0..4]}" }
+        return "$host · Último uso el ${date[8..10]}/${date[5..7]}$year"
+    }
+    let year = if same { "" } else { ", ${date[0..4]}" }
+    "$host · Last used ${usage_date(date[0..10].clone(), t)}$year"
+}
+
+priv fn change_store(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    ftll.design.button(mut v, t, "change", if p.vault.options { t.word("Cancel") } else { t.word("Change vault…") }, .Preferences(.Store(.Options)))
+}
+
+priv fn store_status(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
+    let name = if p.one_password { "1Password" } else if !p.external_store { t.word("FTLL Vault") } else { p.store.clone() }
+    ftll.design.rule(mut v, t, "store-start")
+    if p.blocked.is_empty() && !p.store_locked && !p.unauthorized {
+        let why = if p.one_password {
+            if es { "Si trasladas el constructo, autoriza su nuevo Mac en 1Password." } else { "If you move your construct, approve its new Mac in 1Password." }
+        } else if !p.external_store {
+            if es { "El constructo desbloquea la bóveda al iniciar. Las exportaciones se protegen con una contraseña." }
+            else { "The construct unlocks the Vault at startup. Exports protect it with a passphrase." }
+        } else if p.store_portable { t.word("Survives a construct move.") }
+        else if es { "Los secretos se quedan en este equipo si trasladas el constructo." }
+        else { "Secrets stay on this machine when you move your construct." }
+        v.row("store", ui.Box { align: .Center, gap: ftll.design.SPACE_X5, min_h: ftll.design.SIZE_RAIL }) { mut v =>
+            ftll.design.icon(mut v, "lock", ftll.design.GLYPH_LOCK, t.ink, ftll.design.SPACE_X6)
+            v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                v.row("status", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.label(mut v, t, "name", name, ftll.design.FONT_SUBHEAD, t.ink)
+                    ftll.design.lamp(mut v, t, "lamp", .Live, ftll.design.SPACE_X2)
+                    ftll.design.label(mut v, t, "ready", t.word("Ready"), ftll.design.TEXT_CAPTION, t.live)
+                }
+                ftll.design.paragraph(mut v, t, "why", why, t.ink2, ftll.design.TEXT_UI)
+            }
+            change_store(p, t, mut v)
+        }
+    } else {
+        let host = if p.construct.is_empty() { t.word("your Construct") } else { p.construct.clone() }
+        let title = if p.store_locked { if es { "Desbloquea $name en $host" } else { "Unlock $name on $host" } }
+            else if p.unauthorized { if es { "Permite que $host use $name" } else { "Allow $host to use $name" } }
+            else if es { "$name no está disponible en $host" } else { "$name is unavailable on $host" }
+        v.row("blocked", ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_THREAD_TWO }) { mut v =>
+            ftll.design.lamp(mut v, t, "lamp", .Signal, ftll.design.SPACE_X2)
+            ftll.design.label(mut v, t, "title", title, ftll.design.FONT_SUBHEAD, t.ink)
+            v.spacer("space", .Fill, .Hug)
+            ftll.design.button(mut v, t, "check", t.word("Check again"), .Preferences(.Store(.Check)))
+        }
+        let n: u64 = 0
+        for info in p.secrets {
+            if info.readable is .Blocked && (!p.external_store || info.revision.is_none()) { n += 1 }
+        }
+        let instruction = if p.one_password && p.store_locked {
+            if es { "Inicia sesión en 1Password en $host y vuelve a comprobarlo." } else { "Sign in to 1Password on $host, then check again." }
+        } else { p.blocked.clone() }
+        let hint = if n == 0 { instruction.clone() }
+            else if n == 1 { if es { "Tu constructo no puede usar un secreto. $instruction" } else { "Your construct can’t use one secret. $instruction" } }
+            else if es { "Tu constructo no puede usar $n secretos. $instruction" } else { "Your construct can’t use $n secrets. $instruction" }
+        if !hint.is_empty() { ftll.design.paragraph(mut v, t, "why", hint, t.ink2, ftll.design.TEXT_UI) }
+    }
+    ftll.design.rule(mut v, t, "store-end")
 }

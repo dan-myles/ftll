@@ -125,7 +125,7 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
 // belongs in expect. Private entries have no policy revision.
 priv fn reviewed_secret(p: Preferences, name: str) -> bool {
     for info in p.secrets {
-        if info.name == name && p.vault.version == .Some(info.version) && p.vault.expect == info.revision { return true }
+        if info.name == name && p.vault.version == .Some(info.version) && p.vault.expect == info.revision { return !secret_locked(p, info) }
     }
     false
 }
@@ -252,7 +252,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
             p.vault.open = true
             for info in p.secrets {
-                if info.name == name && info.version == version {
+                if info.name == name && info.version == version && !secret_locked(p, info) {
                     p.vault.expect = info.revision
                     p.vault.name = move name
                     p.vault.version = .Some(version)
@@ -382,6 +382,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                     clear_vault(mut p.vault)
                     if p.page != .Secrets { return }
                     let info = for entry in p.secrets { if entry.name == name { break entry.clone() } } else { return }
+                    if secret_locked(p, info) { return }
                     p.vault.version = .Some(info.version)
                     p.vault.expect = info.revision
                 }
@@ -498,41 +499,6 @@ priv fn remove_value(editor: VaultEditor, t: ftll.design.Theme, mut v: ui.View<M
     ftll.design.button(mut v, t, "remove", if confirm { t.word("Confirm removal") } else { t.word("Remove") }, vault_msg(.Remove(name.clone())),
         ftll.design.Button { tone: if confirm { .Destructive } else { .Quiet } })
     if confirm { ftll.design.button(mut v, t, "cancel", t.word("Cancel"), vault_msg(.Cancel)) }
-}
-
-priv fn vault_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    if p.login.listing { login_view(p, t, mut v); return }
-    if p.vault.open { vault_form(p, t, mut v); return }
-    vault_list(p, t, mut v)
-}
-
-priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
-    if !store_controls(p, t, mut v) { return }
-    if p.blocked.is_empty() && p.previous_host.is_empty() {
-        ftll.design.button(mut v, t, "add", t.word("Add secret"), vault_msg(.Add), ftll.design.Button { tone: .Primary })
-    }
-    for info in p.secrets {
-        ftll.design.rule(mut v, t, "rule-${info.name}")
-        v.row(info.name, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            let state = match info.readable { .Ok => "", .Elsewhere => " · In another vault", .Missing => " · Missing", .Blocked { .. } => " · Unavailable" }
-            let about = if info.revision.is_some() { t.word("Agent secret") } else { info.label.clone() }
-            ftll.design.row(mut v, t, "name", info.name, ftll.design.Row { detail: if t.language == .Spanish { "$about · Versión ${info.version}$state" } else { "$about · Version ${info.version}$state" } })
-            if info.revision.is_some() && ftll.protocol.config.is_secret_name(info.name) {
-                ftll.design.button(mut v, t, "access", t.word("Access"), vault_msg(.Access(info.name.clone())))
-            }
-            if p.store_locked && (!p.external_store || info.revision.is_none()) {
-                ftll.design.label(mut v, t, "locked", t.word("Vault locked"), ftll.design.TEXT_UI, t.ink2)
-            } else {
-                ftll.design.button(mut v, t, "replace", t.word("Replace…"), vault_msg(.Replace(info.name.clone(), info.version)))
-                remove_value(p.vault, t, mut v, info.name)
-            }
-        }
-    }
-    v.row("history", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.field(mut v, t, "name", t.word("Name of a removed secret"), p.vault.history, |move s| .Preferences(.Store(.History(move s))))
-        v.describe_label(t.word("Secret name"))
-        ftll.design.button(mut v, t, "view", t.word("View history"), vault_msg(.Access(p.vault.history.clone())))
-    }
 }
 
 priv fn account_meters(p: Preferences, account: ftll.protocol.credential.Account, t: ftll.design.Theme, mut v: ui.View<Msg>) {

@@ -23,7 +23,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/providers.rs | settings_signin, settings_catalog | Subscription methods, masked code, manual check, cancel, retry and custom models. settings_login_remote handles local HTTPS browser handoff, long polling and explicit challenge copy. settings_questions checks required answers, masks free text and follows conditions one question at a time. Browser error callbacks missing. |
 | settings/repositories.rs | settings_repositories, settings_projects | Owner stays first, project search excludes current members, up to eight folders with inline layout validation. Draft remains until a matching revision and value arrive. Choices stack vertically. |
 | settings/scenes.rs | settings_scenes, settings_service_scenes, settings_motion | All requested reference names render. Fixtures and data density differ. |
-| settings/secrets.rs | settings_vault, settings_store | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Previous host date and provider-specific help missing. Live helper unverified. |
+| settings/secrets.rs | settings_vault, settings_store, settings_secrets | Masked entry, rotation and removal with the reviewed policy revision, private entries without a policy revision, helper and built-in store switching, lock and moved-host recovery, duplicate reference filtering. Owner and readability columns, 1Password guidance, previous host date, recovery after Verify and a masked replacement sheet. The date uses the current local offset. Live helper unverified. |
 | settings/secrets/access.rs | settings_access | Create scope, policy edit, explicit All, history for removed secrets, UTC dates, thread, machine, role and project. Live audit rows use IDs where display names are unavailable. |
 | settings/slack.rs | settings_slack, settings_view | Workspace, channel and member paging with manual IDs. Inline loading and errors, cancellation on draft changes, navigation and connection changes. Layout and focus differ. |
 | settings/tests.rs | settings_vault_tests | Security checks only. Other UI tests intentionally omitted under the workspace test rules. |
@@ -56,6 +56,8 @@ The desktop calls start_preferences once per live window. Drain take_preferences
 The tour uses design.tour_picture and design.topology. The desktop reads setup_illustration and calls mount_setup with window-local image handles per slide. The live launch uses design.sand frames through setup_launch_frame. No filesystem calls belong in this package. The machine checkboxes, completion status row, diff sample, cleanup picker, checked import row, masked field, access group controls and account meter rows, settings sheet and usage chart should move to design. No C shims or vendor changes.
 
 ## Verification
+
+A scripted vault check covered English and Spanish last-use dates, recovery after Verify, locked provider actions, agent secrets in a separate store and closing the masked replacement sheet. The desktop rendered all six Secrets scenes in both themes and an additional Spanish helper scene. No live vault was opened.
 
 A temporary connection exercise checked time zone offset, a stable start time across turns, reset on reconnect, local endpoint prefix, a late local endpoint after switching to a remote Construct and version differences. Remote pin display is unverified.
 
@@ -103,7 +105,7 @@ A second 2× release run at 1180 × 760 after the quiet hours edit requested a r
 
 The 13 timed feeds in settings_motion use SceneFeed. The desktop rendered all 104 scheduled steps at their offsets in dark mode. Each final frame matched its 23-second sample. The 6.8-second connection route update is invisible with the card closed. First run omits the latency-only refresh. Local setup omits the two QR transitions. No pairing link is entered by a scene. The samples exercise scene transitions without contacting an installation or service worker. Frame timing on a logged-in Mac is unverified.
 
-The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. Tools, Repositories, Worktrees, This Mac and the connection cards were refreshed after later edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
+The render pass used the standard Blood desktop with the scripted client and bundled artwork. The launch capture shows the settled welcome screen. One desktop build rendered the 161 names below at 2360 × 1520 in both themes. Tools, Repositories, Worktrees, Secrets, This Mac and the connection cards were refreshed after later edits. The columns show mean absolute RGB channel differences against Rune, from 0 to 255, across the entire picture. Every picture differs. Values include all shell differences and do not measure motion, interaction or accessibility. The notes identify known differences by screen family.
 
 | Scene | Dark | Light | Known differences |
 | --- | ---: | ---: | --- |
@@ -214,12 +216,12 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-providers-text | 8.05 | 9.28 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 7.21 | 8.24 | Sidebar, tabs, type, controls and section spacing |
 | settings-search | 6.55 | 7.79 | Sidebar, tabs, type, controls and section spacing |
-| settings-secrets | 8.44 | 10.09 | Store overview, policy rows, audit details |
-| settings-secrets-access | 8.18 | 9.16 | Store overview, policy rows, audit details |
-| settings-secrets-add | 7.54 | 9.11 | Store overview, policy rows, audit details |
-| settings-secrets-helper | 9.31 | 10.46 | Store overview, policy rows, audit details |
-| settings-secrets-locked | 8.11 | 9.24 | Store overview, policy rows, audit details |
-| settings-secrets-moved | 5.87 | 6.9 | Store overview, policy rows, audit details |
+| settings-secrets | 6.83 | 8.22 | Store overview, policy rows, audit details |
+| settings-secrets-access | 7.59 | 8.63 | Store overview, policy rows, audit details |
+| settings-secrets-add | 7.02 | 8.32 | Store overview, policy rows, audit details |
+| settings-secrets-helper | 7.55 | 8.68 | Store overview, policy rows, audit details |
+| settings-secrets-locked | 8.27 | 9.02 | Store overview, policy rows, audit details |
+| settings-secrets-moved | 4.91 | 5.99 | Store overview, policy rows, audit details |
 | settings-sign-in-code | 11.32 | 13.99 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-done | 9.48 | 11.68 | Sheet, provider metadata and challenge instructions |
 | settings-sign-in-failed | 9.06 | 10.76 | Sheet, provider metadata and challenge instructions |

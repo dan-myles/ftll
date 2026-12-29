@@ -116,7 +116,16 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         app.preferences = move p
         return .Some(move app)
     }
-    if vault_scene(mut p, name, app.now_ms) { app.preferences = move p; return .Some(move app) }
+    if vault_scene(mut p, name, app.now_ms) {
+        if name == "settings-secrets-moved" {
+            // Keep sidebar ages relative to the dated vault fixture.
+            let delta = 1798545600000 - app.now_ms
+            for row in mut app.side.list.rows { row.data.updated_at += delta }
+            app.now_ms += delta
+        }
+        app.preferences = move p
+        return .Some(move app)
+    }
     if name == "settings-machines-fixed" || name == "settings-machines" {
         p.page = .Machines
         p.fleet.admin = true
@@ -242,7 +251,9 @@ priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
             if name == "settings-secrets-helper" || name == "settings-secrets-moved" || name == "settings-secrets-locked" {
                 p.external_store = true
                 p.store = "your vault (ftll-op-helper)"
-                if name == "settings-secrets-moved" { p.previous_host = "studio"; p.blocked = "Authorize this Mac in your vault." }
+                p.one_password = true
+                p.store_portable = true
+                if name == "settings-secrets-moved" { p.previous_host = "studio"; p.previous_use = 1796817600000; p.unauthorized = true; p.blocked = "Authorize this Mac in your vault." }
                 if name == "settings-secrets-locked" { p.store_locked = true; p.blocked = "Sign in to 1Password on Iris." }
                 let local = sample_secret("local/webhook-signing", "Webhook signing key", "automations")
                 local.scheme = "keychain"
@@ -351,7 +362,7 @@ priv fn scripted_vault(request: PreferenceRequest, p: Preferences) -> Preference
             status: if p.store_locked { .Locked { hint: p.blocked.clone() } }
                 else if !p.previous_host.is_empty() { .NotAuthorized { hint: p.blocked.clone() } }
                 else { .Ok },
-            previous_host: if !p.previous_host.is_empty() { .Some(ftll.protocol.secret.PreviousHost { name: p.previous_host.clone(), last_used_at: 0 }) } else { .None }
+            previous_host: if !p.previous_host.is_empty() { .Some(ftll.protocol.secret.PreviousHost { name: p.previous_host.clone(), last_used_at: p.previous_use }) } else { .None }
         } })
         .Policy(.UseStore { store }) => .Policy(.Overview { value: ftll.protocol.secret.Overview {
             store: store.clone(), describe: if store is .Vault { "FTLL vault" } else { "External helper" },
