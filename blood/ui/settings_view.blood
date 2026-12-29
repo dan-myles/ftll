@@ -263,7 +263,7 @@ priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
             v.scroll("scroll", ui.Box { max_w: if p.rent.is_some() || p.page == .Accounts || p.page == .Tools || replacing_secret(p) { ftll.design.SIZE_EMPTY_COPY + ftll.design.SPACE_X10 } else { ftll.design.SIZE_EMPTY_COPY }, max_h: v.height() - ftll.design.SPACE_X8, style: panel }) { mut v =>
                 v.key(.Escape, ui.Mods {}, .Preferences(.Close))
                 v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
-                v.col("form", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: if p.page == .Tools { ftll.design.SPACE_X4 + ftll.design.SPACE_X1 / 2.0 } else if p.rent.is_some() { ftll.design.SPACE_X5 } else if p.catalog.key == "usage.prices" { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X3 } }) { mut v =>
+                v.col("form", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: if p.login.listing { ftll.design.SPACE_X5 } else if p.page == .Tools { ftll.design.SPACE_X4 + ftll.design.SPACE_X1 / 2.0 } else if p.rent.is_some() { ftll.design.SPACE_X5 } else if p.catalog.key == "usage.prices" { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X3 } }) { mut v =>
                     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
                     if p.rent is .Some(rent) { boat_key(p, rent.provider.connected, t, mut v) }
                     else if p.catalog.key == "usage.prices" {

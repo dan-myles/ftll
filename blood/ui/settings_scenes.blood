@@ -456,6 +456,8 @@ priv fn example_login(provider: str, paste: bool) -> ftll.protocol.provider.Sign
 }
 
 priv fn login_scene(mut p: Preferences, name: str) {
+    p.fleet.home = .Some(ftll.protocol.MachineId { value: "Iris" })
+    p.fleet.loaded = true
     provide { Scripted } {
         login_update(mut p, .List)
         login_update(mut p, .Choose("openai", if name == "settings-sign-in-paste" { "paste" } else { "device" }))

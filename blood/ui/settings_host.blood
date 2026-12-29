@@ -75,6 +75,12 @@ pub fn take_preferences(mut app: App) -> Vec<PreferenceEffect> {
     if recovering(app.preferences.connection) && app.preferences.connection.lost_at.is_none() && app.now_ms > 0 {
         app.preferences.connection.lost_at = .Some(app.now_ms)
     }
+    // Only a visible, still-pending local challenge may launch a browser.
+    // If the machine identity is unknown, leave the explicit actions available.
+    if std.mem.replace(mut app.preferences.login.open_browser, false) && app.url.is_none() &&
+        (app.preferences.setup.open || (app.preferences.open && !app.preferences.searching && !app.preferences.directory)) {
+        open_login_page(mut app)
+    }
     service_turn(mut app)
     let effects: Vec<PreferenceEffect> = []
     let calls = std.mem.replace(mut app.preferences.host.calls, [])

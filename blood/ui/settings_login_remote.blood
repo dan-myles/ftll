@@ -12,6 +12,8 @@ priv fn forget_login(mut p: Preferences) {
         if move flow.code is .Some(code) { code.zeroize() }
     }
     p.login.busy = false
+    p.login.open_browser = false
+    p.login.opened = false
 }
 
 priv fn login_ready(mut p: Preferences, flow: ftll.protocol.provider.SignIn) {
@@ -21,6 +23,7 @@ priv fn login_ready(mut p: Preferences, flow: ftll.protocol.provider.SignIn) {
         return
     }
     p.login.result = ""
+    p.login.open_browser = p.local && !flow.url.is_empty()
     p.login.wait = .Some(flow.clone())
     if flow.paste == .Some(true) {
         clear_vault(mut p.vault)
@@ -54,6 +57,7 @@ priv fn login_answer(mut p: Preferences, reply: ftll.protocol.Reply) {
             .Complete => "Signed in."
             .Pending => return
         }
+        p.login.expired = state is .Expired
         p.login.done = state is .Complete
         if p.login.done {
             p.account_refresh.signed_in_until = std.perf.now_ns() + 20000000000
@@ -109,4 +113,6 @@ priv fn open_login_page(mut app: App) {
         return
     }
     app.url = .Some(flow.url.clone())
+    app.preferences.login.open_browser = false
+    app.preferences.login.opened = true
 }
