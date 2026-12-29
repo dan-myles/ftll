@@ -168,7 +168,7 @@ pub fn supervised(config: Config, db: ftll.store.Db, listener: Listener, move in
     recover_stand_ins(db,std.sys.Clock.wall().ns/1000000)?
     restore_sessions(db,mut initial,state.max_mode)?
     restore_stops(db,mut initial,std.sys.Clock.wall().ns/1000000)?
-    initial.deferred = true
+    initial.deferred = external.is_none()
     let shared = std.sync.Shared.new_mutex(move initial)
     defer std.sync.Shared.release_mutex(move shared)
     let machines = std.sync.Shared.new_mutex(move equipment)

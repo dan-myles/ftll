@@ -64,6 +64,9 @@ priv fn repair_agent(worker: Worker, plan: Repair) -> Prepared
     needs { std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.TlsRoots, ftll.opencode.Network, ftll.backend.Backend }
     fails { ftll.protocol.RpcError } {
     let .Some(backend) = worker.backend else { fail unsupported_feature("The agent is disabled") }
+    if (std.sync.Shared.with_mutex(worker.equipment) { mut state => state.external.is_some() }) {
+        fail unsupported_feature("Manage OpenCode on the external server")
+    }
     if plan.install { install_agent()? }
     let deferred = std.sync.Shared.with_mutex(backend) { mut state =>
         if !state.deferred { return false }
