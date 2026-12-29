@@ -96,7 +96,7 @@ pub fn bind(dir: str) -> std.os.Fd needs { Host,std.sys.Net } fails { ftll.const
     move fd
 }
 
-priv fn route(dir: str, req: http.Request) -> http.Response needs { Host,Network } fails { ftll.construct.Rejected } {
+priv fn route(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, req: http.Request) -> http.Response needs { Host,Network } fails { ftll.construct.Rejected } {
     let .Some(name) = req.param(0) else { return http.Response.empty(404) }
     let .Some(token) = req.param(1) else { return http.Response.empty(404) }
     defer token.zeroize()
@@ -109,26 +109,26 @@ priv fn route(dir: str, req: http.Request) -> http.Response needs { Host,Network
     let .Ok(server) = try entry(db,name) else { return http.Response.empty(404) }
     match server.transport {
         .Remote { .. } => bridge_remote(db,dir,server,req)?
-        .Local { .. } => bridge_local(db,dir,server,req)?
+        .Local { .. } => bridge_local(pool,db,dir,server,req)?
         .Executor => fail backend()
     }
 }
 
-priv layer Catalog(move dir: str): http.App needs { Host,Network } {
+priv layer Catalog(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, move dir: str): http.App needs { Host,Network } {
     fn routes(mut routes: http.RouterBuilder) fails { http.RouteConflict } {
         routes.add(.Get,"/catalog/{name}/{token}/mcp",0)?
         routes.add(.Post,"/catalog/{name}/{token}/mcp",1)?
         routes.add(.Delete,"/catalog/{name}/{token}/mcp",2)?
     }
     fn handle(mut req: http.Request) -> http.Response {
-        route(dir,req) ?? http.Response.empty(502)
+        route(pool,dir,req) ?? http.Response.empty(502)
     }
 }
 
-pub fn connection(dir: str, move fd: std.os.Fd) needs { Host,Network } fails { std.sys.IoError,http.RouteConflict } {
+priv fn connection(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, move fd: std.os.Fd) needs { Host,Network } fails { std.sys.IoError,http.RouteConflict } {
     let socket = http.Socket.from_fd(move fd)?
     defer socket.close()
-    provide { Catalog(dir.clone()) } {
+    provide { Catalog(pool,dir.clone()) } {
         let routes = http.compile_app()?
         let config = http.Config { idle_ms: 10000,max_requests: 1 }
         let conn = http.Conn.open(config,std.sys.Clock.now()/1000000)
@@ -149,12 +149,12 @@ pub fn connection(dir: str, move fd: std.os.Fd) needs { Host,Network } fails { s
     }
 }
 
-priv fn accept_loop(dir: str, listener: std.os.Fd, env: std.sys.EnvMap, turn: std.sync.Channel<bool>)
+priv fn accept_loop(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, dir: str, listener: std.os.Fd, env: std.sys.EnvMap, turn: std.sync.Channel<bool>)
     needs { Network,ftll.store.Sqlite,ftll.keychain.Security,ftll.secrets.Sodium,ftll.link.OpenSsl,std.sys.Fs,std.sys.Process,std.sys.Random } {
     provide { std.sys.Env.Fixed(env.clone()) } {
         while !std.tasks.scope_cancelled() {
             let .Some(fd) = ftll.link.accept(turn, listener) else { break }
-            connection(dir,move fd) ?? ()
+            connection(pool,dir,move fd) ?? ()
         }
     }
 }
@@ -168,7 +168,20 @@ pub fn serve(dir: str, listener: std.os.Fd) needs { Host,Network,std.tasks.Tasks
     }
     let turn = ftll.link.accept_turn()
     defer turn.release()
-    let _ = std.tasks.for_n_bounded(16,16) { _ =>
-        accept_loop(dir,listener,env,turn)
+    let pool = bridges()
+    defer release_bridges(move pool)
+    let stop = std.sync.Channel.new<bool>(1)
+    defer stop.release()
+    let _ = std.tasks.for_n_bounded(17,17) { i =>
+        if i == 16 {
+            while !std.tasks.scope_cancelled() {
+                if !(stop.recv_timeout(30000000000) is .Err(.Timeout)) { break }
+                let now = std.sys.Clock.now()
+                std.sync.Shared.with_mutex(pool) { mut table => expire(mut table,now) }
+            }
+        } else {
+            accept_loop(pool,dir,listener,env,turn)
+            stop.close()
+        }
     }
 }

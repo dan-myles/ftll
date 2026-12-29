@@ -143,12 +143,18 @@ priv fn environment(db: ftll.store.Db, dir: str, env: Map<str,str>, mut names: V
 
 priv fn launch(db: ftll.store.Db, dir: str, command: Vec<str>, env: Map<str,str>, cwd: Option<str>, mut values: Vec<str>)
     -> std.sys.IoChild needs { Host } fails { ftll.construct.Rejected } {
-    if command.is_empty() { fail invalid("Missing MCP command") }
+    let names: Vec<str> = []
+    let resolved = environment(db,dir,env,mut names,mut values)?
+    spawn_local(command,cwd,move resolved)?
+}
+
+priv fn spawn_local(command: Vec<str>, cwd: Option<str>, move env: Vec<str>)
+    -> std.sys.IoChild needs { Host } fails { ftll.construct.Rejected } {
+    if command.is_empty() { wipe_strings(move env); fail invalid("Missing MCP command") }
     let cmd = std.sys.command(command[0])
     for i in 1..command.len() { cmd.args.push(command[i].clone()) }
     if cwd is .Some(path) { cmd.cwd = path.clone() }
-    let names: Vec<str> = []
-    cmd.env = .Some(environment(db,dir,env,mut names,mut values)?)
+    cmd.env = .Some(move env)
     let opts = std.sys.SpawnOptions { stdin: .Pipe,stdout: .Capture,stderr: .Null,own_group: true,reset_sigpipe: true }
     let started = try std.sys.spawn_io(cmd,opts)
     if move cmd.env is .Some(used) { wipe_strings(move used) }

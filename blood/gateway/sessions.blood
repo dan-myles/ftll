@@ -1,0 +1,122 @@
+namespace ftll.gateway
+
+// Each entry serializes its own stdio exchange. Never hold the table lock
+// while resolving credentials, starting a process or waiting for a reply.
+priv linear struct Running {
+    child: std.sys.IoChild
+    identity: str
+    info: std.json.Value
+}
+
+priv linear struct Slot {
+    current: Option<Running> = .None
+}
+
+priv linear struct Bridge {
+    name: str
+    used: u64
+    slot: std.sync.Shared<std.sync.Mutex<Slot>>
+}
+
+priv linear struct Bridges {
+    entries: Vec<Bridge>
+}
+
+priv fn bridges() -> std.sync.Shared<std.sync.Mutex<Bridges>> {
+    std.sync.Shared.new_mutex(Bridges { entries: Vec.new_linear<Bridge>() })
+}
+
+priv fn stop_bridge(move running: Running) needs { std.sys.Process } {
+    let Running { child,info,.. } = move running
+    defer wipe_json(move info)
+    std.sys.IoChild.abort(move child)
+}
+
+priv fn release_slot(move handle: std.sync.Shared<std.sync.Mutex<Slot>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move handle) { move slot =>
+        let Slot { current } = move slot
+        if move current is .Some(running) { stop_bridge(move running) }
+    }
+}
+
+priv fn release_bridge(move entry: Bridge) needs { std.sys.Process } {
+    let Bridge { slot,.. } = move entry
+    release_slot(move slot)
+}
+
+priv fn release_bridges(move table: std.sync.Shared<std.sync.Mutex<Bridges>>) needs { std.sys.Process } {
+    std.sync.Shared.release_mutex_with(move table) { move pool =>
+        let Bridges { entries } = move pool
+        Vec.drain_with(move entries) { move entry => release_bridge(move entry) }
+    }
+}
+
+priv fn expire(mut pool: Bridges, now: u64) needs { std.sys.Process } {
+    let i = pool.entries.len_linear()
+    while i > 0 {
+        i -= 1
+        if now >= pool.entries.view_linear()[i].used + 900000000000 {
+            let old = pool.entries.swap_remove(i) catch { std.NotFound {} => return }
+            release_bridge(move old)
+        }
+    }
+}
+
+priv fn bridge_slot(mut pool: Bridges, name: str, now: u64) -> std.sync.Shared<std.sync.Mutex<Slot>>
+    fails { ftll.construct.Rejected } {
+    for i in 0..pool.entries.len_linear() {
+        if pool.entries.view_linear()[i].name != name { continue }
+        let entry = pool.entries.swap_remove(i) catch { _ => fail failed() }
+        entry.used = now
+        let handle = entry.slot.share()
+        pool.entries.push_linear(move entry)
+        return move handle
+    }
+    let handle = std.sync.Shared.new_mutex(Slot {})
+    pool.entries.push_linear(Bridge { name: name.clone(),used: now,slot: handle.share() })
+    move handle
+}
+
+priv fn start_bridge(command: Vec<str>, cwd: Option<str>, move env: Vec<str>, identity: str)
+    -> Running needs { Host } fails { ftll.construct.Rejected } {
+    let child = spawn_local(command,cwd,move env)?
+    errdefer std.sys.IoChild.abort(move child)
+    let info = rpc(mut child,INITIALIZE,1)?
+    errdefer wipe_json(move info)
+    send_line(mut child,INITIALIZED,std.sys.Clock.now()+30000000000)?
+    Running { child: move child,identity: identity.clone(),info: move info }
+}
+
+priv fn exchange(mut slot: Slot, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, msg: std.json.Value)
+    -> http.Response needs { Host } fails { ftll.construct.Rejected } {
+    // The request could have waited for an earlier call. Resolve the
+    // definition again inside the entry lock before using a live child.
+    let current = entry(db,server.name)?
+    let .Local { command,env,cwd } = current.transport else { fail backend() }
+    let mask: Vec<str> = []
+    defer wipe_strings(move mask)
+    let names: Vec<str> = []
+    // Resolve each time, including scope checks. A rotated value or an
+    // edited definition retires the process before it can receive input.
+    let resolved = environment(db,dir,env,mut names,mut mask) catch { e => {
+        if move slot.current.take() is .Some(old) { stop_bridge(move old) }
+        fail e }
+    }
+    defer wipe_strings(move resolved)
+    let definition = std.json.encode(current)
+    defer definition.zeroize()
+    let variables = std.json.encode(resolved)
+    defer variables.zeroize()
+    definition.push(variables)
+    let identity = std.enc.hex_str(ftll.link.sha256(definition) catch { _ => fail failed() })
+    let existing = slot.current.take()
+    let running = if move existing is .Some(old) {
+        if old.identity == identity && (try old.child.try_wait()) is .Ok(.None) { move old }
+        else { stop_bridge(move old); start_bridge(command,cwd,resolved.clone(),identity)? }
+    } else { start_bridge(command,cwd,resolved.clone(),identity)? }
+    errdefer stop_bridge(move running)
+    let response = relay_messages(mut running.child,running.info,msg,mask)?
+    let previous = std.mem.replace(mut slot.current,.Some(move running))
+    if move previous is .Some(other) { stop_bridge(move other) }
+    move response
+}

@@ -32,20 +32,20 @@ priv fn relay(mut child: std.sys.IoChild, info: std.json.Value, msg: std.json.Va
     .Some("{\"jsonrpc\":\"2.0\",\"id\":${id.encode()},\"result\":$result}")
 }
 
-priv fn bridge_local(db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
+priv fn bridge_local(pool: view std.sync.Shared<std.sync.Mutex<Bridges>>, db: ftll.store.Db, dir: str, server: ftll.protocol.config.McpServer, req: http.Request)
     -> http.Response needs { Host } fails { ftll.construct.Rejected } {
     if req.method() == .Delete { return http.Response.empty(200) }
     if req.method() != .Post { return http.Response.wrong_method("POST") }
     let msg = std.json.Value.parse_bytes(req.body_bytes()) catch { _ => fail backend() }
     defer wipe_json(move msg)
-    let .Local { command,env,cwd } = server.transport else { fail backend() }
-    let mask: Vec<str> = []
-    defer wipe_strings(move mask)
-    let child = launch(db,dir,command,env,cwd,mut mask)?
-    defer std.sys.IoChild.abort(move child)
-    let info = rpc(mut child,INITIALIZE,1)?
-    defer wipe_json(move info)
-    send_line(mut child,INITIALIZED,std.sys.Clock.now()+30000000000)?
+    let now = std.sys.Clock.now()
+    let handle = std.sync.Shared.with_mutex(pool) { mut table => bridge_slot(mut table,server.name,now)? }
+    defer release_slot(move handle)
+    std.sync.Shared.with_mutex(handle) { mut slot => exchange(mut slot,db,dir,server,msg)? }
+}
+
+priv fn relay_messages(mut child: std.sys.IoChild, info: std.json.Value, msg: std.json.Value, mask: Vec<str>)
+    -> http.Response needs { std.sys.Clock } fails { ftll.construct.Rejected } {
     let body = ""
     if msg is .List { items } {
         if items.len() > 128 { fail backend() }

@@ -7,8 +7,8 @@ the OpenSSL archive and system trust roots from ftll.link.
 
 | Rust | Blood | Remaining |
 | --- | --- | --- |
-| catalog/mod.rs, client.rs, secrets.rs | catalog.blood, client.blood, http.blood, tls.blood | reusable gateway sessions |
-| catalog/gateway.rs | listener.blood, bridge.blood | per-request stdio processes and buffered event streams |
+| catalog/mod.rs, client.rs, secrets.rs | catalog.blood, client.blood, http.blood, tls.blood | catalog tests run in a separate process |
+| catalog/gateway.rs | listener.blood, bridge.blood | sessions.blood reuses a child per local entry. Remote event streams are buffered |
 | executor/mod.rs, store.rs | executor.blood, ftll.loadouts | registered in ftll.cli |
 | executor/supervise.rs | supervise.blood | restart and loopback survivor checks on macOS. Only children owned by this process receive shutdown signals. Real install untested |
 | executor/proxy.rs | proxy.blood | SSE events use Tail. Other responses are buffered up to the protocol limit |
@@ -16,6 +16,12 @@ the OpenSSL archive and system trust roots from ftll.link.
 
 Remote HTTP requires TLS except on loopback. Tests exercise local stdio,
 refusal of an untrusted certificate and a loopback session with SSE.
+
+The listener serializes local requests per entry. It resolves the environment
+again under that lock. Changed definitions and values replace the process,
+and loss of secret scope refuses the call. An idle sweep runs every 30
+seconds and retires entries after 15 minutes. The catalog test checks a
+counter across calls, expiry, secret masking and revocation.
 
 Register ftll.loadouts.executor_subject(). Create runtime() once for the
 listener, call start(state, dir) after migration, route executor work to

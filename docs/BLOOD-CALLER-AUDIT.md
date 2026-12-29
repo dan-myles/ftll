@@ -12,18 +12,19 @@ gate for the window, update and port edits passed 114 selected tests.
 
 ## What can still interrupt a switch
 
-- A managed Mac can restart into a newer app on protocol 156. The installed
-  Construct must have a matching signed release to serve its bundle. 7321a61c1 keeps the app row visible independently of fleet status. A paired
-  Read + Operate client cannot administer updates. Its own restart can use a
-  signed public download. Test that fallback on a paired Mac before relying on
-  it. A successful system open request cannot prove the new process initialized.
-  Reusing a version number does not offer a replacement.
+- The first move from the published Rust nightly still needs a quit and
+  reopen on the managed Mac. The default Read + Operate peer needs a manual
+  verified archive for that first move. R1 then upgraded both Blood windows
+  through Cmd-K without adding permissions. 7321a61c1 also separates the
+  local app row from admin-only fleet status. Reusing a version number
+  does not offer a replacement. A successful system open request cannot
+  prove the new process initialized.
 - A real OpenCode turn exhausted the free allowance on **both** binaries.
   The successful scripted turns exercised the satellite and MCP. They do not
   establish that a provider will accept a production login or run a model.
-- Gateway stdio servers start per request. State across calls and incremental
-  event streams can differ from a persistent Rust session. Test a stateful
-  server before moving a catalog that depends on one.
+- Gateway local stdio processes now persist across calls. Remote event streams
+  still buffer until a result or error. A caller that relies on interim
+  notifications can wait longer than it did in Rust.
 - File keychain results do not cover macOS prompts or migration of real keys.
   Private relay recovery does not cover sleep, physical network changes or
   finding a machine by LAN discovery. No production Slack, Executor, Simlock,
@@ -42,8 +43,10 @@ gate for the window, update and port edits passed 114 selected tests.
 | Report worker requests | 49a6517cf carries the request stamp through completion. Before the change the loopback OTLP receiver got only metrics. After setup.state and a failing captain.drive_list it got metrics, logs and traces without the private marker. |
 | Report RPC errors | e26d25096 matched Rust for unknown captain Drive list, read, history and write, unknown tool.answer, missing secret answers, unknown chief.undo_idea and invalid update apply, release and fleet requests. See the separate protocol audit for the command inventory. |
 | Notice PR changes | 1dd1ff7ba connects captain.linked_pulls to repository filtering and polling. Ran scripts/blood-autopilot-smoke.py against local Git. Normal, crashes before and after push, competing human changes, a turn and a failed turn all passed. No live GitHub mutations. |
-| Keep the desktop usable after restart | 055e23e64 and d998b70f9 restore the scaled screen frame and share one acknowledged window.json writer. Two launches translated 1860 × 1200 at 2× to 930 × 600 at 1×. A disposable UI probe checked scheme precedence, language, activity, allowed Studio hosts, panel width, worktree choice and deleting the last PR view. I1 opened published Rust nightly preferences and confirmed light mode, Files, pinned and archived projects, a custom shortcut and retained file keys. A separate disposable probe resolved saved Files and Settings actions and a recent thread in order, skipped archived and unknown threads and limited > to actions. Multi-display and full-screen transitions still need a live check. Project, machine and swarm picks and the Plan tab are not covered by this restore path. |
-| Update the app | 33c038712 connects Settings to staging and consent. Owner R1 installed a temporary-key release through Settings and confirmed a Rust client could get a signed bundle from Blood. dd1447eeb adds Cmd-K, checks for an already replaced local app, preserves its rollback copy and scopes restart to the authenticated log. Ran blood/client/fixtures/check-release.sh and checked digest rejection and launch rollback. A temporary instrumented desktop restarted with a real thread, unsent text and quote, then consumed its resume marker. The restart probe did not perform a signed rollout. A further install test confirmed that consent preserves the previous app if the service already installed the same build. |
+| Keep the desktop usable after restart | 055e23e64 and d998b70f9 restore the scaled screen frame and share one acknowledged window.json writer. Two launches translated 1860 × 1200 at 2× to 930 × 600 at 1×. A disposable UI probe checked scheme precedence, language, activity, allowed Studio hosts, panel width, worktree choice and deleting the last PR view. I1 opened published Rust nightly preferences and confirmed light mode, Files, pinned and archived projects, a custom shortcut and retained file keys. 1934e7c87 and a separate disposable probe resolved saved Files and Settings actions and a recent thread in order, skipped archived and unknown threads and limited > to actions. Multi-display and full-screen transitions still need a live check. Project, machine and swarm picks and the Plan tab are not covered by this restore path. |
+| Update the app | 33c038712 connects Settings to staging and consent. Owner R1 installed a temporary-key release through Settings and confirmed a Rust client could get a signed bundle from Blood. dd1447eeb adds Cmd-K, checks for an already replaced local app, preserves its rollback copy and scopes restart to the authenticated log. Ran blood/client/fixtures/check-release.sh and checked digest rejection and launch rollback. A temporary instrumented desktop restarted with a real thread, unsent text and quote, then consumed its resume marker. The restart probe did not perform a signed rollout. 7946b159c and its install test confirmed that consent preserves the previous app if the service already installed the same build. |
+| Verify a second release | R1 used two real Blood windows after dd1447eeb. The paired peer used the independently signed archive. The managed app reopened the installed build. Both .prev CLI hashes matched the earlier Blood build. Both reconnected with their saved frames and schemes. Both Rust windows connected again after restoring the Rust zip. |
+| Keep a local catalog session | The gateway counter returned one and two through separate HTTP calls, then one after simulated idle expiry. Narrowing the secret scope denied the next call even with a child running. Each entry owns its own lock. A second probe used separate TCP connections to each real Construct. Both Rust and Blood kept the counter and started fresh when the command changed. |
 | Remove this Mac | A disposable client removal deleted its data and preferences and left a sibling untouched. The fixture had no active service, shim or occupied port. |
 
 ## Other paths checked
