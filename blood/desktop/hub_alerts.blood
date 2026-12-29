@@ -4,6 +4,11 @@ namespace ftll.desktop
 priv fn hub_alerts(mut desk: Desktop, mut r: ui.app.Runner<u64, Action>, focused: u64, front: bool)
     needs { ui.desktop.Host, ui.WindowHost, ftll.ui.Client, Cocoa, std.sys.Stdio } {
     if desk.pages.is_empty() { return }
+    let count = ftll.ui.waiting_on_you(desk.pages[0].state)
+    if desk.badge != .Some(count) {
+        desk.badge = .Some(count)
+        ui.desktop.set_dock_badge(if count == 0 { .None } else { .Some("$count") }) catch { _ => std.sys.Stdio.eprintln("Badge unavailable") }
+    }
     let active = for i in 0..desk.pages.len() { if desk.pages[i].id == focused { break i } } else { 0 }
     let looking = if front && desk.pages[active].state.nav.page is .Some(page) && page.area == .Hub && page.path != "home" {
         "swarm-${desk.pages[active].state.hub.project.value}"

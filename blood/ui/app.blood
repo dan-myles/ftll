@@ -243,8 +243,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                     }
                 }
                 if line.kind == .Disclosure {
-                    disclose(mut app.transcript.messages[p.row], p.block)
-                    sync_height(mut app.transcript, p.row)
+                    if p.block == 0 && app.transcript.messages[p.row].wake { hub_toggle(mut app.transcript, p.row) }
+                    else {
+                        disclose(mut app.transcript.messages[p.row], p.block)
+                        sync_height(mut app.transcript, p.row)
+                    }
                     refresh(mut app)
                 } else if !line.detail.is_empty() { toggle_detail(mut app.transcript, p); refresh(mut app) }
             }

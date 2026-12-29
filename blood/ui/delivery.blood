@@ -77,6 +77,7 @@ priv fn remove_items(mut app: App, ordinal: Option<u64>, one: Option<ftll.protoc
         let _ = app.resolving.remove(id)
     }
     if cut >= app.transcript.messages.len() { return }
+    if app.transcript.messages[cut].background { hub_fold(mut app.transcript, cut, false) }
     let top = app.transcript.heights.top(cut)
     if one.is_some() {
         let _ = app.transcript.messages.remove(cut) catch { std.NotFound {} => return }
@@ -91,7 +92,7 @@ priv fn remove_items(mut app: App, ordinal: Option<u64>, one: Option<ftll.protoc
     } else { app.transcript.messages.truncate(cut) }
     app.transcript.heights.sums.truncate(cut)
     for i in cut..app.transcript.messages.len() {
-        let size = app.transcript.messages[i].heights.total()
+        let size = if app.transcript.messages[i].folded { 0 } else { app.transcript.messages[i].heights.total() }
         app.transcript.heights.push(size)
     }
     app.transcript.revision += 1

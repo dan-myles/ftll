@@ -31,6 +31,9 @@ pub struct Line {
 }
 
 pub struct Message {
+    wake: bool = false
+    background: bool = false
+    folded: bool = false
     author: bool = false
     time: str = ""
     turn: Option<ftll.protocol.RunId> = .None
@@ -41,6 +44,9 @@ pub struct Message {
 }
 
 pub struct Transcript {
+    manager: bool = false
+    focused: bool = false
+    personal: Map<ftll.protocol.RunId, bool> = Map.new()
     working: bool = false
     writing: bool = false
     decision_height: i64 = 0
@@ -88,7 +94,7 @@ pub fn Transcript.selected_text(t: Transcript) -> str {
         for k in first..(if b.row == i { std.num.min(b.block + 1, end) } else { end }) {
             let (lo, hi) = bounds(t, i, k)
             let line = t.messages[i].blocks[k]
-            if line.hidden || line.kind == .Footer || line.kind == .Delivery || line.kind == .Rule || line.kind == .CodeHeader { continue }
+            if t.messages[i].folded || line.hidden || line.kind == .Footer || line.kind == .Delivery || line.kind == .Rule || line.kind == .CodeHeader { continue }
             if !separator && i != a.row { result.push("\n\n") }
             else if separator { result.push("\n") }
             separator = true

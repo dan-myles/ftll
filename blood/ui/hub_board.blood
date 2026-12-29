@@ -2,6 +2,8 @@ namespace ftll.ui
 
 priv struct ProjectBoard {
     feed: u64 = 0
+    dragging: Option<u64> = .None
+    deferred: Option<ftll.protocol.hub.board.BoardPage> = .None
     page: Option<ftll.protocol.hub.board.BoardPage> = .None
     query: ftll.protocol.hub.board.BoardView = ftll.protocol.hub.board.BoardView {
         project: ftll.protocol.ProjectId { value: "" }, limit: 50
@@ -50,6 +52,9 @@ priv fn board_stop(mut app: App) {
     let old = app.hub.board.feed
     if old != 0 { area_unfollow(mut app, old) }
     app.hub.board.feed = 0
+    app.hub.board.dragging = .None
+    app.hub.board.deferred = .None
+    app.hub.board.target = .None
 }
 
 priv fn board_follow(mut app: App) {
@@ -88,6 +93,12 @@ priv fn board_values(input: str) -> Vec<str> {
         if !value.is_empty() && !values.contains(value) { values.push(value.clone()) }
     }
     values
+}
+
+priv fn board_version(page: Option<ftll.protocol.hub.board.BoardPage>, seq: u64) -> Option<i64> {
+    let .Some(value) = page else { return .None }
+    for task in value.tasks { if task.seq == seq { return .Some(task.updated_at) } }
+    .None
 }
 
 priv fn board_update(mut app: App, move action: BoardAction) {
@@ -168,7 +179,18 @@ priv fn board_update(mut app: App, move action: BoardAction) {
         }
         .Drag(seq, target, end) => {
             app.hub.board.target = if end { .None } else { target }
-            if end && target is .Some(status) { board_change(mut app, .TaskSetStatus { project: move project, seq, status }) }
+            if !end { app.hub.board.dragging = .Some(seq); return }
+            app.hub.board.dragging = .None
+            // Apply only the newest page. Never overwrite work that landed during the drag.
+            if std.mem.replace(mut app.hub.board.deferred, .None) is .Some(page) {
+                let old = board_version(app.hub.board.page, seq)
+                app.hub.board.page = .Some(move page)
+                if target.is_some() && (old.is_none() || old != board_version(app.hub.board.page, seq)) {
+                    app.hub.problem = "This task changed. Check its current status before moving it."
+                    return
+                }
+            }
+            if target is .Some(status) { board_change(mut app, .TaskSetStatus { project: move project, seq, status }) }
             return
         }
         .Move(seq, status) => { board_change(mut app, .TaskSetStatus { project: move project, seq, status }); return }

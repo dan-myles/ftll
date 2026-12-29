@@ -1,0 +1,97 @@
+namespace ftll.ui
+
+// A question can arrive before it has a transcript row. Remember it even
+// after it has been answered or withdrawn.
+priv fn hub_turn_input(mut t: Transcript, item: ftll.protocol.TurnItem) {
+    let .Some(run) = item.run else { return }
+    match item.body {
+        .ApprovalRequest | .UserInputRequest => ()
+        .Tool { name, input, .. } => {
+            if !name.ends_with("ask_user") {
+                if !name.ends_with("project_hub") { return }
+                let value = std.json.decode<std.json.Value>(input) ?? .Null
+                if ((value.get("action") ?? .Null).as_str() ?? "") != "notify_user" { return }
+            }
+        }
+        .UserMessage { text, attachments } => {
+            if attachments.is_empty() && ftll.protocol.hub.inbox.parse_wake(text) is .Some(wake) && !wake.human { return }
+        }
+        _ => return
+    }
+    t.personal.insert(run.clone(), true)
+}
+
+priv fn hub_fold(mut t: Transcript, row: u64, hide: bool) {
+    let .Some(run) = t.messages[row].turn else { return }
+    let id = run.clone()
+    let first = row
+    while first > 0 && t.messages[first-1].turn == .Some(id.clone()) { first -= 1 }
+    for i in first..t.messages.len() {
+        if t.messages[i].turn != .Some(id.clone()) { break }
+        if i == row || t.messages[i].folded == hide { continue }
+        t.messages[i].folded = hide
+        sync_height(mut t, i)
+    }
+    t.revision += 1
+    t.scroll = std.num.clamp(t.scroll, 0, t.bottom())
+}
+
+priv fn hub_finish_turn(mut t: Transcript, run: ftll.protocol.RunId) {
+    if t.personal.contains(run) { return }
+    let end = t.messages.len()
+    let i = end
+    while i > 0 && t.messages[i-1].turn == .Some(run.clone()) {
+        i -= 1
+        if !t.messages[i].wake { continue }
+        if i + 1 == end && (i == 0 || t.messages[i-1].turn != t.messages[i].turn) { return }
+        t.messages[i].background = true
+        if t.focused {
+            t.messages[i].blocks[0].kind = .Disclosure
+            if t.messages[i].blocks[0].until == 0 { t.messages[i].blocks[0].until = 1 }
+            hub_fold(mut t, i, true)
+        }
+        return
+    }
+}
+
+priv fn hub_focus(mut t: Transcript, pm: bool, all: bool) {
+    t.manager = pm
+    if t.focused == (pm && !all) { return }
+    t.focused = pm && !all
+    for i in 0..t.messages.len() {
+        if !t.messages[i].background { continue }
+        if t.messages[i].blocks[0].until <= 1 {
+            t.messages[i].blocks[0].kind = if t.focused { .Disclosure } else { .Body }
+            t.messages[i].blocks[0].until = 1
+            t.messages[i].blocks[0].expanded = false
+        } else if t.focused && t.messages[i].blocks[0].expanded {
+            disclose(mut t.messages[i], 0)
+            sync_height(mut t, i)
+        }
+        hub_fold(mut t, i, t.focused)
+    }
+}
+
+priv fn hub_toggle(mut t: Transcript, row: u64) {
+    if t.messages[row].blocks[0].kind != .Disclosure { return }
+    disclose(mut t.messages[row], 0)
+    sync_height(mut t, row)
+    if t.focused && t.messages[row].background {
+        let hide = !t.messages[row].blocks[0].expanded
+        hub_fold(mut t, row, hide)
+    } else { t.revision += 1 }
+}
+
+priv fn hub_reveal(mut t: Transcript, row: u64) {
+    if !t.messages[row].folded { return }
+    let i = row
+    while i > 0 && t.messages[i-1].turn == t.messages[row].turn { i -= 1 }
+    while i < t.messages.len() && t.messages[i].turn == t.messages[row].turn {
+        if t.messages[i].background {
+            if !t.messages[i].blocks[0].expanded { disclose(mut t.messages[i], 0); sync_height(mut t, i) }
+            hub_fold(mut t, i, false)
+            return
+        }
+        i += 1
+    }
+}

@@ -7,7 +7,13 @@ pub struct HubAlert {
     pub withdraw: bool = false
 }
 
+pub fn waiting_on_you(app: App) -> u64 {
+    if app.files.loaded { return files_inbox_count(app) }
+    app.side.list.waiting + app.hub.notices.waiting
+}
+
 priv struct HubNotices {
+    waiting: u64 = 0
     seen: Map<ftll.protocol.ProjectId, bool> = Map.new()
     changes: Vec<HubAlert> = []
 }
@@ -32,8 +38,11 @@ priv fn hub_standing(hub: ftll.protocol.hub.project.Hub) -> (ftll.design.Status,
 priv fn hub_notices(mut app: App, hubs: ftll.protocol.hub.project.Hubs) {
     let before = std.mem.replace(mut app.hub.notices.seen, Map.new())
     let paused = app.preferences.paused is .Some(until) && until > app.now_ms
+    app.hub.notices.waiting = 0
     for hub in hubs.hubs {
         if !hub.enabled { continue }
+        if hub.board.waiting > 0 { app.hub.notices.waiting += hub.board.waiting.to_u64() }
+        else if hub.paused { app.hub.notices.waiting += 1 }
         let (status, word) = hub_standing(hub)
         let waits = status == .Waiting
         app.hub.notices.seen.insert(hub.project.clone(), waits)
@@ -67,10 +76,12 @@ priv fn hub_wake(text: str) -> Option<Message> {
     let n = wake.events.len()
     if n < 2 {
         title.push(if n == 0 { "Woke" } else { "Woke · ${wake.events[0]}" })
-        return .Some(single(Line { kind: .Body, text: move title }))
+        let message = single(Line { kind: .Body, text: move title })
+        message.wake = true
+        return .Some(move message)
     }
     title.push("Woke for $n events")
-    let message = Message {}
+    let message = Message { wake: true }
     message.push(Line { kind: .Disclosure, text: move title, until: n + 2, expanded: true })
     for event in wake.events { message.push(Line { kind: .Body, text: event.clone() }) }
     message.push(Line { kind: .Raw, text: "" })

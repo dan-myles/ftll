@@ -15,6 +15,7 @@ priv struct Page {
 }
 
 priv struct Desktop {
+    badge: Option<u64> = .None
     restart: bool = false
     removed: bool = false
     local: bool = false

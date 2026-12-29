@@ -178,6 +178,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         }
     }
     v.describe_label(line.text[w.stops[w.starts[first]]..w.stops[w.starts[stop]]])
+    if k == 0 && app.transcript.messages[i].wake && line.kind == .Disclosure {
+        let verb = if line.expanded { "Collapse" } else { "Expand" }
+        v.on_click(.Hub(.RevealWake(i, app.transcript.revision)))
+        v.describe_click_label("$verb ${line.text}")
+    }
     if line.kind == .Heading { v.describe_heading() }
 }
 
@@ -199,7 +204,15 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>) {
             let count = t.messages.len() + (if t.decision_height > 0 { 1 } else { 0 })
             let at = ui.ListAt { first, end: if card { count } else { last + 1 }, count, anchor: first, top: ui.engine.points(top - t.scroll), sticky: .None }
             v.list("messages", ui.Box { h: .Fill }, at) { mut v =>
-                for i in first..=last {
+                let row = first
+                while row <= last {
+                    let i = row
+                    row += 1
+                    if t.messages[i].folded {
+                        row = t.heights.seek(t.heights.top(i))
+                        if row <= i { break }
+                        continue
+                    }
                     let m = t.messages[i]
                     let a = if i == first { start } else { 0 }
                     let b = if i == last { finish + 1 } else { m.blocks.len() }

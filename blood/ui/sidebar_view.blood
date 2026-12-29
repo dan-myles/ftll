@@ -104,7 +104,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     if (s.page == .Threads || s.page == .Search) && !app.side.filter {
         side_link(mut v, t, "new", "New thread", .Show(.New), ftll.design.GLYPH_SQUARE_PEN, "⌘N", true)
-        let waiting = std.num.max(files_inbox_count(app), s.waiting)
+        let waiting = waiting_on_you(app)
         side_link(mut v, t, "inbox", "Inbox", .Page(.Inbox), ftll.design.GLYPH_INBOX, if waiting == 0 { "" } else { "$waiting" }, true)
         v.spacer("gap", .Hug, .Fixed(ftll.design.SPACE_X3))
         ftll.design.rule(mut v, t, "divider")

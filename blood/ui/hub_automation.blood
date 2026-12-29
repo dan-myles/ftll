@@ -32,6 +32,9 @@ priv struct RuleForm {
     weekdays: Vec<ftll.protocol.automation.Weekday> = []
     target: u64 = 0
     items: str = ""
+    thread: str = ""
+    payload: bool = false
+    pointer: str = "/items"
 }
 
 pub enum RuleAction {
@@ -45,6 +48,9 @@ pub enum RuleAction {
     Weekday(ftll.protocol.automation.Weekday)
     Target(u64)
     Items(str)
+    Thread(str)
+    Payload(bool)
+    Pointer(str)
     Rotate(ftll.protocol.automation.AutomationId)
     CopyHook(bool)
     Dismiss
@@ -78,6 +84,9 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
             let old = for rule in rules.entries {
                 if rule.id == id && rule.project == app.hub.project { break rule.clone() }
             } else { return }
+            let form = rule_form(old, rules.timezone)
+            app.hub.rules.trigger = trigger_index(old.trigger)
+            app.hub.rules.form = move form
             app.hub.rules.name = old.name.clone()
             app.hub.rules.hint = rule_text(old.action)
             app.hub.rules.editing = .Some(move old)
@@ -87,7 +96,10 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
         }
         .Name(text) => { app.hub.rules.name = move text; return }
         .Hint(text) => { app.hub.rules.hint = move text; return }
-        .Target(i) => { if i <= 2 { app.hub.rules.form.target = i }; return }
+        .Target(i) => { if i <= 3 { app.hub.rules.form.target = i }; return }
+        .Payload(on) => { app.hub.rules.form.payload = on; return }
+        .Pointer(text) => { app.hub.rules.form.pointer = move text; return }
+        .Thread(text) => { app.hub.rules.form.thread = move text; return }
         .Items(text) => { app.hub.rules.form.items = move text; return }
         .Dismiss => { app.hub.rules.credential = .None; return }
         .CopyHook(token) => {
@@ -122,6 +134,7 @@ priv fn rule_update(mut app: App, move action: RuleAction) {
             .Preview { schedule: move schedule }
         }
         .Save => {
+            if rules.form.target == 3 && rules.form.thread.trim().is_empty() { app.hub.problem = "Enter a thread ID."; return }
             let draft = rule_draft(rules)
             draft.check() catch { ftll.protocol.automation.Invalid { message } => { app.hub.problem = move message; return } }
             if rules.editing is .Some(old) { .Update { automation: old.id.clone(), draft: move draft } }
@@ -166,26 +179,39 @@ priv fn rules_view(app: App, mut v: ui.View<Msg>) {
         v.key(.Escape, ui.Mods {}, .Hub(.Rule(.Create)))
         if rules.editing is .Some(old) {
             ftll.design.paragraph(mut v, t, "details", old.words, t.ink2)
-        } else {
-            ftll.design.segmented(mut v, t, "target", ["Wake swarm", "Start thread", "Batch"], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
-            if rules.form.target == 2 {
+        }
+        ftll.design.segmented(mut v, t, "target", ["Wake", "Start", "Batch", "Continue"], rules.form.target, 300.0) { i => .Hub(.Rule(.Target(i))) }
+        if rules.form.target == 2 {
+            if rules.trigger == 5 {
+                ftll.design.segmented(mut v, t, "source", ["Fixed items", "Webhook data"], if rules.form.payload { 1 } else { 0 }, 260.0, |i| .Hub(.Rule(.Payload(i == 1))))
+            }
+            if rules.trigger == 5 && rules.form.payload {
+                ftll.design.field(mut v, t, "pointer", "JSON pointer to items", rules.form.pointer, |move s| .Hub(.Rule(.Pointer(move s))))
+                ftll.design.label(mut v, t, "root", "Leave empty to use the whole request body.", ftll.design.TEXT_UI, t.ink2)
+            } else {
                 ftll.design.field(mut v, t, "keys", "Batch items separated by commas", rules.form.items, |move s| .Hub(.Rule(.Items(move s))))
             }
-            let triggers = ["Task", "Issue", "PR", "Thread", "Schedule", "Webhook"]
-            let columns: u64 = if app.hub.width < 545.0 { 3 } else { 6 }
-            v.col("triggers", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                for row in 0..(6 / columns) {
-                    let first = row * columns
-                    let selected = if rules.trigger >= first { rules.trigger - first } else { 6 }
-                    ftll.design.segmented(mut v, t, "trigger-$row", triggers[first..first+columns], selected, 78.0 * columns.to_f32()) { i => .Hub(.Rule(.Trigger(first + i))) }
-                }
+        }
+        if rules.form.target == 3 {
+            ftll.design.field(mut v, t, "thread", "Thread ID", rules.form.thread, |move s| .Hub(.Rule(.Thread(move s))))
+        }
+        let triggers = ["Task", "Issue", "PR", "Thread", "Schedule", "Webhook"]
+        let columns: u64 = if app.hub.width < 545.0 { 3 } else { 6 }
+        v.col("triggers", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            for row in 0..(6 / columns) {
+                let first = row * columns
+                let selected = if rules.trigger >= first { rules.trigger - first } else { 6 }
+                ftll.design.segmented(mut v, t, "trigger-$row", triggers[first..first+columns], selected, 78.0 * columns.to_f32()) { i => .Hub(.Rule(.Trigger(first + i))) }
             }
-            if rules.trigger == 4 { rule_schedule_view(app, mut v) }
-            else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", "The Construct creates a secret when you save. Copy it on the next page.", t.ink2) }
-            else {
-                let events = ["When a task changes", "When an issue is filed", "When a pull request changes", "When a thread finishes"]
-                ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
-            }
+        }
+        if rules.trigger == 4 { rule_schedule_view(app, mut v) }
+        else if rules.trigger == 5 && rules.editing is .Some(old) && old.trigger is .Webhook {
+            ftll.design.label(mut v, t, "hook", "The current webhook secret will still work.", ftll.design.TEXT_UI, t.ink2)
+        }
+        else if rules.trigger == 5 { ftll.design.paragraph(mut v, t, "hook", "The Construct creates a secret when you save. Copy it on the next page.", t.ink2) }
+        else {
+            let events = ["When a task changes", "When an issue is filed", "When a pull request changes", "When a thread finishes"]
+            ftll.design.label(mut v, t, "event", events[rules.trigger], ftll.design.TEXT_UI, t.ink2)
         }
         ftll.design.field(mut v, t, "message", "Instructions", rules.hint, |move s| .Hub(.Rule(.Hint(move s))))
         ftll.design.button(mut v, t, "save", if rules.editing.is_some() { "Save changes" } else { "Create automation" }, .Hub(.Rule(.Save)), ftll.design.Button { tone: .Primary })
@@ -232,8 +258,69 @@ priv fn rule_schedule(form: RuleForm) -> ftll.protocol.automation.Schedule {
     .Once { date: form.date.clone(), time: form.time.clone(), timezone: form.zone.clone() }
 }
 
+priv fn trigger_index(trigger: ftll.protocol.automation.Trigger) -> u64 {
+    match trigger {
+        .TaskChanged => 0
+        .IssueFiled => 1
+        .PrChanged => 2
+        .ThreadFinished => 3
+        .Schedule => 4
+        .Webhook => 5
+    }
+}
+
+priv fn target_index(action: ftll.protocol.automation.Action) -> u64 {
+    match action {
+        .WakeSwarm => 0
+        .StartThread => 1
+        .LaunchSwarm => 2
+        .ContinueThread => 3
+    }
+}
+
+priv fn rule_items(batch: ftll.protocol.automation.BatchAction) -> str {
+    let keys: Vec<str> = []
+    for item in batch.items {
+        if item.input is .Some(input) { keys.push("${item.key}: $input") }
+        else { keys.push(item.key.clone()) }
+    }
+    std.text.join(keys, ", ")
+}
+
+priv fn rule_form(old: ftll.protocol.automation.Automation, zone: str) -> RuleForm {
+    let form = RuleForm { zone: zone.clone(), target: target_index(old.action) }
+    if old.action is .ContinueThread { thread, .. } { form.thread = thread.value.clone() }
+    if old.action is .LaunchSwarm { value } {
+        form.items = rule_items(value)
+        if value.items_from is .Some(pointer) { form.payload = true; form.pointer = pointer.clone() }
+    }
+    if old.trigger is .Schedule { schedule } {
+        match schedule {
+            .Interval { every_ms } => form.minutes = "${every_ms / 60000}"
+            .FixedTime { time, timezone, weekdays } => {
+                form.schedule = 1
+                form.time = time.clone()
+                form.zone = timezone.clone()
+                form.weekdays = weekdays.clone()
+            }
+            .Once { date, time, timezone } => {
+                form.schedule = 2
+                form.date = date.clone()
+                form.time = time.clone()
+                form.zone = timezone.clone()
+            }
+        }
+    }
+    form
+}
+
 priv fn rule_draft(rules: ProjectRules) -> ftll.protocol.automation.Draft {
-    let trigger: ftll.protocol.automation.Trigger = if rules.editing is .Some(old) { old.trigger.clone() } else {
+    let trigger: ftll.protocol.automation.Trigger = if rules.editing is .Some(old) && trigger_index(old.trigger) == rules.trigger && rules.trigger != 4 {
+        old.trigger.clone()
+    } else if rules.editing is .Some(old) && rules.trigger == 4 && rules.form.schedule == 0
+        && old.trigger is .Schedule { schedule: .Interval { every_ms } } && rules.form.minutes == "${every_ms / 60000}" {
+        old.trigger.clone()
+    } else {
         match rules.trigger {
             0 => .TaskChanged {}
             1 => .IssueFiled
@@ -243,7 +330,10 @@ priv fn rule_draft(rules: ProjectRules) -> ftll.protocol.automation.Draft {
             _ => .Schedule { schedule: rule_schedule(rules.form) }
         }
     }
-    let action: ftll.protocol.automation.Action = if rules.editing is .Some(old) {
+    let payload = rules.form.payload && rules.trigger == 5
+    let action: ftll.protocol.automation.Action = if rules.form.target == 3 {
+        .ContinueThread { thread: ftll.protocol.ThreadId { value: rules.form.thread.trim() }, message: rules.hint.clone() }
+    } else if rules.editing is .Some(old) && target_index(old.action) == rules.form.target {
         match old.action {
             .WakeSwarm { captain, .. } => .WakeSwarm { hint: rules.hint.clone(), captain: captain.clone() }
             .StartThread { template } => {
@@ -255,11 +345,29 @@ priv fn rule_draft(rules: ProjectRules) -> ftll.protocol.automation.Draft {
             .LaunchSwarm { value } => {
                 let next = value.clone()
                 next.brief = rules.hint.clone()
+                if payload {
+                    next.items.clear()
+                    next.items_from = .Some(rules.form.pointer.clone())
+                } else if value.items_from.is_some() || rule_items(value) != rules.form.items {
+                    next.items = batch_items(rules.form.items)
+                    next.items_from = .None
+                    for i in 0..next.items.len() {
+                        for item in value.items {
+                            if next.items[i].key == item.key {
+                                next.items[i].project = item.project.clone()
+                                next.items[i].brief = item.brief.clone()
+                                break
+                            }
+                        }
+                    }
+                }
                 .LaunchSwarm { value: move next }
             }
         }
     } else if rules.form.target == 2 {
-        .LaunchSwarm { value: ftll.protocol.automation.BatchAction { brief: rules.hint.clone(), title: rules.name.clone(), items: batch_items(rules.form.items) } }
+        .LaunchSwarm { value: ftll.protocol.automation.BatchAction { brief: rules.hint.clone(), title: rules.name.clone(),
+            items: if payload { [] } else { batch_items(rules.form.items) },
+            items_from: if payload { .Some(rules.form.pointer.clone()) } else { .None } } }
     } else if rules.form.target == 1 { .StartThread { template: ftll.protocol.automation.Template { brief: rules.hint.clone() } } }
     else { .WakeSwarm { hint: rules.hint.clone() } }
     ftll.protocol.automation.Draft { name: rules.name.clone(), trigger: move trigger, action: move action }

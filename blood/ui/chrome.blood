@@ -73,6 +73,13 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             v.text_box("name", app.status, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
             v.describe_heading()
         }
+        if app.transcript.manager && app.nav.page.is_none() {
+            if width >= 760.0 {
+                ftll.design.segmented(mut v, t, "filter", ["For me", "All activity"], if app.hub.all_activity { 1 } else { 0 }, 176.0, |i| .Hub(.AllActivity(i == 1)))
+            } else {
+                ftll.design.button(mut v, t, "filter", if app.hub.all_activity { "For me" } else { "All activity" }, .Hub(.AllActivity(!app.hub.all_activity)))
+            }
+        }
         if files_waiting(app) {
             let question = decision_current(app.files.inline) is .Some(i) && app.files.inline.rows[i].ask is .Questions
             ftll.design.mark(mut v, t, "waiting", .Waiting)

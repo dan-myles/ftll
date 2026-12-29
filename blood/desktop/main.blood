@@ -473,7 +473,6 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
                 }
             }
             if std.mem.replace(mut desk.pages[i].state.notice, .None) is .Some(title) {
-                ui.desktop.set_dock_badge(.Some("1")) catch { _ => std.sys.Stdio.eprintln("Badge unavailable") }
                 ui.desktop.notify(ui.desktop.Notification { title, body: "Run finished" }) catch {
                     _ => std.sys.Stdio.eprintln("Notification unavailable")
                 }

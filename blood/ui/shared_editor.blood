@@ -31,7 +31,7 @@ priv struct DraftDelta {
 
 priv struct DraftHistory {
     anchor: Option<DraftPoint> = .None
-    undo: Vec<DraftDelta> = []
+    undo: std.VecDeque<DraftDelta> = std.VecDeque.new()
     redo: Vec<DraftDelta> = []
     bytes: u64 = 0
 }
@@ -91,9 +91,9 @@ priv fn draft_swap(mut d: FileDraft, first: u64, count: u64, move replacement: V
 priv fn draft_record(mut d: FileDraft, move delta: DraftDelta) {
     d.history.redo.clear()
     d.history.bytes += delta.bytes
-    d.history.undo.push(move delta)
+    d.history.undo.push_back(move delta)
     while d.history.undo.len() > 256 || (d.history.bytes > 8388608 && d.history.undo.len() > 1) {
-        let old = d.history.undo.remove(0) catch { std.NotFound {} => break }
+        let .Some(old) = d.history.undo.pop_front() else { break }
         d.history.bytes -= old.bytes
     }
     d.history.anchor = .None
@@ -103,13 +103,13 @@ priv fn draft_record(mut d: FileDraft, move delta: DraftDelta) {
 
 priv fn draft_restore(mut d: FileDraft, redo: bool) -> Option<u64> {
     let delta = if redo { d.history.redo.pop() catch { std.NotFound {} => return .None } }
-        else { d.history.undo.pop() catch { std.NotFound {} => return .None } }
+        else { let .Some(last) = d.history.undo.pop_back() else { return .None }; move last }
     let first = delta.first
     let count = delta.count
     let caret = delta.caret
     let anchor = delta.anchor
     let inverse = draft_capture(d, first, first + count, delta.old.len())
-    if redo { d.history.bytes += inverse.bytes; d.history.undo.push(move inverse) }
+    if redo { d.history.bytes += inverse.bytes; d.history.undo.push_back(move inverse) }
     else { d.history.bytes -= delta.bytes; d.history.redo.push(move inverse) }
     draft_swap(mut d, first, count, move delta.old)
     draft_place(mut d, caret, anchor)

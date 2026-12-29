@@ -191,6 +191,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 app.allowance.known = .None
                 app.allowance.meter = .None
                 reply_footer(mut app.transcript, run)
+                hub_finish_turn(mut app.transcript, run)
                 app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
                 app.run = .None
@@ -202,6 +203,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
+    hub_turn_input(mut app.transcript, item)
     // The active request has a single interactive representation. Once
     // answered, the final upsert leaves a normal transcript entry.
     if waiting(item) {
@@ -261,7 +263,7 @@ pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
 
 priv fn sync_height(mut transcript: Transcript, row: u64) {
     let old = transcript.heights.top(row + 1)
-    let size = transcript.messages[row].heights.total()
+    let size = if transcript.messages[row].folded { 0 } else { transcript.messages[row].heights.total() }
     transcript.heights.set(row, size)
     if transcript.follow { transcript.scroll = transcript.bottom() }
     else if old <= transcript.scroll { transcript.scroll += transcript.heights.top(row + 1) - old }
@@ -271,6 +273,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     if snapshot.thread.id != app.thread { return }
     stop_voice(mut app)
     app.transcript = Transcript { host: app.transcript.host }
+    hub_focus(mut app.transcript, app.hub.snapshot.is_pm(app.thread), app.hub.all_activity)
     app.items.clear()
     app.ordinals.clear()
     app.open_items.clear()
@@ -287,6 +290,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         upsert(mut app, item)
         if item.run is .Some(id) && completed.contains(id) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
             reply_footer(mut app.transcript, id)
+            hub_finish_turn(mut app.transcript, id)
         }
     }
     if app.project_id != snapshot.thread.project { app.models = Models {} }
