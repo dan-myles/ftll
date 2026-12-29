@@ -8,6 +8,7 @@ pub struct Preferences {
     configure_slack: bool = false
     paused: Option<i64> = .None
     system: Option<SystemAppearance> = .None
+    subscriptions: bool = false
     accounts_loaded: bool = false
     first_model: str = ""
     rent: Option<ftll.protocol.provision.Rent> = .None
@@ -133,6 +134,8 @@ pub enum PreferenceAction {
     CloseDirectory
     Reach(ftll.protocol.machine.Reach)
     CopyInvitation
+    Subscriptions(bool)
+    SetupSsh(bool)
     CopyLogin(bool)
     BrowserLogin
     LoginFlow(LoginAction)
@@ -181,6 +184,7 @@ priv fn Preferences.select(mut p: Preferences, page: ftll.protocol.settings.Page
     p.services.review = .None
     p.configure_slack = false
     p.services.form = ToolForm {}
+    if page != .Accounts { p.subscriptions = false }
     p.page = page
     p.directory = false
     p.searching = false
@@ -260,6 +264,21 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         login_update(mut p, .Cancel)
     }
     match move action {
+        .Subscriptions(show) => {
+            if p.open && p.page == .Accounts && !p.vault.open && !p.login.listing {
+                p.subscriptions = show
+                p.vault.removing = ""
+                if show && !p.accounts.is_empty() {
+                    vault_update(mut p, .Allowance)
+                    if p.remote.live && p.providers.is_empty() { p.remote.queue(.Provider(.List { machine: .None }), .Providers) }
+                }
+            }
+        }
+        .SetupSsh(open) => {
+            if p.setup.open && p.local && p.setup.here && p.setup.step == .Machines && p.setup.busy.is_empty() {
+                setup_ssh(mut app, mut p, open, mut cmds)
+            }
+        }
         .Backup(event) => backup_action(mut p, move event)
         .PasteMasked => paste_masked(mut p, app.transcript.host)
         .Mac(event) => mac_action(mut p, move event)

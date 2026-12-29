@@ -7,6 +7,7 @@ pub struct Invitation {
 
 priv fn clear_invitation(mut ob: Onboarding) {
     if std.mem.replace(mut ob.invitation, .None) is .Some(invite) { invite.link.zeroize() }
+    ob.show_code = false
     ob.waiting = false
     ob.check_at = 0
     ob.known.clear()
@@ -58,7 +59,7 @@ priv fn check_invitation(mut p: Preferences, machines: Vec<ftll.protocol.machine
     if !p.setup.joined.is_empty() { clear_invitation(mut p.setup) }
 }
 
-priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) -> str {
+priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32, headless: bool) -> str {
     let ob = p.setup
     if ob.waiting {
         setup_copy(t, mut v, form_width, "Pair a machine.", "To run threads on another Mac, copy this command and run it in Terminal on that Mac.")
@@ -71,6 +72,15 @@ priv fn setup_machines(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
             }
         }
         ftll.design.paragraph(mut v, t, "expiry", "The link works once. Use it before it expires.", t.ink2)
+        // Do not cache a second copy of the invitation or expose it in scenes.
+        if !headless && p.remote.live && p.local && ob.invitation is .Some(invite) {
+            ftll.design.button(mut v, t, "toggle-code", if ob.show_code { "Hide QR code" } else { "Show QR code" }, setup_msg(.ShowCode))
+            if ob.show_code {
+                if ftll.design.pairing_code(invite.link.expose()) is .Some(code) {
+                    ftll.design.qr(mut v, t, "code", code)
+                } else { ftll.design.paragraph(mut v, t, "long", "This link is too long for a QR code. Copy the command instead.", t.ink2) }
+            }
+        }
     } else if !ob.joined.is_empty() {
         setup_copy(t, mut v, form_width, "Your fleet is online.", "This Mac runs your construct and coordinates the other machines. Each new machine needs its own link.")
         ftll.design.paragraph(mut v, t, "joined", "${ob.joined} joined", t.ink)

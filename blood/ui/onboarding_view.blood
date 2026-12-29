@@ -35,7 +35,10 @@ priv fn setup_choice(t: ftll.design.Theme, mut v: ui.View<Msg>, key: str, title:
 
 priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     v.key(.Escape, ui.Mods {}, setup_msg(.Back))
-    if !ob.busy.is_empty() { return }
+    if !ob.busy.is_empty() {
+        if ob.scanning { v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip)) }
+        return
+    }
     v.key(.Enter, ui.Mods {}, setup_msg(.Next))
     if ob.pairing {
         if ob.selected > 0 { v.key(.Up, ui.Mods {}, setup_msg(.Nearby(ob.selected - 1))) }
@@ -129,14 +132,14 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
             }
             v.scroll("form", ui.Box { max_w: column, h: .Fill }) { mut v =>
                 v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: if ob.tour.is_some() { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X4 } }) { mut v =>
-                    setup_form(p, t, mut v, std.num.min(column, width - margin * 2.0))
+                    setup_form(p, t, mut v, std.num.min(column, width - margin * 2.0), headless)
                 }
             }
         }
     }
 }
 
-priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) {
+priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32, headless: bool) {
     let ob = p.setup
     let primary = "Continue"
     let skip = ""
@@ -227,7 +230,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
                 if ob.project.is_empty() { skip = "Skip for now" }
             }
             .Machines => {
-                primary = setup_machines(p, t, mut v, form_width)
+                primary = setup_machines(p, t, mut v, form_width, headless)
                 if !ob.waiting && ob.joined.is_empty() { skip = "Later" }
             }
             .Done => {
@@ -249,15 +252,19 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
     if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
     if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        if ob.scanning { ftll.design.button(mut v, t, "skip", "Skip", setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
         if ob.copying { ftll.design.button(mut v, t, "stop", "Stop waiting", setup_msg(.StopWaiting)); return }
         if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
         else {
             ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: if ob.tour.is_some() { "" } else { "↵" } })
-            if ob.step == .Project && !ob.project.is_empty() { ftll.design.button(mut v, t, "another", "Add another", setup_msg(.Another)) }
+            if ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none() { ftll.design.button(mut v, t, "another", "Add another", setup_msg(.Another)) }
             if ob.step == .Import && ob.found.is_empty() && (ob.scanned || !p.remote.live) { ftll.design.button(mut v, t, "scan", "Scan again", setup_msg(.Rescan)) }
             if !skip.is_empty() { ftll.design.button(mut v, t, "skip", skip, setup_msg(.Skip), ftll.design.Button { tone: .Quiet }) }
             if (ob.step == .Done && !ob.login && ob.tour.is_none()) || (ob.step == .Machines && (ob.waiting || !ob.joined.is_empty())) { ftll.design.button(mut v, t, "tour", "Take the tour", setup_msg(.Tour)) }
         }
-        if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty()) { ftll.design.button(mut v, t, "back", "Back", setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
+        if (ob.step != .Welcome || ob.pairing) && !(ob.step == .Project && !ob.project.is_empty() && ob.previous_repo.is_none()) { ftll.design.button(mut v, t, "back", "Back", setup_msg(.Back), ftll.design.Button { tone: .Quiet }) }
+    }
+    if ob.step == .Machines && !ob.waiting && ob.joined.is_empty() && ob.busy.is_empty() {
+        ftll.design.button(mut v, t, "ssh", "Add over SSH", .Preferences(.SetupSsh(true)), ftll.design.Button { tone: .Quiet })
     }
 }

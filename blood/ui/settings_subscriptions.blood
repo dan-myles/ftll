@@ -1,0 +1,87 @@
+namespace ftll.ui
+
+priv fn subscription_provider(id: str) -> str {
+    match id {
+        "anthropic" => "Claude"
+        "openai" => "Codex"
+        "google-antigravity" => "Antigravity"
+        "opencode" => "OpenCode"
+        "github-copilot" => "GitHub Copilot"
+        _ => id.clone()
+    }
+}
+
+priv fn subscription_usage(p: Preferences, a: ftll.protocol.credential.Account, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let shown = false
+    for report in p.allowance {
+        if report.id != a.id || report.version != a.version { continue }
+        for i in 0..report.meters.len() {
+            let meter = report.meters[i]
+            let .Allowance { percent, limited } = meter.reading else { continue }
+            let window = match meter.window {
+                .Rolling => "Rolling", .Weekly => "Weekly", .Monthly => "Monthly", .Budget => "Budget", .Requests => "Request rate", .Tokens => "Tokens"
+            }
+            let note = "$window · $percent% used"
+            if limited { note.push(" · Limit reached") }
+            else if percent >= 80 { note.push(" · Near limit") }
+            if meter.resets_at is .Some(reset) && reset > now && now >= 0 {
+                let minutes = (reset - now) / 60000
+                if minutes >= 60 { note.push(" · Resets in ${minutes / 60} h") }
+                else if minutes > 0 { note.push(" · Resets in $minutes min") }
+                else { note.push(" · Resets in under a minute") }
+            }
+            ftll.design.paragraph(mut v, t, "meter-$i", note, if limited { t.signal } else { t.ink2 }, ftll.design.TEXT_UI)
+            shown = true
+        }
+    }
+    if !shown { ftll.design.label(mut v, t, "usage", "Usage not reported", ftll.design.TEXT_UI, t.ink2) }
+}
+
+priv fn subscriptions_view(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    v.row("heading", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.label(mut v, t, "title", "Subscriptions", ftll.design.BRAND_PAGE_TITLE, t.ink)
+            v.describe_heading()
+            ftll.design.paragraph(mut v, t, "detail", "Add as many accounts as you like. Your Construct stores them on ${p.construct}.", t.ink2)
+        }
+        ftll.design.button(mut v, t, "add", "Add account", login_msg(.List), ftll.design.Button { tone: .Primary })
+    }
+    let any = false
+    v.col("subscriptions", ui.Box {}) { mut v =>
+        for a in p.accounts {
+            if a.kind != .Oauth { continue }
+            any = true
+            let title = "${subscription_provider(a.integration)} · ${a.label}"
+            ftll.design.rule(mut v, t, "rule-${a.id.value}")
+            v.row(a.id.value, ui.Box { align: .Center, gap: ftll.design.SPACE_X3, min_h: ftll.design.SIZE_SWARM_AGENT, pad: ui.Insets { top: ftll.design.SPACE_X3, bottom: ftll.design.SPACE_X3 } }) { mut v =>
+                if ftll.design.provider_glyph(a.integration) is .Some(glyph) { ftll.design.icon(mut v, "provider", glyph, t.ink, ftll.design.SIZE_ICON_BUTTON) }
+                else { v.spacer("provider", .Fixed(ftll.design.SIZE_ICON_BUTTON), .Hug) }
+                v.col("details", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    v.row("name", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                        ftll.design.label(mut v, t, "title", title, ftll.design.FONT_BODY_STRONG, t.ink)
+                        if a.active == .Some(true) { ftll.design.label(mut v, t, "active", "Active", ftll.design.FONT_CAPTION, t.ink2) }
+                    }
+                    subscription_usage(p, a, now, t, mut v)
+                    let warning = match a.state { .NeedsSignIn { reason } | .Rejected { reason } => reason.clone(), .Expiring => "Sign-in expiring", .Ok => "" }
+                    if !warning.is_empty() { ftll.design.paragraph(mut v, t, "warning", warning, t.signal, ftll.design.TEXT_UI) }
+                }
+                if a.state is .NeedsSignIn || a.state is .Expiring {
+                    ftll.design.button(mut v, t, "renew", "Sign in again", login_msg(.Renew(a.id.clone())))
+                    v.describe_label("Sign in to $title again")
+                }
+                if a.active != .Some(true) {
+                    ftll.design.button(mut v, t, "activate", "Make active", vault_msg(.Activate(a.id.clone())), ftll.design.Button { tone: .Quiet })
+                    v.describe_label("Make $title active")
+                }
+                ftll.design.button(mut v, t, "manage", "Manage", vault_msg(.Manage(a.id.clone())), ftll.design.Button { tone: .Quiet })
+                v.describe_label("Manage $title")
+            }
+        }
+    }
+    if !any { ftll.design.paragraph(mut v, t, "empty", if p.accounts_loaded { "No subscriptions connected" } else { "Reading accounts…" }, t.ink2) }
+    ftll.design.rule(mut v, t, "after")
+    ftll.design.label(mut v, t, "choosing", "Choosing an account", ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.paragraph(mut v, t, "help", "Subscriptions use the machine default. For supported API keys, choose an account next to the model in an idle thread. At a limit, switch accounts or wait for the reset.", t.ink2)
+    ftll.design.button(mut v, t, "all", "All accounts", .Preferences(.Subscriptions(false)))
+    ftll.design.button(mut v, t, "refresh", "Refresh usage", vault_msg(.Allowance))
+}

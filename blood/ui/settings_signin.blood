@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct LoginForm {
+    renewal: Option<ftll.protocol.credential.Pin> = .None
     questions: Vec<ftll.protocol.provider.MethodQuestion> = []
     index: u64 = 0
     priv answers: Map<str, str> = Map.new()
@@ -19,6 +20,7 @@ impl Show for LoginForm {
 
 pub enum LoginAction {
     List
+    Renew(ftll.protocol.credential.AccountId)
     Choose(str, str)
     Answer(u64, Option<u64>)
     Restart
@@ -65,6 +67,26 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
                 p.login = LoginForm { listing: true }
             } else { p.error = "Provider list unavailable." }
         }
+        .Renew(id) => {
+            if p.login.listing || p.vault.open || !p.open || p.page != .Accounts { return }
+            for a in p.accounts {
+                if a.id != id || a.kind != .Oauth { continue }
+                let method = a.method.clone()
+                if method.is_none() {
+                    for provider in p.providers {
+                        if provider.id != a.integration { continue }
+                        for m in provider.methods {
+                            if m.kind == .Oauth && m.startable != .Some(false) && m.id.is_some() { method = m.id.clone(); break }
+                        }
+                    }
+                }
+                let .Some(key) = method else { p.error = "No sign-in method is available for this account."; return }
+                p.login = LoginForm { listing: true, provider: a.integration.clone(), method: key,
+                    renewal: .Some(ftll.protocol.credential.Pin { account: id.clone(), version: a.version }) }
+                login_update(mut p, .Start)
+                return
+            }
+        }
         .Choose(provider, method) => {
             if p.login.busy || p.login.wait.is_some() { return }
             clear_answers(mut p.login)
@@ -86,9 +108,16 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
         .Start => {
             if p.login.index < p.login.questions.len() { return }
             if p.login.busy || p.login.provider.is_empty() || p.login.wait.is_some() { return }
+            let account: Option<ftll.protocol.credential.AccountId> = .None
+            if p.login.renewal is .Some(pin) {
+                for a in p.accounts {
+                    if a.kind == .Oauth && a.integration == p.login.provider && a.id == pin.account && a.version == pin.version { account = .Some(a.id.clone()); break }
+                }
+                if account.is_none() { p.error = "This account changed. Close sign-in and review it again."; return }
+            }
             let command: ftll.protocol.credential.Command = .SignIn { integration: p.login.provider.clone(), method: p.login.method.clone(),
                 answers: std.mem.replace(mut p.login.answers, Map.new()),
-                label: if p.vault.label.trim().is_empty() { .None } else { .Some(p.vault.label.trim()) } }
+                account, label: if p.login.renewal.is_some() || p.vault.label.trim().is_empty() { .None } else { .Some(p.vault.label.trim()) } }
             command.validate() catch { ftll.protocol.credential.Invalid { message } => { wipe_submission(.Account(move command)); begin_questions(mut p); p.error = move message; return } }
             if p.remote.live {
                 p.login_generation += 1

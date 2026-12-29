@@ -394,6 +394,7 @@ priv fn vault_list(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         if !p.first_model.is_empty() { ftll.design.paragraph(mut v, t, "new-model", "New threads use ${p.first_model}. Change it in Chat.", t.ink2) }
         if !p.accounts.is_empty() { ftll.design.button(mut v, t, "allowance", "Refresh usage", vault_msg(.Allowance)) }
         if p.accounts.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No accounts yet.", t.ink2) }
+        if !p.setup.open { ftll.design.button(mut v, t, "subscriptions", "Subscriptions", .Preferences(.Subscriptions(true))) }
         for a in p.accounts {
             ftll.design.rule(mut v, t, "rule-${a.id.value}")
             v.row(a.id.value, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>

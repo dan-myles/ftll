@@ -3,7 +3,9 @@ namespace ftll.ui
 pub struct Onboarding {
     open: bool = false
     folder: Option<str> = .None
+    scanning: bool = false
     copying: bool = false
+    previous_repo: Option<str> = .None
     project_id: Option<ftll.protocol.ProjectId> = .None
     scanned: bool = false
     launch: bool = false
@@ -22,6 +24,8 @@ pub struct Onboarding {
     fixed: str = ""
     lan: bool = false
     waiting: bool = false
+    show_code: bool = false
+    ssh: bool = false
     joined: str = ""
     selected: u64 = 0
     report: Option<ftll.protocol.setup.Report> = .None
@@ -47,8 +51,10 @@ pub enum SetupAction {
     Leave
     Rescan
     StopWaiting
+    ShowCode
     Another
     Workspace(bool)
+    Again
     Begin
     DismissLaunch
     Back
@@ -119,6 +125,10 @@ priv fn after_setup_login(mut p: Preferences) {
 }
 
 priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unavailable } {
+    if skip && p.setup.step == .Project && p.setup.previous_repo.is_some() {
+        restore_repository(mut p.setup)
+        return
+    }
     if p.setup.tour is .Some(i) {
         if i + 1 < tour_pages().len() && !skip { p.setup.tour = .Some(i + 1); return }
         p.setup.tour = .None
@@ -239,14 +249,16 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
         .Project => {
             if p.host.saving { return }
             if skip { p.setup.project = ""; p.setup.project_id = .None; settle_step(mut p, "No project yet")?; return }
-            if !p.setup.project.is_empty() {
+            if !p.setup.project.is_empty() && p.setup.previous_repo.is_none() {
                 let text = "${p.setup.project} is the first project"
                 settle_step(mut p, move text)?
                 return
             }
             let .Some(url) = ftll.protocol.github_url(p.setup.repo) else { fail Unavailable { reason: "Enter a repository URL or owner/name." } }
             let .Project(name) = setup_request(p, .Project(.RepoAdd { url }))? else { fail Unavailable { reason: "Project was not added." } }
+            p.setup.previous_repo = .None
             p.setup.project = name.clone()
+            p.submit("worktrees.new_threads", .Some(.Str { value: "worktree" }))
         }
         .Machines => {
             if p.setup.waiting && !skip {
@@ -287,10 +299,20 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         }
     }
     p.error = ""
+    if p.setup.scanning && action is .Skip {
+        let _ = p.remote.latest.remove("setup")
+        p.setup.scanning = false
+        p.setup.busy = ""
+    }
     if p.setup.copying && action is .Back { stop_import(mut p); return }
     if !p.setup.busy.is_empty() && !(action is .Back || action is .StopWaiting) { return }
     match move action {
         .StopWaiting => stop_import(mut p)
+        .ShowCode => {
+            if p.local && p.remote.live && p.setup.open && p.setup.step == .Machines && p.setup.waiting && p.setup.invitation.is_some() {
+                p.setup.show_code = !p.setup.show_code
+            }
+        }
         .Rescan => {
             if p.setup.step != .Import || !p.setup.here || !p.local { return }
             if p.remote.live { ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups") }
@@ -309,16 +331,21 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             else { p.error = "Setup was not saved." }
         }
         .Another => {
-            if p.setup.step != .Project || p.host.saving { return }
-            p.setup.repo = ""
-            p.setup.project = ""
-            p.setup.project_id = .None
+            if p.setup.step != .Project || p.host.saving || p.setup.project.is_empty() || p.setup.previous_repo.is_some() { return }
+            p.setup.previous_repo = .Some(std.mem.replace(mut p.setup.repo, ""))
         }
         .Workspace(worktree) => {
             if p.setup.step != .Project || p.setup.project.is_empty() { return }
             p.submit("worktrees.new_threads", .Some(.Str { value: if worktree { "worktree" } else { "local" } }))
         }
         .DismissLaunch => { p.setup.launch = false; p.setup.wind = .None; p.setup.word = .None }
+        .Again => {
+            if !p.open || p.setup.open { return }
+            onboarding_update(mut p, .Begin)
+            p.setup.here = p.local
+            p.setup.step = .Commander
+            if p.remote.live && p.local { ask_setup(mut p, .Setup(.State), .Review, "Reading setup") }
+        }
         .Begin => { clear_invitation(mut p.setup); p.host.generation += 1; clear_vault(mut p.vault); p.setup = Onboarding { open: true } }
         .Role(here) => p.setup.here = here
         .Nearby(i) => { if p.setup.phrase.is_empty() && i < p.setup.nearby.len() { p.setup.selected = i } }
@@ -371,6 +398,13 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             } else if p.setup.step == .Done && !p.setup.login { p.setup.tour = .Some(0) }
         }
         .Back => {
+            if p.setup.step == .Project && p.setup.previous_repo.is_some() && p.setup.busy.is_empty() { restore_repository(mut p.setup); return }
+            if p.setup.step == .Import && p.setup.imported.is_some() && p.setup.busy.is_empty() {
+                p.setup.imported = .None
+                onboarding_update(mut p, .Rescan)
+                return
+            }
+            p.setup.scanning = false
             p.setup.map_after_setup = false
             p.setup.tour_after_login = false
             clear_invitation(mut p.setup)
@@ -394,7 +428,8 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
                 }
             }
             else if p.setup.pairing { p.setup.pairing = false }
-            else if p.setup.step == .Welcome { if p.open { p.setup.open = false } }
+            else if p.setup.step == .Agent { p.setup.step = .Welcome }
+            else if p.setup.step == .Welcome || (p.setup.step == .Commander && p.open) { if p.open { p.setup.open = false } }
             else if !p.setup.here && p.setup.step == .Done { p.setup.step = .Welcome }
             else { p.setup.login = false; p.setup.step = p.setup.step.previous() }
         }

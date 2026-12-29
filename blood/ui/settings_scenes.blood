@@ -99,7 +99,7 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         capabilities: [ftll.protocol.fleet.Capability { key: "devices", state: .Unavailable, reason: .Some("Requires macOS") }]
     })
     if service_scene(mut p, name) { p.refresh_rows(); app.preferences = move p; return .Some(move app) }
-    if vault_scene(mut p, name) { app.preferences = move p; return .Some(move app) }
+    if vault_scene(mut p, name, app.now_ms) { app.preferences = move p; return .Some(move app) }
     if name == "settings-machines-fixed" || name == "settings-machines" {
         p.page = .Machines
         p.fleet.admin = true
@@ -173,7 +173,7 @@ priv fn sample_secret(name: str, label: str, owner: str) -> ftll.protocol.secret
         owner: owner.clone(), created_ms: 0, updated_ms: 0, readable: .Ok }
 }
 
-priv fn vault_scene(mut p: Preferences, name: str) -> bool {
+priv fn vault_scene(mut p: Preferences, name: str, now: i64) -> bool {
     match name {
         "settings-subscriptions" | "settings-accounts-codex" | "settings-sign-in-code" | "settings-sign-in-paste" | "settings-sign-in-failed" | "settings-sign-in-done" |
         "settings-account-usage" | "settings-accounts" | "settings-accounts-empty" | "settings-accounts-key" => {
@@ -202,7 +202,27 @@ priv fn vault_scene(mut p: Preferences, name: str) -> bool {
         _ => return false
     }
     p.refresh_rows()
-    if name.starts_with("settings-sign-in-") || name == "settings-accounts-codex" || name == "settings-subscriptions" {
+    if name == "settings-subscriptions" {
+        p.subscriptions = true
+        p.accounts_loaded = true
+        p.accounts = [
+            sample_account("acc_claude", "anthropic", "Work", .Oauth, true),
+            sample_account("acc_work", "openai", "Work", .Oauth, true),
+            sample_account("acc_personal", "openai", "Personal", .Oauth, false),
+            sample_account("acc_studio", "google-antigravity", "Studio", .Oauth, true),
+            sample_account("acc_console", "opencode", "Work", .Oauth, true)
+        ]
+        p.accounts[3].method = .Some("device")
+        p.accounts[3].state = .NeedsSignIn { reason: "Sign-in expired" }
+        for i in 1..3 {
+            let a = p.accounts[i]
+            p.allowance.push(ftll.protocol.credential.Usage { id: a.id.clone(), version: a.version, meters: [
+                ftll.protocol.credential.Meter { window: if i == 1 { .Weekly } else { .Requests }, resets_at: .Some(now + 5160000),
+                    reading: .Allowance { percent: if i == 1 { 100 } else { 86 }, limited: i == 1 } }
+            ] })
+        }
+    }
+    if name.starts_with("settings-sign-in-") || name == "settings-accounts-codex" {
         login_scene(mut p, name)
     }
     if name == "settings-secrets-access" { provide { Scripted } { vault_update(mut p, .Access("DEPLOY")) } }
@@ -327,7 +347,6 @@ priv fn example_login(provider: str, paste: bool) -> ftll.protocol.provider.Sign
 priv fn login_scene(mut p: Preferences, name: str) {
     provide { Scripted } {
         login_update(mut p, .List)
-        if name == "settings-subscriptions" { return }
         login_update(mut p, .Choose("openai", if name == "settings-sign-in-paste" { "paste" } else { "device" }))
         p.vault.label = "Work"
         if name == "settings-accounts-codex" { return }

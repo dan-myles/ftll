@@ -1,0 +1,48 @@
+namespace ftll.ui
+
+// Keep the current setup step while Machines owns the subscription,
+// target validation, review, command and job progress.
+priv fn setup_ssh(mut app: App, mut p: Preferences, open: bool, mut cmds: ui.Cmds<Msg>) {
+    if open == p.setup.ssh { return }
+    if open {
+        if app.machines.active { p.error = "Close Machines before adding another machine."; return }
+        if app.machines.fixture && !p.remote.live {
+            let .Some(scene) = machines_area_scene("machines-ssh", app.theme.dark) else { return }
+            app.machines = scene.machines.clone()
+        } else {
+            machines_area_update(mut app, .Open(Route { area: .Machines, path: "ssh" }), mut cmds)
+        }
+    } else {
+        let fixture = app.machines.fixture
+        machines_area_update(mut app, .Close(.Page), mut cmds)
+        app.machines.fixture = fixture
+    }
+    p.error = ""
+    p.setup.ssh = open
+}
+
+priv fn setup_ssh_view(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let s = app.machines
+    v.key(.Escape, ui.Mods {}, if s.change.is_some() { .Machines(.Cancel) } else { .Preferences(.SetupSsh(false)) })
+    v.col("setup-ssh", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.all(ftll.design.SPACE_X6), style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
+        v.scroll("body", ui.Box { max_w: ftll.design.SIZE_MEASURE_MIN, h: .Fill }) { mut v =>
+            v.col("form", ui.Box { gap: ftll.design.SPACE_X4, pad: ui.Insets.all(ftll.design.SPACE_X6) }) { mut v =>
+                if !s.error.is_empty() { ftll.design.paragraph(mut v, t, "error", s.error, t.failure) }
+                if s.change is .Some(review) && review.command is .Machine(.SshAdd { .. }) {
+                    ftll.design.heading(mut v, t, "title", review.title)
+                    ftll.design.paragraph(mut v, t, "detail", review.detail, t.ink2)
+                    ftll.design.button(mut v, t, "cancel", "Cancel", .Machines(.Cancel))
+                    ftll.design.button(mut v, t, "confirm", review.action, .Machines(.Confirm), ftll.design.Button { tone: .Primary })
+                    return
+                }
+                if s.fleet is .Some(fleet) {
+                    if !fleet.admin { ftll.design.paragraph(mut v, t, "access", "An administrator can add machines.", t.ink2) }
+                    else if s.page == .Ssh { machine_actions(app, fleet, mut v) }
+                } else if s.error.is_empty() { ftll.design.paragraph(mut v, t, "loading", "Reading machines…", t.ink2) }
+                if !s.receipt.is_empty() { ftll.design.paragraph(mut v, t, "receipt", s.receipt, t.ink) }
+                ftll.design.button(mut v, t, "back", "Back to setup", .Preferences(.SetupSsh(false)))
+            }
+        }
+    }
+}

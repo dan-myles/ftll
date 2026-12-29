@@ -2,6 +2,7 @@ namespace ftll.ui
 
 @derive(Copy)
 pub enum SetupWait {
+    Review
     Resume
     Started
     Save(ftll.protocol.setup.Step, bool)
@@ -20,6 +21,7 @@ pub enum SetupWait {
 }
 
 priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait: SetupWait, move label: str) {
+    p.setup.scanning = wait is .Scan
     p.setup.copying = wait is .Apply
     p.setup.busy = move label
     p.remote.queue(move command, .Setup(wait))
@@ -133,7 +135,7 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
         .Project => {
             if p.host.saving { return }
             if skip { p.setup.project = ""; p.setup.project_id = .None; save_setup(mut p, "No project yet"); return }
-            if !p.setup.project.is_empty() {
+            if !p.setup.project.is_empty() && p.setup.previous_repo.is_none() {
                 let text = "${p.setup.project} is the first project"
                 save_setup(mut p, move text)
                 return
@@ -161,10 +163,15 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         enter_setup(mut p, progress)
         return
     }
+    p.setup.scanning = false
     p.setup.copying = false
     p.setup.busy = ""
     if !p.setup.open || !p.setup.here || !p.local { return }
     match reply {
+        .Setup(.Progress { progress }) if wait is .Review => {
+            p.setup.folder = progress.folder.clone()
+            p.setup.facts = progress.facts.clone()
+        }
         .Setup(.Progress { progress }) if wait is .Started => enter_setup(mut p, progress, true)
         .Setup(.Progress { progress }) if wait is .Save(step, done) && progress.step == step && progress.finished == done => enter_setup(mut p, progress)
         .Setup(.Report { report }) if wait is .Doctor => p.setup.report = .Some(report.clone())
@@ -190,7 +197,13 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
         .Core(.Project { project }) if wait is .Project => {
             p.setup.repo = if project.repo is .Some(key) { key.short() } else { project.name.clone() }
             p.setup.project = project.name.clone()
+            p.setup.previous_repo = .None
             p.setup.project_id = .Some(project.id.clone())
+            if p.host.active && p.host.loaded && !p.host.saving && !setup_worktree(p) {
+                let value: Option<std.json.Value> = .Some(.Str { value: "worktree" })
+                p.host.saving = true
+                p.host.ask(.Device { key: "worktrees.new_threads", value: value.clone() }, .Write("worktrees.new_threads", move value, p.device.rev))
+            }
         }
         .Core(.Network { network }) if wait is .Network || wait is .Lan => {
             p.setup.fixed = network.reach_fixed.clone() ?? ""

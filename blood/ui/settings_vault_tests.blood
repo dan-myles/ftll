@@ -218,3 +218,27 @@ test "conditional subscription answers are wiped on restart and never replayed" 
         }
     }
 }
+
+test "subscription renewal targets the reviewed account and refuses a changed version" {
+    provide { Scripted } {
+        let app = App { theme: ftll.design.theme(true) }
+        start_preferences(mut app)
+        let id = ftll.protocol.credential.AccountId { value: "acc_work" }
+        app.preferences.open = true
+        app.preferences.page = .Accounts
+        app.preferences.remote.live = true
+        app.preferences.accounts = [sample_account(id.value, "openai", "Work", .Oauth, true)]
+        app.preferences.accounts[0].method = .Some("device")
+        login_update(mut app.preferences, .Renew(id.clone()))
+        let calls = take_sensitive(mut app)
+        assert calls.len() == 1 && app.area_ops.is_empty()
+        for call in move calls {
+            assert call.command is .Account(.SignIn { account: .Some(target), label, .. }) && target == id && label.is_none()
+            wipe_submission(move call.command)
+            settings_receive(mut app, .Failed(call.serial, "offline"))
+        }
+        app.preferences.accounts[0].version += 1
+        login_update(mut app.preferences, .Start)
+        assert !app.preferences.error.is_empty() && take_sensitive(mut app).is_empty()
+    }
+}

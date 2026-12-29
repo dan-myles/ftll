@@ -27,9 +27,13 @@ priv fn first_project_thread(mut app: App) {
     app.side.opening = .Some(serial)
 }
 
+priv fn restore_repository(mut ob: Onboarding) {
+    if std.mem.replace(mut ob.previous_repo, .None) is .Some(repo) { ob.repo = move repo }
+}
+
 priv fn setup_repository(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, form_width: f32) -> str {
     let ob = p.setup
-    if ob.project.is_empty() {
+    if ob.project.is_empty() || ob.previous_repo.is_some() {
         setup_copy(t, mut v, form_width, "Choose a project.", "Add a GitHub repository to open your first thread when setup finishes. You can also add one later.")
         ftll.design.label(mut v, t, "label", "GitHub repository", ftll.design.TEXT_UI, t.ink2)
         ftll.design.field(mut v, t, "repo", "owner/name or https://github.com/owner/name", ob.repo, |move s| setup_msg(.Repo(move s)))
