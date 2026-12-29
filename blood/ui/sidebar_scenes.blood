@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "hill" || name.starts_with("hill-") { return hill_scene(name, dark) }
     if name == "state-no-threads" {
         let app = hub_area_scene("home-first-thread", dark)?
         app.nav.page = .None
@@ -60,6 +61,15 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         app.side.edit = "Diff review"
         return .Some(move app)
     }
+    if name == "project-details" {
+        let app = side_area_scene("sidebar-grouped", dark)?
+        app.side.list.projects[0].name = "FTLL desktop"
+        app.side.list.projects[0].path = "~/Developer/ftll"
+        app.side.list.projects[0].remote = .Some("git@github.com:dan/ftll.git")
+        app.side.list.projects[0].repo = ftll.protocol.RepoKey.parse("github.com/dan/ftll")
+        app.side.menu = .Details(0)
+        return .Some(move app)
+    }
     if name == "project-edit" || name == "project-identity" || name == "project-identity-edit" || name == "repo-menu" {
         let app = if name == "project-edit" { side_area_scene("projects-index", dark)? }
             else if name == "repo-menu" { side_area_scene("sidebar-grouped", dark)? }
@@ -79,7 +89,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         }
         return .Some(move app)
     }
-    let dialogs: Vec<str> = ["new-project", "publish", "publish-hooks", "published", "snooze-custom", "snooze-custom-refused", "archive-thread", "rename-thread"]
+    let dialogs: Vec<str> = ["new-project", "publish", "publish-owners", "publish-hooks", "published", "snooze-custom", "snooze-custom-refused", "archive-thread", "rename-thread"]
     if dialogs.contains(name) {
         let app = scene("streaming", dark)?
         app.side.list.selected.insert(app.thread.clone(), true)
@@ -94,7 +104,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
             _ => {
                 app.side.menu = .Publish(0)
                 app.side.edit = "ftll"
-                app.side.publish = SidePublish { accounts: ["dan", "acme", "weather-labs"], branch: "main" }
+                app.side.publish = SidePublish { accounts: ["dan", "acme", "weather-labs"], branch: "main", picking: name == "publish-owners" }
                 if name == "published" { app.side.publish.url = "https://github.com/dan/ftll" }
                 if name == "publish-hooks" {
                     app.side.publish.hooks = .Some(ftll.protocol.PushHooks { project: app.project_id.clone(), destination: "origin/main", names: [".git/hooks/pre-push"], digest: "fixture" })

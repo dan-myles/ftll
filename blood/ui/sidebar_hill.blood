@@ -1,0 +1,95 @@
+namespace ftll.ui
+
+// The reference benchmark restores a completed run and an in-flight follow-up.
+priv fn hill_scene(name: str, dark: bool) -> Option<App> {
+    let variants: Vec<str> = ["hill", "hill-closed", "hill-by-time", "hill-inbox", "hill-search", "hill-settings"]
+    if !variants.contains(name) { return .None }
+    let start: i64 = 1765000000000
+    let app = App { theme: ftll.design.theme(dark), project: "ftll", now_ms: start + 402000, connection: "Connected",
+        thread: ftll.protocol.ThreadId { value: "t-hill" }, sidebar: name != "hill-closed" }
+    let shell = ftll.protocol.ShellSnapshot { seq: ftll.protocol.Seq { value: 40 }, projects: [], threads: [] }
+    for (id, title) in [("p-ftll", "ftll"), ("p-kit", "rune-kit"), ("p-site", "website")] {
+        shell.projects.push(ftll.protocol.Project { id: ftll.protocol.ProjectId { value: id.clone() }, name: title.clone(), path: "~/src/$title", created_at: 0 })
+    }
+    let ids = ["marks", "hill", "stage", "fold", "wgpu", "sqlite", "proto", "scroll", "old1", "atlas", "ime", "copy", "hero"]
+    let titles = ["Pixel status marks for every state", "Hill-climb the app against the reference", "Run the migration on staging",
+        "Fold finished turns behind their time", "Bump wgpu and fix the build", "Event log in SQLite", "Split the protocol into modules",
+        "Profile the scroll path", "Reconnect after sleep", "Icon atlas at 1x and 2x", "IME preedit in single-line fields",
+        "Tighten the landing page copy", "Hero image variants"]
+    let ages: Vec<i64> = [300,0,3,12,40,180,900,2000,3000,1,600,1500,2900]
+    for i in 0..titles.len() {
+        let p: u64 = if i < 9 { 0 } else if i < 11 { 1 } else { 2 }
+        let status: ftll.protocol.ThreadStatus = match i { 1 | 9 => .Running, 2 => .NeedsApproval, 4 => .Failed, _ => .Idle }
+        let shelf: ftll.protocol.Shelf = match i { 0 => .Pinned, 7 => .Snoozed {}, 8 => .Settled, _ => .Active }
+        let row = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t-${ids[i]}" }, title: titles[i].clone(),
+            project: shell.projects[p].id.clone(), backend: "opencode", model: .Some("opencode/big-pickle"), status,
+            created_at: 0, updated_at: start - ages[i] * 60000, sidebar: ftll.protocol.ThreadSidebar { shelf, unread: i == 3,
+                finished: if i == 3 { 1 } else { 0 }, can: ftll.protocol.Abilities { fork: true, generate_title: true } } }
+        if i == 1 { row.workspace = .Some(ftll.protocol.Workspace { path: "~/.ftll/worktrees/ftll/design-hillclimb", worktree: true }) }
+        if i == 1 || i == 2 || i == 9 || i == 11 {
+            row.pr = .Some(ftll.protocol.ThreadPr { url: "", review: .None, number: match i { 1 => 193, 2 => 188, 9 => 31, _ => 42 },
+                state: match i { 2 => .Draft, 9 => .Merged, _ => .Open },
+                checks: match i { 1 => .Pending, 2 => .None, 9 => .Passing, _ => .Failing } })
+        }
+        shell.threads.push(move row)
+    }
+    let snap = ftll.protocol.ThreadSnapshot { seq: shell.seq, thread: shell.threads[1].clone(), items: [], runs: [
+        ftll.protocol.Run { thread: app.thread.clone(), id: ftll.protocol.RunId { value: "r1" }, status: .Completed, started_at: start, ended_at: .Some(start + 394000) },
+        ftll.protocol.Run { thread: app.thread.clone(), id: ftll.protocol.RunId { value: "r2" }, status: .Running, started_at: start + 400000 }
+    ] }
+    hill_message(mut snap, 0, 0, .UserMessage { text: "Sidebar rows read heavy next to the reference. Tighten the type scale and give every action an icon." })
+    hill_message(mut snap, 1000, 9000, .Reasoning { text: "Rows are 30 pt with 13 pt text; the reference sits nearer 28.", streaming: false })
+    hill_message(mut snap, 9000, 9400, .Tool { name: "read", input: r#"{"path":"crates/ftll-design/src/theme/text.rs"}"# })
+    hill_message(mut snap, 9400, 10100, .Tool { name: "grep", input: r#"{"pattern":"size::ROW","path":"crates"}"# })
+    hill_message(mut snap, 10100, 10300, .Tool { name: "read", input: r#"{"path":"crates/ftll-ui/src/sidebar/threads.rs"}"# })
+    hill_patch(mut snap, 30000, "crates/ftll-design/src/theme/mod.rs", " pub mod size {\n-    pub const ROW: f32 = 30.0;\n+    pub const ROW: f32 = 28.0;\n }", 1, 1)
+    hill_patch(mut snap, 60000, "crates/ftll-design/src/theme/icon.rs", "+pub const SIZE: f32 = 16.0;\n+pub const SMALL: f32 = 14.0;", 172, 0)
+    hill_patch(mut snap, 120000, "crates/ftll-ui/src/sidebar/threads.rs", "-pub const INDENT: f32 = space::X5 + 2.0;\n+pub const INDENT: f32 = space::X2;", 38, 54)
+    hill_patch(mut snap, 200000, "docs/DESIGN.md", "+Section labels are quiet and in sentence case.", 24, 9)
+    hill_message(mut snap, 300000, 382000, .CommandExecution { command: "cargo test -p ftll-ui", output: .Some("test result: ok. 214 passed; 0 failed"), exit_code: .Some(0) })
+    hill_message(mut snap, 383000, 394000, .AssistantMessage { streaming: false,
+        text: "Rows are 28 pt now and every action carries an icon from one thin-stroke set, so the sidebar fits two more threads before it scrolls.\n\n- Section labels are quiet sentence case instead of tracked capitals.\n- Icons are drawn once per size into the glyph atlas, so they cost nothing a frame.\n- `cargo test -p ftll-ui` passes, 214 tests.\n\nThe gallery hasn't been re-rendered yet." })
+    hill_message(mut snap, 394000, 394000, .Usage { usage: ftll.protocol.TokenUsage { input: 18204, output: 2310, reasoning: 410, cache_read: 96118, cache_write: 0, cost: 0.0 } })
+    hill_message(mut snap, 400000, 400000, .UserMessage { text: "Where do the icons get rasterised, and does that cost anything per frame?" })
+    hill_message(mut snap, 401000, 401600, .Tool { name: "grep", input: r#"{"pattern":"fn icon","path":"rune/src"}"# })
+    hill_message(mut snap, 402000, 402000, .AssistantMessage { streaming: true, text: "Once per size and colour. `rune::icon` draws through the same atlas as glyphs, so after the first frame an icon is one textured quad and" })
+    restore(mut app, snap)
+    side_area_receive(mut app, .Shell(move shell))
+    for i in [0u64, 1, 2, 9, 3, 11] {
+        let id = ftll.protocol.ThreadId { value: "t-${ids[i]}" }
+        side_remember_tab(mut app.side, id)
+    }
+    for (id, title, goal, count) in [("parity", "Parity", "T3 Code parity, CORE rows", 12u64), ("perf", "Frame budget", "p99 under 2 ms in every scene", 3u64)] {
+        let crew: Vec<ftll.protocol.hub.project.Worker> = []
+        for i in 0..count {
+            crew.push(ftll.protocol.hub.project.Worker { thread: ftll.protocol.ThreadId { value: "$id-$i" },
+                title: titles[i].clone(), status: if i == 0 && id == "parity" { .NeedsInput } else { .Running } })
+        }
+        app.hub.snapshot.captains.push(ftll.protocol.captain.Captain { id: ftll.protocol.captain.CaptainId { value: id.clone() },
+            name: title.clone(), settings: ftll.protocol.hub.project.Settings { goal: .Some(goal.clone()) }, project: app.project_id.clone(),
+            state: .Working, runs_on: .Any, turns: 4, session_started_at: 0, created_at: 0, crew })
+    }
+    side_hubs(mut app.side, app.hub.snapshot)
+    if name == "hill-search" { side_page(mut app.side, .Search) }
+    if name == "hill-inbox" { side_page(mut app.side, .Inbox) }
+    if name == "hill-by-time" { app.side.list.order = .Time; app.side.list.layout() }
+    if name == "hill-settings" {
+        let settings = preferences_scene("settings-general", dark)?
+        app.preferences = move settings.preferences
+    }
+    .Some(move app)
+}
+
+priv fn hill_patch(mut snap: ftll.protocol.ThreadSnapshot, at: i64, path: str, lines: str, additions: u32, deletions: u32) {
+    let diff = ftll.protocol.FilePatch { path: path.clone(), additions, deletions, patch: "--- $path\n+++ $path\n@@ -12,6 +12,6 @@\n$lines\n" }
+    hill_message(mut snap, at, at + 1000, .FileChange { path: path.clone(), diffs: [move diff] })
+}
+
+priv fn hill_message(mut snap: ftll.protocol.ThreadSnapshot, begin: i64, end: i64, move body: ftll.protocol.TurnItemBody) {
+    let ordinal = snap.items.len()
+    let start = snap.runs[0].started_at
+    snap.items.push(ftll.protocol.TurnItem { thread: snap.thread.id.clone(), id: ftll.protocol.TurnItemId { value: "hill-$ordinal" },
+        ordinal, body: move body, run: .Some(snap.runs[if ordinal < 12 { 0 } else { 1 }].id.clone()),
+        started_at: .Some(start + begin), ended_at: if ordinal == 14 { .None } else { .Some(start + end) },
+        status: if ordinal == 14 { .Running } else { .Completed } })
+}

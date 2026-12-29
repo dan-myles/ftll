@@ -448,6 +448,13 @@ priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     let .Some(route) = app.nav.page else { return }
     let t = app.theme
     let home = route.path == "home"
+    if route.path == "artifacts" && app.hub.reader.expanded && app.hub.studio.slug.is_empty() {
+        v.scroll("expanded", ui.Box { h: .Fill, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X4 }) { mut v =>
+            if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem, t.failure) }
+            artifact_view(app, mut v)
+        }
+        return
+    }
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X5, 0.0) }) { mut v =>
         if !app.sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, "Show sidebar", .Sidebar) }
         let title = if home { "Home" } else { app.hub.name.clone() }

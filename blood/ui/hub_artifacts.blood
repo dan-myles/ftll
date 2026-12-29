@@ -3,6 +3,8 @@ namespace ftll.ui
 priv struct Reader {
     start: u64 = 0
     first: u64 = 0
+    picking: bool = false
+    expanded: bool = false
     tags: str = ""
     tagging: bool = false
     parent: Option<u64> = .None
@@ -129,8 +131,26 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
     v.row("header", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
         ftll.design.button(mut v, t, "back", "All artifacts", .Navigate(Route { area: .Hub, path: "artifacts" }))
         ftll.design.label(mut v, t, "title", reader.title, ftll.design.FONT_HEADING, t.ink)
+        icon_button(mut v, t, "choose", ftll.design.GLYPH_CHEVRON_DOWN, "Choose artifact", .Hub(.Reader(.Picker)))
+        ftll.design.button(mut v, t, "expand", if reader.expanded { "Restore" } else { "Expand" }, .Hub(.Reader(.Expand)))
         if reader.kind == .Html && !reader.text.is_empty() { ftll.design.button(mut v, t, "open", "Open Studio", .Hub(.Studio(true))) }
     }
+    if reader.picking {
+        v.key(.Escape, ui.Mods {}, .Hub(.Reader(.Picker)))
+        v.col("choices", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X2), style: v.style(ftll.design.surface(t, .Float)) }) { mut v =>
+            if reader.request != 0 { ftll.design.label(mut v, t, "loading", "Loading artifacts…", ftll.design.TEXT_UI, t.ink2); return }
+            let start = if reader.start < reader.list.len() { reader.start } else { 0 }
+            let stop = std.num.min(start + 10, reader.list.len())
+            for i in start..stop {
+                let item = reader.list[i]
+                ftll.design.row(mut v, t, item.slug, item.title, ftll.design.Row { selected: item.slug == reader.slug,
+                    detail: "${item.kind.name()} · Version ${item.version}", meta: hub_age(app.now_ms, item.updated) })
+                v.on_click(.Hub(.Artifact(item.slug.clone())))
+            }
+            if start >= 10 { ftll.design.button(mut v, t, "prev", "Previous", .Hub(.Reader(.Page(start - 10)))) }
+            if stop < reader.list.len() { ftll.design.button(mut v, t, "next", "Next", .Hub(.Reader(.Page(stop)))) }
+        }
+    } else if reader.expanded { v.key(.Escape, ui.Mods {}, .Hub(.Reader(.Expand))) }
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.button(mut v, t, "tags", if reader.tagging { "Cancel" } else { "Tags" }, .Hub(.Reader(.EditTags)))
         ftll.design.button(mut v, t, "versions", "Versions", .Hub(.Reader(.Versions)))

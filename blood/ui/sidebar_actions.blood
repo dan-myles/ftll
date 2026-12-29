@@ -358,7 +358,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Edit(text) => {
             if !(app.side.menu is .Publish) || side_publish_editable(app.side.publish) { app.side.edit = move text }
         }
-        .Owner(n) => { if side_publish_editable(app.side.publish) { app.side.publish.account = n } }
+        .Owners => { if side_publish_editable(app.side.publish) { app.side.publish.picking = !app.side.publish.picking } }
+        .Owner(n) => {
+            if side_publish_editable(app.side.publish) && n < app.side.publish.accounts.len() {
+                app.side.publish.account = n
+                app.side.publish.picking = false
+            }
+        }
         .Visibility => { if side_publish_editable(app.side.publish) { app.side.publish.private = !app.side.publish.private } }
         .Publish(allow) => side_publish(mut app, allow)
         .Hook(n) => side_hook(mut app, n)

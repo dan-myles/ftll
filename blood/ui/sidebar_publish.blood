@@ -7,6 +7,7 @@ pub struct SidePublish {
     preview: Option<u64> = .None
     accounts: Vec<str> = []
     account: u64 = 0
+    picking: bool = false
     private: bool = true
     branch: str = ""
     script: str = ""
@@ -115,14 +116,27 @@ priv fn side_publish_view(app: App, mut v: ui.View<Msg>, p: u64) {
         side_option(mut v, t, "Run hooks once and publish", .Publish(true))
         return
     }
-    for i in 0..d.accounts.len() {
-        side_link(mut v, t, "account-$i", d.accounts[i], .Owner(i), ftll.design.GLYPH_FOLDER, if i == d.account { "✓" } else { "" })
-    }
+    ftll.design.label(mut v, t, "name-label", "Repository name", ftll.design.TEXT_UI_STRONG, t.ink)
     ftll.design.field(mut v, t, "name", "Repository name", app.side.edit, { move text => .Side(.Edit(move text)) })
+    ftll.design.label(mut v, t, "owner-label", "Owner", ftll.design.TEXT_UI_STRONG, t.ink)
+    if d.accounts.get_view(d.account) is .Some(owner) {
+        side_link(mut v, t, "owner", owner, .Owners, ftll.design.GLYPH_CHEVRON_DOWN, "")
+    } else { ftll.design.label(mut v, t, "owners", if d.owners.is_some() { "Loading owners…" } else { "No owners available" }, ftll.design.TEXT_UI, t.ink2) }
+    if d.picking {
+        v.col("owner-menu", ui.Box { style: v.style(ftll.design.surface(t, .Float)) }) { mut v =>
+            for i in 0..d.accounts.len() {
+                side_link(mut v, t, "account-$i", d.accounts[i], .Owner(i), "", if i == d.account { "✓" } else { "" })
+            }
+        }
+    }
     side_toggle(mut v, t, "private", "Private repository", d.private, .Side(.Visibility))
     if side_publish_name(d, app.side.edit) is .Some(full) {
         ftll.design.paragraph(mut v, t, "review", full, t.ink)
-        ftll.design.button(mut v, t, "publish", if d.private { "Publish privately" } else { "Publish publicly" }, .Side(.Publish(false)))
+        ftll.design.rule(mut v, t, "end")
+        v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+            ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel))
+            if !d.picking { ftll.design.button(mut v, t, "publish", if d.private { "Publish privately" } else { "Publish publicly" }, .Side(.Publish(false)), ftll.design.Button { tone: .Primary }) }
+        }
     }
 }
 

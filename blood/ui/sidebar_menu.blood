@@ -56,7 +56,7 @@ priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move 
 
 priv fn side_sheet(menu: SideMenu) -> bool {
     match menu {
-        .EditProject | .MoveReview | .Jobs | .Create | .Clone | .GitHub | .Publish | .Archive | .Restore | .Confirm | .Group | .Rename | .Snooze => true
+        .Details | .EditProject | .MoveReview | .Jobs | .Create | .Clone | .GitHub | .Publish | .Archive | .Restore | .Confirm | .Group | .Rename | .Snooze => true
         _ => false
     }
 }
@@ -71,6 +71,7 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Move => "Move to project"
         .MoveReview => "Move this thread?"
         .Project(p) => s.projects[p].name.clone()
+        .Details => "Project identity"
         .EditProject => "Edit project identity"
         .Attach => "Attach checkout"
         .Add => "Add project"
@@ -120,9 +121,28 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, "Choose workspace", .Show(.Workspace(p)))
                 if project.git != .Some(false) && project.remote.is_none() { side_option(mut v, t, "Publish to GitHub", .Show(.Publish(p))) }
                 side_option(mut v, t, "Import conversation…", .Import(p))
+                side_option(mut v, t, "Project details", .Show(.Details(p)))
                 side_option(mut v, t, "Edit project", .Show(.EditProject(p)))
                 side_option(mut v, t, if project.sidebar.pinned { "Unpin project" } else { "Pin project" }, .ProjectPin(p))
                 side_option(mut v, t, "Archive project", .ProjectArchive(p))
+            }
+            .Details(p) => {
+                let project = s.projects[p]
+                ftll.design.heading(mut v, t, "project", project.name, if project.repo is .Some(repo) { repo.short() } else if project.remote.is_some() { "Git repository" } else { "Local project" })
+                ftll.design.rule(mut v, t, "divider")
+                ftll.design.heading(mut v, t, "display-name", "Display name", project.name)
+                ftll.design.heading(mut v, t, "folder", "Folder", project.path)
+                if project.checkouts.is_empty() {
+                    ftll.design.heading(mut v, t, "machine", "Machine", "This machine")
+                }
+                for checkout in project.checkouts {
+                    ftll.design.heading(mut v, t, checkout.machine.value, side_machine_name(app, .Some(checkout.machine.clone())), checkout.path)
+                }
+                ftll.design.rule(mut v, t, "end")
+                v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel))
+                    ftll.design.button(mut v, t, "edit", "Edit identity", .Side(.Show(.EditProject(p))), ftll.design.Button { tone: .Primary })
+                }
             }
             .MoveReview => side_move_view(app, mut v)
             .Move | .New => {

@@ -1,6 +1,19 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "hub-decision" {
+        let app = hub_area_scene("hub-overview", dark)?
+        app.nav.page = .Some(Route { area: .Hub, path: "inbox" })
+        app.files.loaded = true
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [
+            ftll.protocol.QueueEntry { key: "notice:n:merge", at: 0, title: "Which lands first, the protocol split or the event log?",
+                detail: "The protocol split moves every message type. Shipping the split first means rebasing the event log once.",
+                kind: .Question, project: .Some(app.hub.project.clone()), swarm: .Some(true),
+                options: ["Merge the protocol split first", "Hold it until the event log lands", "Ask me again tomorrow"] }
+        ])
+        app.hub.ticket = .Some(app.files.inbox.rows[0].revision)
+        return .Some(move app)
+    }
     if name == "automations" || name == "automation-paused" || name == "automation-editor" {
         let app = hub_area_scene("hub-automations", dark)?
         automation_fixture(mut app, name)
@@ -49,7 +62,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
     let welcome = name == "empty" || name == "home-first-thread" || name == "empty-texture-off"
     let home = welcome || name == "home" || name == "home-review" || name == "home-offline"
     let board_scene = name == "board-stale" || name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
-    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-image", "hub-artifacts-html", "hub-artifacts-share", "hub-artifacts-shared", "hub-artifacts-empty", "hub-artifacts-json", "hub-artifacts-code"]
+    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-expanded", "hub-artifacts-picker", "hub-artifacts-image", "hub-artifacts-html", "hub-artifacts-share", "hub-artifacts-shared", "hub-artifacts-empty", "hub-artifacts-json", "hub-artifacts-code"]
     if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
@@ -317,6 +330,22 @@ priv fn artifact_fixture(mut app: App, name: str) {
         text: "# Login page plan\n\nWe ship the login page first, then the session API. The page posts to `/api/session` and keeps the old `/signin` URL working.\n\n## Steps\n\n- Build the form with the design tokens; no new components.\n- Rate-limit failed sign-ins: five a minute for each address.\n- Keep the remember-me box off by default.\n\n## Open questions\n\nPasskeys can wait for the second version. Magic links stay out: they need an email provider." }
     app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 1, version: 2, actor: .User, at_: 5280000,
         anchor: .Text { quote: "Rate-limit failed sign-ins: five a minute for each address" }, text: "Five feels tight for shared offices. Per address and account?" })
+    if name == "hub-artifacts-expanded" {
+        app.hub.reader.expanded = true
+        app.hub.reader.quote = "keeps the old `/signin` URL working"
+        app.hub.reader.editor.file.lines = ["Add a redirect test for this."]
+    }
+    if name == "hub-artifacts-picker" {
+        app.hub.reader.picking = true
+        let titles = ["Login page plan", "Release checks", "Visual render flow", "Frame time by scene", "Scroll anchor"]
+        let slugs = ["login-plan", "release-report", "login-shot", "bench", "scroll-anchor"]
+        let kinds: Vec<ftll.protocol.hub.artifact.Kind> = [.Markdown, .Html, .Image, .Json, .CodeRef]
+        let versions: Vec<u64> = [3, 2, 1, 4, 1]
+        for i in 0..titles.len() {
+            app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact { slug: slugs[i].clone(), title: titles[i].clone(),
+                kind: kinds[i], version: versions[i], size: 0, actor: .User, created: 0, updated: app.now_ms - (i.to_i64() + 1) * 60000 })
+        }
+    }
     if name == "hub-artifacts-share" || name == "hub-artifacts-shared" {
         let link: Option<str> = if name == "hub-artifacts-shared" { .Some("http://studio.local/shared/example") } else { .None }
         app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: move link, comments: 1 })

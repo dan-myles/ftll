@@ -262,6 +262,7 @@ priv fn run_window(root: str, move app: ftll.ui.App, args: Vec<str>, path: str, 
         }
     }
     let desk = Desktop { local: app.preferences.local, pages: [Page { id: 1, state: move app }] }
+    if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
     let r = if snap { ui.app.Runner.open_headless<u64, Action>(.Retina2x) } else { ui.app.Runner.open<u64, Action>() }
     defer r.close()
     let studios = Vec.new_linear<Mounted>()

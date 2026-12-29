@@ -10,6 +10,8 @@ pub enum ReaderAction {
     CopyLink
     Page(u64)
     Comments(u64)
+    Picker
+    Expand
     Versions
     Version(u64)
     Resolve(u64, bool)
@@ -79,6 +81,14 @@ priv fn reader_action(mut app: App, move action: ReaderAction) {
         .CopyLink => {
             if r.share is .Some(share) && share.link is .Some(link) { app.clipboard = .Some(link.clone()) }
             return
+        }
+        .Expand => { app.hub.reader.expanded = !r.expanded; return }
+        .Picker => {
+            let archived = r.archived
+            app.hub.reader.picking = !r.picking
+            app.hub.reader.start = 0
+            if !app.hub.reader.picking { return }
+            .List { project: move project, archived: .Some(archived) }
         }
         .Versions => {
             if !r.versions.is_empty() { app.hub.reader.versions.clear(); return }

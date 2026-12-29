@@ -3,6 +3,7 @@ namespace ftll.desktop
 priv struct Page {
     id: u64
     state: ftll.ui.App
+    initial_size: ui.Size = ui.Size.new(1180.0, 760.0)
     linked: bool = false
     peer: str = ""
     backup: Option<(u64, str)> = .None
@@ -48,7 +49,7 @@ priv fn shell(desk: Desktop, mut sh: ui.app.Shell<u64, Action>) {
         let id = page.id
         sh.window_with(id, "FTLL", ui.app.WindowSpec {
             theme: if page.state.theme.dark { .Dark } else { .Light },
-            kind: .Standard { initial_size: ui.Size.new(1180.0, 760.0), min: .Some(ui.Size.new(480.0, 320.0)) }
+            kind: .Standard { initial_size: page.initial_size, min: .Some(ui.Size.new(480.0, 320.0)) }
         })
         sh.on_close(.Close(id))
         sh.on_change { info => .Resize { id, w: info.w, h: info.h } }
