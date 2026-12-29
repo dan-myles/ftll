@@ -29,7 +29,18 @@ priv fn observe_commits(mut run: Scheduler, db: ftll.store.Db, before: i64, now:
     for row in records {
         let seq = row[0].integer()?
         let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
-        if event is .ThreadDeleted { thread } { run.retired.push(thread.clone()) }
+        if event is .ThreadDeleted { thread } {
+            run.retired.push(thread.clone())
+            let i = run.watches.active.len()
+            while i > 0 {
+                i -= 1
+                if run.watches.active[i].thread == thread {
+                    let _ = run.watches.active.try_remove(i)
+                    run.watches.changed = true
+                }
+            }
+        }
+        if event is .RunFinished { thread, .. } && !run.watches.active.is_empty() { let _ = run.watches.due.insert(thread.clone()) }
         if event is .ThreadResumeSet { .. } || (event is .ThreadCreated(t) && t.resume_at.is_some()) { run.resume_wake = 0 }
         if run.agents { observe_idle(mut run.idle,event,now) }
         observe_activity(mut run.activity,event,now)

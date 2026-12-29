@@ -6,10 +6,12 @@ pub struct LiveGit {
     id: ftll.protocol.RequestId
     thread: ftll.protocol.ThreadId
     limit: u32
+    roots: Vec<str> = []
     last: Option<ftll.protocol.GitStatus> = .None
 }
 
 priv struct GitWatches {
+    changed: bool = false
     active: Vec<LiveGit> = []
     running: Set<ftll.protocol.ThreadId> = Set.new()
     due: Set<ftll.protocol.ThreadId> = Set.new()
@@ -21,6 +23,7 @@ priv fn drop_watch(mut watches: GitWatches, slot: u64, rpc: Option<u64>) {
     while i > 0 {
         i -= 1
         if watches.active[i].slot == slot && (rpc.is_none() || rpc == .Some(watches.active[i].rpc)) {
+            watches.changed = true
             let _ = watches.active.remove(i) catch { std.NotFound { .. } => return }
         }
     }
@@ -42,13 +45,17 @@ priv fn watch_git(mut watches: GitWatches, listener: Listener, sub: LiveGit) fai
 // File changes outside FTLL are picked up even if the event log stays idle.
 priv fn sample_git(mut watches: GitWatches, db: ftll.store.Db, queue: std.sync.Channel<Work>, now: u64)
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
-    if watches.active.is_empty() { return }
+    if watches.active.is_empty() { watches.wake = std.u64.MAX; watches.due.clear(); return }
     if watches.wake <= now {
         for sub in watches.active { let _ = watches.due.insert(sub.thread.clone()) }
-        watches.wake = now+5000000000
+        watches.wake = now+30000000000
     }
     if watches.running.len() >= 2 || watches.due.is_empty() { return }
     for id in watches.due.items() {
+        if !(for sub in watches.active { if sub.thread == id { break true } } else { false }) {
+            let _ = watches.due.remove(id)
+            continue
+        }
         if watches.running.contains(id) { continue }
         let plan = thread_git(db,id,.Diff(.Uncommitted)) catch {
             ftll.protocol.RpcError { .. } => { let _ = watches.due.remove(id); continue }
@@ -62,7 +69,7 @@ priv fn sample_git(mut watches: GitWatches, db: ftll.store.Db, queue: std.sync.C
     }
 }
 
-priv fn git_sample(query: GitQuery) -> ftll.protocol.GitStatus
+priv fn git_sample(query: GitQuery, mut roots: Vec<str>) -> ftll.protocol.GitStatus
     needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
     let dir = query.checkout ?? resolve_project(query.project)?
     let combined = ftll.protocol.GitStatus { workspace: dir.clone(), worktree: query.checkout.is_some(), repo: false,
@@ -70,10 +77,13 @@ priv fn git_sample(query: GitQuery) -> ftll.protocol.GitStatus
     if query.members.len() == 1 {
         let valid: Option<()> = try ftll.worktree.validate_workspace(query.project,dir)
         if valid.is_none() { return move combined }
+        roots = ftll.worktree.watch_paths(dir) ?? []
         return ftll.worktree.status(dir,query.checkout.is_some(),0)
     }
     combined.repo = true
     for target in git_targets(query,dir)? {
+        let paths = ftll.worktree.watch_paths(target.dir) ?? []
+        for path in paths { roots.push(path.clone()) }
         let state = ftll.worktree.status(target.dir,true,0)
         combined.checkouts.push(ftll.protocol.CheckoutStatus { folder: target.folder.clone(), repo: state.repo,
             changed: state.changed(), branch: state.branch.clone(), head: state.head.clone() })
@@ -88,9 +98,15 @@ priv fn git_sample(query: GitQuery) -> ftll.protocol.GitStatus
     move combined
 }
 
-priv fn emit_git(mut watches: GitWatches, listener: Listener, thread: ftll.protocol.ThreadId, sample: Option<ftll.protocol.GitStatus>, now: i64)
+priv fn emit_git(mut watches: GitWatches, listener: Listener, thread: ftll.protocol.ThreadId, sample: Option<ftll.protocol.GitStatus>, roots: Vec<str>, now: i64)
     fails { ftll.link.LinkError } {
     let _ = watches.running.remove(thread)
+    for i in 0..watches.active.len() {
+        if watches.active[i].thread == thread && watches.active[i].roots != roots {
+            watches.active[i].roots = roots.clone()
+            watches.changed = true
+        }
+    }
     let .Some(status) = sample else { return }
     for i in 0..watches.active.len() {
         let sub = watches.active[i]

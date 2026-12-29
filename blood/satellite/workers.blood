@@ -57,7 +57,8 @@ priv enum Completion {
     Captured(GitCapture,Option<str>)
     EndClone(CloneReport)
     CloneProgress(ftll.protocol.CloneJob)
-    Sampled(ftll.protocol.ThreadId,Option<ftll.protocol.GitStatus>)
+    Sampled(ftll.protocol.ThreadId,Option<ftll.protocol.GitStatus>,Vec<str>)
+    GitChanged(Vec<str>)
     Reloaded(bool)
     Staged(UpdateRequest,Result<PreparedUpdate,ftll.protocol.RpcError>)
     BuildEnded
@@ -84,8 +85,9 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
         }
         .Abandoned(prior) => .Some(.EndClone(abandoned_clone(data,prior,std.sys.Clock.wall().ns/1000000)))
         .GitSample(thread,query) => {
-            let status: Option<ftll.protocol.GitStatus> = try git_sample(query)
-            .Some(.Sampled(thread.clone(),move status))
+            let roots: Vec<str> = []
+            let status: Option<ftll.protocol.GitStatus> = try git_sample(query,mut roots)
+            .Some(.Sampled(thread.clone(),move status,move roots))
         }
         .GitCapture(job,query) => {
             let tree: Option<str> = try capture_workspace(data,job,query)

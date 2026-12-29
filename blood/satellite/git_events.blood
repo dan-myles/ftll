@@ -1,0 +1,75 @@
+namespace ftll.satellite
+
+// One native listener shares Git directories across subscriptions and
+// linked worktrees. Discovery and status reads stay on command workers.
+priv linear struct GitListener {
+    input: std.sync.Channel<Vec<str>>
+    output: std.sync.Sink<ReadJob>
+}
+
+priv linear struct GitLane {
+    updates: std.sync.Sink<Vec<str>>
+    thread: std.sys.Thread<()>
+}
+
+priv fn close_git_listener(move source: GitListener) {
+    let GitListener { input,output } = move source
+    std.sync.Channel.release(move input)
+    std.sync.Sink.release(move output)
+}
+
+priv fn listen_git(move source: GitListener) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } {
+    defer close_git_listener(move source)
+    let roots: Vec<str> = []
+    while !source.input.is_closed() {
+        if roots.is_empty() {
+            let .Ok(next) = try source.input.recv() else { return }
+            roots = next.clone()
+            if roots.is_empty() { continue }
+        }
+        let .Ok(feed) = try ftll.worktree.git_events(roots) else { roots.clear(); continue }
+        defer ftll.worktree.GitEvents.close(move feed)
+        // Pick up changes between the initial status read and registration.
+        if source.output.send(.Done(.GitChanged(roots.clone()))) is .Err(_) { return }
+        while !source.input.is_closed() {
+            if source.input.try_recv() is .Ok(next) && next != roots {
+                roots = next.clone()
+                break
+            }
+            let .Ok(changed) = try feed.changed(150) else { roots.clear(); break }
+            if !changed.is_empty() && source.output.send(.Done(.GitChanged(move changed))) is .Err(_) { return }
+        }
+    }
+}
+
+priv fn start_git_lane(jobs: std.sync.Channel<ReadJob>) -> GitLane
+    needs { std.sys.Threads, std.sys.Clock, std.sys.Fs, std.os.Libc } fails { std.sys.IoError } {
+    let input = std.sync.Channel.new<Vec<str>>(1)
+    let updates = input.sink()
+    errdefer std.sync.Sink.release(move updates)
+    let source = GitListener { input: move input, output: jobs.sink() }
+    let thread = match std.sys.Thread.spawn(move source,{ move input => listen_git(move input) }) {
+        .Ok(handle) => move handle
+        .Err(error) => { close_git_listener(move error.arg); fail error.error }
+    }
+    GitLane { updates: move updates, thread: move thread }
+}
+
+priv fn stop_git_lane(move lane: GitLane) {
+    let GitLane { updates,thread } = move lane
+    updates.close()
+    std.sync.Sink.release(move updates)
+    std.sys.Thread.join(move thread)
+}
+
+priv fn sync_git(mut watches: GitWatches, lane: GitLane, now: u64) {
+    if !watches.changed { return }
+    let roots: Set<str> = Set.new()
+    for sub in watches.active {
+        for root in sub.roots { let _ = roots.insert(root.clone()) }
+    }
+    let paths = roots.items()
+    paths.sort()
+    if lane.updates.try_send(move paths) is .Ok(_) { watches.changed = false }
+    else { watches.wake = std.num.min(watches.wake,now+150000000) }
+}

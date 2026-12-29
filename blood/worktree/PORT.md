@@ -17,7 +17,7 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/group.rs | group.blood validates grouped checkpoint identity. create_group.blood records request intent and validates nested linked checkouts on retry. Satellite core: ordered locks and ownership. |
 | git/cleanup.rs | repos.blood checks if the branch is safe to park. Satellite core: scheduling and archive metadata. |
 | git/retire.rs | retire.blood checks unmanaged files, renames the root, repairs linked paths and removes each worktree. Satellite core: lock the layout, check ownership and persist parked branches before removal. |
-| git/watch.rs | watch.blood monitors Git directories with a periodic fallback and offers status_worker for dedicated threads. Satellite core: subscription fanout and lifecycle. |
+| git/watch.rs | watch.blood coalesces Git directory changes over 150 ms. Satellite core shares the listener in git_events.blood, with subscription delivery, turn completion, focus refresh and a 30 second fallback in git_watch.blood, git_checkpoints.blood and service.blood. |
 | git/create.rs | publish.blood checks origin, branch, HEAD and hook approvals before first publication. Satellite core: create the repository and register the checkout. |
 | git/preview.rs | preview.blood computes outgoing range digests, stats and summaries. |
 | git/publish.rs | publish.blood runs approved hooks against a private receiver and checks tracking updates. send.blood stages bundles. Satellite core: Construct transfer. |

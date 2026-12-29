@@ -1,7 +1,7 @@
 namespace ftll.worktree
 
 pub linear struct Monitor {
-    priv watcher: watch.Watch,
+    priv watcher: GitEvents,
     priv last: Option<ftll.protocol.GitStatus>,
     priv next: u64,
     priv dir: str,
@@ -10,11 +10,8 @@ pub linear struct Monitor {
 
 pub fn monitor(dir: str, worktree: bool) -> Monitor
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { std.sys.IoError, Error } {
-    let paths = read(dir, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])?.lines()
-    if paths.len() < 2 { fail .Invalid }
-    let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
-    let _ = watcher.attach(paths[0])
-    if paths[0] != paths[1] { let _ = watcher.attach(paths[1]) }
+    let paths = watch_paths(dir)?
+    let watcher = git_events(paths)?
     Monitor { watcher: move watcher, last: .None, next: 0, dir: dir.clone(), worktree }
 }
 
@@ -22,13 +19,10 @@ pub fn Monitor.refresh(mut m: Monitor) { m.next = 0 }
 
 pub fn Monitor.poll(mut m: Monitor, wait_ms: u64) -> Option<ftll.protocol.GitStatus>
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
-    let events: Vec<watch.Event> = []
-    let overflow: Vec<watch.Overflow> = []
     let now = std.perf.now_ns()
     if m.next > now {
-        let _ = m.watcher.next_batch(mut events, std.num.min(wait_ms, (m.next - now) / 1000000))?
-        let _ = m.watcher.take_overflow(mut overflow)
-        if events.is_empty() && overflow.is_empty() && std.perf.now_ns() < m.next { return .None }
+        let events = m.watcher.changed(std.num.min(wait_ms, (m.next - now) / 1000000))?
+        if events.is_empty() && std.perf.now_ns() < m.next { return .None }
     }
     let current = status(m.dir, m.worktree, 0)
     m.next = std.perf.now_ns() + 30000000000
@@ -40,7 +34,7 @@ pub fn Monitor.poll(mut m: Monitor, wait_ms: u64) -> Option<ftll.protocol.GitSta
 
 pub fn Monitor.close(move m: Monitor) needs { std.sys.Fs } {
     let Monitor { watcher, .. } = move m
-    watch.Watch.close(move watcher)
+    GitEvents.close(move watcher)
 }
 
 priv fn sampled_status(dir: str, worktree: bool, move env: std.sys.EnvMap) -> ftll.protocol.GitStatus
@@ -57,4 +51,53 @@ pub fn status_worker(dir: str, worktree: bool) -> std.sys.Thread<ftll.protocol.G
         .Ok(handle) => move handle,
         .Err(error) => fail error.error,
     }
+}
+
+// Resolve these on the Git worker after checking workspace ownership.
+pub fn watch_paths(dir: str) -> Vec<str>
+    needs { std.sys.Process, std.sys.Env, std.os.Libc } fails { std.sys.IoError, Error } {
+    let paths = read(dir, ["rev-parse", "--path-format=absolute", "--absolute-git-dir", "--git-common-dir"])?.lines()
+    if paths.len() != 2 || !paths[0].starts_with("/") || !paths[1].starts_with("/") { fail .Invalid }
+    if paths[0] == paths[1] { return [paths[0].clone()] }
+    move paths
+}
+
+pub linear struct GitEvents {
+    priv watcher: watch.Watch
+    priv roots: Vec<str>
+}
+
+pub fn git_events(roots: [str]) -> GitEvents needs { std.sys.Fs } fails { std.sys.IoError } {
+    let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
+    let attached: Vec<str> = []
+    for root in roots {
+        if watcher.attach(root).is_some() { attached.push(root.clone()) }
+    }
+    GitEvents { watcher: move watcher, roots: move attached }
+}
+
+pub fn GitEvents.changed(mut feed: GitEvents, wait_ms: u64) -> Vec<str>
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { std.sys.IoError } {
+    let events: Vec<watch.Event> = []
+    let overflow: Vec<watch.Overflow> = []
+    let _ = feed.watcher.next_batch(mut events,wait_ms)?
+    let _ = feed.watcher.take_overflow(mut overflow)
+    if !overflow.is_empty() { return feed.roots.clone() }
+    let changed: Vec<str> = []
+    if events.is_empty() { return move changed }
+    for root in feed.roots {
+        let prefix = "$root/"
+        for event in events {
+            if event.path == root || event.path.starts_with(prefix) {
+                changed.push(root.clone())
+                break
+            }
+        }
+    }
+    move changed
+}
+
+pub fn GitEvents.close(move feed: GitEvents) needs { std.sys.Fs } {
+    let GitEvents { watcher, .. } = move feed
+    watch.Watch.close(move watcher)
 }

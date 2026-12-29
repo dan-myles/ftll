@@ -339,7 +339,14 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
         .EndClone(report) => {
             let _ = save_clone(db,.Repo(.CloneList {}),report,now)?
         }
-        .Sampled(thread,sample) => emit_git(mut run.watches,listener,thread,sample,now)?
+        .Sampled(thread,sample,roots) => emit_git(mut run.watches,listener,thread,sample,roots,now)?
+        .GitChanged(roots) => {
+            for sub in run.watches.active {
+                for root in sub.roots {
+                    if roots.contains(root) { let _ = run.watches.due.insert(sub.thread.clone()); break }
+                }
+            }
+        }
         .Captured(job,tree) => {
             let _ = run.capturing.remove(job.thread)
             if tree is .Some(value) { save_capture(db,job,value)? }
