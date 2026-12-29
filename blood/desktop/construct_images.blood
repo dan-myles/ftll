@@ -70,3 +70,13 @@ pub shareable extern service PngWriter {
     fn png_bytes(obj: Class, sel: Selector, @ptr bytes: [u8], count: u64) -> Object = "objc_msgSend"
     @objc("writeToFile:atomically:") fn write_file(obj: Object, path: Object, atomic: u8) -> u8
 }
+
+priv fn example_visual(mut app: ftll.ui.App, name: str, dark: bool) -> bool needs { std.sys.Fs } {
+    let source = if name == "visual-html" { "2-table" } else { "4-flow" }
+    let image = if name == "visual-html" { "table" } else { "flow" }
+    let theme = if dark { "dark" } else { "light" }
+    let content: Option<str> = try std.sys.Fs.read_text("blood/visual/samples/$source.html")
+    let .Some(html) = content else { return false }
+    let .Ok(bytes) = try std.sys.Fs.read("blood/desktop/examples/visual/$image-$theme.png") else { return false }
+    ftll.ui.sample_visual(mut app, name, move html, move bytes)
+}

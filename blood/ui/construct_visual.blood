@@ -8,15 +8,20 @@ pub struct AgentVisual {
     serial: u64 = 0
     art: Option<ftll.design.Art> = .None
     plot: Option<ftll.chart.Plot> = .None
+    counts: Option<CountChart> = .None
     png: Vec<u8> = []
     problem: str = ""
     source_open: bool = false
-    expanded: bool = false
 }
 
 pub struct Visuals {
     thread: str = ""
     has_scene: bool = false
+    expanded: Option<u64> = .None
+    zoom_plot: Option<ftll.chart.Plot> = .None
+    zoom_job: u64 = 0
+    zoom_width: u32 = 0
+    zoom_problem: str = ""
     saving: u64 = 0
     last_open: Option<u64> = .None
     rows: Map<u64,AgentVisual> = Map.new()
@@ -77,7 +82,14 @@ priv fn visual_update(mut app: App, action: VisualMsg) {
             }
         }
         .Source(_) => entry.source_open = !entry.source_open
-        .Expand(_) => entry.expanded = !entry.expanded
+        .Expand(_) => {
+            let state = app.construct.visuals.expanded
+            app.construct.visuals.expanded = if state.is_some() { .None } else { .Some(row) }
+            app.construct.visuals.zoom_width = 0
+            app.construct.visuals.zoom_job = 0
+            app.construct.visuals.zoom_plot = .None
+            app.construct.visuals.zoom_problem = ""
+        }
         .Copy(_) => app.clipboard = .Some(visual_source(entry.source))
         .Open(_) => {
             let id = area_request(mut app, .Construct, .Visual(.Open { source: entry.source.clone(), dark: app.theme.dark }))
@@ -134,6 +146,10 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
     for row in first..=last {
         let .Some(entry) = app.construct.visuals.rows.remove(row) else { continue }
         if app.items.lookup(entry.id) != .Some(row) { continue }
+        if entry.width == 0 && !entry.png.is_empty() {
+            entry.width = width
+            entry.dark = app.theme.dark
+        }
         if entry.width != width || entry.dark != app.theme.dark {
             if entry.art is .Some(old) { window.release_image(old.id) }
             entry.width = width
@@ -141,6 +157,7 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
             entry.art = .None
             entry.png.clear()
             entry.problem = ""
+            entry.counts = .None
             entry.plot = .None
             if entry.source is .Chart { spec, .. } {
                 entry.serial = schedule_picture(mut app, .Visual(row), .Chart(spec.clone(), width))
@@ -154,8 +171,9 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
             entry.serial = schedule_picture(mut app, .Visual(row), .Visual(move bytes))
         }
         let height: f32 = if entry.source_open { 300.0 }
+            else if entry.counts.is_some() { 340.0 }
             else if entry.plot is .Some(plot) { plot.height.to_f32() + 52.0 }
-            else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(if entry.expanded { 4000.0 } else { 720.0 }) + 52.0 }
+            else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(720.0) + 52.0 }
             else { 160.0 }
         if app.transcript.messages[row].blocks[0].layout.height != height {
             app.transcript.messages[row].blocks[0].layout.height = height
@@ -176,7 +194,7 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             v.spacer("fill", .Fill, .Hug)
             ftll.design.button(mut v, t, "source", if entry.source_open { "Preview" } else { "Source" }, .Construct(.Visual(.Source(row))))
             if entry.source_open { ftll.design.button(mut v, t, "copy", "Copy", .Construct(.Visual(.Copy(row)))) }
-            else if entry.art is .Some(art) && app.transcript.width * art.aspect > 720.0 { ftll.design.button(mut v, t, "expand", if entry.expanded { "Collapse" } else { "Expand" }, .Construct(.Visual(.Expand(row)))) }
+            else if entry.art.is_some() || entry.plot.is_some() || entry.counts.is_some() { ftll.design.button(mut v, t, "expand", "Expand", .Construct(.Visual(.Expand(row)))) }
             if app.construct.visuals.saving == 0 {
                 icon_button(mut v, t, "save", ftll.design.GLYPH_DOWNLOAD, "Save PNG", .Construct(.Visual(.Save(row))))
             }
@@ -187,7 +205,8 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             v.scroll("source", ui.Box { h: .Fill }) { mut v =>
                 ftll.design.paragraph(mut v, t, "code", source[0..source.floor_char_boundary(std.num.min(4000, source.len()))], t.ink, ftll.design.BRAND_CODE)
             }
-        } else if entry.plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
+        } else if entry.counts is .Some(counts) { count_view(mut v, t, counts) }
+        else if entry.plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
         else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
         else if !entry.problem.is_empty() {
             ftll.design.paragraph(mut v, t, "problem", entry.problem, t.failure)
@@ -208,9 +227,61 @@ priv fn visual_cache(mut cache: Visuals, row: u64, mut window: ui.Window) needs 
     if cache.rows.remove(old) is .Some(entry) {
         if entry.art is .Some(art) { window.release_image(art.id) }
         entry.art = .None
+        entry.counts = .None
         entry.plot = .None
         entry.width = 0
         entry.serial = 0
         cache.rows.insert(old, move entry)
+    }
+}
+
+priv fn prepare_visual_overlay(mut app: App, width: f32) {
+    let .Some(row) = app.construct.visuals.expanded else { return }
+    let .Some(entry) = app.construct.visuals.rows.lookup(row) else { return }
+    let .Chart { spec, .. } = entry.source else { return }
+    let inner = ((width - 48.0).clamp(240.0, 1110.0) - 56.0).floor().to_u32()
+    if app.construct.visuals.zoom_width == inner { return }
+    app.construct.visuals.zoom_width = inner
+    app.construct.visuals.zoom_job = schedule_picture(mut app, .Enlarged, .Chart(spec.clone(), inner))
+}
+
+priv fn visual_overlay(app: App, mut v: ui.View<Msg>) {
+    let state = app.construct.visuals
+    let .Some(row) = state.expanded else { return }
+    let .Some(entry) = state.rows.lookup(row) else { return }
+    if entry.art.is_none() && entry.problem.is_empty() && state.zoom_plot.is_none() && state.zoom_problem.is_empty() { return }
+    let t = app.theme
+    let width = (v.width() - 48.0).clamp(240.0, 1110.0)
+    let inner = width - 56.0
+    let h = if entry.art is .Some(art) { art.aspect * inner }
+        else if state.zoom_plot is .Some(plot) { plot.height.to_f32() } else { 140.0 }
+    let body = h.min((v.height() - 216.0).max(100.0))
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    v.stack("visual-zoom", ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Construct(.Visual(.Expand(row))))
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(.Construct(.Visual(.Expand(row))))
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("viewer", ui.Box { w: .Fixed(width), h: .Fixed(body + 166.0), pad: ui.Insets.all(28.0), gap: 20.0,
+                style: v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) }) }) { mut v =>
+                v.row("title", ui.Box { align: .Center }) { mut v =>
+                    ftll.design.label(mut v, t, "title", entry.source.title(), ftll.design.TEXT_TITLE, t.ink)
+                    v.spacer("gap", .Fill, .Hug)
+                    icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close preview", .Construct(.Visual(.Expand(row))))
+                }
+                v.scroll("content", ui.Box { h: .Fixed(body) }) { mut v =>
+                    if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, inner) }
+                    else if state.zoom_plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
+                    else if !state.zoom_problem.is_empty() { ftll.design.paragraph(mut v, t, "error", state.zoom_problem, t.failure) }
+                    else { ftll.design.label(mut v, t, "wait", "Rendering…", ftll.design.TEXT_UI, t.ink2) }
+                }
+                v.row("commands", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    ftll.design.button(mut v, t, "copy", "Copy source", .Construct(.Visual(.Copy(row))))
+                    v.spacer("gap", .Fill, .Hug)
+                    if state.saving == 0 { ftll.design.button(mut v, t, "save", "Save PNG", .Construct(.Visual(.Save(row)))) }
+                    ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
+                }
+            }
+        }
     }
 }

@@ -182,16 +182,40 @@ priv fn visual_scene(name: str, dark: bool) -> Option<App> {
         item(mut app, .UserMessage { text: "Show the desk lamp from the side.", attachments: [] })
         return .Some(move app)
     }
+    if name == "visual-html" || name == "visual-diagram" || name == "visual-expanded" { return .Some(move app) }
+    if name == "visual-totals" {
+        let days: Vec<str> = []
+        for day in 1..16 { days.push("Dec $day") }
+        let spec = ftll.chart.Spec { kind: .Bar, stacked: true, x: ftll.chart.Axis { categories: move days, label: .Some("Last 15 days") },
+            y: ftll.chart.Axis { label: .Some("Runs") }, series: [
+                ftll.chart.Series { name: "Passed", values: [.Some(n.to_f64()) for n in [3u64,7,5,8,6,10,7,9,8,11,8,10,9,11,12]] },
+                ftll.chart.Series { name: "Failed", values: [.Some(n.to_f64()) for n in [0u64,1,0,0,1,0,0,1,0,0,0,0,0,0,1]] }
+            ] }
+        item(mut app, .UserMessage { text: "Show me the run totals.", attachments: [] })
+        let chart = ftll.protocol.VisualSource.Chart { title: "Completed runs", spec: std.json.encode(spec) }
+        item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(chart) })
+        return .Some(move app)
+    }
     if name != "visual-chart" && name != "visual-failed" && name != "visual-failed-source" { return .None }
-    item(mut app, .UserMessage { text: "Compare desktop build times across the last five releases.", attachments: [] })
+    item(mut app, .UserMessage { text: "How did the build change? Chart it.", attachments: [] })
     let chart = ftll.chart.Spec { kind: .Bar,
-        x: ftll.chart.Axis { categories: ["0.8", "0.9", "1.0", "1.1", "1.2"] },
-        y: ftll.chart.Axis { unit: .Some("s") },
-        series: [ftll.chart.Series { name: "Clean", values: [.Some(62.0), .Some(57.0), .Some(50.0), .Some(43.0), .Some(38.0)] },
-            ftll.chart.Series { name: "Incremental", values: [.Some(20.0), .Some(16.0), .Some(12.0), .Some(10.0), .Some(8.0)] }] }
+        x: ftll.chart.Axis { categories: ["stylo", "ftll-ui", "rune", "iroh", "sqlite", "serde"] },
+        y: ftll.chart.Axis { label: .Some("Seconds"), unit: .Some("s") },
+        series: [ftll.chart.Series { name: "Before", values: [.Some(n.to_f64()) for n in [54u64,36,27,14,8,5]] },
+            ftll.chart.Series { name: "After", values: [.Some(n.to_f64()) for n in [41u64,30,27,12,8,4]] }] }
     if name != "visual-chart" { chart.series[0].values.clear() }
-    let source = ftll.protocol.VisualSource.Chart { title: "Desktop build times", spec: std.json.encode(chart) }
+    let source = ftll.protocol.VisualSource.Chart { title: "Clean build time by crate", spec: std.json.encode(chart) }
     item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(source) })
+    if name == "visual-chart" {
+        let trend = ftll.chart.Spec { kind: .Line, height: .Some(180.0),
+            x: ftll.chart.Axis { categories: ["0 s", "10 s", "20 s", "30 s", "40 s", "50 s", "60 s"] },
+            y: ftll.chart.Axis { unit: .Some("ms"), min: .Some(0.0) },
+            series: [ftll.chart.Series { name: "p99", values: [.Some(n) for n in [3.1f64,3.4,2.9,3.8,3.3,3.0,3.2]] },
+                ftll.chart.Series { name: "p50", values: [.Some(n) for n in [1.2f64,1.3,1.1,1.4,1.2,1.2,1.3]] }] }
+        let line = ftll.protocol.VisualSource.Chart { title: "Frame time while streaming", spec: std.json.encode(trend) }
+        item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(line) })
+        item(mut app, .AssistantMessage { text: "Stylo got 13 s faster. The rest held.", streaming: false })
+    }
     if name == "visual-failed-source" { visual_update(mut app, .Source(1)) }
     .Some(move app)
 }
@@ -220,4 +244,20 @@ priv fn lighthouse_scene(name: str, dark: bool) -> Option<App> {
 pub fn sample_take(mut app: App, take: u32, move bytes: Vec<u8>) {
     let head = ftll.protocol.FrameHead { take, width: 480, height: 480, quality: .Final, render_ms: 0, yaw: -0.9, pitch: 0.42 }
     let _ = schedule_picture(mut app, .Sample(head), .Frame(move bytes))
+}
+
+pub fn sample_visual(mut app: App, name: str, move html: str, move bytes: Vec<u8>) -> bool {
+    let table = name == "visual-html"
+    app.status = if table { "Release checks" } else { "Visual flow" }
+    let title = if table { "Release checks" } else { "Data flow" }
+    let text = if table { "Summarise the release checks." } else { "Draw how a visual gets here." }
+    item(mut app, .UserMessage { text, attachments: [] })
+    let source = ftll.protocol.VisualSource.Html { title, html: move html }
+    item(mut app, .Tool { name: ftll.protocol.VISUAL_TOOL, input: ftll.protocol.encode(source) })
+    let .Some(entry) = app.construct.visuals.rows.remove(1) else { return false }
+    entry.png = move bytes
+    if name == "visual-expanded" { app.construct.visuals.expanded = .Some(1) }
+    app.construct.visuals.rows.insert(1, move entry)
+    if table { item(mut app, .AssistantMessage { text: "One crate failed: ftll-visual.", streaming: false }) }
+    true
 }

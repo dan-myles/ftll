@@ -14,12 +14,17 @@ shell routes these to Construct pages `construct`, `swarms` and
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
 | captains/swarm and children | swarm_batches, swarm_launch | Check follow-up stages, collection and inline answers against a live batch. |
 | swarms/mod, view, scenes | swarms, construct_scenes | Deeper agent hierarchies and motion verification. |
-| details/mod, keys, scenes | construct_details | Fork position, change history and linked task navigation. |
-| visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. The desktop writer checks the PNG and uses an atomic replacement. |
+| details/mod, keys, scenes | construct_details | Verify jumps to fork origins, subagent messages and linked issues. Child forks, change history and linked task navigation remain. |
+| visual/mod, chart, scenes | construct_visual and viewport | Verify the native save panel and connected HTML rendering. Expanded HTML scales the cached render. The desktop writer checks the PNG and uses an atomic replacement. |
 | three_d/mod, view, scenes | construct_stage | Verify reopening and orbit with a live renderer. The six scripted lighthouse takes use the original Baku PNGs in blood/desktop/examples/lighthouse. |
 
 The desktop image worker builds the canvas background, lays out charts and decodes visual and
 scene PNGs off the UI thread. Snapshots run the same work synchronously.
+
+The table and diagram previews in blood/desktop/examples/visual come from
+the Blood visual renderer and the 2-table and 4-flow HTML samples. The scripted
+client loads those PNGs in place of a commander blob. Charts use the normal
+worker and the same data as the Rust chart and totals scenes.
 
 Desktop snapshots use the normal conversation and composer event paths.
 The scripted client has no live render or machine connection. A rendered

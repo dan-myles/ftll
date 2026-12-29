@@ -41,10 +41,13 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             }
             ftll.design.row(mut v, t, "agent", "Agent", ftll.design.Row { meta: thread.backend.clone() })
             if thread.variant is .Some(variant) { ftll.design.row(mut v, t, "variant", "Effort", ftll.design.Row { meta: variant.clone() }) }
-            if thread.issue is .Some(issue) { ftll.design.row(mut v, t, "issue", "Issue", ftll.design.Row { meta: "#${issue.number}  ${issue.title}" }) }
+            if thread.issue is .Some(issue) {
+                ftll.design.row(mut v, t, "issue", "Issue", ftll.design.Row { meta: "#${issue.number}  ${issue.title}" })
+                if issue.url.starts_with("https://") { v.on_click(.Git(.Review(.Web(issue.url.clone())))) }
+            }
             if thread.forked_from is .Some(origin) {
                 ftll.design.row(mut v, t, "parent", "Forked from", ftll.design.Row { meta: origin.title.clone() })
-                v.on_click(.WatchThread(origin.thread.clone()))
+                v.on_click(.Construct(.Origin(origin.clone())))
             }
             if thread.workspace is .Some(work) {
                 ftll.design.row(mut v, t, "work", if work.worktree { "Worktree" } else { "Workspace" }, ftll.design.Row { meta: work.path.clone() })
@@ -67,7 +70,11 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
     }
 }
 
+pub struct DetailAgent { agent: str, description: str, status: str }
+
 pub struct ThreadTotals {
+    agents: Map<str,DetailAgent> = Map.new()
+    order: Vec<str> = []
     turns: Map<str,TurnFacts> = Map.new()
     charges: Map<str,ftll.protocol.TokenUsage> = Map.new()
     input: u64 = 0
@@ -101,6 +108,11 @@ priv fn add_detail(mut totals: ThreadTotals, item: ftll.protocol.TurnItem) {
             totals.cost += usage.cost
             let _ = totals.charges.insert(item.id.value.clone(), usage)
         }
+        .Subagent { agent, description, .. } if item.parent.is_none() => {
+            if !totals.agents.contains(item.id.value) { totals.order.push(item.id.value.clone()) }
+            let status = match item.status { .Running => "working", .Completed => "done", .Failed => "failed" }
+            totals.agents.insert(item.id.value.clone(), DetailAgent { agent: agent.clone(), description: description.clone(), status })
+        }
         .TodoList { todos } if item.ordinal >= totals.latest => {
             totals.latest = item.ordinal
             totals.todos = todos.clone()
@@ -118,6 +130,14 @@ priv fn detail_usage(app: App, mut v: ui.View<Msg>) {
         let cents = (totals.cost * 100.0 + 0.5).to_u64()
         let amount = "${100 + cents % 100}"
         ftll.design.row(mut v, t, "cost", "Estimated cost", ftll.design.Row { meta: "USD ${cents / 100}.${amount[1..]}" })
+    }
+    if !totals.order.is_empty() {
+        ftll.design.label(mut v, t, "agents", "Subagents", ftll.design.TEXT_UI_STRONG, t.ink)
+        for id in totals.order {
+            let .Some(child) = totals.agents.get_view(id) else { continue }
+            ftll.design.row(mut v, t, "agent-$id", child.description, ftll.design.Row { meta: "${child.agent} · ${child.status}" })
+            v.on_click(.Construct(.Reveal(ftll.protocol.TurnItemId { value: id.clone() })))
+        }
     }
     if !totals.todos.is_empty() {
         ftll.design.label(mut v, t, "tasks", "Tasks", ftll.design.TEXT_UI_STRONG, t.ink)

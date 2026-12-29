@@ -13,6 +13,7 @@ pub enum PictureTarget {
     Export
     Ground
     Artifact
+    Enlarged
     Visual(u64)
     Frame(ftll.protocol.FrameHead)
     Sample(ftll.protocol.FrameHead)
@@ -30,6 +31,7 @@ pub struct PictureResult {
     pub serial: u64
     pub target: PictureTarget
     pub plot: Option<ftll.chart.Plot> = .None
+    pub counts: Option<CountChart> = .None
     pub problem: str = ""
     pub pixels: Option<image.Image>
 }
@@ -40,9 +42,14 @@ pub fn render_picture(job: PictureJob) -> PictureResult {
         .Export => { result.problem = "Saving requires a desktop window."; .None }
         .Chart(spec, width) => {
             match try ftll.chart.checked(spec) {
-                .Ok(value) => match try ftll.chart.layout(value, width.to_f64()) {
-                    .Ok(plot) => result.plot = .Some(move plot)
-                    .Err(e) => result.problem = e.reason.clone()
+                .Ok(value) => {
+                    if !(job.target is .Enlarged) { result.counts = count_chart(value, width) }
+                    if result.counts.is_none() {
+                        match try ftll.chart.layout(value, width.to_f64()) {
+                            .Ok(plot) => result.plot = .Some(move plot)
+                            .Err(e) => result.problem = e.reason.clone()
+                        }
+                    }
                 }
                 .Err(e) => result.problem = e.reason.clone()
             }
@@ -92,13 +99,18 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             if result.pixels is .Some(pixels) { app.hub.reader.picture = ftll.design.upload(mut window, pixels) }
             if app.hub.reader.picture.is_none() { app.hub.problem = "Couldn’t display the artifact preview." }
         }
+        .Enlarged if app.construct.visuals.zoom_job == result.serial => {
+            app.construct.visuals.zoom_plot = result.plot.clone()
+            app.construct.visuals.zoom_problem = result.problem.clone()
+        }
         .Visual(row) => {
             let .Some(entry) = app.construct.visuals.rows.remove(row) else { return }
             if entry.serial == result.serial {
                 entry.serial = 0
                 if result.pixels is .Some(pixels) { entry.art = ftll.design.upload(mut window, pixels) }
                 entry.plot = result.plot.clone()
-                if entry.art.is_some() || entry.plot.is_some() { visual_cache(mut app.construct.visuals, row, mut window) }
+                entry.counts = result.counts.clone()
+                if entry.art.is_some() || entry.plot.is_some() || entry.counts.is_some() { visual_cache(mut app.construct.visuals, row, mut window) }
                 else { entry.problem = if result.problem.is_empty() { "Couldn’t display this visual." } else { result.problem.clone() } }
             }
             app.construct.visuals.rows.insert(row, move entry)

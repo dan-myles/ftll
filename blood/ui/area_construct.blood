@@ -51,6 +51,8 @@ pub enum ConstructMsg {
     Command(u32)
     Retry
     CopyReply
+    Origin(ftll.protocol.ForkOrigin)
+    Reveal(ftll.protocol.TurnItemId)
     Tools
     Errand(str)
     StartErrand
@@ -233,6 +235,17 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             }
             app.construct.read_through = .Some(brief.to)
             app.construct.full_brief = false
+        }
+        .Origin(origin) => {
+            app.files.lookup.reveal = .Some(ftll.protocol.SearchHit { thread: origin.thread.clone(), project: app.project_id.clone(),
+                title: origin.title.clone(), item: origin.item.clone() })
+            cmds.send(.WatchThread(origin.thread.clone()))
+        }
+        .Reveal(id) => {
+            if app.items.lookup(id) is .Some(index) {
+                app.transcript.follow = false
+                app.transcript.scroll = app.transcript.heights.top(index)
+            }
         }
         .CopyReply => {
             let n = app.transcript.messages.len()

@@ -1,0 +1,67 @@
+namespace ftll.ui
+
+pub struct CountBar { low: f32, high: f32, help: str }
+pub struct CountChart { bars: Vec<CountBar>, dates: Vec<str>, labels: Vec<str>, values: Vec<str> }
+
+// The chart worker has already checked category lengths and nonnegative stacks.
+// Missing values and explicit scale choices need the full plot and axes.
+priv fn count_chart(spec: ftll.chart.Spec, width: u32) -> Option<CountChart> {
+    let n = spec.x.categories.len()
+    if spec.kind != .Bar || !spec.stacked || spec.series.len() != 2 || spec.height.is_some() ||
+        spec.y.unit.is_some() || spec.y.max.is_some() || (spec.y.min ?? 0.0) != 0.0 ||
+        n < 3 || width.to_u64() < 18 * n { return .None }
+    let .Some(label) = spec.y.label else { return .None }
+    let lower = spec.series[0]
+    let upper = spec.series[1]
+    let a: f64 = 0.0
+    let b: f64 = 0.0
+    let peak: f64 = 0.0
+    for i in 0..n {
+        let .Some(x) = lower.values[i] else { return .None }
+        let .Some(y) = upper.values[i] else { return .None }
+        if x.floor() != x || y.floor() != y { return .None }
+        a += x
+        b += y
+        peak = peak.max(x + y)
+    }
+    if peak == 0.0 || a + b > 9007199254740992.0 { return .None }
+    let bars: Vec<CountBar> = []
+    for i in 0..n {
+        let x = lower.values[i] ?? 0.0
+        let y = upper.values[i] ?? 0.0
+        bars.push(CountBar { low: (x / peak * 136.0).to_f32(), high: (y / peak * 136.0).to_f32(),
+            help: "${spec.x.categories[i]} · ${lower.name} ${x.to_u64()} · ${upper.name} ${y.to_u64()}" })
+    }
+    .Some(CountChart { bars: move bars, dates: [spec.x.categories[i * (n - 1) / 2].clone() for i in 0..3],
+        labels: [label.clone(), lower.name.clone(), upper.name.clone()],
+        values: [ftll.chart.format(value, 1.0, .None) for value in [a + b, a, b]] })
+}
+
+priv fn count_view(mut v: ui.View<Msg>, t: ftll.design.Theme, chart: CountChart) {
+    v.col("counts", ui.Box { gap: 14.0 }) { mut v =>
+        v.row("bars", ui.Box { h: .Fixed(139.0), gap: 10.0 }) { mut v =>
+            for i in 0..chart.bars.len() {
+                let bar = chart.bars[i]
+                v.col_ix(i, ui.Box { h: .Fill, justify: .End, gap: 3.0 }) { mut v =>
+                    if bar.high > 0.0 { v.rect("high", ui.Box { h: .Fixed(bar.high), style: v.style(ui.Style { bg: .Some(t.palette.chart_3), radius: 3.0 }) }) }
+                    if bar.low > 0.0 { v.rect("low", ui.Box { h: .Fixed(bar.low), style: v.style(ui.Style { bg: .Some(t.live), radius: 3.0 }) }) }
+                }
+                v.describe_label(bar.help)
+            }
+        }
+        v.row("dates", ui.Box { gap: 12.0 }) { mut v =>
+            for i in 0..3 {
+                if i > 0 { v.spacer("gap-$i", .Fill, .Hug) }
+                ftll.design.label(mut v, t, "date-$i", chart.dates[i], ftll.design.TEXT_TURN_META, t.ink2)
+            }
+        }
+        v.row("totals", ui.Box { gap: 12.0, style: v.style(ui.Style { pad: ui.Insets.all(12.0) }) }) { mut v =>
+            for i in 0..3 {
+                v.col_ix(i, ui.Box { gap: 3.0 }) { mut v =>
+                    ftll.design.label(mut v, t, "label", chart.labels[i], ftll.design.TEXT_TURN_DETAIL, t.ink2)
+                    ftll.design.label(mut v, t, "value", chart.values[i], ftll.design.TEXT_RESULT_VALUE, t.ink)
+                }
+            }
+        }
+    }
+}
