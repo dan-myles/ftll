@@ -3,6 +3,7 @@ namespace ftll.satellite
 // The state owner takes a short snapshot, hands it to a blocking worker
 // and rechecks the mutable inputs when committing the result.
 pub enum Preparation {
+    Suggest(ftll.protocol.Thread,ftll.backend.SessionId,ftll.protocol.Project,bool)
     Script(ScriptPlan)
     GenerateTitle(ftll.protocol.Thread,ftll.backend.SessionId,ftll.protocol.Project)
     Fork(ForkPlan)
@@ -96,6 +97,7 @@ pub fn plan_call(db: ftll.store.Db, call: MachineCall) -> Preparation
         .Repo(.ScriptsList { thread }) => script_plan(db,thread,.List)?
         .Repo(.ScriptsRun { thread, script }) => script_plan(db,thread,.Start(script.clone()))?
         .Repo(.ScriptsStop { thread, script }) => script_plan(db,thread,.Stop(script.clone()))?
+        .Core(.ThreadSuggest { thread,run }) => plan_suggestion(db,thread,run)?
         .Core(.ThreadRegenerateTitle { thread }) => plan_title(db,thread)?
         .Core(.ThreadFork { thread, item }) => plan_fork(db,thread,item,false)?
         .Core(.ThreadSideChat { thread }) => plan_fork(db,thread,.None,true)?
@@ -253,6 +255,7 @@ pub fn prepare_call(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Pr
             .Interrupted
         }
         .Build(root,command) => .Build(build_request(data,root,command)?)
+        .Suggest(_,_,_,_) => fail unsupported_feature("Suggestions need a session worker")
         .Repair(_) => fail unsupported_feature("Agent repair needs the supervisor")
         .Doctor(machine,binary) => .Diagnosis(.Setup(.Report { report: doctor_report(data,machine,binary) }))
         .Diagnose(doctor,machine) => .Diagnosis(doctor.run(machine)?)

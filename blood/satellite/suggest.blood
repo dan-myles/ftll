@@ -1,0 +1,59 @@
+namespace ftll.satellite
+
+priv const NEXT_MESSAGE: str = "Predict one short next message the user might type in this conversation. Write only the user's words, in their language, under 160 characters. Never suggest permission, approval, or a slash command. If the task is finished or there is no clear next step, return NONE."
+
+priv fn suggestion_line(text: str) -> Option<str> {
+    let line = text.trim()
+    let left: u64 = 0
+    let right = line.len()
+    while left < right && line.byte(left) == 34 { left += 1 }
+    while right > left && line.byte(right-1) == 34 { right -= 1 }
+    let clean = line[left..right].trim()
+    if clean.is_empty() || clean.starts_with("/") || std.text.ascii_lower_str(clean) == "none" { return .None }
+    let count: u64 = 0
+    for c in clean.chars() {
+        count += 1
+        if count > 160 || c < 32 || (c >= 127 && c <= 159) { return .None }
+    }
+    .Some(clean.clone())
+}
+
+priv fn latest_completed(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId)
+    -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT coalesce((SELECT id=?2 AND status='completed' FROM runs WHERE thread=?1 ORDER BY rowid DESC LIMIT 1),0)",
+        [.Text(thread.value.clone()),.Text(run.value.clone())])? == 1
+}
+
+priv fn plan_suggestion(db: ftll.store.Db, id: ftll.protocol.ThreadId, run: ftll.protocol.RunId)
+    -> Preparation needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let thread = changing(db,id)?
+    let session = bound_session(db,thread)?
+    .Suggest(thread.clone(),session,project_record(db,thread.project)?,latest_completed(db,id,run)?)
+}
+
+priv fn suggestion(thread: ftll.protocol.Thread, session: ftll.backend.SessionId, project: ftll.protocol.Project,
+    current: bool, limit: Option<ftll.protocol.RuntimeMode>) -> Prepared
+    needs { std.tasks.Tasks, std.sys.Fs, ftll.backend.Backend, MachineServices } fails { ftll.protocol.RpcError } {
+    if !ftll.backend.Backend.capabilities().generate_text { fail unsupported_feature("This backend cannot suggest a next prompt") }
+    if !current { return .Catalog(.Core(.Suggestion { text: .None })) }
+    check_generation(project,thread,limit)?
+    bind_copy(thread,session,thread.status.is_running())?
+    let generated: Option<ftll.backend.Generated> = try {
+        with_timeout(std.time.millis(15000)) { ftll.backend.Backend.generate_text(session,NEXT_MESSAGE,.None)? }
+    }
+    let text: Option<str> = if generated is .Some(answer) { suggestion_line(answer.text) } else { .None }
+    .Catalog(.Core(.Suggestion { text: move text }))
+}
+
+// Reserve the login while reading it. Other messages can still be sent.
+priv fn waiting_for_login(run: Scheduler, command: ftll.protocol.Command) -> bool {
+    match command {
+        .Core(.ThreadSuggest { thread,.. }) => {
+            if run.suggesting.contains(thread) { return true }
+            let .Some(owner) = run.state.inflight.get_view(thread) else { return false }
+            run.pending.get_view(owner) is .Some(call) && call.call.command is .Core(.ThreadLoginSet { .. } | .ThreadConfigure { .. })
+        }
+        .Core(.ThreadLoginSet { thread,.. } | .ThreadConfigure { thread,.. }) => run.suggesting.contains(thread)
+        _ => false
+    }
+}

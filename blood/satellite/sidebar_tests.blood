@@ -1,0 +1,49 @@
+namespace ftll.satellite
+
+test "Sidebar edits preserve omitted colors, archive dates and the original receipt" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let project = ftll.protocol.ProjectId { value: "p1" }
+        let call = MachineCall { peer: .Client, request: ftll.protocol.RequestId { value: "pin" },
+            command: .Core(.ProjectPin { project: project.clone(), pinned: true }) }
+        let accepted = project_edit(db,call,10)?
+        assert accepted.contains("accepted")
+        call.command = .Core(.ProjectPin { project: project.clone(), pinned: false })
+        assert project_edit(db,call,11)? == accepted
+        assert project_record(db,project)?.sidebar.pinned
+        call.request.value = "archive"
+        call.command = .Core(.ProjectArchive { project: project.clone(), archived: true })
+        assert project_edit(db,call,12)? == accepted
+        let seq = db.last_seq()?
+        call.request.value = "again"
+        assert project_edit(db,call,13)? == accepted && db.last_seq()? == seq
+        assert project_record(db,project)?.sidebar.archived_at == .Some(12)
+        call.request.value = "identity"
+        call.command = .Core(.ProjectIdentity { project: project.clone(), name: "  Code  ", icon: .Some(.Web), color: .Some(.Gold) })
+        assert project_edit(db,call,14)? == accepted
+        let saved = project_record(db,project)?
+        assert saved.name == "Code" && saved.sidebar.icon == .Some(.Web)
+        call.request.value = "clear"
+        call.command = .Core(.ProjectIdentity { project: project.clone(), name: "Code" })
+        assert project_edit(db,call,15)? == accepted
+        let after = project_record(db,project)?
+        assert after.sidebar.icon.is_none() && after.sidebar.color == .Gold && after.sidebar.pinned
+        call.request.value = "bad"
+        call.command = .Core(.ProjectIdentity { project: project.clone(), name: "two\nlines" })
+        assert project_edit(db,call,16)?.contains("bad_request")
+        assert project_record(db,project)?.name == "Code"
+        call.request.value = "restore"
+        call.command = .Core(.ProjectArchive { project: project.clone(), archived: false })
+        assert project_edit(db,call,17)? == accepted
+        assert project_record(db,project)?.sidebar.archived_at.is_none()
+    }
+}
+
+test "Suggestions stay single-line and cannot become slash commands" {
+    assert suggestion_line("  \"Next step?\"  ") == .Some("Next step?")
+    assert suggestion_line("\"  /clear  \"").is_none()
+    assert suggestion_line("multi\nline").is_none()
+    assert suggestion_line("None").is_none()
+}

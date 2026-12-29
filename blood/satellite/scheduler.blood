@@ -9,6 +9,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    suggesting: Set<ftll.protocol.ThreadId> = Set.new()
     resume_wake: u64 = 0
     idle: Idle = Idle {}
     settle_on_merge: bool = true
@@ -53,6 +54,8 @@ priv struct Scheduler {
 }
 
 priv fn gate(command: ftll.protocol.Command, request: ftll.protocol.RequestId) -> ftll.protocol.ThreadId {
+    // Suggestion generation must never occupy a thread's send gate.
+    if command is .Core(.ThreadSuggest { .. }) { return ftll.protocol.ThreadId { value: "suggest/${request.value}" } }
     if command is .Repos(.Autopilot { work }) {
         if work is .Bind { .. } || work is .Receipt { .. } { return ftll.protocol.ThreadId { value: "binding/${request.value}" } }
         return step_lease(work).thread
@@ -103,6 +106,7 @@ priv fn complete(mut run: Scheduler, listener: Listener, request: ftll.protocol.
         let _ = run.idle.turns.remove(current.thread)
     }
     if current.call.command is .Core(.ThreadRegenerateTitle { .. } | .ThreadRename { .. }) { run.title_due = 0 }
+    if current.call.command is .Core(.ThreadSuggest { thread,.. }) { let _ = run.suggesting.remove(thread) }
     if current.scheduled.is_some() { run.resume_wake = 0 }
     if current.call.command is .Transfer(.Release { .. } | .Abandon { .. } | .Thaw { .. }) { run.retire_due = 0 }
     run.state.release(current.thread,request)
@@ -149,6 +153,10 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 }
             }
         }
+        if waiting_for_login(run,pending.call.command) {
+            run.waiting.push_back(move request)
+            continue
+        }
         if ((run.retiring || run.removing_files) && pending.call.command is .Transfer(.Import { .. })) || run.draining == .Some(pending.thread.clone()) || run.delivering.contains(pending.thread) || run.state.reserve(pending.thread,request) != .Start {
             run.waiting.push_back(move request)
             continue
@@ -167,6 +175,16 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
                 complete(mut run,listener,request,"{\"Err\":${std.json.encode(error)}}")?
                 continue
             }
+        }
+        if pending.call.command is .Core(.ProjectPin { .. } | .ProjectArchive { .. } | .ProjectIdentity { .. }) {
+            let outcome = project_edit(db,pending.call,now)?
+            complete(mut run,listener,request,outcome)?
+            continue
+        }
+        if !run.agents && pending.call.command is .Core(.ThreadSuggest { .. }) {
+            let outcome = refusal(db,pending.call,repair_error("OpenCode is unavailable"))?
+            complete(mut run,listener,request,outcome)?
+            continue
         }
         if pending.call.command is .Core(.ThreadResumeAt { thread, resume }) {
             let outcome = set_resume(db,request,thread,resume,now)?
@@ -232,6 +250,7 @@ priv fn schedule(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             e => fail e
         }
         if pending.call.command is .Transfer(.Import { .. }) { run.imports += 1 }
+        if task is .Suggest(thread,_,_,_) { let _ = run.suggesting.insert(thread.id.clone()) }
         if task is .Repair(_) {
             if run.agents && (run.active != 0 || run.draining.is_some() || !run.delivering.is_empty() || holding_update(db,now)? != 0) {
                 let outcome = refusal(db,pending.call,move_conflict("Wait for the agent to finish before restarting it"))?

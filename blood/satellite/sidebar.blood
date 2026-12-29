@@ -1,0 +1,39 @@
+namespace ftll.satellite
+
+priv fn change_project(db: ftll.store.Db, command: ftll.protocol.Command, now: i64)
+    -> ftll.protocol.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let .Project(id) = command.target() else { fail ftll.protocol.RpcError.bad_request("Expected a project") }
+    let project = project_record(db,id)?
+    let before = project.sidebar
+    let original = project.name.clone()
+    match command {
+        .Core(.ProjectPin { pinned,.. }) => project.sidebar.pinned = pinned
+        .Core(.ProjectArchive { archived,.. }) => {
+            if project.sidebar.archived != archived {
+                project.sidebar.archived = archived
+                project.sidebar.archived_at = if archived { .Some(now) } else { .None }
+            }
+        }
+        .Core(.ProjectIdentity { name,icon,color,.. }) => {
+            project.name = ftll.protocol.project_name(name) catch { e => fail ftll.protocol.RpcError.bad_request(e.message) }
+            project.sidebar.icon = icon
+            if color is .Some(accent) { project.sidebar.color = accent }
+        }
+        _ => fail ftll.protocol.RpcError.bad_request("Expected a project edit")
+    }
+    if project.sidebar != before || project.name != original {
+        let _ = append_event(db,.ProjectUpdated(move project),now)?
+    }
+    .Core(.Accepted)
+}
+
+priv fn project_edit(db: ftll.store.Db, call: MachineCall, now: i64)
+    -> str needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    transact(db,call.request,{ =>
+        let reply = change_project(db,call.command,now) catch {
+            ftll.protocol.RpcError { code, message } => return .Err(.Refused(ftll.protocol.RpcError { code, message: message.clone() }))
+            e => return .Err(.Store(e))
+        }
+        .Ok(move reply)
+    })?
+}

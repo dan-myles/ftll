@@ -242,6 +242,11 @@ priv fn work_loop(worker: Worker)
             if worker.sender.send(.Done(.Prepared(request.clone(),move prepared))).is_err() { return }
             continue
         }
+        if job is .Prepare(request,.Suggest(thread,session,project,current)) {
+            let result = try suggestion(thread,session,project,current,worker.limit)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Prepare(request,.Repair(plan)) {
             let result: Result<Prepared,ftll.protocol.RpcError> = provide { http.DnsLookup } { try repair_agent(worker,plan) }
             if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }

@@ -17,6 +17,8 @@ typed data for transfer landing when needed.
 
 | Rust satellite | Blood |
 | --- | --- |
+| src/manage.rs project edits | sidebar.blood handles project.pin, project.archive and project.identity with the project event and request receipt in one transaction. sidebar_tests.blood checks repeated edits, name validation, icon removal and archive dates. |
+| src/orchestrator/composer.rs suggestions | suggest.blood checks the latest completed run, binds the selected login and filters one line of up to 160 characters under a 15 second deadline. scheduler.blood serializes login changes separately from message admission. |
 | src/config.rs | config.blood parses satellite options, persists the machine name and locks the data directory. |
 | src/layout.rs | layout.blood and layout_tests.blood checkpoint and move the legacy database under both locks. |
 | src/approvals/files.rs | answer_files.blood and answer_files_tests.blood validate byte limits and save through pinned directories. |
