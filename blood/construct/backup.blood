@@ -148,7 +148,7 @@ priv fn snapshot(dir: str, stage: str, reason: str, at: i64, restoring: bool = f
         write_synced("$stage/reach.json", reach)?
         bytes += reach.len()
     }
-    BackupInfo { at, reason: reason.clone(), log, bytes, ftll: "0.2.0" }
+    BackupInfo { at, reason: reason.clone(), log, bytes, ftll: ftll.link.VERSION }
 }
 
 pub fn take_backup(dir: str, reason: str, keep: u64) -> Saved needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock } fails { ftll.store.Error, std.sys.IoError, Rejected } {

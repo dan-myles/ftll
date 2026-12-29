@@ -81,7 +81,7 @@ priv fn construct(config: ftll.construct.Config, ports: std.sync.Channel<u16>, m
     let listeners = std.sync.Channel.new<std.os.Fd>(1)
     defer std.sync.Channel.close_drain(move listeners) { move fd => std.sys.Net.close_quiet(move fd) }
     let exporter = ftll.otlp.new()
-    let sender = std.sync.Mutex.new(exporter.sender())
+    let sender = std.sync.Mutex.new(exporter.sender(ftll.link.VERSION))
     defer ftll.otlp.Sender.close(std.sync.Mutex.into_inner(move sender))
     scope {
         let fonts = visual_fonts()

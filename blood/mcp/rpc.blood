@@ -33,7 +33,7 @@ priv fn initialize(audience: Audience, params: std.json.Value) -> str {
         _ => "2025-11-25"
     }
     let instructions = std.json.encode(if audience is .Outside { OUTSIDE_INSTRUCTIONS } else { INSTRUCTIONS })
-    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"ftll\",\"version\":\"0.2.0\"},\"instructions\":$instructions}"
+    "{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{\"listChanged\":false}},\"serverInfo\":{\"name\":\"ftll\",\"version\":\"${ftll.link.VERSION}\"},\"instructions\":$instructions}"
 }
 
 priv fn invoke(audience: Audience, id: str, params: std.json.Value) -> Message {

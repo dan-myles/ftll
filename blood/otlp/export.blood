@@ -79,8 +79,7 @@ priv fn request(host: str, suffix: str, body: str) -> Option<u16> needs { Networ
 
 priv fn post(x: Sender, epoch: u64, dest: Destination, signal: str, kind: str, field: str, items: Vec<str>) needs { Network } {
     if items.is_empty() || generation(x) != epoch { return }
-    let resource = r#"{"attributes":[{"key":"service.name","value":{"stringValue":"ftll"}},{"key":"service.version","value":{"stringValue":"0.2.0"}}]}"#
-    let body = "{\"resource$kind\":[{\"resource\":$resource,\"scope$kind\":[{\"scope\":{\"name\":\"ftll\"},\"$field\":[${std.text.join(items,",")}]}]}]}"
+    let body = "{\"resource$kind\":[{\"resource\":${x.resource},\"scope$kind\":[{\"scope\":{\"name\":\"ftll\"},\"$field\":[${std.text.join(items,",")}]}]}]}"
     let suffix = "${dest.suffix}/v1/$signal"
     let host = if dest.host == "localhost" { "127.0.0.1" } else { dest.host.clone() }
     let code = request(host,suffix,body)
@@ -102,28 +101,24 @@ pub fn Export.stop(x: Export) { x.queue.close() }
 
 // Give the sender its own receive handle. Only the listener owns Export.
 pub linear struct Sender {
+    priv resource: str
     priv state: std.sync.Shared<std.sync.Mutex<State>>
     priv queue: std.sync.Receiver<(u64,Item)>
 }
 
-pub fn Export.sender(x: Export) -> Sender {
-    Sender { state: x.state.share(), queue: x.queue.with_receiver { r => r.share() } }
+pub fn Export.sender(x: Export, version: str) -> Sender {
+    let resource = "{\"attributes\":[{\"key\":\"service.name\",\"value\":{\"stringValue\":\"ftll\"}},{\"key\":\"service.version\",\"value\":{\"stringValue\":${std.json.encode(version)}}}]}"
+    Sender { resource: move resource, state: x.state.share(), queue: x.queue.with_receiver { r => r.share() } }
 }
 
 pub fn Sender.close(move sender: Sender) {
-    let Sender { state, queue } = move sender
+    let Sender { state, queue, .. } = move sender
     std.sync.Receiver.release(move queue)
     std.sync.Shared.release_mutex(move state)
 }
 
 priv fn generation(x: Sender) -> u64 {
     std.sync.Shared.with_mutex(x.state,{ state => if state.active.is_some() { state.generation } else { 0 } })
-}
-
-pub fn Export.run(x: Export) needs { Network } {
-    let sender = x.sender()
-    defer ftll.otlp.Sender.close(move sender)
-    sender.run()
 }
 
 pub fn Sender.run(x: Sender) needs { Network } {
