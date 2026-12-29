@@ -20,7 +20,17 @@ pub fn new_token() -> str needs { std.sys.Random } fails { std.os.Errno } {
 }
 
 pub fn is_code(text: str) -> bool { text.len() == 26 && decode_base32(text).is_some() }
-pub fn is_token(text: str) -> bool { text.len() == 52 && decode_base32(text).is_some() }
+
+// Validate in place so decoding and re-encoding never copy the secret.
+// After 51 base32 digits only one bit of the 256-bit token remains.
+pub fn is_token(text: str) -> bool {
+    if text.len() != 52 || !(text.ends_with("a") || text.ends_with("q")) { return false }
+    for i in 0..51 {
+        let c = text.byte(i)
+        if !std.text.is_ascii_lower(c) && !(c >= 50 && c <= 55) { return false }
+    }
+    true
+}
 
 pub fn secret_hash(secret: str) -> Vec<u8> needs { OpenSsl } fails { LinkError } {
     let input = std.bytes.Bytes.new()
@@ -56,12 +66,17 @@ pub fn phrase(commander: [u8], device: [u8], keys: bool) -> str needs { OpenSsl 
 }
 
 pub fn read_local_token(path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let text = std.sys.Fs.read_text(path) catch {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4096) catch {
         std.sys.IoError { kind: .NotFound, .. } => return .None,
         e => fail e,
     }
+    defer bytes.zeroize()
+    let text = bytes.to_str()?
+    defer text.zeroize()
     let token = text.trim()
-    if is_token(token) { .Some(move token) } else { .None }
+    if is_token(token) { return .Some(move token) }
+    token.zeroize()
+    .None
 }
 
 pub fn account(identity: str, role: ftll.protocol.Role, name: str) -> str {

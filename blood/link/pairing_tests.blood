@@ -61,3 +61,33 @@ test "iroh links preserve relay trust, address hints and code-free approvals" {
         assert((try Join.parse("ftll://$id?relay=gopher://x")) is .Err(.BadRelay))
     }
 }
+
+test "local tokens require a bounded regular file and canonical base32" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let path = "$dir/token"
+        assert(read_local_token(path)? is .None)
+        let token = new_token()?
+        std.sys.write_text(path, "$token\n")?
+        assert(read_local_token(path)? == .Some(token.clone()))
+        std.sys.Fs.symlink(path, "$dir/alias")?
+        let padding = " ".repeat(4044)
+        std.sys.write_text("$dir/big", "$token$padding")?
+        assert(read_local_token("$dir/big")? == .Some(token.clone()))
+        std.sys.write_text("$dir/big", "$token$padding ")?
+        for unsafe_path in [dir.clone(), "$dir/alias", "$dir/big"] {
+            let result: Option<Option<str>> = try read_local_token(unsafe_path)
+            assert(result is .None)
+        }
+        let prefix = "2".repeat(51)
+        for last in ["a", "q", "b", "7", "Q"] {
+            let sample = "$prefix$last"
+            assert(is_token(sample) == decode_base32(sample).is_some())
+        }
+        let invalid = "0".repeat(51)
+        std.sys.write_text(path, "${invalid}a")?
+        assert(read_local_token(path)? is .None)
+    }
+}
