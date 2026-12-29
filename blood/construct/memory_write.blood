@@ -1,0 +1,209 @@
+namespace ftll.construct
+
+@derive(std.Json)
+@std.Json(tag: "did", rename_all: "snake_case")
+priv enum MemoryOutcome {
+    Written { path: str, revision: u64 }
+    Habit { habit: u32, state: ftll.protocol.hub.memory.HabitState }
+    Request { request: u32, open: bool }
+}
+
+priv struct MemoryFile {
+    path: str
+    text: str
+    note: str
+    actor: str = "user"
+    previous: str
+    revision: u64
+}
+
+priv fn add_line(text: str, heading: str, line: str) -> str {
+    let lines = text.lines()
+    let start = for i in 0..lines.len() { if lines[i].trim() == heading { break i } } else { lines.len() }
+    if start == lines.len() {
+        let out = text.trim_end()
+        if !out.is_empty() { out.push("\n\n") }
+        out.push("$heading\n$line\n")
+        return out
+    }
+    let end = start + 1
+    for i in end..lines.len() {
+        if lines[i].trim_start().starts_with("- ") { end = i + 1 }
+        else if !lines[i].trim().is_empty() { break }
+    }
+    let out = ""
+    for i in 0..lines.len() {
+        out.push("${lines[i]}\n")
+        if i+1 == end { out.push("$line\n") }
+    }
+    out
+}
+
+priv fn memory_item(kind: str, raw: str) -> str fails { Rejected } {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > ftll.protocol.hub.memory.MAX_ITEM {
+        fail Rejected { code: "bad_request", message: "A $kind is 1 to 500 bytes of text." }
+    }
+    text
+}
+
+priv fn change_request(db: ftll.store.Db, project: str, id: u32, open: bool, fresh_text: Option<str>, now: i64, mut file: Option<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(id.to_i64())]
+    let result = MemoryOutcome.Request { request: id, open }
+    let note = if open { "reopen R-$id" } else { "close R-$id" }
+    let body = if fresh_text is .Some(raw) {
+        let text = memory_item("request", raw)?
+        note = "open R-$id"
+        let _ = db.execute("INSERT INTO memory_requests(project,id,text,open,at) VALUES(?1,?2,?3,1,?4)", [.Text(project.clone()), .Integer(id.to_i64()), .Text(text.clone()), .Integer(now)])?
+        text
+    } else {
+        let rows = db.query("SELECT text,open FROM memory_requests WHERE project=?1 AND id=?2", args)?
+        if rows.is_empty() { fail Rejected { code: "not_found", message: "There is no request R-$id." } }
+        if (rows[0][1].integer()? != 0) == open { return result }
+        let _ = db.execute("UPDATE memory_requests SET open=?3 WHERE project=?1 AND id=?2", [.Text(project.clone()), .Integer(id.to_i64()), .Integer(if open { 1 } else { 0 })])?
+        rows[0][0].text()?
+    }
+    let path = ftll.protocol.hub.memory.NOTES
+    let (revision, previous) = read_memory(db, project, path, .None)?
+    let text = if open {
+        let value = body.trim().replace("\n", " ")
+        add_line(previous, ftll.protocol.hub.memory.REQUESTS_HEADING, "- R-$id: $value")
+    } else {
+        let lines = previous.lines()
+        lines.retain { line => !line.trim_start().starts_with("- ") || !ftll.protocol.hub.memory.names_request(line, id) }
+        let value = std.text.join(lines, "\n")
+        value.push("\n")
+        value
+    }
+    file = .Some(MemoryFile { path, text, note, actor: "system", previous, revision })
+    result
+}
+
+priv fn change_habit(db: ftll.store.Db, project: str, command: ftll.protocol.hub.memory.Command, now: i64, mut file: Option<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    match command {
+        .HabitAdd { text, .. } => {
+            let value = memory_item("habit", text)?
+            let _ = prune_habits(db, project, now)?
+            for row in db.query("SELECT id,state FROM memory_habits WHERE project=?1 AND text=?2 AND state IN ('probation','kept')", [.Text(project.clone()), .Text(value.clone())])? {
+                return .Habit { habit: row[0].integer()?.to_u32(), state: if row[1].text()? == "kept" { .Kept } else { .Probation } }
+            }
+            if db.integer("SELECT count(*) FROM memory_habits WHERE project=?1 AND state='probation'", args)?.to_u64() >= ftll.protocol.hub.memory.MAX_PROBATION {
+                fail Rejected { code: "conflict", message: "50 habits already wait on probation; the user keeps, dismisses or promotes them first." }
+            }
+            let id = db.integer("SELECT coalesce(max(id),0)+1 FROM memory_habits WHERE project=?1", args)?
+            let _ = db.execute("INSERT INTO memory_habits(project,id,text,state,actor,at,updated) VALUES(?1,?2,?3,'probation','user',?4,?4)", [.Text(project.clone()), .Integer(id), .Text(value), .Integer(now)])?
+            .Habit { habit: id.to_u32(), state: .Probation }
+        }
+        .HabitEdit { habit, expected_text, text, .. } => {
+            let value = memory_item("habit", text)?
+            let sql = "UPDATE memory_habits SET text=?3,updated=?4,actor='user',thread=NULL WHERE project=?1 AND id=?2 AND state='kept' AND text=?5 AND NOT EXISTS (SELECT 1 FROM memory_habits WHERE project=?1 AND id!=?2 AND state IN ('probation','kept') AND text=?3)"
+            if db.execute(sql, [.Text(project.clone()), .Integer(habit.to_i64()), .Text(value), .Integer(now), .Text(expected_text.clone())])? == 0 {
+                fail Rejected { code: "conflict", message: "This habit changed or matches another habit. Review the list and try again." }
+            }
+            .Habit { habit, state: .Kept }
+        }
+        .Habit { habit, action, .. } => {
+            args.push(.Integer(habit.to_i64()))
+            let rows = db.query("SELECT text,state FROM memory_habits WHERE project=?1 AND id=?2", args)?
+            if rows.is_empty() { fail Rejected { code: "not_found", message: "There is no habit $habit." } }
+            let held = rows[0][1].text()?
+            if held != "kept" && held != "probation" { fail Rejected { code: "conflict", message: "Habit $habit is $held already." } }
+            let state: ftll.protocol.hub.memory.HabitState = match action { .Keep => .Kept, .Dismiss => .Dismissed, .Promote => .Promoted }
+            if state == .Promoted {
+                let path = ftll.protocol.hub.memory.RULES
+                let (revision, previous) = read_memory(db, project, path, .None)?
+                let text = add_line(previous, ftll.protocol.hub.memory.HABITS_HEADING, "- ${rows[0][0].text()?.trim()}")
+                file = .Some(MemoryFile { path, text, note: "promote habit $habit", revision, previous })
+            }
+            args.push(.Text(match action { .Keep => "kept", .Dismiss => "dismissed", .Promote => "promoted" }))
+            args.push(.Integer(now))
+            let _ = db.execute("UPDATE memory_habits SET state=?3,updated=?4 WHERE project=?1 AND id=?2", args)?
+            .Habit { habit, state }
+        }
+        _ => fail bad_request()
+    }
+}
+
+priv fn edit_memory(db: ftll.store.Db, project: str, path: str, expected: u64, command: ftll.protocol.hub.memory.Command, mut file: Option<MemoryFile>) -> MemoryOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let (revision, previous) = read_memory(db, project, path, .None)?
+    if revision != expected {
+        let actor = db.optional("SELECT actor FROM memory_revisions WHERE project=?1 AND path=?2 ORDER BY revision DESC LIMIT 1", [.Text(project.clone()), .Text(path.clone())])?
+        let by = if actor is .Some(name) { ", by $name" } else { "" }
+        fail Rejected { code: "conflict", message: "`$path` is at revision $revision$by, not $expected: it changed since you read it. Read it again, then retry with expected_revision $revision." }
+    }
+    let note = "write"
+    let text = match command {
+        .Write { text, .. } => text.clone()
+        .Revert { revision: number, .. } => {
+            note = "revert to $number"
+            let (_, value) = read_memory(db, project, path, .Some(number))?
+            value
+        }
+        _ => fail bad_request()
+    }
+    if revision > 0 && text == previous { return .Written { path: path.clone(), revision } }
+    if path == ftll.protocol.hub.memory.NOTES {
+        for row in db.query("SELECT id FROM memory_requests WHERE project=?1 AND open=1", [.Text(project.clone())])? {
+            let id = row[0].integer()?.to_u32()
+            if ftll.protocol.hub.memory.names_request(previous, id) && !ftll.protocol.hub.memory.names_request(text, id) {
+                fail Rejected { code: "forbidden", message: "This change drops the open request R-$id. Close it first, then edit the notes." }
+            }
+        }
+    }
+    file = .Some(MemoryFile { path: path.clone(), text, note, revision, previous })
+    .Written { path: path.clone(), revision: revision + 1 }
+}
+
+priv fn save_memory(db: ftll.store.Db, project: str, file: MemoryFile, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if file.text.len() > ftll.protocol.hub.memory.MAX_FILE {
+        fail Rejected { code: "bad_request", message: "`${file.path}` would be ${file.text.len()} bytes; a memory file is at most 65536. Split it across facts/ or topics/." }
+    }
+    if file.revision == 0 && db.integer("SELECT count(DISTINCT path) FROM memory_revisions WHERE project=?1", [.Text(project.clone())])?.to_u64() >= ftll.protocol.hub.memory.MAX_FILES {
+        fail Rejected { code: "bad_request", message: "This project's memory holds 500 files already, the most it may." }
+    }
+    let next = file.revision.to_i64() + 1
+    let _ = db.execute("INSERT INTO memory_revisions(project,path,revision,actor,note,text,at) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        [.Text(project.clone()), .Text(file.path.clone()), .Integer(next), .Text(file.actor.clone()), .Text(file.note.clone()), .Text(file.text.clone()), .Integer(now)])?
+    let _ = db.execute("DELETE FROM memory_revisions WHERE project=?1 AND path=?2 AND revision<=?3", [.Text(project.clone()), .Text(file.path.clone()), .Integer(next - 200)])?
+}
+
+// Only the authenticated client command path signs these changes as the user.
+// Tool calls require their own actor and must never enter through this function.
+priv fn change_memory(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.hub.memory.Command, now: i64) -> MemoryOutcome needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Random } fails { ftll.store.Error, Rejected, std.sys.IoError } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.optional("SELECT outcome FROM memory_receipts WHERE request=?1", [.Text(request.clone())])? is .Some(raw) {
+        let kept = std.json.decode<MemoryOutcome>(raw) catch { _ => fail .Invalid }
+        db.commit()?
+        return kept
+    }
+    let project = command.project().value
+    let file: Option<MemoryFile> = .None
+    let result = match command {
+        .Write { path, expected_revision, .. } | .Revert { path, expected_revision, .. } => edit_memory(db, project, path, expected_revision, command, mut file)?
+        .RequestOpen { text, .. } => {
+            let id = db.integer("SELECT coalesce(max(id),0)+1 FROM memory_requests WHERE project=?1", [.Text(project.clone())])?
+            change_request(db, project, id.to_u32(), true, .Some(text.clone()), now, mut file)?
+        }
+        .RequestSet { request: id, open, .. } => change_request(db, project, id, open, .None, now, mut file)?
+        _ => change_habit(db, project, command, now, mut file)?
+    }
+    if file is .Some(change) { save_memory(db, project, change, now)? }
+    let _ = db.execute("INSERT INTO memory_receipts(request,outcome,at) VALUES(?1,?2,?3)", [.Text(request.clone()), .Text(std.json.encode(result)), .Integer(now)])?
+    let _ = db.execute("DELETE FROM memory_receipts WHERE at<?1", [.Integer(now - 7 * DAY_MS)])?
+    if file.is_some() || result is .Habit { .. } {
+        let _ = prune_habits(db, project, now)?
+        bump_memory(db, project)?
+    }
+    if file is .Some(change) {
+        let component = memory_component(project)?
+        write_memory_disk(dir, component, change.path, change.text)?
+        errdefer {
+            if change.revision == 0 { std.sys.Fs.remove("$dir/projects/$component/memory/${change.path}") ?? () }
+            else { write_memory_disk(dir, component, change.path, change.previous) ?? () }
+        }
+        db.commit()?
+    } else { db.commit()? }
+    result
+}

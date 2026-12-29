@@ -125,6 +125,7 @@ pub fn run(config: Config, move subjects: Subjects) needs { std.tasks.Tasks, std
     let db = open("$dir/commander.sqlite", subjects)?
     defer ftll.store.close(move db)
     recover(db, dir, now_ms())?
+    reconcile_memory(db, dir)?
     let socket = std.sys.Net.listen(addr, .{})?
     defer std.sys.Net.close_quiet(move socket)
     let host = "127.0.0.1"

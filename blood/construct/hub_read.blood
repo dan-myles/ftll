@@ -120,12 +120,7 @@ pub fn hub_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.hub.
 
 priv fn hub_summaries(db: ftll.store.Db, project: str, mut hub: ftll.protocol.hub.project.Hub) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     let args: Vec<ftll.store.Value> = [.Text(project.clone())]
-    for row in db.query("SELECT revision FROM memory_changes WHERE project=?1", args)? {
-        hub.memory.revision = row[0].integer()?.to_u64()
-        hub.memory.files = db.integer("SELECT count(DISTINCT path) FROM memory_revisions WHERE project=?1", args)?.to_u32()
-        hub.memory.open_requests = db.integer("SELECT count(*) FROM memory_requests WHERE project=?1 AND open=1", args)?.to_u32()
-        hub.memory.probation = db.integer("SELECT count(*) FROM memory_habits WHERE project=?1 AND state='probation'", args)?.to_u32()
-    }
+    hub.memory = memory_summary(db, args)?
     hub.artifacts.revision = db.integer("SELECT coalesce((SELECT revision FROM artifact_changes WHERE project=?1),0)", args)?.to_u64()
     hub.artifacts.artifacts = db.integer("SELECT count(*) FROM artifacts WHERE project=?1 AND archived=0", args)?.to_u32()
     hub.artifacts.open_comments = db.integer("SELECT count(*) FROM artifact_comments c JOIN artifacts a ON a.project=c.project AND a.slug=c.slug WHERE c.project=?1 AND c.parent IS NULL AND c.resolved=0 AND a.archived=0", args)?.to_u32()

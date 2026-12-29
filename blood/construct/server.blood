@@ -43,11 +43,25 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
-    if tag == "artifact.kv" || tag == "dream.list" {
+    if tag == "artifact.kv" || tag == "dream.list" || tag.starts_with("memory.") {
         let .Some(server) = listener else { fail unsupported() }
         let project = ftll.protocol.ProjectId { value: field(request, "project")? }
         if !mirror_project_exists(db, server.dir, project.value)? {
             fail Rejected { code: "not_found", message: "no such project ${project.value}" }
+        }
+        if tag.starts_with("memory.") {
+            let command = std.json.decode<ftll.protocol.hub.memory.Command>(request.encode()) catch { _ => fail bad_request() }
+            if command.changes() {
+                let result = change_memory(db, server.dir, id, command, now) catch {
+                    std.sys.IoError { .. } => fail Rejected { code: "internal", message: "Could not write project memory" }
+                    _ => ?
+                }
+                if result is .Written { path, revision } {
+                    return std.json.encode(ftll.protocol.hub.memory.Reply.Written { project, path: path.clone(), revision })
+                }
+                return std.json.encode(memory_list(db, project, now)?)
+            }
+            return std.json.encode(memory_request(db, command, now)?)
         }
         if tag == "dream.list" {
             let summary = dream_summary(db, project.value)?

@@ -1,0 +1,39 @@
+namespace ftll.construct
+
+test "memory changes preserve open requests, refuse symlinks and reconcile interrupted renames" {
+    provide { std.sys.Host, ftll.store.Sqlite, ftll.link.OpenSsl } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let project = ftll.protocol.ProjectId { value: "p" }
+        let ask = ftll.protocol.hub.memory.Command.RequestOpen { project: project.clone(), text: "keep this" }
+        let _ = change_memory(db, dir, "one", ask, 1)?
+        let _ = change_memory(db, dir, "one", ask, 2)?
+        let root = "$dir/projects/p/memory"
+        let original = std.sys.Fs.read_text("$root/MEMORY.md")?
+        assert original == "## Open requests\n- R-1: keep this\n"
+        let erase = ftll.protocol.hub.memory.Command.Write { project: project.clone(), path: "MEMORY.md", expected_revision: 1, text: "" }
+        let denied = try { let _ = change_memory(db, dir, "two", erase, 3)?; false } catch {
+            Rejected { code: "forbidden", .. } => true
+            _ => ?
+        }
+        assert denied
+        write_memory_disk(dir, "p", "MEMORY.md", "uncommitted")?
+        write_memory_disk(dir, "p", "topics/lost.md", "uncommitted")?
+        reconcile_memory(db, dir)?
+        assert std.sys.Fs.read_text("$root/MEMORY.md")? == original
+        assert !std.sys.Fs.exists("$root/topics/lost.md")?
+        std.sys.Fs.symlink("$root/MEMORY.md", "$root/INSTRUCTIONS.md")?
+        let write = ftll.protocol.hub.memory.Command.Write { project: project.clone(), path: "INSTRUCTIONS.md", expected_revision: 0, text: "test" }
+        let blocked = try { let _ = change_memory(db, dir, "three", write, 4)?; false } catch {
+            Rejected { code: "forbidden", .. } => true
+            _ => ?
+        }
+        assert blocked
+        assert db.integer("SELECT count(*) FROM memory_revisions", [])? == 1
+        assert db.integer("SELECT count(*) FROM memory_receipts", [])? == 1
+        assert memory_diff("one\ntwo\n", "one\nthree\n") == "@@ -1,2 +1,2 @@\n one\n-two\n+three\n"
+    }
+}

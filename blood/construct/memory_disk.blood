@@ -1,0 +1,89 @@
+namespace ftll.construct
+
+priv fn memory_component(project: str) -> str needs { ftll.link.OpenSsl } fails { Rejected } {
+    if !project.is_empty() && project.len() <= 64 && !project.starts_with(".") && ftll.protocol.is_plain(project) { return project.clone() }
+    let hash = ftll.link.sha256(std.bytes.of_str(project)) catch { _ => fail Rejected { code: "internal", message: "Could not identify the memory folder" } }
+    let hex = ftll.blobs.hex(hash)
+    "p-${hex[0..32].clone()}"
+}
+
+priv fn disk_kind(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let meta = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        _ => ?
+    }
+    .Some(meta.kind)
+}
+
+priv fn memory_folder(dir: str, component: str, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Rejected } {
+    memory_path(path)?
+    let folders: Vec<str> = ["projects", component.clone(), "memory"]
+    let parts = path.split("/")
+    if parts.len() == 2 { folders.push(parts[0].clone()) }
+    let folder = dir.clone()
+    for part in folders {
+        folder.push("/$part")
+        let kind = disk_kind(folder)?
+        if kind.is_none() { std.sys.Fs.create_dir_mode(folder, 448)? }
+        else if kind != .Some(.Dir) { fail Rejected { code: "forbidden", message: "Refused an unsafe memory folder" } }
+    }
+    let name = parts[parts.len()-1]
+    if disk_kind("$folder/$name")? == .Some(.Symlink) {
+        fail Rejected { code: "forbidden", message: "FTLL refused to write `$path`: its place in the memory folder is a symbolic link." }
+    }
+    folder
+}
+
+priv fn write_memory_disk(dir: str, component: str, path: str, text: str) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, Rejected } {
+    let folder = memory_folder(dir, component, path)?
+    let target = "$dir/projects/$component/memory/$path"
+    let temp = "$folder/.${fresh(16)?}.ftll-tmp"
+    let fd = std.sys.Fs.open(temp, .ReadWriteCreateNew)?
+    errdefer { std.sys.Fs.remove(temp) ?? () }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.bytes.of_str(text))?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.rename(temp, target)?
+    sync_dir(folder) ?? ()
+}
+
+priv fn sweep_memory(root: str, known: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if disk_kind(root)? != .Some(.Dir) { return }
+    for suffix in ["", "/facts", "/topics", "/episodic"] {
+        let folder = "$root$suffix"
+        if disk_kind(folder)? != .Some(.Dir) { continue }
+        for entry in std.sys.Fs.list(folder)? {
+            if entry.kind != .File { continue }
+            let path = "$folder/${entry.name}"
+            if entry.name.ends_with(".ftll-tmp") || (entry.name.ends_with(".md") && !known.contains(path)) {
+                std.sys.Fs.remove(path)?
+            }
+        }
+    }
+}
+
+// Restore the SQLite revision after an interrupted rename and sweep orphaned
+// first writes. Only descend through real directories under the private root.
+pub fn reconcile_memory(db: ftll.store.Db, dir: str) needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Random, ftll.link.OpenSsl } fails { ftll.store.Error, std.sys.IoError, Rejected } {
+    let known: Set<str> = Set.new()
+    for project in db.strings("SELECT DISTINCT project FROM memory_revisions ORDER BY project", [])? {
+        let component = memory_component(project)?
+        for row in db.query("SELECT path,text FROM memory_revisions r WHERE project=?1 AND revision=(SELECT max(revision) FROM memory_revisions m WHERE m.project=r.project AND m.path=r.path)", [.Text(project.clone())])? {
+            let path = row[0].text()?
+            if (try ftll.protocol.hub.memory.check_path(path)) is .Err(_) { continue }
+            let file = "$dir/projects/$component/memory/$path"
+            let _ = known.insert(file.clone())
+            let folder: Option<str> = try memory_folder(dir, component, path)
+            if folder.is_none() { continue }
+            let text = row[1].text()?
+            if disk_kind(file)? == .Some(.File) {
+                if (try std.sys.Fs.read(file)) is .Ok(bytes) && bytes == std.bytes.of_str(text) { continue }
+            }
+            write_memory_disk(dir, component, path, text)?
+        }
+    }
+    if disk_kind("$dir/projects")? != .Some(.Dir) { return }
+    for entry in std.sys.Fs.list("$dir/projects")? {
+        if entry.kind == .Dir { sweep_memory("$dir/projects/${entry.name}/memory", known)? }
+    }
+}

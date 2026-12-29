@@ -1,0 +1,103 @@
+namespace ftll.construct
+
+priv fn memory_summary(db: ftll.store.Db, args: Vec<ftll.store.Value>) -> ftll.protocol.hub.memory.Summary needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let summary = ftll.protocol.hub.memory.Summary { revision: 0, files: 0, open_requests: 0, probation: 0 }
+    for row in db.query("SELECT revision FROM memory_changes WHERE project=?1", args)? {
+        summary.revision = row[0].integer()?.to_u64()
+        summary.files = db.integer("SELECT count(DISTINCT path) FROM memory_revisions WHERE project=?1", args)?.to_u32()
+        summary.open_requests = db.integer("SELECT count(*) FROM memory_requests WHERE project=?1 AND open=1", args)?.to_u32()
+        summary.probation = db.integer("SELECT count(*) FROM memory_habits WHERE project=?1 AND state='probation'", args)?.to_u32()
+    }
+    summary
+}
+
+priv fn prune_habits(db: ftll.store.Db, project: str, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.execute("UPDATE memory_habits SET state='pruned',updated=?2 WHERE project=?1 AND state='probation' AND updated<?3", [.Text(project.clone()), .Integer(now), .Integer(now - ftll.protocol.hub.memory.STALE)])? != 0
+}
+
+priv fn bump_memory(db: ftll.store.Db, project: str) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO memory_changes(project,revision) VALUES(?1,1) ON CONFLICT(project) DO UPDATE SET revision=revision+1", [.Text(project.clone())])?
+}
+
+priv fn memory_list(db: ftll.store.Db, project: ftll.protocol.ProjectId, now: i64) -> ftll.protocol.hub.memory.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if prune_habits(db, project.value, now)? { bump_memory(db, project.value)? }
+    db.commit()?
+    let args: Vec<ftll.store.Value> = [.Text(project.value.clone())]
+    let files: Vec<ftll.protocol.hub.memory.File> = []
+    let requests: Vec<ftll.protocol.hub.memory.UserRequest> = []
+    let habits: Vec<ftll.protocol.hub.memory.Habit> = []
+    let sql = "SELECT r.path,r.revision,length(CAST(r.text AS BLOB)),r.actor,r.at FROM memory_revisions r WHERE r.project=?1 AND r.revision=(SELECT max(revision) FROM memory_revisions m WHERE m.project=r.project AND m.path=r.path) ORDER BY r.path"
+    for row in db.query(sql, args)? {
+        let path = row[0].text()?
+        let .Ok(section) = try ftll.protocol.hub.memory.check_path(path) else { continue }
+        files.push(ftll.protocol.hub.memory.File { path, section, revision: row[1].integer()?.to_u64(), size: row[2].integer()?.to_u64(),
+            actor: ftll.protocol.hub.memory.Actor.parse(row[3].text()?) ?? .System, at_: row[4].integer()? })
+    }
+    for row in db.query("SELECT id,text,open,at FROM memory_requests WHERE project=?1 ORDER BY id", args)? {
+        requests.push(ftll.protocol.hub.memory.UserRequest { id: row[0].integer()?.to_u32(), text: row[1].text()?, open: row[2].integer()? != 0, at_: row[3].integer()? })
+    }
+    for row in db.query("SELECT id,text,state,actor,thread,at,updated FROM memory_habits WHERE project=?1 ORDER BY id", args)? {
+        let state: ftll.protocol.hub.memory.HabitState = match row[2].text()? {
+            "kept" => .Kept
+            "dismissed" => .Dismissed
+            "promoted" => .Promoted
+            "pruned" => .Pruned
+            _ => .Probation
+        }
+        habits.push(ftll.protocol.hub.memory.Habit { id: row[0].integer()?.to_u32(), text: row[1].text()?, state,
+            actor: ftll.protocol.hub.memory.Actor.parse(row[3].text()?) ?? .System, thread: hub_thread(row[4]), at_: row[5].integer()?, updated: row[6].integer()? })
+    }
+    .Listing { project: project.clone(), summary: memory_summary(db, args)?, files, requests, habits }
+}
+
+priv fn memory_path(path: str) fails { Rejected } {
+    let _ = ftll.protocol.hub.memory.check_path(path) catch { _ => fail Rejected { code: "bad_request", message: "Invalid memory path" } }
+}
+
+pub fn read_memory(db: ftll.store.Db, project: str, path: str, revision: Option<u64>) -> (u64, str) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    memory_path(path)?
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Text(path.clone())]
+    if revision is .Some(number) {
+        args.push(.Integer(number.to_i64()))
+        let .Some(text) = db.optional("SELECT text FROM memory_revisions WHERE project=?1 AND path=?2 AND revision=?3", args)? else {
+            fail Rejected { code: "not_found", message: "`$path` has no revision $number kept." }
+        }
+        return (number, text.clone())
+    }
+    for row in db.query("SELECT revision,text FROM memory_revisions WHERE project=?1 AND path=?2 ORDER BY revision DESC LIMIT 1", args)? {
+        return (row[0].integer()?.to_u64(), row[1].text()?)
+    }
+    (0, "")
+}
+
+priv fn memory_request(db: ftll.store.Db, command: ftll.protocol.hub.memory.Command, now: i64) -> ftll.protocol.hub.memory.Reply needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    match command {
+        .List { project } => memory_list(db, project, now)?
+        .Read { project, path, revision } => {
+            let (number, text) = read_memory(db, project.value, path, revision)?
+            .File { project: project.clone(), path: path.clone(), revision: number, text }
+        }
+        .History { project, path } => {
+            memory_path(path)?
+            let revisions: Vec<ftll.protocol.hub.memory.Revision> = []
+            let sql = "SELECT revision,actor,thread,at,note,length(CAST(text AS BLOB)) FROM memory_revisions WHERE project=?1 AND path=?2 ORDER BY revision DESC LIMIT ?3"
+            for row in db.query(sql, [.Text(project.value.clone()), .Text(path.clone()), .Integer(ftll.protocol.hub.memory.HISTORY.to_i64())])? {
+                revisions.push(ftll.protocol.hub.memory.Revision { revision: row[0].integer()?.to_u64(),
+                    actor: ftll.protocol.hub.memory.Actor.parse(row[1].text()?) ?? .System, thread: hub_thread(row[2]),
+                    at_: row[3].integer()?, note: row[4].text()?, size: row[5].integer()?.to_u64() })
+            }
+            .History { project: project.clone(), path: path.clone(), revisions }
+        }
+        .Diff { project, path, revision } => {
+            let (_, text) = read_memory(db, project.value, path, .Some(revision))?
+            let before = ""
+            if revision > 1 {
+                before = db.optional("SELECT text FROM memory_revisions WHERE project=?1 AND path=?2 AND revision=?3", [.Text(project.value.clone()), .Text(path.clone()), .Integer(revision.to_i64()-1)])? ?? ""
+            }
+            .Diff { project: project.clone(), path: path.clone(), revision, patch: memory_diff(before, text) }
+        }
+        _ => fail unsupported()
+    }
+}
