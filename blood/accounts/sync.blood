@@ -108,7 +108,11 @@ priv fn plan(db: ftll.store.Db, seal: ftll.vaults.Sealer, machine: ftll.protocol
     let seen: Set<str> = Set.new()
     for row in all {
         if !row.scope.includes(machine) { continue }
-        if row.endpoint is .Some(ep) && seen.insert(ep.id.clone()) { endpoints.push(ep.clone()) }
+        if row.endpoint is .Some(ep) && seen.insert(ep.id.clone()) {
+            let endpoint = ep.clone()
+            endpoint.name = row.label.clone()
+            endpoints.push(move endpoint)
+        }
         let data = db.query("SELECT sealed FROM credentials WHERE id=?1",[.Text(row.id.value.clone())])?
         let .Blob(cipher) = data[0][0] else { fail ftll.store.Error.Invalid }
         let plain = seal.open("credential:${row.id.value}",cipher)?

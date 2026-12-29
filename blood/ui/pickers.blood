@@ -33,7 +33,7 @@ priv fn update_model(mut app: App) {
 priv fn filter_models(mut m: Models) {
     m.choices.clear()
     m.selected = 0
-    if m.picker == .Closed || (m.picker == .Effort && m.request.is_some()) { return }
+    if m.picker == .Closed || (m.picker != .Login && m.request.is_some()) { return }
     if m.picker == .Login {
         m.selected = login_index(m.accounts) ?? 0
         for i in 0..=m.accounts.choices.len() { m.choices.push(i) }
@@ -71,7 +71,7 @@ priv fn open_picker(mut app: App, picker: Picker, mut cmds: ui.Cmds<Msg>) needs 
     if picker == .Login {
         if !can_switch(app) { app.models.picker = .Closed; return }
         app.models.accounts.refresh = true
-    } else if app.models.available.is_empty() && app.models.request.is_none() {
+    } else if app.models.request.is_none() && (picker == .Model || app.models.available.is_empty()) {
         let command: ftll.protocol.CoreCommand = .ModelList { project: app.project_id.clone() }
         if !request(mut app, move command) { app.models.picker = .Closed; return }
         app.models.request = .Some(app.serial)
