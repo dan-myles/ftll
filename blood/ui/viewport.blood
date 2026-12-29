@@ -98,6 +98,10 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let count = (app.transcript.height / w.font.line_height).to_u64() + 2
     let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if line.delivery is .Some(failed) {
+            delivery_view(mut v, theme, line.text, failed, app.resolving.contains(failed.item))
+            return
+        }
         if line.kind == .Files { sent_files(mut v, theme, line.files); return }
         if line.kind == .User {
             let x = std.num.max(0.0, w.left - ftll.design.SPACE_X4)

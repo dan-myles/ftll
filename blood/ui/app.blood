@@ -33,6 +33,9 @@ pub struct App {
     demo: bool = false
     transcript: Transcript = Transcript {}
     composer: ftll.protocol.ComposerState = ftll.protocol.ComposerState {}
+    resolving: Map<ftll.protocol.TurnItemId, u64> = Map.new()
+    clear_request: Option<u64> = .None
+    stopped: bool = false
     clearing: Vec<ftll.protocol.QueuedId> = []
     editing: Option<ftll.protocol.QueuedId> = .None
     serial: u64 = 0
@@ -66,6 +69,7 @@ pub enum Msg {
     Drop(str)
     Submit
     Steer
+    Resolve(ftll.protocol.TurnItemId, bool)
     Queue(ftll.protocol.QueuedId, QueueAction)
     Quote
     ClearQuote
@@ -114,6 +118,9 @@ pub fn reset_thread(mut app: App) {
     app.find = Find {}
     app.transcript = Transcript { host: app.transcript.host }
     app.composer = ftll.protocol.ComposerState {}
+    app.resolving.clear()
+    app.clear_request = .None
+    app.stopped = false
     app.clearing.clear()
     app.editing = .None
     app.saved_draft = ""
@@ -152,7 +159,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             }
         }
         .Activate(p) => {
-            if p == app.transcript.anchor && p == app.transcript.head && !app.transcript.messages.is_empty() {
+            if p == app.transcript.anchor && p == app.transcript.head && p.row < app.transcript.messages.len() && p.block < app.transcript.messages[p.row].blocks.len() {
                 let line = app.transcript.messages[p.row].blocks[p.block]
                 for link in line.links {
                     if p.byte >= link.start && p.byte < link.end {
@@ -209,13 +216,8 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .CancelEdit => cancel_edit(mut app)
         .AskClear => app.clearing = [row.id.clone() for row in app.composer.queue]
         .CancelClear => app.clearing.clear()
-        .ConfirmClear => {
-            while !app.clearing.is_empty() {
-                let id = app.clearing.pop() catch { std.NotFound {} => break }
-                let command: ftll.protocol.CoreCommand = .QueueRemove { thread: app.thread.clone(), id }
-                if !request(mut app, move command) { break }
-            }
-        }
+        .ConfirmClear => clear_next(mut app)
+        .Resolve(id, retry) => resolve_delivery(mut app, id, retry)
         .Queue(id, action) => queue_action(mut app, id, action)
         .Edit(value) => app.draft = move value
         .Quit => {

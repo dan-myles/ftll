@@ -47,7 +47,13 @@ priv fn create_thread(mut app: App, prompt: str) needs { Client } {
 
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
-pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool {
+pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool needs { Client } {
+    if app.clear_request == .Some(serial) {
+        app.clear_request = .None
+        if reply is .Core(.Accepted) { clear_next(mut app) }
+        else { app.clearing.clear(); app.problem = "Could not confirm queue removal" }
+        return false
+    }
     if app.models.request == .Some(serial) {
         app.models.request = .None
         if reply is .Core(.Models { models, default_ }) {
@@ -80,6 +86,19 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.clear_request == .Some(serial) {
+        app.clear_request = .None
+        app.clearing.clear()
+        app.problem = reason.clone()
+        return
+    }
+    for item in app.resolving.keys() {
+        if app.resolving.lookup(item) == .Some(serial) {
+            let _ = app.resolving.remove(item)
+            app.problem = reason.clone()
+            return
+        }
+    }
     if app.models.request == .Some(serial) { app.models.request = .None; app.models.picker = .Closed }
     else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
     else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None }

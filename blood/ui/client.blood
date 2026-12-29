@@ -55,6 +55,8 @@ pub layer Scripted: Client {
             .RunInterrupt { thread, run } => [.Core(.RunFinished { thread: thread.clone(), run: run.clone(), outcome_: .Interrupted { reason: "Stopped" } })]
             .QueueRemove { thread, id } => [.Core(.QueueRemoved { thread: thread.clone(), id: id.clone() })]
             .QueueMove { thread, id, to } => [.Core(.QueueMoved { thread: thread.clone(), id: id.clone(), to })]
+            .DeliveryRetry { thread, item } => [.Core(.DeliveryRetrying { thread: thread.clone(), item: item.clone() })]
+            .DeliveryDiscard { thread, item } => [.Core(.DeliveryDiscarded { thread: thread.clone(), item: item.clone() })]
             .ThreadConfigure { thread, model, variant } => [.Core(.ThreadConfigured { thread: thread.clone(), model: model.clone(), variant: variant.clone() })]
             .QueueUpdate { thread, id, text } => [.Core(.QueueUpdated { thread: thread.clone(), id: id.clone(), text: text.clone() })]
             .QueueSendNow { thread, id } => {
@@ -76,6 +78,7 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
         Unavailable { reason } => { app.problem = move reason; return false }
     }
     app.problem = ""
+    if !events.is_empty() && app.clear_request == .Some(app.serial) { app.clear_request = .None }
     if events.is_empty() && (command is .MessageSend || command is .QueueUpdate) {
         app.pending_submit = .Some(Submission {
             serial: app.serial, draft: app.draft.clone(), quote: app.quote.clone(),
@@ -94,8 +97,25 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
             std.NotFound {} => app.problem = "Could not reconcile the message queue"
         }
         app.composer = move composer
+        match e {
+            .DeliveryFailed { item, .. } | .DeliveryDiscarded { item, .. } | .DeliveryRetrying { item, .. } | .DeliveryCleared { item, .. } => {
+                let _ = app.resolving.remove(item)
+                delivery_notice(mut app, item)
+            }
+            .ThreadSessionStarted { .. } => {
+                app.resolving.clear()
+                let ids = [row.item.clone() for row in app.composer.undelivered]
+                for item in ids { delivery_notice(mut app, item) }
+            }
+            .QueueReturned { message, .. } => {
+                if message.item is .Some(item) { delivery_notice(mut app, item) }
+            }
+            _ => ()
+        }
     }
     match e {
+        .ItemsRemoved { thread, ordinal } => { if thread == app.thread { remove_items(mut app, .Some(ordinal), .None) } }
+        .ItemWithdrawn { thread, item } => { if thread == app.thread { remove_items(mut app, .None, .Some(item.clone())) } }
         .QueueRemoved { thread, id } => {
             if thread == app.thread && app.editing == .Some(id.clone()) { cancel_edit(mut app) }
         }
@@ -112,7 +132,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
             if thread == app.thread { app.status = title.clone() }
         }
         .RunStarted { run } => {
-            if run.thread == app.thread { app.run = .Some(run.id.clone()) }
+            if run.thread == app.thread { app.stopped = false; app.run = .Some(run.id.clone()) }
         }
         .ItemUpserted { item } => {
             if item.thread == app.thread { upsert(mut app, item) }
@@ -122,7 +142,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 if app.items.lookup(item) is .Some(row) { append_delta(mut app.transcript, row, text) }
             }
         }
-        .RunFinished { thread, run, .. } => {
+        .RunFinished { thread, run, outcome_ } => {
             if thread == app.thread && app.run == .Some(run.clone()) {
                 for id in app.open_items.keys() {
                     if app.open_items.remove(id) is .Some(row) {
@@ -131,6 +151,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                         sync_height(mut app.transcript, row)
                     }
                 }
+                app.stopped = outcome_ is .Interrupted
                 app.run = .None
                 app.notice = .Some(app.status.clone())
             }
@@ -167,6 +188,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
         app.items.insert(item.id.clone(), app.transcript.messages.len())
         app.transcript.push(move message)
     }
+    if item.body is .UserMessage && !app.composer.undelivered.is_empty() { delivery_notice(mut app, item.id) }
     if item.body is .AssistantMessage { streaming: true, .. } {
         if app.items.lookup(item.id) is .Some(row) { app.open_items.insert(item.id.clone(), row) }
     } else { let _ = app.open_items.remove(item.id) }
@@ -200,13 +222,18 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     app.items.clear()
     app.ordinals.clear()
     app.open_items.clear()
+    app.resolving.clear()
     app.run = .None
     app.composer = ftll.protocol.ComposerState {
         queue: snapshot.queue.clone(), usage: snapshot.usage,
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
     for item in snapshot.items { upsert(mut app, item) }
-    for run in snapshot.runs { if run.status is .Running { app.run = .Some(run.id.clone()) } }
+    app.stopped = false
+    for run in snapshot.runs {
+        app.stopped = run.status is .Interrupted
+        if run.status is .Running { app.run = .Some(run.id.clone()) }
+    }
     if app.project_id != snapshot.thread.project { app.models = Models {} }
     app.project_id = snapshot.thread.project.clone()
     app.status = snapshot.thread.title.clone()

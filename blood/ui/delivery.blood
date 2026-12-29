@@ -1,0 +1,102 @@
+namespace ftll.ui
+
+// Keep a notice with the sent item. Its height participates in the same
+// index as the text and files, even when the item is outside the viewport.
+priv fn delivery_notice(mut app: App, id: ftll.protocol.TurnItemId) {
+    let .Some(row) = app.items.lookup(id) else { return }
+    let n = app.transcript.messages[row].blocks.len()
+    if n == 0 { return }
+    let had = app.transcript.messages[row].blocks[n - 1].kind == .Delivery
+    if had {
+        app.transcript.messages[row].blocks.truncate(n - 1)
+        app.transcript.messages[row].heights.sums.truncate(n - 1)
+    }
+    for failed in app.composer.undelivered {
+        if failed.item != id { continue }
+        let title = match failed.state {
+            .Unconfirmed => "Delivery unconfirmed"
+            .Refused => "Not delivered"
+            .Discarded { maybe_received } => if maybe_received { "Discarded. It may still have reached the agent." } else { "Not sent" }
+        }
+        app.transcript.messages[row].push(Line { text: move title, kind: .Delivery, delivery: .Some(failed.clone()) })
+        break
+    }
+    if had || app.transcript.messages[row].blocks.len() != n {
+        app.transcript.revision += 1
+        sync_height(mut app.transcript, row)
+    }
+}
+
+priv fn resolve_delivery(mut app: App, item: ftll.protocol.TurnItemId, retry: bool) needs { Client } {
+    if app.resolving.contains(item) { return }
+    for failed in app.composer.undelivered {
+        if failed.item != item || failed.state is .Discarded { continue }
+        let command: ftll.protocol.CoreCommand = if retry { .DeliveryRetry { thread: app.thread.clone(), item: item.clone() } }
+            else { .DeliveryDiscard { thread: app.thread.clone(), item: item.clone() } }
+        app.resolving.insert(item.clone(), app.serial + 1)
+        if !request(mut app, move command) { let _ = app.resolving.remove(item) }
+        return
+    }
+}
+
+priv fn delivery_view(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, failed: ftll.protocol.Undelivered, pending: bool) {
+    if failed.state is .Discarded {
+        ftll.design.label(mut v, t, "discarded", t.word(title), ftll.design.TEXT_CAPTION, t.ink3)
+        return
+    }
+    ftll.design.rule(mut v, t, "top")
+    v.row("delivery", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.icon(mut v, "mark", ftll.design.GLYPH_CLOCK, t.signal)
+        v.col("reason", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+            let detail = if failed.state == .Unconfirmed && failed.error.contains("connection reset") {
+                t.word("The connection dropped before the agent replied.")
+            } else { failed.error.clone() }
+            ftll.design.label(mut v, t, "title", t.word(title), ftll.design.TEXT_UI_STRONG, t.ink)
+            v.text_box("detail", detail, .Fill, .Fixed(ftll.design.TEXT_CAPTION.line_height),
+                v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink2) }))
+            v.describe_label(failed.error)
+        }
+        if !pending {
+            ftll.design.button(mut v, t, "discard", t.word("Discard"), .Resolve(failed.item.clone(), false))
+            ftll.design.button(mut v, t, "retry", t.word("Retry"), .Resolve(failed.item.clone(), true), ftll.design.Button { tone: .Primary })
+        }
+    }
+    ftll.design.rule(mut v, t, "bottom")
+}
+
+// A rewind drops a suffix. Withdrawal can remove a row in the middle.
+// Preserve measured heights and repair indexes only for these structural edits.
+priv fn remove_items(mut app: App, ordinal: Option<u64>, one: Option<ftll.protocol.TurnItemId>) {
+    let cut = app.transcript.messages.len()
+    for id in app.items.keys() {
+        if one is .Some(item) && id != item { continue }
+        if ordinal is .Some(start) && (app.ordinals.lookup(id) ?? 0) < start { continue }
+        if app.items.remove(id) is .Some(row) { cut = std.num.min(row, cut) }
+        let _ = app.ordinals.remove(id)
+        let _ = app.open_items.remove(id)
+        let _ = app.resolving.remove(id)
+    }
+    if cut >= app.transcript.messages.len() { return }
+    let top = app.transcript.heights.top(cut)
+    if one.is_some() {
+        let _ = app.transcript.messages.remove(cut) catch { std.NotFound {} => return }
+        for id in app.items.keys() {
+            if app.items.lookup(id) is .Some(row) && row > cut {
+                app.items.insert(id.clone(), row - 1)
+                if app.open_items.contains(id) { app.open_items.insert(id.clone(), row - 1) }
+            }
+        }
+        let height = app.transcript.heights.top(cut + 1) - top
+        if app.transcript.scroll >= top + height { app.transcript.scroll -= height }
+    } else { app.transcript.messages.truncate(cut) }
+    app.transcript.heights.sums.truncate(cut)
+    for i in cut..app.transcript.messages.len() {
+        let size = app.transcript.messages[i].heights.total()
+        app.transcript.heights.push(size)
+    }
+    app.transcript.revision += 1
+    app.transcript.anchor = Point {}
+    app.transcript.head = Point {}
+    app.transcript.dragging = false
+    app.transcript.scroll = if app.transcript.follow { app.transcript.bottom() } else { std.num.min(app.transcript.scroll, app.transcript.bottom()) }
+}

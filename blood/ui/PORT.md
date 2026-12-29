@@ -17,11 +17,11 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/limits.rs |  | Missing |
 | composer/logins.rs |  | Missing |
 | composer/mentions.rs |  | Missing |
-| composer/mod.rs | chrome.blood | Partial |
+| composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, chrome.blood | Partial |
 | composer/popovers.rs | pickers.blood | Partial |
 | composer/prefs.rs |  | Missing |
-| composer/queue.rs | composer.blood, client.blood | Partial |
+| composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs |  | Missing |
 | composer/scenes.rs | scenes.blood | Partial |
 | composer/send_options.rs |  | Missing |
@@ -68,7 +68,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | thread/find.rs | find.blood, viewport.blood | Partial |
 | thread/goal.rs |  | Missing |
 | thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
-| thread/items.rs | client.blood, viewport.blood | Partial |
+| thread/items.rs | client.blood, delivery.blood, viewport.blood | Partial |
 | thread/links.rs | markdown.blood | Partial |
 | thread/markdown.rs | markdown.blood, disclosures.blood | Partial |
 | thread/mod.rs | chrome.blood, viewport.blood | Partial |

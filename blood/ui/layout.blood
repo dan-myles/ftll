@@ -15,6 +15,7 @@ pub struct Wrap {
 priv fn estimate(line: Line) -> f32 {
     match line.kind {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
+        .Delivery => if line.delivery is .Some(failed) && failed.state is .Discarded { ftll.design.SIZE_ROW } else { ftll.design.SIZE_NEW_THREAD_ROW }
         .Files => {
             for file in line.files { if file.image { return ftll.design.SIZE_HOME_SYMBOL + ftll.design.SPACE_X6 } }
             ftll.design.SIZE_CONTROL + ftll.design.SPACE_X6

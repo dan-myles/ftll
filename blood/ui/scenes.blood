@@ -58,7 +58,7 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
         return .Some(move app)
     }
-    if name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "sent-image-loading" || name == "sent-image-missing" {
+    if name == "composer-undelivered" || name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "composer-queue-slot" || name == "composer-queue-paused" || name == "composer-queue-returned" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)
     }
@@ -154,23 +154,35 @@ priv fn composer_scene(mut app: App, name: str) {
     if name == "composer-models" { app.models.picker = .Model; filter_models(mut app.models) }
     app.recent = ["Stream replies into the transcript", "Split the protocol into modules"]
     app.status = "Event log in SQLite"
-    let running = name == "composer-queue"
+    let running = name == "composer-queue" || name == "composer-queue-returned"
     item(mut app, .UserMessage { text: "Where does the daemon write events?", attachments: [
         ftll.protocol.AttachmentMeta { name: "apps/daemon/src/store/mod.rs", kind: .File, size: .Some(4210) },
         ftll.protocol.AttachmentMeta { name: "schema.png", kind: .Image, size: .Some(48120) }
     ] })
     app.sample_header = !name.starts_with("sent-image-")
     app.transcript.messages[0].blocks[0].files[1].missing = name == "sent-image-missing"
+    if name == "composer-undelivered" {
+        apply(mut app, .Core(.DeliveryFailed {
+            thread: ftll.protocol.ThreadId { value: "t-sqlite" }, item: ftll.protocol.TurnItemId { value: "i0" },
+            error: "opencode session.prompt: connection reset", refused: false
+        }))
+        return
+    }
     item(mut app, .AssistantMessage { text: "`Store::append` writes each batch in one SQLite transaction.", streaming: running }, running)
-    if running {
+    if name.starts_with("composer-queue") {
         let first = ftll.protocol.QueuedMessage { id: ftll.protocol.QueuedId { value: "q1" }, text: "Then add a test for a failed batch." }
         let second = ftll.protocol.QueuedMessage {
             id: ftll.protocol.QueuedId { value: "q2" }, text: "And document the migration.",
             attachments: [ftll.protocol.AttachmentMeta { name: "notes.md", kind: .File, size: .Some(812) }]
         }
+        app.stopped = !running
+        if name == "composer-queue-returned" { first.returned = .Some(true) }
+        if name == "composer-queue-slot" { first.waiting_for_slot = .Some(true) }
+        if !running { second.error = .Some("notes.md doesn't exist in the project") }
         apply(mut app, .Core(.QueueAdded { thread: ftll.protocol.ThreadId { value: "t-sqlite" }, message: move first }))
+        if name == "composer-queue-slot" { return }
         apply(mut app, .Core(.QueueAdded { thread: ftll.protocol.ThreadId { value: "t-sqlite" }, message: move second }))
-        app.draft = "Also check the receipts table"
+        if name == "composer-queue" { app.draft = "Also check the receipts table" }
     }
 }
 

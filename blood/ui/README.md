@@ -83,3 +83,10 @@ ThreadConfigured selects the model and effort, including changes on other
 clients. The context meter prefers the reported window over the model limit.
 The composer-models scene supplies the catalog directly. Provider filters,
 account names and manual models from settings still need wiring.
+
+A delivery failure adds a notice to the original sent message. Retry and
+Discard keep its item ID. Only a matching event removes the actions or
+marks the delivery discarded. Clearing a queue captures the IDs before
+confirmation time, removes the tail first and waits for each Accepted
+reply in the live client. A failure stops the chain. The scripted layer
+completes each removal synchronously with QueueRemoved.

@@ -3,6 +3,23 @@ namespace ftll.ui
 @derive(Copy)
 pub enum QueueAction { Edit, Remove, Move(u32), Send }
 
+// Removing a blocked head may start its successor. Wait for the tail
+// removal to succeed before advancing, including when events arrive late.
+priv fn clear_next(mut app: App) needs { Client } {
+    if app.clear_request.is_some() { return }
+    while !app.clearing.is_empty() {
+        let id = app.clearing.pop() catch { std.NotFound {} => break }
+        let command: ftll.protocol.CoreCommand = .QueueRemove { thread: app.thread.clone(), id }
+        app.clear_request = .Some(app.serial + 1)
+        if !request(mut app, move command) {
+            app.clear_request = .None
+            app.clearing.clear()
+            return
+        }
+        if app.clear_request.is_some() { return }
+    }
+}
+
 priv fn queue_action(mut app: App, id: ftll.protocol.QueuedId, action: QueueAction) needs { Client } {
     let thread = app.thread.clone()
     let command: ftll.protocol.CoreCommand = match action {
@@ -109,6 +126,10 @@ priv fn queue_view(app: App, mut v: ui.View<Msg>) {
     let queue = app.composer.queue
     if queue.is_empty() { return }
     let count = queue.len()
+    let waiting = false
+    if app.run.is_none() {
+        for row in queue { if row.waiting_for_slot == .Some(true) { waiting = true; break } }
+    }
     v.row("queue-heading", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center }) { mut v =>
         ftll.design.label(mut v, t, "title", "Queue", ftll.design.FONT_BODY_STRONG, t.ink)
         v.spacer("fill", .Fill, .Hug)
@@ -125,13 +146,15 @@ priv fn queue_view(app: App, mut v: ui.View<Msg>) {
                         let summary = row.text[0..(row.text.find("\n") ?? row.text.len())].clone()
                         if !row.attachments.is_empty() { summary.push("  +${row.attachments.len()} attached") }
                         v.text_box("summary", summary, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
-                        let state = if row.waiting_for_slot == .Some(true) { "Waiting for a slot" }
-                            else if row.returned == .Some(true) { "Returned to the front" }
+                        let state = if row.maybe_received == .Some(true) { "Delivery unconfirmed. It may already have reached the agent." }
+                            else if waiting { "Waiting for a free slot" }
+                            else if row.returned == .Some(true) { "Agent busy · Returned to the front" }
+                            else if i == 0 && app.stopped { "Stopped by you" }
                             else if i == 0 { "Next" } else { "Waiting" }
                         if row.error is .Some(error) { ftll.design.label(mut v, t, "error", error, ftll.design.TEXT_CAPTION, t.failure) }
                         else { ftll.design.label(mut v, t, "state", state, ftll.design.TEXT_CAPTION, t.ink3) }
                     }
-                    icon_button(mut v, t, "send", ftll.design.GLYPH_INLINE_PLAY, "Send now", .Queue(row.id.clone(), .Send))
+                    if !waiting { icon_button(mut v, t, "send", ftll.design.GLYPH_INLINE_PLAY, "Send now", .Queue(row.id.clone(), .Send)) }
                     if row.maybe_received != .Some(true) { icon_button(mut v, t, "edit", ftll.design.GLYPH_PENCIL, "Edit", .Queue(row.id.clone(), .Edit)) }
                     if i > 0 { icon_button(mut v, t, "up", ftll.design.GLYPH_ARROW_UP, "Move up", .Queue(row.id.clone(), .Move((i - 1).to_u32()))) }
                     else { v.spacer("up", .Fixed(ftll.design.SIZE_ROW), .Hug) }
@@ -144,9 +167,14 @@ priv fn queue_view(app: App, mut v: ui.View<Msg>) {
     }
     v.row("queue-actions", ui.Box { h: .Fixed(ftll.design.SIZE_BAR), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         v.spacer("fill", .Fill, .Hug)
-        if app.clearing.is_empty() {
+        if app.clear_request.is_some() {
+            ftll.design.label(mut v, t, "clearing", "Clearing queue…", ftll.design.TEXT_CAPTION, t.ink2)
+        } else if app.clearing.is_empty() {
             ftll.design.button(mut v, t, "clear", "Clear", .AskClear)
-            ftll.design.button(mut v, t, "send", "Send next", .Queue(queue[0].id.clone(), .Send), ftll.design.Button { tone: .Primary })
+            if !waiting {
+                let action = if queue[0].returned == .Some(true) { "Try again" } else if app.stopped { "Resume queue" } else { "Send next" }
+                ftll.design.button(mut v, t, "send", action, .Queue(queue[0].id.clone(), .Send), ftll.design.Button { tone: .Primary })
+            }
         } else {
             ftll.design.button(mut v, t, "cancel", "Cancel", .CancelClear)
             ftll.design.button(mut v, t, "confirm", "Clear queued messages", .ConfirmClear)
