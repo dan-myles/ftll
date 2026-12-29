@@ -1,0 +1,173 @@
+namespace ftll.ui
+
+priv fn file_msg(move action: FileAction) -> Msg { .Files(.Browse(move action)) }
+
+priv fn index_document(mut doc: Document) {
+    let .Text { text } = doc.file.body else { return }
+    let end = std.num.min(text.len(), doc.indexed + 65536)
+    while doc.indexed < end {
+        let newline = std.text.find_byte_in(text, doc.indexed, end, 10)
+        if newline >= end { doc.indexed = end; break }
+        doc.indexed = newline + 1
+        doc.offsets.push(doc.indexed)
+    }
+}
+
+priv fn file_scroll(mut v: ui.View<Msg>, revision: u64, top: u64, count: u64, height: f32) {
+    v.on_input { move e =>
+        if e.kind is .Wheel { dy, .. } && count > 0 {
+            let delta = if dy < 0.0 { std.num.min(-1.0, dy / height) } else { std.num.max(1.0, dy / height) }
+            let last = std.num.max(0.0, count.to_f32() - std.num.max(1.0, e.rect.h / height - 1.0))
+            let next = std.num.clamp(top.to_f32() + delta, 0.0, last).to_u64()
+            return .Send(file_msg(.Offset(revision, next)))
+        }
+        .Pass
+    }
+}
+
+priv fn first_row(start: u64, count: u64) -> u64 {
+    if start < count { start } else if count == 0 { 0 } else { count - 1 }
+}
+
+priv fn browser_view(app: App, mut v: ui.View<Msg>, place: Place) {
+    let t = app.theme
+    let b = app.files.browser
+    v.col("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
+        v.row("tabs", ui.Box { gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+            icon_button(mut v, t, "folder", ftll.design.GLYPH_FOLDER, "Files", file_msg(.Folder(b.dir.clone())))
+            icon_button(mut v, t, "find", ftll.design.GLYPH_FILE_SEARCH, "Go to file", file_msg(.Find))
+            icon_button(mut v, t, "grep", ftll.design.GLYPH_SEARCH, "Search in files", file_msg(.Grep))
+            v.spacer("fill", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close files", .CloseArea(place))
+        }
+        ftll.design.rule(mut v, t, "top")
+        if !b.status.is_empty() { ftll.design.paragraph(mut v, t, "info", b.status, t.ink2, ftll.design.TEXT_UI) }
+        if b.mode == .Document && b.doc is .Some(doc) { document_view(app, mut v, doc); return }
+        if b.mode == .Folder {
+            v.row("dir", ui.Box { align: .Center }) { mut v =>
+                if !b.dir.is_empty() {
+                    let parent = if (try std.text.rsplit_once(b.dir, "/")) is .Ok(pair) { pair.before.clone() } else { "" }
+                    icon_button(mut v, t, "up", ftll.design.GLYPH_ARROW_UP, "Parent directory", file_msg(.Folder(parent)))
+                }
+                ftll.design.paragraph(mut v, t, "path", if b.dir.is_empty() { app.project.clone() } else { b.dir.clone() }, t.ink, ftll.design.TEXT_UI_STRONG)
+            }
+        } else {
+            v.field("query", if b.mode == .Find { "Go to file" } else { "Search in files" }, b.query,
+                ui.FieldSpec { style: v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), bg: .Some(t.well), color: .Some(t.ink) }) },
+                { move text => file_msg(.Query(move text)) })
+            if b.mode == .Find && !b.rows.is_empty() {
+                v.on_key(.Enter, ui.Mods {}, file_msg(.Pick(b.revision, b.selection)))
+                v.on_key(.Down, ui.Mods {}, file_msg(.Highlight(b.revision, (b.selection + 1) % b.rows.len())))
+                v.on_key(.Up, ui.Mods {}, file_msg(.Highlight(b.revision, (b.selection + b.rows.len() - 1) % b.rows.len())))
+            } else { v.on_key(.Enter, ui.Mods {}, file_msg(.Search(b.revision))) }
+            if b.mode == .Grep {
+                v.row("options", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "regex", ".*", file_msg(.Regex), ftll.design.Button { tone: if b.regex { .Primary } else { .Secondary } })
+                    ftll.design.button(mut v, t, "case", "Aa", file_msg(.Case), ftll.design.Button { tone: if b.sensitive { .Primary } else { .Secondary } })
+                    if b.grep.is_some() { ftll.design.button(mut v, t, "stop", "Stop", file_msg(.Stop)) }
+                    else { ftll.design.button(mut v, t, "search", "Search", file_msg(.Search(b.revision))) }
+                }
+            }
+        }
+        let height = if b.mode == .Grep { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_ROW }
+        let first = first_row(b.offset, b.rows.len())
+        let last = std.num.min(b.rows.len(), first + (v.height() / height).to_u64() + 2)
+        v.col("items", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if b.mode == .Folder && b.rows.is_empty() && b.request.is_none() && b.status.is_empty() { ftll.design.heading(mut v, t, "empty", "Empty folder") }
+            for n in first..last {
+                let file = b.rows[n]
+                ftll.design.row(mut v, t, "row-${b.revision}-$n", file.label, ftll.design.Row {
+                    glyph: if file.directory { ftll.design.GLYPH_FOLDER } else { ftll.design.GLYPH_FILE_TEXT },
+                    selected: b.mode == .Find && b.selection == n, detail: file.detail.clone(), height
+                })
+                v.on_click(file_msg(.Pick(b.revision, n)))
+            }
+        }
+        file_scroll(mut v, b.revision, first, b.rows.len(), height)
+    }
+}
+
+priv fn document_view(app: App, mut v: ui.View<Msg>, doc: Document) {
+    let b = app.files.browser
+    let t = app.theme
+    let id = doc.serial
+    ftll.design.paragraph(mut v, t, "path", doc.file.path, t.ink, ftll.design.TEXT_CODE)
+    if doc.draft is .Some(d) {
+        if d.conflict is .Some(other) {
+            ftll.design.heading(mut v, t, "their", "On disk")
+            v.scroll("disk", ui.Box { max_h: ftll.design.SIZE_MACHINE }) { mut v =>
+                if other.body is .Text { text } { ftll.design.paragraph(mut v, t, "source", text, t.ink2, ftll.design.TEXT_CODE) }
+                else { ftll.design.paragraph(mut v, t, "type", "The file is no longer editable text.", t.ink2) }
+            }
+            ftll.design.heading(mut v, t, "ours", "Your draft")
+        }
+        edit_lines(app, mut v, doc.serial, d)
+        v.row("save", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+            ftll.design.button(mut v, t, "copy", "Copy", file_msg(.Copy(id)))
+            if d.confirm {
+                ftll.design.button(mut v, t, "cancel", "Keep editing", file_msg(.Cancel(id)))
+                ftll.design.button(mut v, t, "discard", "Discard draft", file_msg(.Discard(id)), ftll.design.Button { tone: .Destructive })
+            } else if d.saving.is_none() && d.check.is_none() {
+                ftll.design.button(mut v, t, "discard", "Discard", file_msg(.Discard(id)), ftll.design.Button { tone: .Quiet })
+                if d.conflict.is_none() {
+                    ftll.design.button(mut v, t, "save", "Save changes", file_msg(.Save(id)), ftll.design.Button { tone: .Primary, hint: "⌘S" })
+                    v.key(.Char { ch: 's' }, ui.Mods { cmd: true }, file_msg(.Save(id)))
+                }
+            }
+        }
+        return
+    }
+    match doc.file.body {
+        .Text { text } => {
+            let first = first_row(b.offset, doc.offsets.len())
+            let height = ftll.design.TEXT_CODE.line_height + 2.0
+            let last = std.num.min(doc.offsets.len(), first + (v.height() / height).to_u64() + 2)
+            v.col("source", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>
+                for n in first..last {
+                    let start = doc.offsets[n]
+                    let end = if n + 1 < doc.offsets.len() { doc.offsets[n + 1] - 1 } else { text.len() }
+                    let stop = std.text.floor_char_boundary(text, std.num.min(end, start + 2048))
+                    v.row_ix(n, ui.Box { h: .Fixed(height), gap: ftll.design.SPACE_X2, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        v.text_box("number", "${n + 1}", .Fixed(ftll.design.SIZE_BAR), .Fixed(height), v.style(ui.Style { color: .Some(t.ink3), font: t.font(ftll.design.TEXT_CODE) }))
+                        ftll.design.label(mut v, t, "text", text[start..stop], ftll.design.TEXT_CODE, if n + 1 == b.line.to_u64() { t.action } else { t.ink })
+                    }
+                }
+            }
+            file_scroll(mut v, b.revision, first, doc.offsets.len(), height)
+        }
+        .Binary => ftll.design.heading(mut v, t, "binary", "Binary file")
+        .TooLarge { limit } => ftll.design.heading(mut v, t, "limit", "Preview exceeds $limit bytes")
+        .Image { mime, .. } => ftll.design.heading(mut v, t, "image", "Image preview unavailable", mime)
+    }
+    for editor in doc.editors { ftll.design.button(mut v, t, editor.id, editor.name, file_msg(.External(id, editor.id.clone()))) }
+    v.row("actions", ui.Box { gap: ftll.design.SPACE_X2, justify: .End }) { mut v =>
+        ftll.design.button(mut v, t, "open", "Open in…", file_msg(.Editors(id)))
+        if doc.file.body is .Text { text } {
+            ftll.design.button(mut v, t, "copy", "Copy", file_msg(.Copy(id)))
+            if text.len() <= ftll.protocol.MAX_SAVE && !doc.file.hash.is_empty() { ftll.design.button(mut v, t, "edit", "Edit", file_msg(.Edit(id))) }
+        }
+    }
+}
+
+priv fn edit_lines(app: App, mut v: ui.View<Msg>, id: u64, d: FileDraft) {
+    let t = app.theme
+    let b = app.files.browser
+    let first = first_row(b.offset, d.lines.len())
+    let height = ftll.design.SIZE_ROW
+    let last = std.num.min(d.lines.len(), first + (v.height() / height).to_u64() + 2)
+    v.col("draft-$id-${d.generation}", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.well) }) }) { mut v =>
+        for i in first..last {
+            v.row_ix(i, ui.Box { h: .Fixed(height), align: .Center }) { mut v =>
+                v.text_box("line", "${i + 1}", .Fixed(ftll.design.SIZE_BAR), .Fixed(height), v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink3) }))
+                let line = d.lines[i]
+                let end = if line.ends_with("\r") { line.len() - 1 } else { line.len() }
+                v.field("edit", "", line[0..end], ui.FieldSpec { h: .Fixed(height), style: v.style(ui.Style { font: t.font(ftll.design.TEXT_CODE), color: .Some(t.ink), bg: .Some(t.well) }) },
+                    { move s => file_msg(.Line(id, d.generation, i, move s)) })
+                v.on_key(.Enter, ui.Mods {}, file_msg(.Insert(id, d.generation, i)))
+                icon_button(mut v, t, "add", ftll.design.GLYPH_PLUS, "Insert line below", file_msg(.Insert(id, d.generation, i)))
+                icon_button(mut v, t, "remove", ftll.design.GLYPH_X, "Delete line", file_msg(.Remove(id, d.generation, i)))
+            }
+        }
+    }
+    file_scroll(mut v, b.revision, first, d.lines.len(), height)
+}

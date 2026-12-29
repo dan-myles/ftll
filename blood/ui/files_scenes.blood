@@ -1,6 +1,17 @@
 namespace ftll.ui
 
 priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "search-hits" || name == "search-message" || name == "search-pull" {
+        let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Search", connection: "Connected" }
+        app.nav.page = .Some(Route { area: .Files, path: "search" })
+        app.files.lookup = ThreadLookup { query: "stream", request: .Some(1) }
+        lookup_reply(mut app.files.lookup, 1, .Core(.SearchResults { query: "stream", hits: [
+            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t1" }, project: ftll.protocol.ProjectId { value: "ftll" }, title: "Stream replies into the transcript", snippet: .Some("Where do streamed text deltas get coalesced?") },
+            ftll.protocol.SearchHit { thread: ftll.protocol.ThreadId { value: "t2" }, project: ftll.protocol.ProjectId { value: "ftll" }, title: "Split the protocol into modules", snippet: .Some("A stream carries batches in order.") }
+        ] }))
+        return .Some(move app)
+    }
+    if name.starts_with("files-") { return workspace_scene(name, dark) }
     let inbox = name == "inbox-queue" || name == "inbox-question"
     let question = name == "question" || name == "question-single" || name == "inbox-question"
     if !inbox && !question && name != "approval-command" && name != "approval-edit" && name != "approval-offline" { return .None }
@@ -44,5 +55,50 @@ priv fn files_area_scene(name: str, dark: bool) -> Option<App> {
             ftll.protocol.QueueEntry { key: "third", at: 2, title: "Offline, 2 messages waiting", kind: .Notice }
         ])
     } else { apply(mut app, .Core(.ItemUpserted { item: request })) }
+    .Some(move app)
+}
+
+priv fn workspace_scene(name: str, dark: bool) -> Option<App> {
+    let app = App { theme: ftll.design.theme(dark), project: "ftll", status: "Stream replies into the transcript",
+        model: "Big pickle", thread: ftll.protocol.ThreadId { value: "thread" }, connection: "Connected" }
+    app.nav.panel = .Some(Route { area: .Files, place: .Panel, path: "files" })
+    item(mut app, .UserMessage { text: "Where do streamed text deltas get coalesced, and how often do they flush?" })
+    item(mut app, .AssistantMessage { streaming: false, text: "Deltas are joined on the daemon before they reach the app.\n\n1. The coalescer appends to the last delta for the same item.\n2. Anything else flushes the held delta first.\n3. The pump flushes every 33 ms." })
+    app.files.browser.scope = .Some(browser_scope(app))
+    if name == "files-tree" {
+        let entries: Vec<ftll.protocol.FilesEntry> = []
+        for dir in ["assets", "blood", "docs", "native", "scripts", "web"] { entries.push(ftll.protocol.FilesEntry { name: dir.clone(), kind: .Dir }) }
+        for file in ["AGENTS.md", "Cargo.lock", "Cargo.toml", "README.md"] { entries.push(ftll.protocol.FilesEntry { name: file.clone(), kind: .File }) }
+        browser_reply(mut app.files.browser, 1, .Workspace(.Entries { dir: "", entries }))
+    } else if name == "files-goto" {
+        app.files.browser.mode = .Find
+        app.files.browser.query = "files"
+        browser_reply(mut app.files.browser, 1, .Workspace(.Found { matches: [
+            ftll.protocol.FileMatch { path: "blood/ui/files.blood" }, ftll.protocol.FileMatch { path: "blood/protocol/files.blood" },
+            ftll.protocol.FileMatch { path: "native/crates/ftll-ui/src/files/mod.rs" }], indexed: 4000, complete: true }))
+    } else if name == "files-search" {
+        app.files.browser.mode = .Grep
+        app.files.browser.query = "FilesScope"
+        grep_batch(mut app.files.browser, ftll.protocol.GrepBatch { files: [ftll.protocol.GrepFile {
+            path: "blood/protocol/files.blood", matches: [
+                ftll.protocol.GrepLine { line: 62, text: "pub enum FilesScope {", ranges: [[9, 19]] },
+                ftll.protocol.GrepLine { line: 78, text: "impl std.Json for FilesScope {", ranges: [[18, 28]] }
+            ] }], done: .Some(ftll.protocol.GrepDone { searched: 480, skipped: 0 }) })
+    } else if name == "files-edit" || name == "files-code" || name == "files-conflict" {
+        let text = "namespace ftll.protocol\n\npub const MAX_FILE_ENTRIES: u64 = 5_000\npub const MAX_TEXT: u64 = 4 * 1024 * 1024\n\n@derive(Eq, Hash)\npub enum FilesScope {\n    Thread(ThreadId),\n    Project(ProjectId),\n}\n"
+        app.files.browser.pending_path = "files.blood"
+        browser_reply(mut app.files.browser, 1, .Workspace(.Content { file: ftll.protocol.FileContent { path: "files.blood", hash: "opened", size: text.len(), body: .Text { text } } }))
+        if name != "files-code" { edit_document(mut app, .Edit(1)) }
+        if name == "files-conflict" {
+            edit_document(mut app, .Line(1, 0, 2, "pub const MAX_FILE_ENTRIES: u64 = 6_000"))
+            edit_document(mut app, .Save(1))
+            app.area_ops.clear()
+            files_area_receive(mut app, .Failed(1, "Changed"))
+            app.area_ops.clear()
+            files_area_receive(mut app, .Reply(2, .Workspace(.Content { file: ftll.protocol.FileContent {
+                path: "files.blood", hash: "new", size: 41, body: .Text { text: "pub const MAX_FILE_ENTRIES: u64 = 8_000" }
+            } })))
+        }
+    } else { return .None }
     .Some(move app)
 }

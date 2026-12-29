@@ -10,4 +10,7 @@ Paths are relative to native/crates/ftll-ui/src. Partial entries block cutover.
 | queue/overview.rs, private.rs, candidate.rs | | Missing brief, notification controls, secure input and full candidate review. Dedicated requests cannot be approved in a generic form. |
 | approvals/scenes.rs, queue/scenes.rs | files_scenes.blood | Partial. approval-command, approval-edit, approval-offline, question, question-single, inbox-queue and inbox-question. |
 | approvals/tests.rs | | Checked manually. |
-| files/, search/, scripts/, feedback/ | | Missing. |
+| files/mod.rs, folder.rs, goto.rs, keys.rs, view.rs, viewer.rs | files.blood, file_view.blood, area_files.blood | Partial. Scoped directory navigation, file lookup, incremental grep, visible rows, text, line edits, conditional saves, conflict rereads, copying and external editors. Missing multi-line editor operations, expanding nested folders in place, image and Markdown preview, syntax colours, long-line horizontal scrolling, session recovery on quit and full keyboard coverage. |
+| files/scenes.rs | files_scenes.blood | Partial. files-tree, files-goto, files-search, files-code, files-edit, files-conflict. |
+| search/mod.rs, view.rs, scenes.rs | search.blood, files_scenes.blood | Partial. Debounced thread search, keyboard selection, open thread and jump to a returned item. Missing palette integration, highlight spans and specialized pull request rows. |
+| scripts/, feedback/ | | Missing. |
