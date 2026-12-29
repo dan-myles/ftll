@@ -61,6 +61,9 @@ test "link ownership precedes replay and command targets come from the typed act
         post.request.value = "create"
         post.arguments = r#"{"action":"create_task","title":"Build","project":"other"}"#
         assert uplink(db,dir,"m",post,10)?.error.is_none()
+        let tidy = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: "tidy" },caller: post.caller.clone(),tool: "project_hub",arguments: r#"{"action":"groom_board","project":"other"}"# }
+        let suggestions = uplink(db,dir,"m",tidy,1500000000)?
+        assert suggestions.text.contains("Build") && suggestions.text.contains("stale")
         post.request.value = "claim"
         post.arguments = r##"{"action":"claim_task","task":"#1"}"##
         assert uplink(db,dir,"m",post,10)?.error.is_none()

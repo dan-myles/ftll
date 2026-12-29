@@ -2,6 +2,7 @@ namespace ftll.tools
 
 priv fn project_hub(db: ftll.store.Db,dir: str,t: ftll.protocol.Thread,call: Call,action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite,std.sys.Random,std.sys.Env,std.sys.Fs,ftll.link.OpenSsl } fails { ftll.store.Error,ftll.construct.Rejected } {
     if action=="list_timers" || action=="schedule_timer" || action=="cancel_timer" { return timers(db,dir,t,call,action)? }
+    if action=="groom_board" { return groom(db,t.project.value,call.now)? }
     if action=="list_hubs" { return hubs(db,dir)? }
     if action=="message_project" { return federate(db,dir,t,call)? }
     if action!="notify_user" { fail invalid("That project hub action is unavailable.") }

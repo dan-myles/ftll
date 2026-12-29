@@ -1,0 +1,101 @@
+namespace ftll.tools
+
+@derive(std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+priv enum Suggestion {
+    Stale { task: i64, title: str, days: i64 }
+    Reprioritize { task: i64, title: str, priority: i64, suggested: i64, days: i64 }
+    MergeLabel { from: str, into: str, tasks: i64, how: str }
+}
+
+@derive(std.Json)
+priv struct Grooming {
+    suggestions: Vec<Suggestion>
+    note: str = "Nothing changed. Apply what you agree with through project_board (update: labels, priority; cancel), and leave the rest."
+}
+
+priv struct Spelling {
+    original: str
+    letters: Vec<str> = []
+    nondigits: Vec<str> = []
+    tasks: i64
+}
+
+priv fn typo(left: Spelling, right: Spelling) -> bool {
+    if left.nondigits == right.nondigits { return false }
+    let a = left.letters
+    let b = right.letters
+    if a.len()>b.len() { return typo(right,left) }
+    if b.len()>a.len()+1 { return false }
+    let i: u64 = 0
+    while i<a.len() && a[i]==b[i] { i+=1 }
+    if a.len()<b.len() {
+        while i<a.len() {
+            if a[i]!=b[i+1] { return false }
+            i+=1
+        }
+        return true
+    }
+    if i==a.len() { return false }
+    if i+1<a.len() && a[i]==b[i+1] && b[i]==a[i+1] { i+=1 }
+    i+=1
+    while i<a.len() {
+        if a[i]!=b[i] { return false }
+        i+=1
+    }
+    true
+}
+
+priv fn groom(db: ftll.store.Db, project: str, now: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let result = Grooming { suggestions: [] }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone())]
+    let open = "SELECT seq,title,status,priority,updated,lease_thread FROM board_tasks
+                WHERE project=?1 AND status IN ('todo','in_progress') ORDER BY updated LIMIT 5000"
+    let later: Vec<Suggestion> = []
+    for row in db.query(open,args)? {
+        let days = (now-row[4].integer()?)/86400000
+        if days>=14 {
+            result.suggestions.push(.Stale { task: row[0].integer()?,title: row[1].text()?,days })
+            if result.suggestions.len()==50 { return ftll.protocol.ToolResult.json(result) }
+        } else if days>=7 && row[2].text()?=="todo" && row[3].integer()?<=1 && row[5] is .Null && later.len()<50 {
+            later.push(.Reprioritize { task: row[0].integer()?,title: row[1].text()?,priority: row[3].integer()?,suggested: 2,days })
+        }
+    }
+    for item in later {
+        result.suggestions.push(item.clone())
+        if result.suggestions.len()==50 { return ftll.protocol.ToolResult.json(result) }
+    }
+    let labels = "SELECT label,count(*) FROM board_labels WHERE project=?1 GROUP BY label ORDER BY count(*) DESC,label"
+    let preferred: Map<str,str> = Map.new()
+    let candidates: Vec<Spelling> = []
+    for row in db.query(labels,args)? {
+        let label = row[0].text()?
+        let tasks = row[1].integer()?
+        let key = std.text.replace(std.text.lower(label.trim()),"_","-")
+        if preferred.lookup(key) is .Some(other) {
+            result.suggestions.push(.MergeLabel { from: label.clone(),into: other.clone(),tasks,how: "exact" })
+            if result.suggestions.len()==50 { return ftll.protocol.ToolResult.json(result) }
+            continue
+        }
+        preferred.insert(key.clone(),label.clone())
+        if candidates.len()>=200 || std.text.char_count(label)<5 { continue }
+        let word = Spelling { original: label.clone(),tasks }
+        for c in key.chars() {
+            let letter = ""
+            std.text.push_char(mut letter,c)
+            word.letters.push(letter.clone())
+            if c<'0' || c>'9' { word.nondigits.push(move letter) }
+        }
+        candidates.push(move word)
+    }
+    for i in 0..candidates.len() {
+        let word = candidates[i]
+        for j in 0..i {
+            if !typo(word,candidates[j]) { continue }
+            result.suggestions.push(.MergeLabel { from: word.original.clone(),into: candidates[j].original.clone(),tasks: word.tasks,how: "typo" })
+            if result.suggestions.len()==50 { return ftll.protocol.ToolResult.json(result) }
+            break
+        }
+    }
+    ftll.protocol.ToolResult.json(result)
+}

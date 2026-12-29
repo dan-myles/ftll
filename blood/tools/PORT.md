@@ -23,7 +23,7 @@ session or scopes from arguments.
 | canvas/mod.rs, canvas/tool.rs | canvas | Chief-only describe, apply and clear, checkpoint recovery, client describe and clear. feed.blood folds current chief assistant lines once. Act checks the displayed revision, records the trail and queues the visible chip text. canvas_since returns snapshots and replay patches. The host must fan out updates to subscribers. |
 | visual.rs | visual | Route visual work to visual_command(db, blobs, pool, work, now) with live ftll.visual workers. Sanitized HTML and checked charts render to the blob store. Browser links, prewarming and cleanup remain. |
 | hub/board/tool.rs | board | Project-scoped task and post reads, channel listing and atomic posts, mentions, limits and Inbox events. tasks and lease implement edits, claims, dependencies, completion, review limits and unblocking. Task moves call the scheduler. Automatic captain labels remain. |
-| hub/outbox.rs | hub | notify_user for project leads, timers in timers.blood and two-hop project messaging in federation.blood. Construct notices, grooming, bootstrap and dream triggers remain. |
+| hub/outbox.rs | hub | notify_user for project leads, timers in timers.blood and two-hop project messaging in federation.blood. groom.blood suggests changes to the caller’s Board. Construct notices, bootstrap and dream triggers remain. |
 | hub/memory/tool.rs | dispatch | project_memory uses the construct handler after verifying the calling thread. Dream inputs and finish remain. |
 | hub/artifact/tool.rs | dispatch, visual | project_artifact delegates to construct with the visual HTML sanitizer. Host upload support remains. |
 
