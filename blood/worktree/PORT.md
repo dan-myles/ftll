@@ -24,7 +24,7 @@ Run on blocking workers with a trusted repository directory. Pass canonical abso
 | git/pull.rs | repos.blood initializes and fast-forwards. Satellite core: fetch through Construct and schedule auto-pull. |
 | git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
 | git/forge.rs | forge.blood bounds gh and glab calls. pr.blood parses GitHub check and summary fields. Missing complete forge operations. |
-| git/gitlab.rs | forge.blood pins the host and project. Missing merge request operations. |
+| git/gitlab.rs | forge.blood pins the host and project. gitlab.blood selects, lists, reads, creates and updates merge requests. Unsupported GitLab actions return Unsupported. |
 | git/issues.rs | issues.blood lists, reads and updates GitLab issues. Satellite core: thread links. |
 | git/pr.rs | pr.blood converts GitHub summaries. Missing remarks and watch updates. Satellite core: linking, watch and state. |
 | git/review.rs | review.blood bounds patch previews. page.blood reads review rows, comments, checks and file details. Satellite core: guide orchestration. |

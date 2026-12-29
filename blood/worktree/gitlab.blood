@@ -1,0 +1,159 @@
+namespace ftll.worktree
+
+@derive(std.Json)
+priv struct Pipeline { status: str, web_url: Option<str> = .None }
+
+@derive(std.Json)
+priv struct MergeRequest {
+    iid: u64, web_url: str, title: str, state: str,
+    source_branch: str, target_branch: str, target_project_id: u64,
+    source_project_id: Option<u64> = .None,
+    author: Option<User> = .None,
+    description: Option<str> = .None,
+    updated_at: Option<str> = .None,
+    labels: Vec<str> = [],
+    sha: Option<str> = .None,
+    draft: bool = false,
+    head_pipeline: Option<Pipeline> = .None,
+    detailed_merge_status: Option<str> = .None,
+    reviewers: Vec<User> = [],
+}
+
+priv fn merge_row(mr: MergeRequest) -> ftll.protocol.PullsRow {
+    let state: ftll.protocol.PrState = match mr.state {
+        "merged" => .Merged, "closed" => .Closed, _ => if mr.draft { .Draft } else { .Open },
+    }
+    let row = ftll.protocol.PullsRow { number: mr.iid, title: mr.title.clone(), author: author(mr.author), state,
+        head: mr.source_branch.clone(), base: mr.target_branch.clone(), updated: date(mr.updated_at),
+        review: .None, checks: .None, additions: 0, deletions: 0 }
+    if mr.head_pipeline is .Some(check) {
+        row.checks = match check.status {
+            "success" => .Passing, "failed" | "canceled" => .Failing, "skipped" => .None, _ => .Pending,
+        }
+    }
+    for name in mr.labels { row.labels.push(ftll.protocol.PullsLabel { name: name.clone() }) }
+    row
+}
+
+pub fn GitLab.pulls(repo: GitLab, filter: ftll.protocol.PullsFilter, query: str, limit: u32)
+    -> Vec<ftll.protocol.PullsRow> needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    if query.len() > ftll.protocol.MAX_PULL_QUERY { fail .Invalid }
+    let scope = match filter {
+        .Open => "state=opened&scope=all", .Closed => "state=closed&scope=all", .Mine => "state=opened&scope=created_by_me",
+        .ReviewRequested => {
+            let info = cli(repo.bin, repo.dir, ["api", "--hostname", repo.host.clone(), "user"])?
+            let user = std.json.decode<User>(info) catch { _ => fail .Unsupported }
+            "state=opened&scope=all&reviewer_username=${encode_query(user.username)}"
+        },
+    }
+    let n = std.num.clamp(limit, 1, ftll.protocol.MAX_PULLS)
+    let path = "/merge_requests?$scope&order_by=updated_at&per_page=$n&search=${encode_query(query)}"
+    let list = std.json.decode<Vec<MergeRequest>>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
+    let rows: Vec<ftll.protocol.PullsRow> = []
+    for mr in list {
+        if rows.len() == n.to_u64() { break }
+        rows.push(merge_row(mr))
+    }
+    rows
+}
+
+pub fn GitLab.select_pull(repo: GitLab, selector: str) -> Option<u64>
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    if selector.is_empty() || selector.len() > 4096 { fail .Invalid }
+    if selector.contains("://") {
+        let prefix = "https://${repo.host}/${repo.project}/-/merge_requests/"
+        let suffix = std.text.strip_prefix(selector, prefix) catch { _ => fail .Invalid }
+        let number = std.num.parse_u64(suffix.split("/")[0].split("?")[0].split("#")[0]) ?? 0
+        if number == 0 { fail .Invalid }
+        return .Some(number)
+    }
+    let numeric: Option<u64> = try std.num.parse_u64(selector)
+    if numeric is .Some(number) { if number == 0 { fail .Invalid }; return .Some(number) }
+    let path = "/merge_requests?state=opened&scope=all&source_branch=${encode_query(selector)}&per_page=100"
+    let list = std.json.decode<Vec<MergeRequest>>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
+    for mr in list {
+        if mr.source_project_id == .Some(mr.target_project_id) && mr.source_branch == selector { return .Some(mr.iid) }
+    }
+    .None
+}
+
+pub fn GitLab.pull(repo: GitLab, number: u64) -> (ftll.protocol.PullsView, bool)
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    if number == 0 { fail .Invalid }
+    let path = "/merge_requests/$number"
+    let mr = std.json.decode<MergeRequest>(api(repo, path, "GET", [])?) catch { _ => fail .Invalid }
+    if mr.iid != number { fail .Invalid }
+    let notes = api(repo, "$path/notes?per_page=100&sort=desc&order_by=created_at", "GET", [])?
+    let rows = std.json.decode<Vec<Note>>(notes) catch { _ => fail .Invalid }
+    let raw = api(repo, "$path/raw_diffs", "GET", [])?
+    let files = patches(raw) catch { _ => fail .TooLarge }
+    let page = ftll.protocol.PullsView { row: merge_row(mr), url: mr.web_url.clone(),
+        body: mr.description ?? "", head_oid: mr.sha ?? "", mergeable: match mr.detailed_merge_status ?? "" {
+            "mergeable" => .Clean, "conflict" => .Conflicting, "need_rebase" => .Behind,
+            "checking" | "unchecked" | "preparing" | "" => .Unknown, _ => .Blocked,
+        } }
+    if files.len() > ftll.protocol.MAX_PULL_FILES { page.notes.push("The GitLab diff was truncated.") }
+    for file in files {
+        if page.files.len() >= ftll.protocol.MAX_PULL_FILES { break }
+        page.row.additions += file.additions
+        page.row.deletions += file.deletions
+        page.files.push(ftll.protocol.PullsFile { path: file.path.clone(), change: file.change,
+            additions: file.additions, deletions: file.deletions })
+    }
+    for reviewer in mr.reviewers { page.requested.push(reviewer.username.clone()) }
+    if mr.head_pipeline is .Some(pipe) {
+        page.checks.push(ftll.protocol.PullsCheck { name: "GitLab pipeline", url: pipe.web_url.clone(),
+            outcome_: match page.row.checks { .Passing => .Passed, .Failing => .Failed, .Pending => .Pending, .None => .Quiet } })
+    }
+    let i = std.num.min(rows.len(), 100)
+    while i > 0 {
+        i -= 1
+        let note = rows[i]
+        if !note.system { page.remarks.push(ftll.protocol.Remark { id: "${note.id}", author: author(note.author),
+            body: note.body.clone(), at: date(note.created_at) }) }
+    }
+    (page, mr.source_project_id == .Some(mr.target_project_id))
+}
+
+pub struct NewPull {
+    pub title: str,
+    pub body: str,
+    pub draft: bool,
+    pub head: str,
+    pub base: str,
+}
+
+pub fn GitLab.create_pull(repo: GitLab, request: NewPull) -> str
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    if request.title.trim().is_empty() || request.title.len() > ftll.protocol.MAX_SUBJECT ||
+        request.body.len() > ftll.protocol.MAX_BODY || !ftll.protocol.branch_ok(request.head) ||
+        !ftll.protocol.branch_ok(request.base) { fail .Invalid }
+    let title = if request.draft { "Draft: ${request.title}" } else { request.title.clone() }
+    let raw = api(repo, "/merge_requests", "POST", ["source_branch=${request.head}", "target_branch=${request.base}",
+        "title=$title", "description=${request.body}"])?
+    let item = std.json.decode<Issue>(raw) catch { _ => fail .Invalid }
+    item.web_url.clone()
+}
+
+pub fn GitLab.act(repo: GitLab, number: u64, action: ftll.protocol.PullsAct, same_repo: bool)
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    if number == 0 || action.invalid().is_some() { fail .Invalid }
+    let path = "/merge_requests/$number"
+    let _ = match action {
+        .Comment { body } | .Review { verdict: .Comment, body } => api(repo, "$path/notes", "POST", ["body=$body"])?,
+        .Review { verdict: .Approve, body } => {
+            if !body.trim().is_empty() { fail .Unsupported }
+            api(repo, "$path/approve", "POST", [])?
+        },
+        .Merge { method, head, delete_branch } => {
+            if method == .Rebase { fail .Unsupported }
+            let squash = if method == .Squash { "true" } else { "false" }
+            let remove = if delete_branch && same_repo { "true" } else { "false" }
+            api(repo, "$path/merge", "PUT", ["sha=$head", "squash=$squash", "should_remove_source_branch=$remove"])?
+        },
+        .Labels { add, remove } => labels(repo, path, add, remove)?,
+        .Close => api(repo, path, "PUT", ["state_event=close"])?,
+        .Reopen => api(repo, path, "PUT", ["state_event=reopen"])?,
+        _ => fail .Unsupported,
+    }
+}

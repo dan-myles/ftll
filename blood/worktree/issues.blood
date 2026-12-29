@@ -92,15 +92,18 @@ pub fn GitLab.issue_act(repo: GitLab, number: u64, act: ftll.protocol.IssuesAct)
         .Close { reason: .NotPlanned } | .Assignees { .. } => fail .Unsupported,
         .Close { .. } => api(repo, path, "PUT", ["state_event=close"])?,
         .Reopen => api(repo, path, "PUT", ["state_event=reopen"])?,
-        .Labels { add, remove } => {
-            let fields: Vec<str> = []
-            for list in [add.clone(), remove.clone()] {
-                if list.len() > ftll.protocol.MAX_NAMES { fail .Invalid }
-                for name in list { if name.is_empty() || name.len() > ftll.protocol.MAX_GITHUB_NAME || name.contains(",") { fail .Invalid } }
-            }
-            if !add.is_empty() { fields.push("add_labels=${std.text.join(add, ",")}") }
-            if !remove.is_empty() { fields.push("remove_labels=${std.text.join(remove, ",")}") }
-            api(repo, path, "PUT", fields)?
-        },
+        .Labels { add, remove } => labels(repo, path, add, remove)?,
     }
+}
+
+priv fn labels(repo: GitLab, path: str, add: Vec<str>, remove: Vec<str>) -> str
+    needs { std.sys.Env, std.sys.Process, std.os.Libc } fails { ForgeError } {
+    let fields: Vec<str> = []
+    for list in [add.clone(), remove.clone()] {
+        if list.len() > ftll.protocol.MAX_NAMES { fail .Invalid }
+        for name in list { if name.is_empty() || name.len() > ftll.protocol.MAX_GITHUB_NAME || name.contains(",") { fail .Invalid } }
+    }
+    if !add.is_empty() { fields.push("add_labels=${std.text.join(add, ",")}") }
+    if !remove.is_empty() { fields.push("remove_labels=${std.text.join(remove, ",")}") }
+    api(repo, path, "PUT", fields)?
 }
