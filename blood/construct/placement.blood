@@ -80,7 +80,7 @@ priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comman
     move id
 }
 
-priv fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+pub fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if command is .Machine(.Diagnose { machine }) {
         let target = if machine is .Some(m) { m.value.clone() } else { home_machine(machines(db)?, .None)? }
         command = .Machine(.Diagnose { machine: .Some(ftll.protocol.MachineId { value: target.clone() }) })
