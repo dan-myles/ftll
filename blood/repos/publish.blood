@@ -37,9 +37,16 @@ priv fn Approval.receive(approval: Approval, m: Mirror, authenticated: str, step
 }
 
 priv fn Approval.send(approval: Approval, m: Mirror) needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
-    let target = "refs/heads/${approval.step.branch}"
-    let expected = approval.expected
-    let commit = approval.step.commit
+    m.push_pinned(approval.step.branch,approval.expected,approval.step.commit)?
+}
+
+// The caller holds the mirror lock and has authorized this exact revision.
+// Autopilot can replace its own branch, so the lease is mandatory even there.
+pub fn Mirror.push_pinned(m: Mirror, branch: str, expected: str, commit: str)
+    needs { std.sys.Process, std.sys.Env } fails { ftll.construct.Rejected } {
+    if !oid(commit) || (!expected.is_empty() && !oid(expected)) || m.tip(branch)? != expected ||
+        git(m.path,["rev-parse","--verify","$commit^{commit}"])? != commit { fail reject("The reviewed revision changed.") }
+    let target = "refs/heads/$branch"
     m.verify()?
     let _ = git(m.path, ["-c","remote.origin.mirror=false","push","--quiet","--force-with-lease=$target:$expected","--","origin","$commit:$target"])?
     let _ = git(m.path, ["update-ref",target,commit.clone(),expected.clone()])?

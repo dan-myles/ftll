@@ -39,3 +39,9 @@ pub fn github_subject() -> ftll.construct.Subject {
         jobs: []
     }
 }
+
+pub fn open_github(dir: str) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.construct.Rejected } {
+    let schema = github_subject()
+    let db = ftll.store.open("$dir/github.sqlite",[ftll.store.Subject { name: schema.name.clone(), steps: schema.steps.clone(), legacy: [] }]) catch { _ => fail reject("Cannot open the GitHub cache.") }
+    ftll.store.close(move db)
+}

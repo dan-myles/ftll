@@ -166,3 +166,14 @@ pub fn tool(db: ftll.store.Db, request: str, arguments: str) -> str
     }
     std.json.encode(result)
 }
+
+pub fn wait_for(db: ftll.store.Db, build: str, seconds: u64)
+    needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.construct.Rejected } {
+    let deadline = std.sys.Clock.now() + std.num.min(seconds,600)*1000000000
+    while true {
+        let row = get(db,build) catch { _ => fail refused("Cannot read build status.") }
+        let now = std.sys.Clock.now()
+        if row.state.is_done() || now >= deadline { return }
+        std.sys.Clock.sleep(std.time.nanos(std.num.min(deadline-now,250000000)))
+    }
+}

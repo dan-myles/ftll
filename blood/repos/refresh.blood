@@ -9,7 +9,7 @@ pub struct FetchState {
 
 // The caller holds the mirror lock. Checkouts holds the timestamps for the
 // life of the construct and limits concurrent upstream fetches to two.
-priv fn refresh(m: Mirror, force: bool) needs { Checkouts, std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
+pub fn refresh(m: Mirror, force: bool) needs { Checkouts, std.sys.Env, std.sys.Process } fails { ftll.construct.Rejected } {
     let state = Checkouts.last_fetch(m.key)
     let now = Checkouts.now()
     if !force && state.fetched is .Some(at) && now >= at && now-at < 30000 { return }
