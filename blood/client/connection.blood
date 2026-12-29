@@ -422,7 +422,8 @@ priv fn answer(mut state: State, mut live: Session, stream: ftll.link.Stream, ke
     if failed {
         let reason = std.json.decode<ftll.protocol.RpcError>(text) catch { _ => fail .Protocol("Invalid error reply") }
         if flight.purpose is .Terminal(pane) {
-            if state.shells.remove(pane).is_none() { return }
+            let .Some(pty) = state.shells.remove(pane) else { return }
+            if !pty.primary { emit(out, .PaneOutput(pane.clone(), .Closed))? }
             emit(out, .Problem(reason.message.clone()))?
         } else if flight.purpose is .Transfer(_) {
             if state.jobs.get_view(flight.id) is .Some(job) { emit(out, .Failed(job.origin.clone(), reason.message.clone()))? }
