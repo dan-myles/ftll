@@ -134,6 +134,8 @@ pub struct TerminalDecoder {
     priv at: u64 = 0,
 }
 
+pub fn TerminalDecoder.new() -> TerminalDecoder { TerminalDecoder {} }
+
 pub fn TerminalDecoder.push(mut decoder: TerminalDecoder, chunk: [u8]) {
     for b in chunk { decoder.buffer.push(b) }
 }
@@ -188,7 +190,7 @@ test "terminal frames survive any split" {
     for frame in frames { frame.encode(mut bytes) }
     let steps: Vec<u64> = [1, 2, 3, 7, bytes.len()]
     for step in steps {
-        let decoder = TerminalDecoder {}
+        let decoder = TerminalDecoder.new()
         let got: Vec<TerminalFrame> = []
         let at: u64 = 0
         while at < bytes.len() {
@@ -204,7 +206,7 @@ test "terminal frames survive any split" {
 test "terminal lanes refuse unknown, oversized and truncated reset payloads" {
     let invalid: Vec<Vec<u8>> = [[9, 0, 0, 0, 0], [0, 255, 255, 255, 127], [1, 1, 0, 0, 0, 0]]
     for bytes in invalid {
-        let decoder = TerminalDecoder {}
+        let decoder = TerminalDecoder.new()
         decoder.push(bytes)
         assert((try decoder.next_frame()).is_err())
     }
