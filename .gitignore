@@ -1,7 +1,8 @@
 /target
 *.png
 !assets/**/*.png
-!native/crates/*/assets/**/*.png
+!blood/*/assets/**/*.png
+.snaps/
 .DS_Store
 .env
 .env.*

@@ -5,7 +5,7 @@
  *   bun scripts/images.tsx            (from web/apps/site)
  *
  * The icon is the app's: the pixel F with its dithered trail on the dark
- * tile (`app_icon` and `pixel_f` in native/crates/ftll-design/src/theme/logo.rs).
+ * tile. The app artwork lives in blood/design/assets/brand/.
  * Run it again after changing the mark, the band or the card, and commit
  * what it writes.
  */

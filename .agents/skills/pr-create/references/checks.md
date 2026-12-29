@@ -11,14 +11,12 @@ failures.
 For repository validation, run from the root:
 
 ```bash
-cargo fmt --all
-cargo lint
-cargo test --workspace
+scripts/check.sh
 ```
 
 Reuse successful validation from this session when the checked content has not
 changed. Metadata-only PR edits do not require another local test run. After a fix,
-rerun affected checks and finish with `cargo lint` and `cargo test --workspace` for code changes. Do not rerun
+rerun affected checks and finish with `scripts/check.sh` for code changes. Do not rerun
 formatters or generators when their inputs have not changed.
 
 Run the repo-local `pr-review` before committing or pushing. Resolve concrete

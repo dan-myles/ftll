@@ -1,14 +1,5 @@
 version: "3"
 
-################################################################################
-# One front door for both stacks.
-#
-# native/ is the Rust product, built by Cargo from the root Cargo.toml. web/
-# is the Bun workspace for the websites, run by Turborepo from web/. Each
-# stays usable on its own: `cargo test --workspace` at the root, or
-# `bun turbo run <task>` in web/, needs no Task.
-################################################################################
-
 env:
   TURBO_TELEMETRY_DISABLED: "1"
 
@@ -31,19 +22,10 @@ tasks:
       - task: check:native
       - task: check:web
 
-  ##############################################################################
-  # native/: FTLL, in Rust
-  ##############################################################################
-
   check:native:
-    desc: Format, lint, build and test the whole Rust workspace
+    desc: Check the Blood workspace in a temporary home
     cmds:
       - scripts/check.sh
-
-  lint:native-deps:
-    desc: Fail on a dependency a crate lists but doesn't use (needs `cargo install cargo-machete`)
-    cmds:
-      - cargo machete
 
   lint:slop:
     desc: Fail on text slop that kept coming back, such as em dashes in prose (scripts/slop-check.sh)
@@ -53,7 +35,7 @@ tasks:
   dev:desktop:
     desc: Open the desktop app; it starts `ftll up` if nothing is running
     cmds:
-      - cargo desktop
+      - blood run ftll.desktop.main
 
   ##############################################################################
   # web/: the websites, in TypeScript on Bun

@@ -1,7 +1,7 @@
 # web/
 
 FTLL's websites, in TypeScript on Bun. This file extends the root `AGENTS.md`; nothing here
-touches the Rust product in `native/`, and nothing in `native/` depends on this folder.
+depends on the app in `blood/`, and the app builds independently of the websites.
 
 ## Commands
 

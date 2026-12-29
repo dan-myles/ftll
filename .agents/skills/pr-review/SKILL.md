@@ -46,7 +46,7 @@ For every changed path, read the instruction chain:
 1. Root `AGENTS.md`
 2. Each nearer `AGENTS.md` from parent directories down to the file's directory
 
-Example: `apps/web/src/foo.tsx` is governed by root `AGENTS.md` and `native/apps/web/AGENTS.md`.
+Example: `web/apps/site/src/foo.tsx` is governed by root `AGENTS.md` and `web/AGENTS.md`.
 
 ## Rule Inventory
 
@@ -61,7 +61,7 @@ Use a table like:
 | Rule ID | Source | Rule | Applies To | Evidence Checked | Result |
 | ------- | ------ | ---- | ---------- | ---------------- | ------ |
 | R1 | `AGENTS.md` | Do not edit `tsconfig*.json` unless explicitly requested. | Changed paths | Changed file list | Pass |
-| R2 | `native/apps/web/AGENTS.md` | Use `.ts`/`.tsx` extensions in all imports. | `native/apps/web/**` | Import statements in changed files | Pass |
+| R2 | `web/AGENTS.md` | Use `.ts`/`.tsx` extensions in all imports. | `web/**` | Import statements in changed files | Pass |
 
 Result values:
 
@@ -125,13 +125,13 @@ Passed 39/40 rules.
 
 | # | Severity | Location | Failed Rule | Evidence |
 | - | -------- | -------- | ----------- | -------- |
-| 1 | Medium | `native/crates/ftll-protocol/src/lib.rs:12` | Bump `PROTOCOL_VERSION` after changing a message. | `Event::ToolStarted` gained a required field. |
+| 1 | Medium | `blood/protocol/lib.blood:12` | Bump `PROTOCOL_VERSION` after changing a message. | `Event::ToolStarted` gained a required field. |
 
 **Questions**
 
 | # | Location | Question | Evidence |
 | - | -------- | -------- | -------- |
-| 1 | `apps/web/src/foo.tsx:20` | Does this new route require the authenticated layout rule? | Route scope is ambiguous. |
+| 1 | `web/apps/site/src/foo.tsx:20` | Does this new route require the authenticated layout rule? | Route scope is ambiguous. |
 
 Skipped evidence: `gh pr view` found no PR.
 
@@ -151,10 +151,9 @@ If there are no violations, say so clearly and include only material residual ri
 
 Common high-value checks in this repo:
 
-- Dependencies are added to the root `[workspace.dependencies]` and used with `workspace = true`.
-- Crate dependencies point down (hosts → `ftll-ui` → `ftll-client` → `ftll-protocol`; `native/apps/cli` → roles → `ftll-store`; `ftll-satellite` → backends → `ftll-backend`). The commander never depends on a backend crate.
-- `ftll-ui` and the Rune hosts in `native/apps/` make no filesystem, git or process calls; they ask the commander through the protocol.
-- `ftll-protocol` changes bump `PROTOCOL_VERSION` when old peers would misread them.
-- Backend-specific features sit behind `Capabilities`, not new `Backend` methods.
-- The Rune rev changes in `Cargo.toml` and every `[patch.crates-io]` entry together.
-- Related docs are updated when behavior, env vars, commands, or structure changes.
+- Each Blood package lists its direct dependencies and capabilities in its package manifest.
+- The UI sends requests through the client. The construct never imports an agent backend.
+- Check wire fixtures and the version when peers could misinterpret a change.
+- Migrations append to the owning subject. Never edit a released step.
+- Check snapshots of changed screens and the release path for both platforms.
+- Update the relevant guide when a command, setting or workflow changes.

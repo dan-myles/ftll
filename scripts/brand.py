@@ -13,7 +13,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ROOT / "native/crates/ftll-design/assets"
+ASSETS = ROOT / "blood/design/assets"
 OUT = ASSETS / "brand"
 SG = ASSETS / "fonts/SpaceGrotesk-Variable.ttf"
 RAMP = np.array(
@@ -243,7 +243,7 @@ def write_iconset(name, art):
                 original.resize((pixels, pixels), Image.NEAREST).save(
                     folder / f"icon_{size}x{size}{suffix}.png"
                 )
-        path = ROOT / "native/apps/desktop/assets" / (name + ".icns")
+        path = ROOT / "scripts/blood-release" / (name + ".icns")
         subprocess.run(["iconutil", "-c", "icns", folder, "-o", path], check=True)
 
 
@@ -264,14 +264,7 @@ if __name__ == "__main__":
     sizes = [16, 32, 64, 128, 256]
     normal = {s: icon(s) for s in sizes}
     normal[256].save(OUT / "app.png")
-    # Paper supplies pixel drawings for small sizes and a full-size Beta tile.
-    tile = Image.open(OUT / "beta.png")
-    beta = {s: Image.open(OUT / f"beta-{s}.png") for s in (16, 32)}
-    beta[64] = icon(64, frac=0.75, avatar=Image.open(OUT / "construct-64.png"))
-    beta[64].save(OUT / "beta-64.png")
-    for s in (128, 256, 512, 1024):
-        beta[s] = tile.resize((s, s), Image.Resampling.LANCZOS)
+    icon(64, frac=0.75, avatar=Image.open(OUT / "construct-64.png")).save(OUT / "beta-64.png")
     launch()
     if sys.platform == "darwin":
         write_iconset("AppIcon", normal)
-        write_iconset("BetaIcon", beta)

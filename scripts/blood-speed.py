@@ -328,19 +328,13 @@ def fleet(side, binary, desktop, idle, window=False, turns=40, machines=1, activ
         port = client.getpeername()[1]
         env = dict(isolated(home), FTLL_PORT=str(port), FTLL_PROFILE_SHELL="1")
         if desktop and not launch:
-            args = []
-            if side == "rust":
-                script = home / "ready.json"
-                script.write_text(json.dumps([dict(t=0.017, type="move",
-                                                  key="project-header-" + shell["projects"][0]["id"], wait_s=15)]))
-                args = ["--realtime", "--script", script, "--at", "0.034"]
             png = home / "live.png"
-            output = measure(side, "live launch through PNG", [desktop, "--snap", png, *args],
+            output = measure(side, "live launch through PNG", [desktop, "--snap", png],
                              env=env)
-            if side == "blood" and "projects=50 threads=400" not in output:
+            if "projects=50 threads=400" not in output:
                 raise RuntimeError("live launch did not receive the populated shell")
             check_png(png)
-        if window and side == "blood":
+        if window:
             roles["desktop"], rendered, first_word = window_sample(stack, desktop, dict(env, FTLL_PROFILE_THREAD=threads[1], FTLL_PROFILE_PREFIX="ORCHID"))
         if launch:
             # A populated frame can precede menu installation and the first
@@ -533,14 +527,9 @@ def profile(program):
 
 
 def rebuild(side, cwd, index):
-    if side == "rust":
-        source = cwd / "native/crates/ftll-ui/src/scenes/sidebar.rs"
-        program = cwd / "target/debug/ftll-desktop"
-        build = ["cargo", "build", "-j3", "--locked", "-p", "ftll-desktop"]
-    else:
-        source = cwd / "blood/ui/sidebar_scenes.blood"
-        program = cwd.parent / "dev"
-        build = ["blood", "build", "ftll.desktop.main", "--dev", "-o", program]
+    source = cwd / "blood/ui/sidebar_scenes.blood"
+    program = cwd.parent / "dev"
+    build = ["blood", "build", "ftll.desktop.main", "--dev", "-o", program]
     if index == 0:
         subprocess.run(build, check=True, cwd=cwd, stdout=sys.stderr)
     old = source.read_text()
@@ -557,8 +546,7 @@ def rebuild(side, cwd, index):
             key: samples[side, "edit build", key][-1] + samples[side, "edited sidebar", key][-1]
             for key in ("cpu_ms", "wall_ms")
         })
-        if side == "blood":
-            measure(side, "UI change check", ["scripts/blood-check.sh"], cwd)
+        measure(side, "UI change check", ["scripts/blood-check.sh"], cwd)
     finally:
         source.write_text(old)
 
@@ -577,7 +565,6 @@ def main():
     windows.add_argument("--observe-window", action="store_true",
                          help="measure a live Blood window without waiting for draws after launch")
     windows.add_argument("--window", action="store_true", help="also open a live Blood window during the burst and idle interval")
-    parser.add_argument("--blood-only", action="store_true")
     parser.add_argument("--baseline", help="include median changes against an earlier JSONL run")
     parser.add_argument("--only", choices=["fleet", "launch", "scenes", "edit", "profile"])
     args = parser.parse_args()
@@ -586,7 +573,7 @@ def main():
     if args.only == "launch":
         if args.repeat or args.activity:
             parser.error("use --only fleet for repeated turns or activity")
-        args.window = args.blood_only = True
+        args.window = True
         args.turns = 0
     if args.repeat < 0:
         parser.error("repeat count cannot be negative")
@@ -597,7 +584,6 @@ def main():
     if args.runs < 1 or args.idle < 1:
         parser.error("runs and idle seconds must be positive")
     os.environ.update(BLOOD_JOBS="3", BLOOD_CACHE_MAX_GB="60", PATH=str(Path.home() / ".blood/bin") + ":" + os.environ["PATH"])
-    sides = ["blood"] if args.blood_only or args.only == "profile" else ["rust", "blood"]
     previous = {}
     if args.baseline:
         with open(args.baseline) as source:
@@ -627,30 +613,22 @@ def main():
             if args.only == "launch":
                 release /= "launch"
             release.mkdir(parents=True, exist_ok=True)
-            bins = {"rust": ROOT / "target/release", "blood": release}
-            if "rust" in sides:
-                subprocess.run(["cargo", "build", "--locked", "--release", "-j3",
-                                "-p", "ftll-cli", "-p", "ftll-desktop", "--features", "rune/tooling"], check=True)
             for mode, entry, binary in [("fleet", "cli", "ftll"), ("scenes", "desktop", "ftll-desktop"),
                                         ("profile", "desktop.profile", "profile")]:
                 if args.only in (None, mode) or (args.only in ("fleet", "launch") and mode in ("fleet", "scenes")):
                     subprocess.run(["blood", "build", f"ftll.{entry}.main", "--release",
                                     "-o", release / binary], check=True, stdout=sys.stderr)
         for i in range(args.runs):
-            for side in (sides if i % 2 == 0 else reversed(sides)):
-                if args.only in (None, "fleet", "launch"):
-                    fleet(side, bins[side] / "ftll", bins[side] / "ftll-desktop", args.idle,
-                          args.window or args.observe_window, args.turns, args.machines, args.activity,
-                          args.repeat, args.only == "launch", args.observe_window)
-                if args.only in (None, "scenes"):
-                    for scene in ["demo", "sidebar", "board", "git-diff-large"]:
-                        snap(side, bins[side] / "ftll-desktop", scene)
-                    if side == "blood":
-                        snap(side, bins[side] / "ftll-desktop", "git-diff-50k")
-                if args.only in (None, "profile") and side == "blood":
-                    profile(release / "profile")
-                if args.only in (None, "edit"):
-                    rebuild(side, edit, i)
+            if args.only in (None, "fleet", "launch"):
+                fleet("blood", release / "ftll", release / "ftll-desktop", args.idle,
+                      args.window or args.observe_window, args.turns, args.machines, args.activity, args.repeat, args.only == "launch", args.observe_window)
+            if args.only in (None, "scenes"):
+                for scene in ["demo", "sidebar", "board", "git-diff-large", "git-diff-50k"]:
+                    snap("blood", release / "ftll-desktop", scene)
+            if args.only in (None, "profile"):
+                profile(release / "profile")
+            if args.only in (None, "edit"):
+                rebuild("blood", edit, i)
     for (side, phase, key), values in samples.items():
         result = dict(side=side, phase=phase, metric=key, n=len(values),
                       median=statistics.median(values), low=min(values), high=max(values))

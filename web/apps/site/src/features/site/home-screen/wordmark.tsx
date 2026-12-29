@@ -1,8 +1,4 @@
-/*
- * FTLL's wordmark: the app's four pixel letters with 2-pixel strokes, from
- * `ROWS` in native/crates/ftll-design/src/theme/mark.rs (the letters only,
- * without the wake, as the app draws it since v3.1).
- */
+// The four pixel letters from the app wordmark, without the wake.
 const ROWS = [
   "######..######..##......##....",
   "######..######..##......##....",
