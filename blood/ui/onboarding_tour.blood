@@ -41,3 +41,28 @@ priv fn tour_pages() -> Vec<TourPage> {
             body: "Your construct summarizes overnight changes in your morning brief. For each decision in your Inbox, it explains what needs your input and recommends a next step." },
     ]
 }
+
+// The desktop owns decoded assets and window-specific image handles. Return the
+// request again on mount so a late response cannot change a different slide.
+pub struct SetupIllustration {
+    pub names: Vec<str>
+    pub link: str
+    pub slide: Option<u64>
+}
+
+pub fn setup_illustration(app: App) -> Option<SetupIllustration> {
+    let ob = app.preferences.setup
+    if !ob.open { return .None }
+    if ob.tour is .Some(i) {
+        let page = tour_pages()[i].art
+        return .Some(SetupIllustration { names: page.assets(), link: page.link(), slide: ob.tour })
+    }
+    .Some(SetupIllustration { names: ["brand/construct", "onboarding/particle-mac"], link: "fleet", slide: .None })
+}
+
+pub fn mount_setup(mut app: App, request: SetupIllustration, move images: Vec<ftll.design.Art>, frame: Option<ftll.design.Art>) -> bool {
+    if !app.preferences.setup.open || app.preferences.setup.tour != request.slide || images.len() != request.names.len() { return false }
+    app.preferences.setup.artwork = move images
+    app.preferences.setup.strand = frame
+    true
+}

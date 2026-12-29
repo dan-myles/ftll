@@ -1,0 +1,63 @@
+namespace ftll.ui
+
+priv fn import_title(item: ftll.protocol.setup.Found) -> str {
+    let kind = item.kind()
+    if kind.is_empty() { return item.item.clone() }
+    let name = item.item[kind.len()+1..item.item.len()]
+    match kind {
+        "rule" if name.ends_with("agents-md") => "AGENTS.md"
+        "rule" if name.ends_with("claude-md") => "CLAUDE.md"
+        "rule" => "$name rules"
+        "mcp" => "$name server"
+        "agent" | "skill" => "$name $kind"
+        _ => item.item.clone()
+    }
+}
+
+priv fn import_rows(ob: Onboarding, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let quiet = ftll.design.Button { tone: .Quiet }
+    v.row("selection", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        ftll.design.label(mut v, t, "count", "${ob.chosen.len()} of ${ob.found.len()} chosen", ftll.design.TEXT_UI, t.ink2)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.button(mut v, t, "all", "Select all", setup_msg(.Group(.None, true)), quiet)
+        ftll.design.button(mut v, t, "none", "Select none", setup_msg(.Group(.None, false)), quiet)
+    }
+    v.scroll("items", ui.Box { max_h: ftll.design.SIZE_GREETING }) { mut v =>
+        for source in ftll.protocol.setup.Source.all() {
+            let count: u64 = 0
+            let chosen: u64 = 0
+            for item in ob.found {
+                if item.source != source { continue }
+                count += 1
+                if ob.chosen.contains(item.item) { chosen += 1 }
+            }
+            if count == 0 { continue }
+            let name = source.name()
+            v.col(name, ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+                v.row("group", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_UI_STRONG, t.ink)
+                    ftll.design.label(mut v, t, "count", "$chosen of $count", ftll.design.TEXT_UI, t.ink2)
+                    v.spacer("space", .Fill, .Hug)
+                    let label = if chosen == count { "Select none" } else { "Select all" }
+                    ftll.design.button(mut v, t, "select", label, setup_msg(.Group(.Some(source), chosen != count)), quiet)
+                    v.describe_label("$label from $name")
+                }
+                for item in ob.found {
+                    if item.source != source { continue }
+                    let title = import_title(item)
+                    v.row(item.item, ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+                        ftll.design.switch(mut v, t, "include", "$name · $title", ob.chosen.contains(item.item), setup_msg(.Include(item.item.clone())))
+                        v.col("info", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                            ftll.design.row(mut v, t, "item", title, ftll.design.Row { detail: item.detail.clone(), meta: item.from_.clone() })
+                            for secret in item.secrets {
+                                let hint = if secret.has_value { "Stored encrypted on the construct." } else { "Set the value later in Settings." }
+                                ftll.design.paragraph(mut v, t, secret.name, "${secret.name} · $hint", t.ink3, ftll.design.FONT_CAPTION)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for i in 0..ob.notes.len() { ftll.design.paragraph(mut v, t, "note-$i", ob.notes[i], t.ink2) }
+    }
+}

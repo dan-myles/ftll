@@ -58,12 +58,16 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, mut v: ui.View
                         let page = tour_pages()[i].art
                         let _ = ftll.design.tour_picture(mut v, t, "art", page, size, "This Mac", ob.artwork, ob.strand)
                     } else if ob.artwork.len() >= 2 {
-                        let nodes = [
-                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.46, y: ftll.design.DIAGRAM_HEIGHT * 0.5, size: ftll.design.SIZE_MACHINE,
-                                image: ob.artwork[0], title: if ob.here { "This Mac" } else { p.construct.clone() }, detail: "Construct", signal: true },
-                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.86, y: ftll.design.DIAGRAM_HEIGHT * 0.5, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" }
+                        let x = if ob.here { 0.50 } else { 0.40 }
+                        let nodes: Vec<ftll.design.Node> = [
+                            ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * x, y: ftll.design.DIAGRAM_HEIGHT * 0.46, size: ftll.design.SIZE_MACHINE,
+                                image: ob.artwork[0], title: if ob.here { "This Mac" } else if p.construct.is_empty() { "Construct" } else { p.construct.clone() },
+                                detail: if ob.here { "Construct" } else { "On another machine" }, signal: true }
                         ]
-                        ftll.design.topology(mut v, t, "art", size, ob.strand, nodes)
+                        if !ob.here {
+                            nodes.push(ftll.design.Node { x: ftll.design.DIAGRAM_WIDTH * 0.83, y: ftll.design.DIAGRAM_HEIGHT * 0.46, size: ftll.design.SIZE_RAIL, image: ob.artwork[1], title: "This Mac" })
+                        }
+                        ftll.design.topology(mut v, t, "art", size, if ob.here { .None } else { ob.strand }, nodes)
                     }
                 }
             }
@@ -129,18 +133,14 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             .Import => {
                 if ob.imported is .Some(receipt) {
                     setup_copy(t, mut v, "Your setup is ready.", "Brought ${receipt.items.len()} items from ${p.construct}.")
+                    if receipt.items.len() < ob.chosen.len() { ftll.design.paragraph(mut v, t, "changed", "Some selected items were no longer available. Scan again to check what changed.", t.ink2) }
                     for name in receipt.unset { ftll.design.paragraph(mut v, t, name, "Add $name in Secrets.", t.ink2) }
                 } else if ob.found.is_empty() {
                     setup_copy(t, mut v, "Start fresh.", "No agent setup was found on ${p.construct}.")
                 } else {
-                    setup_copy(t, mut v, "Bring your setup.", "Choose the items to copy into your construct.")
-                    for item in ob.found {
-                        v.row(item.item, ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                            ftll.design.row(mut v, t, "item", item.item, ftll.design.Row { detail: item.detail.clone(), meta: item.source.name() })
-                            ftll.design.switch(mut v, t, "include", item.item, ob.chosen.contains(item.item), setup_msg(.Include(item.item.clone())))
-                        }
-                    }
-                    primary = "Import ${ob.chosen.len()} items"
+                    setup_copy(t, mut v, "Bring your tools along.", "Choose what to copy to your construct. Your originals stay on this Mac.")
+                    import_rows(ob, t, mut v)
+                    primary = if ob.chosen.is_empty() { "Start fresh" } else { "Import ${ob.chosen.len()} items" }
                     skip = "Skip for now"
                 }
             }

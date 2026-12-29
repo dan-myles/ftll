@@ -13,6 +13,7 @@ pub struct Onboarding {
     selected: u64 = 0
     report: Option<ftll.protocol.setup.Report> = .None
     found: Vec<ftll.protocol.setup.Found> = []
+    notes: Vec<str> = []
     chosen: Vec<str> = []
     imported: Option<ftll.protocol.setup.Imported> = .None
     managed: bool = true
@@ -34,6 +35,7 @@ pub enum SetupAction {
     Skip
     Role(bool)
     Nearby(u64)
+    Group(Option<ftll.protocol.setup.Source>, bool)
     Include(str)
     Manage(bool)
     Repo(str)
@@ -56,6 +58,7 @@ priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { C
             fail Unavailable { reason: "No import scan received." }
         }
         p.setup.chosen = [item.item.clone() for item in scan.found]
+        p.setup.notes = scan.notes.clone()
         p.setup.found = scan.found.clone()
         p.setup.imported = .None
     }
@@ -200,6 +203,13 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
 }
 
 priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { Client } {
+    let slide = p.setup.tour
+    defer {
+        if slide != p.setup.tour || !p.setup.open {
+            p.setup.artwork.clear()
+            p.setup.strand = .None
+        }
+    }
     p.error = ""
     if !p.setup.busy.is_empty() && !(action is .Back) { return }
     match move action {
@@ -220,6 +230,14 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         }
         .Manage(on) => p.setup.managed = on
         .Repo(text) => p.setup.repo = move text
+        .Group(source, keep) => {
+            if p.setup.step != .Import || p.setup.imported.is_some() { return }
+            for item in p.setup.found {
+                if source.is_some() && source != .Some(item.source) { continue }
+                if keep && !p.setup.chosen.contains(item.item) { p.setup.chosen.push(item.item.clone()) }
+                if !keep { p.setup.chosen.retain { name => name != item.item } }
+            }
+        }
         .Include(item) => {
             if p.setup.chosen.contains(item) { p.setup.chosen.retain { name => name != item } }
             else { p.setup.chosen.push(move item) }
