@@ -132,10 +132,11 @@ priv fn Feed.step(mut f: Feed, mut feeds: Feeds, input: Input, db: ftll.store.Db
     f.next += 1
 }
 
-priv fn satellite_step(mut session: Session, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn satellite_step(mut session: Session, mut calls: Vec<Call>, mut feeds: Feeds, input: Input, db: ftll.store.Db, dir: str, mut frames: Vec<ftll.link.Frame>) needs { ftll.store.Sqlite, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if session.feed is .Some(current) {
         let f = current.clone()
         f.step(mut feeds, input, db, dir, mut frames)?
+        forward_calls(mut calls, mut f, input, mut frames)?
         session.feed = .Some(move f)
         return
     }

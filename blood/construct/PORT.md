@@ -51,7 +51,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `mirror.rs` | [mirror.blood](mirror.blood), [mirror_tests.blood](mirror_tests.blood) | Path checks, cursor, feed fencing and recovery. Remirror remains. |
 | `network.rs` | [config.blood](config.blood) | Network flags only. No iroh endpoint. |
 | `outbox.rs` | [outbox.blood](outbox.blood), [outbox_tests.blood](outbox_tests.blood), [satellite.blood](satellite.blood) | Transactions, ordering, expiry, replay and reconnect delivery. Periodic sweep while handling links. |
-| `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | Home selection and common checkout check. Thread placement and decoration remain. |
+| `placement.rs` | [registry.blood](registry.blood), [settings.blood](settings.blood), [server.blood](server.blood) | [placement.blood](placement.blood) selects current checkouts by role, load and slots and pins models and layouts. Home preference and decoration remain. |
 | `push.rs` |  | Missing |
 | `queue.rs` | [queue.blood](queue.blood), [schema.blood](schema.blood) | [queue_view.blood](queue_view.blood) covers approvals, input, notices and offline alerts. Other subjects, presence and named time zones remain. |
 | `queue/decision.rs` | [queue.blood](queue.blood), [queue_tests.blood](queue_tests.blood) | [queue_view.blood](queue_view.blood) covers approval, input and notice decisions. Other sources remain. |
@@ -68,7 +68,7 @@ Paths are relative to `native/crates/ftll-commander/src`. This is a work in prog
 | `server/files.rs` |  | Missing |
 | `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility. Periodic refresh. Subject contributions remain. |
 | `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Eight simultaneous links. |
-| `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | Machine list, pairing, settings, extensions and offline home commands. General forwarding remains. |
+| `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | [forward.blood](forward.blood) forwards core and file commands by thread, project and home. Includes online replies and offline delivery. Multi-machine reorder, thread moves, repo integration and mirror waits remain. |
 | `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription and outbox delivery. Notices and relays remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
 | `server/screens.rs` |  | Missing |

@@ -1,0 +1,124 @@
+namespace ftll.construct
+
+priv fn checkout_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, wanted: Option<ftll.protocol.MachineId>, creating: bool, members: Vec<ftll.protocol.Repository>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let values = settings(db)?
+    let best: Option<str> = .None
+    let earliest = std.i64.MAX
+    let load: u64 = std.u64.MAX
+    let held = false
+    let full = false
+    for m in machines(db)? {
+        if wanted is .Some(id) && m.id != id { continue }
+        let log = m.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1", [.Text(log.clone())])? != .Some(m.id.value.clone()) { continue }
+        let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        let .Some(json) = mirror.project(project.value)? else { continue }
+        let copy = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+        if !creating {
+            if best.is_none() || copy.created_at < earliest {
+                earliest = copy.created_at
+                best = .Some(m.id.value.clone())
+            }
+            continue
+        }
+        let together = for member in members {
+            if mirror.project(member.project.value)?.is_none() { break false }
+        } else { true }
+        if !together { continue }
+        held = true
+        if copy.git == .Some(false) && !copy.sidebar.scratch { fail Rejected { code: "bad_request", message: "${copy.name} isn't a git repo. Make it a repo, or remove it from FTLL." } }
+        let roles = ftll.protocol.fleet.roles(values, m.id)
+        if roles.cordon == .Some(true) || !roles.threads { continue }
+        let running = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if roles.full(running.running_threads) && wanted.is_none() { full = true; continue }
+        let cost = if m.status == .Online { running.running_runs.to_u64() } else { std.u64.MAX }
+        if best.is_none() || cost < load { best = .Some(m.id.value.clone()); load = cost }
+    }
+    if best is .Some(id) { return id.clone() }
+    if full { fail Rejected { code: "no_thread_slot", message: "All machines holding this project are full. Pick a machine to wait for a free slot." } }
+    if held { fail Rejected { code: "bad_request", message: "No machine holding this project runs threads." } }
+    fail Rejected { code: "not_found", message: "No machine holds project ${project.value}" }
+}
+
+priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, project: ftll.protocol.ProjectId, model: Option<str>, wanted: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let values = settings(db)?
+    let members: Vec<ftll.protocol.Repository> = []
+    if values.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }) is .Some(value) {
+        members = ftll.protocol.settings.repositories(value) catch { _ => fail bad_request() }
+        ftll.protocol.check_layout(project, members) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
+    }
+    let id = checkout_machine(db, dir, project, wanted, true, members)?
+    let machine = ftll.protocol.MachineId { value: id.clone() }
+    let pin = values.resolve("models.default", .Some(machine.clone()), .Some(project.clone()))
+    let chosen = model.clone()
+    if chosen.is_none() && pin.source.is_some() { chosen = pin.value.as_str() }
+    if chosen is .Some(name) {
+        let pieces = name.split("/")
+        if pieces.len() > 1 {
+            let off = values.resolve("providers.disabled", .Some(machine.clone()), .Some(project.clone()))
+            for i in 0..off.value.len() {
+                if off.value.at_view(i) is .Some(item) && item.as_str() == .Some(pieces[0].clone()) {
+                    fail Rejected { code: "bad_request", message: "The provider ${pieces[0]} is turned off for this project in Settings. Pick another model." }
+                }
+            }
+        }
+    }
+    match command {
+        .Core(.ThreadCreate { title, workspace, .. }) => {
+            if workspace is .Repositories { .. } { fail bad_request() }
+            let choice = workspace.clone()
+            if !members.is_empty() {
+                if !(workspace is .Local || workspace is .NewWorktree { base: .None }) { fail bad_request() }
+                choice = .Repositories { members: move members }
+            }
+            command = .Core(.ThreadCreate { project: project.clone(), title: title.clone(), model: chosen, workspace: choice })
+        }
+        .Core(.ThreadImport { messages, .. }) => command = .Core(.ThreadImport { project: project.clone(), messages: messages.clone(), model: chosen, repositories: .Some(move members) })
+        _ => fail bad_request()
+    }
+    move id
+}
+
+priv fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    if command is .Machine(.Diagnose { machine }) {
+        let target = if machine is .Some(m) { m.value.clone() } else { home_machine(machines(db)?, .None)? }
+        command = .Machine(.Diagnose { machine: .Some(ftll.protocol.MachineId { value: target.clone() }) })
+        return .Some(move target)
+    }
+    if command is .Placement(.ProjectAdd { path, machine, project }) {
+        let target = if machine is .Some(m) { m.value.clone() } else { home_machine(machines(db)?, .None)? }
+        if project is .Some(p) {
+            let _ = checkout_machine(db, dir, p, .None, false, [])?
+            command = .Core(.ProjectAttach { project: p.clone(), path: path.clone() })
+        } else { command = .Core(.ProjectAdd { path: path.clone() }) }
+        return .Some(move target)
+    }
+    let original = command.clone()
+    if original is .Placement(.ThreadCreate { project, title, model, workspace, on_ }) {
+        let wanted: Option<ftll.protocol.MachineId> = match on_ { .Auto => .None, .Machine { machine } => .Some(machine.clone()) }
+        command = .Core(.ThreadCreate { project: project.clone(), title: title.clone(), model: model.clone(), workspace: workspace.clone() })
+        return .Some(create_on(db, dir, mut command, project, model, wanted)?)
+    }
+    if original is .Core(.ThreadCreate { project, model, .. } | .ThreadImport { project, model, .. }) {
+        return .Some(create_on(db, dir, mut command, project, model, .None)?)
+    }
+    if command is .Core(.GitWorktrees { machine: .Some(m), project, thread }) {
+        if thread.is_some() { fail bad_request() }
+        let id = checkout_machine(db, dir, project, .Some(m.clone()), false, [])?
+        command = .Core(.GitWorktrees { project: project.clone() })
+        return .Some(move id)
+    }
+    if command is .Core(.ProjectAttach { .. }) { fail bad_request() }
+    if command is .Core(.ThreadMoveProject { .. }) { fail unsupported() }
+    if !(command is .Core(_) || command is .Files(_)) { return .None }
+    match command.target() {
+        .Home => .Some(home_machine(machines(db)?, .None)?)
+        .Thread(thread) => {
+            let .Some(owner) = holder(db, dir, thread.value)? else { fail Rejected { code: "not_found", message: "No such thread" } }
+            .Some(owner.machine.clone())
+        }
+        .Project(project) => .Some(checkout_machine(db, dir, project, .None, false, [])?)
+        _ => .None
+    }
+}

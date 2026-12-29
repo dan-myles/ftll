@@ -24,6 +24,11 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     caller.allow(request)?
     if field(request, "kind")? != "command" { fail unsupported() }
     let tag = field(request, "command")?
+    if tag == "project.list" {
+        let .Some(server) = listener else { fail unsupported() }
+        let snapshot = shell_snapshot(db, server.dir)?
+        return std.json.encode(ftll.protocol.CoreReply.Projects { projects: snapshot.projects.clone() })
+    }
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }

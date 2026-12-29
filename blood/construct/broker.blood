@@ -1,6 +1,7 @@
 namespace ftll.construct
 
 priv struct Session {
+    slot: u64
     caller: Caller
     name: str
     satellite: bool
@@ -12,13 +13,20 @@ priv struct Session {
 
 priv struct Broker {
     sessions: Map<u64, Session>
+    calls: Vec<Call> = []
     feeds: Feeds
     revision: u64 = 1
 }
 
 priv fn Broker.leave(mut state: Broker, slot: u64, db: ftll.store.Db) needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error } {
     let .Some(session) = state.sessions.remove(slot) else { return }
+    state.calls.retain { call => call.client != slot }
     if session.feed is .Some(f) {
+        for i in 0..state.calls.len() {
+            if state.calls[i].generation == f.cursor.generation && state.calls[i].result.is_none() {
+                state.calls[i].result = .Some(error_frame(state.calls[i].id, "unreachable", "The link to ${f.machine} went away. This may have run. Send it again to find out."))
+            }
+        }
         state.feeds.disconnect(db, f.machine, f.log, f.cursor.generation, now_ms())?
         state.revision += 1
     }
@@ -30,7 +38,7 @@ priv fn Broker.join(mut state: Broker, slot: u64, db: ftll.store.Db, listener: L
         Rejected { code, message } => return .Admit(.Some(ftll.protocol.Refusal { code: if code == "pending" { .Pending } else { .Auth }, reason: message.clone() }))
         ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => return .Stop
     }
-    state.sessions.insert(slot, Session { caller, name: h.name.clone(), satellite: h.role == .Satellite })
+    state.sessions.insert(slot, Session { slot, caller, name: h.name.clone(), satellite: h.role == .Satellite })
     state.revision += 1
     .Admit(.None)
 }
@@ -42,18 +50,29 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
     let frames: Vec<ftll.link.Frame> = []
     if input is .Frame(_) { state.revision += 1 }
     if session.satellite {
-        satellite_step(mut session, mut state.feeds, input, db, listener.dir, mut frames)?
+        satellite_step(mut session, mut state.calls, mut state.feeds, input, db, listener.dir, mut frames)?
         return .Frames(move frames)
     }
     let notices: Vec<str> = []
     let before = session.subscriptions.len()
     if input is .Frame(frame) {
         match frame {
-            .Request(id, _, bytes) => frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices))
-            .Cancel(_) | .Ping(_) => ()
+            .Request(id, timeout, bytes) => {
+                for call in state.calls {
+                    if call.client == session.slot && call.id == id { return .Stop }
+                }
+                let routed = forward(mut state, db, listener.dir, session.slot, id, timeout, session.caller, bytes, mut frames) catch {
+                    Rejected { code, message } => { frames.push(error_frame(id, code, message)); true }
+                    _ => ?
+                }
+                if !routed { frames.push(respond(db, session.caller, id, bytes, listener, mut session.subscriptions, mut notices)) }
+            }
+            .Cancel(id) => state.calls.retain { call => call.client != session.slot || call.id != id }
+            .Ping(_) => ()
             _ => return .Stop
         }
     }
+    collect(mut state.calls, session.slot, mut frames)
     let now = std.sys.Clock.now()
     if session.revision != state.revision || now >= session.refresh {
         for i in 0..std.num.min(before, session.subscriptions.len()) {

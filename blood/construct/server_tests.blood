@@ -39,3 +39,37 @@ test "fleet subscriptions only reveal paired devices to administrators" {
         assert fleet_snapshot(db, listener, .Owner)?.devices.len() == 1
     }
 }
+
+test "forwarding checks scope, strips delivery, and routes a reply only to its original client" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let mirror = ftll.store.open_mirror(":memory:", "log_a", true)?
+        defer ftll.store.close(move mirror)
+        let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
+        let machine = std.json.decode<ftll.protocol.machine.Machine>(r#"{"id":"m","name":"work","os":"macos","arch":"aarch64","software":"test","log":"log_a","status":"online","last_seen":1,"load":{"running_runs":0}}"#)?
+        let cursor = state.feeds.register(db, mirror, machine, 1)?
+        let feed = Feed { machine: "m", log: "log_a", cursor, subscription: "log", subscribe: .None }
+        let payload = std.bytes.of_str(r#"{"id":"first","request":{"kind":"command","command":"project.add","path":"/work"},"delivery":{"delivery":"when_online","ttl":5000}}"#)
+        let frames: Vec<ftll.link.Frame> = []
+        let reader: Caller = .Device { id: "reader", scopes: ["read"] }
+        let denied = forward(mut state, db, "", 1, 7, 60000, reader, payload, mut frames) catch {
+            Rejected { code: "forbidden", .. } => false
+            _ => ?
+        }
+        assert !denied && state.calls.is_empty()
+        assert forward(mut state, db, "", 1, 7, 60000, .Owner, payload, mut frames)?
+        assert outbox_waiting(db, "m")? == 0 && frames.is_empty()
+        forward_calls(mut state.calls, mut feed, .Tick, mut frames)?
+        let .Request(id, 60000, sent) = frames[0] else { fail bad_request() }
+        let request = std.json.decode<ftll.protocol.ClientRequest>(std.text.from_utf8(sent)?)?
+        assert request.id.value == "first" && request.delivery.is_none()
+        let accepted = std.bytes.of_str(std.json.encode(ftll.protocol.CoreReply.Accepted))
+        let replies: Vec<ftll.link.Frame> = []
+        forward_calls(mut state.calls, mut feed, .Frame(.Reply(id, accepted.clone())), mut replies)?
+        collect(mut state.calls, 2, mut replies)
+        assert replies.is_empty()
+        collect(mut state.calls, 1, mut replies)
+        assert replies == [ftll.link.Frame.Reply(7, accepted)] && state.calls.is_empty()
+    }
+}
