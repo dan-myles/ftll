@@ -151,7 +151,7 @@ priv fn setup_next(mut p: Preferences, skip: bool) needs { Client } fails { Unav
             let .Connected(machine) = setup_request(p, .StartLocal)? else { fail Unavailable { reason: "FTLL did not start." } }
             p.construct = move machine
             p.local = true
-            if p.remote.live { ask_setup(mut p, .Setup(.State), .Resume, "Reading setup"); return }
+            if p.remote.live { ask_setup(mut p, .Setup(.State), .Started, "Reading setup"); return }
             let .Setup(.Progress { progress }) = setup_request(p, .Setup(.State))? else { fail Unavailable { reason: "Could not load setup." } }
             if progress.finished { p.setup.open = false; return }
             if progress.step != .Welcome && progress.step != .Commander {

@@ -3,6 +3,7 @@ namespace ftll.ui
 @derive(Copy)
 pub enum SetupWait {
     Resume
+    Started
     Save(ftll.protocol.setup.Step, bool)
     Doctor
     Accounts
@@ -20,6 +21,15 @@ priv fn ask_setup(mut p: Preferences, move command: ftll.protocol.Command, wait:
     p.remote.queue(move command, .Setup(wait))
 }
 
+// The host sets local from the saved role on Link. A reconnect never advances
+// an open step or runs the remote Construct's setup.
+pub fn setup_resume(mut app: App) {
+    if !app.preferences.local || app.preferences.setup.open { return }
+    app.preferences.remote.live = true
+    app.preferences.remote.queue(.Setup(.State), .Setup(.Resume))
+    send_settings(mut app)
+}
+
 // Called only after the host confirms that the selected local Construct is running.
 pub fn setup_local_ready(mut app: App, move name: str) {
     if !app.preferences.setup.open || !app.preferences.setup.here || name.is_empty() || !app.preferences.setup.busy.is_empty() { return }
@@ -28,7 +38,7 @@ pub fn setup_local_ready(mut app: App, move name: str) {
     app.preferences.construct = move name
     app.preferences.local = true
     app.preferences.remote.live = true
-    ask_setup(mut app.preferences, .Setup(.State), .Resume, "Reading setup")
+    ask_setup(mut app.preferences, .Setup(.State), .Started, "Reading setup")
     send_settings(mut app)
 }
 
@@ -44,13 +54,14 @@ priv fn save_setup(mut p: Preferences, move text: str, finish: bool = false) {
     ask_setup(mut p, .Setup(.Save { progress: move progress }), .Save(next, finish), "Saving setup")
 }
 
-priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress) {
+priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress, started: bool = false) {
     p.setup.folder = progress.folder.clone()
     p.setup.facts = progress.facts.clone()
     if progress.finished { p.setup.open = false; return }
     p.setup.step = progress.step
     match progress.step {
         .Welcome | .Commander => {
+            if !started { return }
             p.setup.step = .Commander
             let text = "${p.construct} runs your construct"
             save_setup(mut p, move text)
@@ -74,7 +85,11 @@ priv fn enter_setup(mut p: Preferences, progress: ftll.protocol.setup.Progress) 
 
 priv fn advance_setup(mut p: Preferences, skip: bool) {
     match p.setup.step {
-        .Welcome | .Commander => ask_setup(mut p, .Setup(.State), .Resume, "Reading setup")
+        .Welcome | .Commander => {
+            p.setup.step = .Commander
+            let text = "${p.construct} runs your construct"
+            save_setup(mut p, move text)
+        }
         .Agent => {
             let .Some(report) = p.setup.report else {
                 ask_setup(mut p, .Setup(.Doctor {}), .Doctor, "Checking OpenCode")
@@ -126,10 +141,19 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
 }
 
 priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.Reply) {
+    if wait is .Resume {
+        if p.setup.open || !p.local { return }
+        let .Setup(.Progress { progress }) = reply else { return }
+        p.setup.folder = progress.folder.clone()
+        if progress.finished { return }
+        p.setup = Onboarding { open: true, here: true }
+        enter_setup(mut p, progress)
+        return
+    }
     p.setup.busy = ""
     if !p.setup.open || !p.setup.here || !p.local { return }
     match reply {
-        .Setup(.Progress { progress }) if wait is .Resume => enter_setup(mut p, progress)
+        .Setup(.Progress { progress }) if wait is .Started => enter_setup(mut p, progress, true)
         .Setup(.Progress { progress }) if wait is .Save(step, done) && progress.step == step && progress.finished == done => enter_setup(mut p, progress)
         .Setup(.Report { report }) if wait is .Doctor => p.setup.report = .Some(report.clone())
         .Account(.Accounts { accounts }) if wait is .Accounts => {

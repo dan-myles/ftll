@@ -142,7 +142,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     if asked is .SaveServer { app.preferences.remote.server_pending = false }
     if asked is .ChangeAccount { app.preferences.remote.changing_account = false }
     if input is .Failed(_, reason) {
-        if asked is .FirstCatalog || asked is .FirstRead { return }
+        if asked is .Setup(.Resume) || asked is .FirstCatalog || asked is .FirstRead { return }
         if asked is .FirstWrite { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if asked is .Setup { app.preferences.setup.busy = "" }
         app.preferences.error = reason.clone()
