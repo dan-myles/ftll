@@ -70,7 +70,7 @@ priv fn save_private(db: ftll.store.Db,dir: str,move work: ftll.construct.Work,n
     let id = question.value
     let request = "private:$id:$original"
     let .Some(before) = pending_secret(db,id,request)? else { return std.json.encode(ftll.protocol.CoreReply.Accepted) }
-    let secret = if one_password { Reference.read(value.expose())? } else {
+    let secret = if one_password { Reference.read(value.value)? } else {
         ftll.secrets.secret(std.bytes.of_str(value.expose())) catch { _ => fail invalid("Invalid private answer.") }
     }
     defer ftll.secrets.wipe(move secret)

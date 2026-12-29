@@ -274,7 +274,7 @@ test "private questions accept only administrator input and disclose only the ou
         let ordinary: Option<str> = try answer(db,"secret:new","ordinary answer",2)
         assert ordinary.is_none()
         db.batch("UPDATE devices SET scopes='read,admin'")?
-        let accepted = private_answer(db,tmp.path(),work.clone(),3)?
+        let accepted = private_answer_with_env(db,tmp.path(),work.clone(),3)?
         assert accepted == private_answer(db,tmp.path(),move work,4)?
         let response = request_secret(db,t,call)?
         assert response.text.contains(SAVED) && !response.text.contains(value) && !accepted.contains(value)
