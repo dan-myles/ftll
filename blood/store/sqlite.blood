@@ -1,6 +1,7 @@
 namespace ftll.store;
 
-pub extern service Sqlite {
+// Workers share the SQLite API. Each opens and closes its own connection.
+pub shareable extern service Sqlite {
     priv fn connect(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
     priv fn disconnect(db: u64) -> i32 = "sqlite3_close_v2"
     priv fn timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
