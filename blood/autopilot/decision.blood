@@ -1,0 +1,57 @@
+namespace ftll.autopilot
+
+pub fn answer(db: ftll.store.Db, key: str, response: ftll.protocol.QueueAnswer, now: i64) needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let .Some(json) = db.optional("SELECT job FROM autopilot_questions JOIN autopilot USING(repo,number) WHERE key=?",[.Text(key.clone())])? else { fail conflict("This decision is no longer open") }
+    let j = std.json.decode<Job>(json) catch { _ => fail .Invalid }
+    let index = for i in 0..j.decisions.len() {
+        if j.decisions[i].key == key && !j.decisions[i].dismissed { break i }
+    } else { fail conflict("The proposal changed") }
+    let d = j.decisions[index].clone()
+    let start = d.cause == "start"
+    match response {
+        .Dismiss | .Text { text: "Keep on hold" } => { j.decisions[index].dismissed = true }
+        .Text { text } if text == (if start { "Turn on Autopilot" } else { "Check again" }) => {
+            if blocked(db)? || (!start && (!j.active || j.paused)) { fail conflict("Resume Autopilot and the Construct first") }
+            if Host.resolve(j.binding.thread)? != j.binding { fail conflict("The linked pull request changed") }
+            if start {
+                if db.integer("SELECT count(*) FROM autopilot WHERE active=1 AND thread=? AND (repo!=? OR number!=?)",[.Text(j.binding.thread.value.clone()),.Text(j.binding.repo.as_str().to_owned()),.Integer(j.binding.number.to_i64())])? != 0 { fail conflict("The thread owns another pull request") }
+                job_invalidate(mut j,db)?
+                if !j.active { j.started = now; j.handed = .None; j.view = .None; j.observed = .None }
+                j.active = true
+                j.paused = false
+            }
+            j.decisions.retain { item => item.key != key }
+            if j.reviews.get_cloned(d.cause).is_some() { job_ask(mut j,d.cause,d.evidence,d.reason,now)? }
+            j.due = now
+            j.state = .Waiting
+            j.summary = "Checking the pull request"
+        }
+        _ => fail conflict("Choose one of the offered actions")
+    }
+    let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,state,at,done_at) VALUES(?1,?2,?3,'done',?4,?4)",[.Text(key.clone()),.Text("Autopilot PR #${j.binding.number}"),.Text(std.json.encode(response)),.Integer(now)])?
+    save(db,j)?
+    audit(db,key,"answer",j.binding,j.summary,now)?
+    db.commit()?
+}
+
+@derive(std.Json)
+priv struct Tool { action: str }
+
+pub fn tool_at(db: ftll.store.Db, thread: str, request: str, args: str, now: i64) -> ftll.protocol.ToolResult needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    let .Ok(input) = try std.json.decode<Tool>(args) else { return ftll.protocol.ToolResult.error("Invalid Autopilot action") }
+    let id = ftll.protocol.ThreadId { value: thread.clone() }
+    let cmd: ftll.protocol.autopilot.Command = match input.action {
+        "on" => .On { thread: id }
+        "off" => .Off { thread: id }
+        "pause" => .Pause { thread: id }
+        "status" => .Status { thread: id }
+        _ => return ftll.protocol.ToolResult.error("Choose on, off, pause or status")
+    }
+    let result = control(db,request,cmd,true,now) catch {
+        ftll.construct.Rejected { message, .. } => return ftll.protocol.ToolResult.error(message)
+        _ => ?
+    }
+    ftll.protocol.ToolResult.ok(result)
+}

@@ -1,0 +1,48 @@
+namespace ftll.autopilot
+
+priv fn binding(dir: str, thread: ftll.protocol.ThreadId, idle: bool) -> Binding needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    let .Some(owner) = ftll.captain.locate(db,dir,thread.value)? else { fail conflict("No such thread") }
+    if idle && owner.running { fail conflict("The thread is busy") }
+    let .Some(pr) = owner.thread.pr else { fail conflict("Link an open pull request first") }
+    if !pr.state.is_open() || pr.watch || !owner.thread.sidebar.shelf.is_open() { fail conflict("Open the thread and turn off Watch first") }
+    let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,owner.log)?,owner.log,false)?
+    defer ftll.store.close(move mirror)
+    let .Some(json) = mirror.project(owner.thread.project.value)? else { fail conflict("This machine no longer has the checkout") }
+    let project = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+    let .Some(repo) = project.repo else { fail conflict("Choose a GitHub repository") }
+    let b = Binding { thread: thread.clone(), project: owner.thread.project.clone(), machine: ftll.protocol.MachineId { value: owner.machine.clone() }, repo: repo.clone(), number: pr.number, branch: pr.head.clone(), base: pr.base.clone() }
+    if !binding_valid(b) || project.id != b.project || ftll.protocol.RepoKey.remote(project.remote ?? "") != .Some(repo.clone()) ||
+       std.text.lower(pr.url) != std.text.lower("https://${repo.as_str()}/pull/${pr.number}") { fail conflict("Pull request does not match this checkout") }
+    b
+}
+
+priv fn alone(dir: str, b: Binding) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite",false)?
+    defer ftll.store.close(move db)
+    for log in db.strings("SELECT log FROM mirrors",[])? {
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        for json in mirror.threads()? {
+            let t = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+            if t.id != b.thread && t.project == b.project && t.pr is .Some(pr) && pr.state.is_open() && pr.head == b.branch { return false }
+        }
+    }
+    true
+}
+
+pub layer Mirrors(move dir: str): Host needs { ftll.store.Sqlite, std.sys.Random } {
+    fn path() -> str { "$dir/commander.sqlite" }
+    fn resolve(thread: ftll.protocol.ThreadId) -> Binding fails { ftll.construct.Rejected } {
+        binding(dir,thread,false) catch {
+            ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail conflict("Checkout unavailable")
+            _ => ?
+        }
+    }
+    fn idle(b: Binding) -> bool {
+        let owner: Option<Binding> = try binding(dir,b.thread,true)
+        owner == .Some(b.clone())
+    }
+    fn exclusive(b: Binding) -> bool { alone(dir,b) ?? false }
+}

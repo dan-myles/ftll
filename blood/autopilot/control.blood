@@ -16,6 +16,7 @@ priv fn job_ask(mut j: Job, cause: str, evidence: str, reason: str, now: i64) ne
     j.state = .NeedsYou
     j.summary = reason.clone()
     for d in j.decisions { if d.cause == cause && d.evidence == evidence { return } }
+    j.decisions.retain { d => d.cause != cause }
     j.decisions.push(Decision { key: "autopilot:${fresh()?}", cause: cause.clone(), evidence: evidence.clone(), reason: reason.clone(), time: now, dismissed: false })
 }
 
@@ -93,6 +94,7 @@ pub fn control(db: ftll.store.Db, request: str, cmd: ftll.protocol.autopilot.Com
                 else {
                     job_invalidate(mut j,db)?
                     if !j.active { j.started = now; j.handed = .None; j.view = .None; j.observed = .None }
+                    j.decisions.retain { d => d.cause != "start" }
                     j.active = true
                     j.paused = false
                     j.due = now

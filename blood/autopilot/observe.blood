@@ -1,0 +1,174 @@
+namespace ftll.autopilot
+
+priv fn field(object: std.json.Value, key: str) -> std.json.Value { object.get(key) ?? .Null }
+
+priv fn string(object: std.json.Value, key: str) -> Option<str> {
+    let value = field(object,key).as_str()?
+    if value.is_empty() { return .None }
+    .Some(value)
+}
+
+priv fn rows(array: std.json.Value) -> Option<Vec<std.json.Value>> {
+    if !array.is_array() || array.len() > 100 { return .None }
+    let items: Vec<std.json.Value> = []
+    for i in 0..array.len() {
+        let .Ok(item) = try array.at(i) else { return .None }
+        items.push(item.clone())
+    }
+    .Some(items)
+}
+
+priv fn nodes(object: std.json.Value, key: str, backwards: bool) -> Option<Vec<std.json.Value>> {
+    let page = field(object,key)
+    let more = if backwards { "hasPreviousPage" } else { "hasNextPage" }
+    if field(field(page,"pageInfo"),more).as_bool() != .Some(false) { return .None }
+    rows(field(page,"nodes"))
+}
+
+priv fn risky(body: str) -> bool {
+    let text = std.text.lower(body)
+    for word in ["?","permission","access","token","secret","skip ","disable","force push","auth","protocol","disagree"] {
+        if text.contains(word) { return true }
+    }
+    false
+}
+
+priv fn excerpt(body: str, limit: u64) -> str {
+    let out = ""
+    let n: u64 = 0
+    for c in body.chars() {
+        if n == limit { break }
+        std.text.push_char(mut out,c)
+        n += 1
+    }
+    out
+}
+
+priv fn reviews(pr: std.json.Value, login: str, started: i64, mut v: Observation) -> Option<bool> {
+    let paths: Map<str,str> = Map.new()
+    let authors: Map<str,str> = Map.new()
+    let disputed: Set<str> = Set.new()
+    for thread in nodes(pr,"reviewThreads",false)? {
+        if field(thread,"isResolved").as_bool()? { continue }
+        let comments = nodes(thread,"comments",true)?
+        if comments.is_empty() { return .None }
+        let last = comments[comments.len()-1]
+        let author = string(field(last,"author"),"login")?
+        let path = string(thread,"path")?
+        let key = "review/${string(thread,"id")?}"
+        let body = string(last,"body")?
+        if authors.get_view(path) is .Some(other) && other != author { let _ = disputed.insert(path.clone()) }
+        authors.insert(path.clone(),author.clone())
+        paths.insert(key.clone(),path.clone())
+        let summary = "$path (latest first)"
+        for i in 0..std.num.min(comments.len(),3) {
+            let c = comments[comments.len()-1-i]
+            summary.push("\n${string(field(c,"author"),"login")?}: ${excerpt(string(c,"body")?,800)}")
+        }
+        v.causes.push(Cause { key, evidence: string(last,"id")?, summary, ask: author == login || risky(body) })
+    }
+    for i in 0..v.causes.len() {
+        if paths.get_view(v.causes[i].key) is .Some(path) && disputed.contains(path) { v.causes[i].ask = true }
+    }
+    let history = nodes(pr,"reviews",true)?
+    let changed = string(pr,"reviewDecision") == .Some("CHANGES_REQUESTED")
+    if changed && paths.is_empty() {
+        let evidence = ""
+        for r in history { if string(r,"state") == .Some("CHANGES_REQUESTED") { evidence = string(r,"id")? } }
+        if evidence.is_empty() { return .None }
+        v.causes.push(Cause { key: "changes", evidence, summary: "A reviewer requested changes without an inline conversation.", ask: true })
+    }
+    for c in nodes(pr,"comments",true)? {
+        let .Ok(at) = try std.time.parse_rfc3339(string(c,"createdAt")?) else { return .None }
+        if at.ns/1000000 < started || string(field(c,"author"),"login")? == login { continue }
+        let body = string(c,"body")?
+        if !std.text.lower(body).contains("@ftll") { continue }
+        let id = string(c,"id")?
+        v.causes.push(Cause { key: "comment/$id", evidence: id, summary: excerpt(body,1000), ask: risky(body) })
+    }
+    .Some(!changed && paths.is_empty())
+}
+
+priv struct Required { name: str, app: Option<str> }
+
+priv fn checks(rule: std.json.Value, rollup: std.json.Value, mut v: Observation) -> Option<bool> {
+    let required: Vec<Required> = []
+    if !(rule is .Null) && field(rule,"requiresStatusChecks").as_bool()? {
+        for entry in rows(field(rule,"requiredStatusChecks"))? {
+            let source = field(entry,"app")
+            let app: Option<str> = if source is .Null { .None } else { .Some(string(source,"slug")?) }
+            required.push(Required { name: string(entry,"context")?, app })
+        }
+        if required.is_empty() { return .None }
+    }
+    if rollup is .Null { return .Some(false) }
+    for check in nodes(rollup,"contexts",false)? {
+        v.checks += 1
+        let provider: Option<str> = .None
+        let name = ""
+        let result = ""
+        if string(check,"name") is .Some(label) {
+            name = label.clone()
+            provider = .Some(string(field(field(check,"checkSuite"),"app"),"slug")?)
+            let done = string(check,"status")? == "COMPLETED"
+            result = string(check,"conclusion") ?? "PENDING"
+            if !done && result != "PENDING" { return .None }
+        } else {
+            name = string(check,"context")?
+            result = string(check,"state")?
+        }
+        if result == "SUCCESS" {
+            v.passed += 1
+            required.retain { r => r.name != name || (r.app.is_some() && r.app != provider) }
+        } else if result == "PENDING" || result == "EXPECTED" { v.pending_checks = true }
+        else {
+            let label = if provider is .Some(app) { "$app/$name" } else { name.clone() }
+            let retry: Vec<str> = ["FAILURE","ERROR","TIMED_OUT","STARTUP_FAILURE"]
+            let detail = excerpt(string(check,"summary") ?? "No log excerpt was reported",1600)
+            v.causes.push(Cause { key: "check/$label", evidence: string(check,"id") ?? v.head.clone(), summary: "Check failed: $label\n$detail", ask: !retry.contains(result) })
+        }
+    }
+    .Some(v.checks > 0 && v.checks == v.passed && required.is_empty() && string(rollup,"state") == .Some("SUCCESS"))
+}
+
+priv fn parse(b: Binding, graph: std.json.Value, compare: std.json.Value, started: i64) -> Option<Read> {
+    if graph.get_view("errors").is_some() { return .None }
+    let data = field(graph,"data")
+    let repo = field(data,"repository")
+    let pr = field(repo,"pullRequest")
+    let state = string(pr,"state")?
+    if field(pr,"number").as_u64()? != b.number { return .None }
+    if state == "CLOSED" || state == "MERGED" { return .Some(.Closed) }
+    let head = string(pr,"headRefOid")?
+    let base = string(pr,"baseRefOid")?
+    if state != "OPEN" || !binding_valid(b) || !oid(head) || !oid(base) || field(pr,"isCrossRepository").as_bool()? ||
+        string(pr,"headRefName")? != b.branch || string(pr,"baseRefName")? != b.base || string(field(repo,"defaultBranchRef"),"name")? == b.branch ||
+        pr.get_view("reviewDecision").is_none() { return .None }
+    let commits = rows(field(field(pr,"commits"),"nodes"))?
+    if commits.len() != 1 { return .None }
+    let commit = field(commits[0],"commit")
+    if string(commit,"oid")? != head { return .None }
+    let login = string(field(data,"viewer"),"login")?
+    let conflicts = match string(pr,"mergeable")? { "MERGEABLE" => false, "CONFLICTING" => true, _ => return .None }
+    let ahead = field(compare,"ahead_by").as_u64()?
+    let behind = field(compare,"behind_by").as_u64()?
+    if ahead > 4294967295 || behind > 4294967295 { return .None }
+    let v = Observation { id: string(pr,"id")?, head: head.clone(), base: base.clone(), draft: field(pr,"isDraft").as_bool()?, conflicts, ahead: ahead.to_u32(), behind: behind.to_u32(), passed: 0, checks: 0, green: false, clean: false, author_owned: false, files: [], causes: [] }
+    if (try std.time.parse_rfc3339(string(pr,"updatedAt") ?? "")) is .Ok(time) { v.updated = .Some(time.ns/1000000) }
+    for file in nodes(pr,"files",false)? { v.files.push(string(file,"path")?) }
+    if conflicts || behind > 0 { v.causes.push(Cause { key: "base", evidence: base.clone(), summary: "Reconcile the latest base branch", ask: false }) }
+    let clean = reviews(pr,login,started,mut v)?
+    let merge = string(pr,"mergeStateStatus")?
+    let decision = string(pr,"reviewDecision") ?? ""
+    v.clean = clean && (merge == "CLEAN" || (merge == "BLOCKED" && decision == "REVIEW_REQUIRED"))
+    let .Ok(rule) = try field(pr,"baseRef").get("branchProtectionRule") else { return .None }
+    v.green = checks(rule,field(commit,"statusCheckRollup"),mut v)?
+    v.merge_allowed = merge == "CLEAN" && decision == "APPROVED" && field(rule,"requiresApprovingReviews").as_bool() == .Some(true) &&
+        field(rule,"requiresStatusChecks").as_bool() == .Some(true) && field(pr,"viewerCanMergeAsAdmin").as_bool() == .Some(false)
+    v.author_owned = string(field(pr,"author"),"login") == .Some(login.clone()) && (try field(pr,"headRef").get("branchProtectionRule")) is .Ok(.Null)
+    .Some(.Open(move v))
+}
+
+pub fn observation(b: Binding, graph: std.json.Value, compare: std.json.Value, started: i64) -> Read {
+    parse(b,graph,compare,started) ?? .Incomplete
+}

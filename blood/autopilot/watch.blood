@@ -88,6 +88,7 @@ priv fn choose(mut j: Job, v: Observation, now: i64) needs { std.sys.Random } fa
 }
 
 priv fn stage(db: ftll.store.Db, mut j: Job, v: Observation, now: i64) needs { Host, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if !j.decisions.is_empty() { j.pending = .None; return }
     let .Some(epoch) = confirmed(db,j)? else { return }
     let b = j.binding.clone()
     if !Host.idle(b) || blocked(db)? || Host.resolve(b.thread)? != b { return }

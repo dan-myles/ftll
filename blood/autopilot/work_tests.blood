@@ -71,3 +71,55 @@ test "publication consumes exactly the checked candidate and loses authority on 
         assert next.pending.is_none() && next.state == .NeedsYou
     }
 }
+
+test "agent opt-in requires a current human answer and holds block other fixes" {
+    provide { Owner, ftll.store.Sqlite, std.sys.Host } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(ftll.chief.subject())?
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        let id = ftll.protocol.ThreadId { value: "t" }
+        let _ = tool_at(db,"t","start",r#"{"action":"on","thread":"other"}"#,1)?
+        assert db.integer("SELECT count(*) FROM autopilot WHERE active=1",[])? == 0
+        let key = db.strings("SELECT key FROM autopilot_questions",[])?[0].clone()
+        let yes = ftll.protocol.QueueAnswer.Text { text: "Turn on Autopilot" }
+        answer(db,key,yes,2)?
+        let stale: Option<()> = try answer(db,key,yes,3)
+        assert stale.is_none()
+        let j = job(db,id,3)?
+        assert j.active && j.binding.thread == id && j.decisions.is_empty()
+        db.batch("UPDATE autopilot_delivery SET due=NULL")?
+        let v = fixture()
+        v.causes.push(Cause { key: "review", evidence: "r", summary: "Ask first", ask: true })
+        choose(mut j,v,4)?
+        stage(db,mut j,v,4)?
+        assert db.integer("SELECT count(*) FROM autopilot_work",[])? == 0
+        assert j.state == .NeedsYou && j.pending.is_none()
+    }
+}
+
+test "the provider, complete page and commit must agree before a green rollup counts" {
+    provide { Owner } {
+        let b = Host.resolve(ftll.protocol.ThreadId { value: "t" })?
+        let json = r#"{"data":{"viewer":{"login":"me"},"repository":{"defaultBranchRef":{"name":"main"},"pullRequest":{
+            "id":"pr","state":"OPEN","number":7,"isDraft":false,"isCrossRepository":false,"headRefName":"fix","baseRefName":"main",
+            "headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"APPROVED","viewerCanMergeAsAdmin":false,
+            "author":{"login":"me"},"headRef":{"branchProtectionRule":null},
+            "baseRef":{"branchProtectionRule":{"requiresStatusChecks":true,"requiresApprovingReviews":true,"requiredStatusChecks":[{"context":"test","app":{"slug":"ci"}}]}},
+            "files":{"pageInfo":{"hasNextPage":false},"nodes":[{"path":"file.rs"}]},
+            "reviewThreads":{"pageInfo":{"hasNextPage":false},"nodes":[]},"reviews":{"pageInfo":{"hasPreviousPage":false},"nodes":[]},"comments":{"pageInfo":{"hasPreviousPage":false},"nodes":[]},
+            "commits":{"nodes":[{"commit":{"oid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statusCheckRollup":{"state":"SUCCESS","contexts":{"pageInfo":{"hasNextPage":false},"nodes":[{"name":"test","status":"COMPLETED","conclusion":"SUCCESS","checkSuite":{"app":{"slug":"ci"}}}]}}}}]}
+        }}}}"#
+        let compare = std.json.Value.parse(r#"{"ahead_by":1,"behind_by":0}"#)?
+        let .Open(v) = observation(b,std.json.Value.parse(json)?,compare,0) else { fail ftll.store.Error.Invalid }
+        assert v.green && v.author_owned && v.clean && v.merge_allowed
+        let spoof = json.replace(r#""checkSuite":{"app":{"slug":"ci"}"#,r#""checkSuite":{"app":{"slug":"other"}"#)
+        let .Open(wrong) = observation(b,std.json.Value.parse(spoof)?,compare,0) else { fail ftll.store.Error.Invalid }
+        assert !wrong.green
+        for bad in [json.replace("Page\":false","Page\":true"),json.replace("oid\":\"a","oid\":\"c")] {
+            assert observation(b,std.json.Value.parse(bad)?,compare,0) is .Incomplete
+        }
+    }
+}
