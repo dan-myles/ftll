@@ -103,7 +103,7 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
             for entry in move entries(db)? { extra.push(move entry) }
             for entry in move ftll.feedback.entries(db)? { extra.push(move entry) }
             for entry in move ftll.autopilot.entries(db)? { extra.push(move entry) }
-            let queue = ftll.construct.combined_queue(db,dir,call.now,extra)?
+            let queue = provide { ftll.scheduler.DreamCalendar } { ftll.construct.combined_queue(db,dir,call.now,extra)? }
             for entry in queue.entries {
                 if entry.secret_name.is_some() { queue.one_password_available = op_available(); break }
             }
