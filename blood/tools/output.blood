@@ -1,0 +1,97 @@
+namespace ftll.tools
+
+priv fn instruction(args: std.json.Value) -> str {
+    let .Some(schema) = args.get_view("output_schema") else { return "" }
+    if schema.is_null() { return "" }
+    "\n\n[FTLL: when you are done, end your reply with one JSON value that matches this JSON Schema, in a ```json block.]\n```json\n${std.json.encode_pretty(schema)}\n```"
+}
+
+priv fn extract(text: str) -> Option<std.json.Value> {
+    let blocks = text.split("```")
+    let at_ = blocks.len()
+    while at_ > 0 {
+        at_ -= 1
+        if at_ % 2 == 0 { continue }
+        let body = blocks[at_].trim()
+        let start: u64 = if body.starts_with("json") { 4 } else { 0 }
+        if (try std.json.Value.parse(body[start..body.len()])) is .Ok(value) { return .Some(move value) }
+    }
+    if (try std.json.Value.parse(text)) is .Ok(value) { return .Some(move value) }
+    let bytes = std.bytes.of_str(text)
+    let pos: u64 = 0
+    let last: Option<std.json.Value> = .None
+    while pos < bytes.len() {
+        if bytes[pos] == 123 || bytes[pos] == 91 {
+            let cursor = pos
+            if (try std.Json.from_json<std.json.Value>(bytes,mut cursor)) is .Ok(value) {
+                last = .Some(move value)
+                pos = cursor
+                continue
+            }
+        }
+        pos += 1
+    }
+    last
+}
+
+priv fn kind(v: std.json.Value) -> str {
+    match v {
+        .Null => "null"
+        .Bool { .. } => "boolean"
+        .Number { .. } => if v.as_i64().is_some() || v.as_u64().is_some() { "integer" } else { "number" }
+        .Object { .. } => "object"
+        .List { .. } => "array"
+        .Str { .. } => "string"
+    }
+}
+
+priv fn check(schema: std.json.Value, v: std.json.Value, path: str) -> Option<str> {
+    if schema.as_bool() == .Some(false) { return .Some("$path: nothing is allowed here") }
+    if schema.get_view("type") is .Some(ty) {
+        let actual = kind(v)
+        let allowed: Vec<str> = if ty.is_array() { std.json.decode<Vec<str>>(ty.encode()) ?? [] } else { [ty.as_str() ?? ""] }
+        if !allowed.contains(actual) && !(actual == "integer" && allowed.contains("number")) { return .Some("$path: expected ${std.text.join(allowed," or ")}, got $actual") }
+    }
+    if schema.get_view("const") is .Some(one) && one != v { return .Some("$path: must equal ${one.encode()}") }
+    if schema.get_view("enum") is .Some(choices) && choices.is_array() {
+        let matched = for i in 0..choices.len() { if choices.at_view(i) is .Some(c) && c == v { break true } } else { false }
+        if !matched { return .Some("$path: not one of the allowed values") }
+    }
+    if schema.get_view("anyOf") is .Some(choices) && choices.is_array() {
+        let matched = for i in 0..choices.len() { if choices.at_view(i) is .Some(c) && check(c,v,path).is_none() { break true } } else { false }
+        if !matched { return .Some("$path: matches none of anyOf") }
+    }
+    if v is .Object { keys, values } {
+        if schema.get_view("required") is .Some(required) {
+            for i in 0..required.len() {
+                if required.at_view(i) is .Some(key) && key.as_str() is .Some(name) && v.get_view(name).is_none() { return .Some("$path: `$name` is missing") }
+            }
+        }
+        let properties = schema.get("properties") ?? .Null
+        let extra = schema.get("additionalProperties") ?? .Null
+        for i in 0..keys.len() {
+            let key = keys.get(i)
+            let rule = properties.get_view(key) ?? extra
+            if check(rule, values.get(i), "$path.$key") is .Some(problem) { return .Some(problem.clone()) }
+        }
+    }
+    if v is .List { items } {
+        if schema.get_view("minItems") is .Some(min) && items.len() < (min.as_u64() ?? 0) { return .Some("$path: too few items") }
+        if schema.get_view("maxItems") is .Some(max) && items.len() > (max.as_u64() ?? std.u64.MAX) { return .Some("$path: too many items") }
+        if schema.get_view("items") is .Some(child) {
+            for i in 0..items.len() {
+                if check(child,items.get(i),"$path[$i]") is .Some(problem) { return .Some(problem.clone()) }
+            }
+        }
+    }
+    if v is .Str { value } {
+        let n = std.text.char_count(value)
+        if schema.get_view("minLength") is .Some(min) && n < (min.as_u64() ?? 0) { return .Some("$path: too short") }
+        if schema.get_view("maxLength") is .Some(max) && n > (max.as_u64() ?? std.u64.MAX) { return .Some("$path: too long") }
+    }
+    if v.as_f64() is .Some(n) {
+        if schema.get_view("minimum") is .Some(min) && n < (min.as_f64() ?? n) { return .Some("$path: below minimum") }
+        if schema.get_view("maximum") is .Some(max) && n > (max.as_f64() ?? n) { return .Some("$path: above maximum") }
+    }
+    .None
+}

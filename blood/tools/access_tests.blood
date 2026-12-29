@@ -9,13 +9,13 @@ priv layer Inspect: Router {
     }
 }
 
-priv fn invoke(db: ftll.store.Db, dir: str, machine: str, id: str, args: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, Router } fails { ftll.store.Error } {
+priv fn invoke(db: ftll.store.Db, dir: str, machine: str, id: str, args: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl, Router } fails { ftll.store.Error } {
     let call = ftll.protocol.ToolCall { request: ftll.protocol.RequestId { value: id.clone() }, caller: ftll.protocol.ThreadId { value: "t" }, tool: "thread", arguments: args.clone() }
     uplink(db, dir, machine, call, 10)?
 }
 
 test "link ownership precedes replay and command targets come from the typed action" {
-    provide { ftll.store.Sqlite, std.sys.Host, Inspect } {
+    provide { ftll.store.Sqlite, std.sys.Host, ftll.link.OpenSsl, Inspect } {
         let tmp = std.r#test.TempDir.new()?
         defer std.r#test.TempDir.close_quiet(move tmp)
         let dir = tmp.path()
@@ -34,6 +34,10 @@ test "link ownership precedes replay and command targets come from the typed act
             let _ = mirror.execute("INSERT INTO threads VALUES(?1,'p',0,?2)", [.Text(id.clone()), .Text(std.json.encode(t))])?
         }
         db.batch("INSERT INTO tool_children(thread,parent,project,machine,request,at) VALUES('child','t','p','m','launch',1)")?
+        let link = ftll.construct.Work.Uplink { machine: "m", generation: 2, caller: .Owner, tag: "hub.tool_call", json: r#"{"uplink":"hub.tool_call","caller":"t","request":"list","tool":"thread","arguments":{"action":"list"}}"# }
+        assert handle(db, dir, link, 10)?.contains("child")
+        assert invoke(db, dir, "m", "mode", r#"{"action":"launch","brief":"go","runtime_mode":"full_access"}"#)?.text.contains("stricter")
+        assert invoke(db, dir, "m", "steer", r#"{"action":"steer","thread":"sibling","text":"go"}"#)?.text.contains("only change")
         let args = r#"{"action":"rename","thread":"child","title":"first","command":"thread.delete","caller":"sibling"}"#
         let first = invoke(db, dir, "m", "r", args)?
         assert first.error.is_none() && first.text.contains("r/rename")
@@ -45,7 +49,7 @@ test "link ownership precedes replay and command targets come from the typed act
 }
 
 test "device scopes are reloaded and sensitive fields are removed recursively" {
-    provide { ftll.store.Sqlite, std.sys.Host, Inspect } {
+    provide { ftll.store.Sqlite, std.sys.Host, ftll.link.OpenSsl, Inspect } {
         let subjects = ftll.construct.Subjects.new()
         subjects.register(subject())?
         let db = ftll.construct.open(":memory:", subjects)?

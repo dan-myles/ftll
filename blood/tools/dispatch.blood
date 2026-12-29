@@ -34,7 +34,7 @@ priv fn keep(db: ftll.store.Db, call: Call, result: ftll.protocol.ToolResult) ->
 }
 
 priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult
-    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.store.Error, ftll.construct.Rejected } {
     let audience: ftll.mcp.Audience = if call.agent is .Thread(_) { .Thread { baku: false } } else { .Outside }
     if !ftll.mcp.names(audience).contains(call.tool) { fail refused("FTLL has no tool ${call.tool} for this caller.") }
     let action = field(call.args, "action")
@@ -51,18 +51,22 @@ priv fn dispatch(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolR
         if changes { return keep(db, call, result)? }
         return result
     }
+    if call.tool == "inbox" { return inbox(db, call, action)? }
+    if call.tool == "thread" { return thread_action(db, dir, call, action)? }
+    if call.tool == "commander" { return idea(db, dir, call)? }
     if call.tool == "machine" { return machines(db, dir, call)? }
     if call.tool == "queue" && action == "list" && call.agent is .Outside { .. } {
         return rendered(std.json.encode(ftll.construct.queue_snapshot(db, dir, call.now)?))?
     }
     if call.agent is .Thread(t) {
+        if call.tool == "chief" { return ftll.chief.tool_at(db, dir, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
         if call.tool == "ask_user" { return ask(db, t, call.request, call.run, call.args.encode(), call.now)? }
         if call.tool == "captain_drive" { return ftll.captain.tool(db, t.id.value, t.project.value, call.request, call.args.encode(), call.now)? }
     }
     fail invalid("FTLL's construct cannot run ${call.tool} $action yet.")
 }
 
-priv fn run(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+priv fn run(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.store.Error } {
     dispatch(db, dir, call) catch {
         ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message)
         _ => ?
@@ -70,7 +74,7 @@ priv fn run(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult
 }
 
 pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.ToolCall, now: i64) -> ftll.protocol.ToolResult
-    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.store.Error } {
     try {
         let t = lookup(db, dir, input.caller.value)?
         if t.machine != .Some(ftll.protocol.MachineId { value: machine.clone() }) {
@@ -88,7 +92,12 @@ pub fn uplink(db: ftll.store.Db, dir: str, machine: str, input: ftll.protocol.To
 }
 
 pub fn handle(db: ftll.store.Db, dir: str, work: ftll.construct.Work, now: i64) -> str
-    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.construct.Rejected } {
+    needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock, ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    if work is .Uplink { machine, tag: "hub.tool_call", json, .. } {
+        let .Ok(.ToolCall { value }) = try std.json.decode<ftll.protocol.machine.Request>(json) else { fail invalid("Invalid tool uplink.") }
+        let result = uplink(db, dir, machine, value, now) catch { _ => fail invalid("Could not resolve the calling thread.") }
+        return std.json.encode(ftll.protocol.CoreReply.ToolResult { result_: result })
+    }
     let .Command { request, device, json } = work else { fail invalid("Expected a tool command.") }
     let cmd = std.json.decode<ftll.protocol.ToolCommand>(json) catch { _ => fail invalid("Invalid tool command.") }
     try {

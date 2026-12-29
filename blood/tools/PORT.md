@@ -1,6 +1,6 @@
 # Construct agent tools
 
-Register subject() and pass command work to handle(db, dir, work, now).
+Register subject() and pass command and hub.tool_call uplink work to handle(db, dir, work, now).
 Give uplink(db, dir, machine, call, now) the authenticated satellite machine.
 Provide Router.command with the construct's command dispatcher, which must
 join concurrent retries and honor the supplied derived request id. Each
@@ -15,7 +15,8 @@ session or scopes from arguments.
 | tools/ask/private.rs | | Missing. Secret answers fail closed. |
 | tools/machines.rs | machines | Role and load listing, status. Capability labels and route overlay remain. |
 | tools/fleet.rs | rows, dispatch | 181 direct command mappings from ftll-mcp/src/tools/commands.rs, queue snapshot, captain Drive. Needs host router and subject handlers. Stream actions and remaining typed reads missing. |
-| tools/thread.rs, talk.rs, output.rs | rows | Composite actions missing. |
+| tools/thread.rs, talk.rs, output.rs | thread, send, talk, output | Launch, delegate, list, search, read, wait, send, steer, interrupt, organize, settle and mailbox. Transfer, offline reconciliation, chief budgets and wake-driven waits remain. |
+| chief/idea | idea | Intake, ranking, delivery and audit. User choice and undo need chief integration. |
 | tools/terminal.rs, devices.rs | | Missing. |
 | canvas/mod.rs, canvas/tool.rs, visual.rs | | Missing. |
 

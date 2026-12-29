@@ -69,5 +69,5 @@ pub fn subject() -> ftll.construct.Subject {
     CREATE INDEX questions_by_run ON questions (thread, run) WHERE answered = 0;
     "
     ]
-    ftll.construct.Subject { name: "tools", steps, commands: ["tool.call", "tool.questions", "tool.answer", "tool.secret_answer"], events: [], jobs: [] }
+    ftll.construct.Subject { name: "tools", steps, uplinks: ["hub.tool_call"], commands: ["tool.call", "tool.questions", "tool.answer", "tool.secret_answer"], events: [], jobs: [] }
 }

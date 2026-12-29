@@ -1,0 +1,259 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct Summary {
+    thread: str
+    title: str
+    machine: str
+    project: str
+    status: ftll.protocol.ThreadStatus
+    @std.Json(omit_empty) run: Option<str> = .None
+    @std.Json(omit_empty) finished: Option<bool> = .None
+    @std.Json(omit_empty) last_message: Option<str> = .None
+    @std.Json(omit_empty) note: Option<str> = .None
+    @std.Json(omit_empty) output: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+priv struct Threads { threads: Vec<Summary> }
+
+@derive(std.Json)
+priv struct Hits { hits: Vec<ftll.protocol.SearchHit> }
+
+priv fn machine_of(t: ftll.protocol.Thread) -> str fails { ftll.construct.Rejected } {
+    let .Some(machine) = t.machine else { fail unknown(t.id.value) }
+    machine.value.clone()
+}
+
+priv fn store_of(db: ftll.store.Db, dir: str, t: ftll.protocol.Thread) -> ftll.store.Db needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(log) = db.optional("SELECT log FROM mirrors WHERE machine=?1", [.Text(machine_of(t)?)])? else { fail unknown(t.id.value) }
+    let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+    errdefer ftll.store.close(move mirror)
+    let .Some(json) = mirror.thread(t.id.value)? else { fail unknown(t.id.value) }
+    let held = std.json.decode<ftll.protocol.Thread>(json) catch { _ => fail .Invalid }
+    if held.project != t.project || held.id != t.id { fail unknown(t.id.value) }
+    move mirror
+}
+
+priv fn summary(db: ftll.store.Db, mirror: ftll.store.Db, key: str, t: ftll.protocol.Thread, messages: bool) -> Summary needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let id = t.id.value
+    let s = Summary { thread: id.clone(), title: t.title.clone(), machine: machine_of(t)?, project: t.project.value.clone(), status: t.status }
+    let tracked = db.query("SELECT run,pending FROM agent_waits WHERE waiter=?1 AND thread=?2 UNION ALL SELECT run,pending FROM tool_children WHERE parent=?1 AND thread=?2 LIMIT 1", [.Text(key.clone()), .Text(id.clone())])?
+    if !tracked.is_empty() {
+        if tracked[0][0] is .Text(run) { s.run = .Some(run.clone()) }
+        if tracked[0][1] is .Text(pending) {
+            s.finished = .Some(false)
+            if pending.starts_with("queued:") {
+                let .Some(latest) = mirror.last_run(id)? else { return s }
+                let parts = pending.split("|")
+                if parts.len() == 2 && latest != parts[1] {
+                    let waiting = mirror.integer("SELECT count(*) FROM thread_composer c,json_each(c.json,'$.queue') q WHERE c.thread=?1 AND json_extract(q.value,'$.id')=?2", [.Text(id.clone()), .Text(parts[0][7..parts[0].len()].clone())])?
+                    if waiting == 0 { s.run = .Some(latest.clone()) }
+                }
+            }
+        }
+        if s.run is .Some(run) {
+            let status = mirror.optional("SELECT status FROM runs WHERE id=?1 AND thread=?2", [.Text(run.clone()), .Text(id.clone())])?
+            s.finished = .Some(status.is_some() && status != .Some("running"))
+        }
+    }
+    if messages {
+        let run: ftll.store.Value = match s.run { .Some(r) => .Text(r.clone()), .None => .Null }
+        if mirror.optional("SELECT id FROM items WHERE thread=?1 AND (?2 IS NULL OR run=?2) AND json_extract(json,'$.body.type')='assistant_message' ORDER BY ordinal DESC LIMIT 1", [.Text(id.clone()), run])? is .Some(item) {
+            if mirror.item(item)? is .Some(json) {
+                let entry = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+                if entry.body is .AssistantMessage { text, .. } { s.last_message = .Some(text.clone()) }
+            }
+        }
+    }
+    s
+}
+
+priv fn count(args: std.json.Value, name: str, fallback: u64, max: u64) -> u64 {
+    if args.get_view(name) is .Some(v) && v.as_u64() is .Some(n) { return std.num.clamp(n, 1, max) }
+    fallback
+}
+
+priv fn list(db: ftll.store.Db, dir: str, call: Call) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let limit = count(call.args, "limit", 50, 100)
+    let key = agent_key(call.agent)
+    let scope = field(call.args, "scope")
+    let threads: Vec<Summary> = []
+    if scope.is_empty() || scope == "children" {
+        for id in db.strings("SELECT thread FROM tool_children WHERE parent=?1 ORDER BY at DESC LIMIT ?2", [.Text(key.clone()), .Integer(limit.to_i64())])? {
+            let t: Option<ftll.protocol.Thread> = try lookup(db, dir, id)
+            let .Some(child) = t else { continue }
+            reach(db, call.agent, child, false)?
+            let mirror = store_of(db, dir, child)?
+            defer ftll.store.close(move mirror)
+            threads.push(summary(db, mirror, key, child, false)?)
+        }
+    } else {
+        if scope != "project" && scope != "all" { fail invalid("Unknown thread scope.") }
+        for t in ftll.construct.shell_snapshot(db, dir)?.threads {
+            if t.sidebar.shelf == .Archived || t.machine.is_none() { continue }
+            if call.agent is .Thread(c) && t.project != c.project { continue }
+            let mirror = store_of(db, dir, t)?
+            defer ftll.store.close(move mirror)
+            threads.push(summary(db, mirror, key, t, false)?)
+            if threads.len() == limit { break }
+        }
+    }
+    ftll.protocol.ToolResult.json(Threads { threads })
+}
+
+priv fn clip(text: str, max: u64, end: str) -> str {
+    let s = text.trim()
+    if std.text.char_count(s) <= max { return s }
+    let out = ""
+    let i: u64 = 0
+    for c in s.chars() {
+        if i == max { break }
+        std.text.push_char(mut out,c)
+        i += 1
+    }
+    out.push(end)
+    out
+}
+
+priv fn entry(item: ftll.protocol.TurnItem) -> str {
+    let running = if item.status == .Running { " (running)" } else { "" }
+    match item.body {
+        .UserMessage { text, attachments } => {
+            let line = "User: ${clip(text,2000," …")}"
+            for a in attachments { line.push(" [attached ${a.name}]") }
+            line
+        }
+        .AssistantMessage { text, .. } => "Assistant$running: ${clip(text,2000," …")}"
+        .CommandExecution { command, exit_code, .. } => {
+            let suffix = if exit_code is .Some(code) { " (exit $code)" } else { running }
+            "Ran `${clip(command,2000," …")}`$suffix"
+        }
+        .FileChange { path, .. } => "Changed $path"
+        .Tool { name, output, .. } => if output is .Some(text) { "Tool $name: ${clip(text,2000," …")}" } else { "Tool $name$running" }
+        .ApprovalRequest { action, decision, .. } => if decision is .Some(d) { "Asked to $action: ${std.json.encode(d)}" } else { "Waiting for the user to approve: $action" }
+        .UserInputRequest { title, answers, .. } => if answers.is_some() { "Asked the user: $title" } else if item.status == .Running { "Waiting for the user to answer: $title" } else { "Asked the user, no answer: $title" }
+        .Error { message } => "Error: ${clip(message,2000," …")}"
+        .SystemNotice { message } => "Notice: ${clip(message,2000," …")}"
+        .TodoList { todos } => "Plan: ${todos.len()} steps"
+        .Subagent { description, .. } => "Subagent: ${clip(description,2000," …")}"
+        .Compaction { .. } => "The conversation was summarised."
+        .Reasoning { .. } | .Usage { .. } => ""
+    }
+}
+
+priv fn read(mirror: ftll.store.Db, t: ftll.protocol.Thread, args: std.json.Value) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let last = count(args, "last", 20, 200)
+    let before = count(args, "before", std.i64.MAX.to_u64(), std.i64.MAX.to_u64())
+    let activity = (args.get("activity") ?? .Null).as_bool() ?? false
+    let ids = mirror.strings("SELECT id FROM items WHERE thread=?1 AND ordinal<?2 AND json_extract(json,'$.body.type') NOT IN ('reasoning','usage') AND (?3 OR json_extract(json,'$.body.type') IN ('user_message','assistant_message')) ORDER BY ordinal DESC LIMIT ?4", [.Text(t.id.value.clone()), .Integer(before.to_i64()), .Integer(if activity { 1 } else { 0 }), .Integer(last.to_i64()+1)])?
+    let status = std.json.decode<str>(std.json.encode(t.status)) catch { _ => fail .Invalid }
+    let out = "Thread ${t.id.value} \"${t.title}\" on ${machine_of(t)?} ($status).\n"
+    let n = std.num.min(ids.len(),last)
+    while n > 0 {
+        n -= 1
+        let .Some(json) = mirror.item(ids[n])? else { continue }
+        let item = std.json.decode<ftll.protocol.TurnItem>(json) catch { _ => fail .Invalid }
+        if n+1 == last && ids.len() > last { out.push("(Earlier entries: read with `before` ${item.ordinal}.)\n") }
+        out.push("- ${entry(item)}\n")
+        if out.len() > ftll.protocol.MAX_RESULT { break }
+    }
+    if ids.is_empty() { out.push("No transcript yet.\n") }
+    ftll.protocol.ToolResult.ok(out)
+}
+
+@derive(std.Json)
+priv struct StopResult { thread: str, @std.Json(omit_empty) run: Option<str>, status: str }
+
+@derive(std.Json)
+priv struct Pending { thread: str, status: ftll.protocol.ThreadStatus, finished: bool = false, note: str }
+
+priv fn wait(db: ftll.store.Db, dir: str, call: Call, id: str) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let seconds = count(call.args, "timeout_secs", 300, 900)
+    let end = std.sys.Clock.now()+seconds*1000000000
+    let key = agent_key(call.agent)
+    loop {
+        let t = lookup(db,dir,id)?
+        reach(db,call.agent,t,false)?
+        let s = {
+            let mirror = store_of(db,dir,t)?
+            defer ftll.store.close(move mirror)
+            summary(db,mirror,key,t,true)?
+        }
+        let settled = s.finished ?? !(t.status is .Running || t.status is .NeedsApproval || t.status is .NeedsInput)
+        if settled {
+            let stored = db.optional("SELECT schema FROM agent_waits WHERE thread=?1 AND waiter=?2 AND schema IS NOT NULL", [.Text(id.clone()),.Text(key.clone())])?
+            let schema = call.args.get("output_schema") ?? (std.json.Value.parse(stored ?? "null") ?? .Null)
+            if schema.is_object() {
+                let text = s.last_message.clone() ?? ""
+                let .Some(value) = extract(text) else { fail invalid("Thread $id finished, but its last message has no JSON result to check against the schema. Send it a message asking for one, then wait again. Its last message: ${clip(text,2000," …")}") }
+                if check(schema,value,"$$") is .Some(problem) { fail invalid("Thread $id finished, but its result doesn't match the schema: $problem. Its result: ${value.encode()}") }
+                s.output = .Some(move value)
+            }
+            return ftll.protocol.ToolResult.json(s)
+        }
+        if std.sys.Clock.now() >= end {
+            return ftll.protocol.ToolResult.json(Pending { thread: id.clone(), status: t.status, note: "Still going after $seconds s. Call wait again to keep waiting." })
+        }
+        std.sys.Clock.sleep(std.time.millis(250))
+    }
+}
+
+priv fn thread_action(db: ftll.store.Db, dir: str, call: Call, action: str) -> ftll.protocol.ToolResult
+    needs { Router, ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if call.args.get_view("output_schema") is .Some(schema) && !schema.is_null() {
+        if !schema.is_object() { fail invalid("`output_schema` is a JSON Schema object.") }
+        if schema.encode().len() > 8192 { fail invalid("A schema is at most 8192 bytes.") }
+    }
+    let id = field(call.args,"thread")
+    if action == "list" { return list(db,dir,call)? }
+    if action == "search" {
+        let query = field(call.args,"query")
+        if query.trim().is_empty() || query.len() > 32768 { fail invalid("Give 1 to 32768 bytes of query.") }
+        let hits: Vec<ftll.protocol.SearchHit> = []
+        for hit in ftll.construct.search(db,dir,query,count(call.args,"limit",20,100).to_u32())? {
+            if call.agent is .Thread(caller) && caller.project != hit.project { continue }
+            hits.push(hit.clone())
+        }
+        return ftll.protocol.ToolResult.json(Hits { hits })
+    }
+    if action == "wait" { return wait(db,dir,call,id)? }
+    if action == "read" {
+        let t = lookup(db,dir,id)?
+        reach(db,call.agent,t,false)?
+        let mirror = store_of(db,dir,t)?
+        defer ftll.store.close(move mirror)
+        return read(mirror,t,call.args)?
+    }
+    operate(call.agent)?
+    if receipt(db,call)? is .Some(saved) { return saved.clone() }
+    if action == "send" || action == "steer" {
+        return keep(db,call,send(db,dir,call,id,action == "steer")?)?
+    }
+    if action == "launch" || action == "delegate" {
+        let child = launch(db,dir,call)?
+        if action == "launch" { return keep(db,call,ftll.protocol.ToolResult.json(LaunchResult { launched: child }))? }
+        let done = wait(db,dir,call,child.thread) catch { ftll.construct.Rejected { message, .. } => ftll.protocol.ToolResult.error(message), _ => ? }
+        if done.error == .Some(true) { return keep(db,call,done)? }
+        let merged = db.optional("SELECT json_set(?1,'$.launched',json(?2))", [.Text(done.text.clone()),.Text(std.json.encode(child))])? ?? done.text.clone()
+        return keep(db,call,rendered(merged)?)?
+    }
+    let t = lookup(db,dir,id)?
+    reach(db,call.agent,t,true)?
+    if action == "interrupt" {
+        let mirror = store_of(db,dir,t)?
+        defer ftll.store.close(move mirror)
+        let run = stop(mirror,call,id)?
+        let result = StopResult { thread: id, status: if run.is_some() { "stopped" } else { "nothing was running" }, run }
+        return keep(db,call,ftll.protocol.ToolResult.json(result))?
+    }
+    if action == "settle" || action == "organize" {
+        let shelf: ftll.protocol.Shelf = if action == "settle" { .Settled } else {
+            std.json.decode<ftll.protocol.Shelf>(call.args.encode()) catch { _ => fail invalid("Invalid shelf.") }
+        }
+        let json = Router.command("${call.request}/shelve", .Core(.ThreadShelve { thread: t.id.clone(), shelf }))?
+        return keep(db,call,rendered(json)?)?
+    }
+    fail invalid("Unknown thread action $action.")
+}

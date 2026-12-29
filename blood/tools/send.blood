@@ -1,0 +1,181 @@
+namespace ftll.tools
+
+@derive(std.Json)
+priv struct Send {
+    text: str
+    mode: str = "auto"
+    fresh_context: bool = false
+}
+
+@derive(std.Json)
+priv struct Sent {
+    thread: str
+    machine: str
+    run: Option<str>
+    queued: Option<str>
+    hop: i64
+    status: str
+}
+
+priv fn operate(agent: Agent) fails { ftll.construct.Rejected } {
+    if agent is .Outside { link: .Device { scopes, .. }, .. } && !scopes.contains("operate") {
+        fail refused("This device needs the operate scope.")
+    }
+}
+
+priv fn started(db: ftll.store.Db, call: Call, id: str, machine: str, depth: i64, step: str, behind: str, text: str, steer: bool) -> Sent
+    needs { Router, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let request = "${call.request}/$step"
+    let cmd = ftll.protocol.CoreCommand.MessageSend { thread: ftll.protocol.ThreadId { value: id.clone() }, text: text.clone(), delivery: if steer { .Steer } else { .Queue } }
+    let response = Router.command(request, .Core(move cmd))?
+    let reply = std.json.decode<ftll.protocol.CoreReply>(response) catch { _ => fail invalid("Invalid message reply.") }
+    let sent = Sent { thread: id.clone(), machine: machine.clone(), run: .None, queued: .None, hop: depth, status: "running" }
+    let pending: ftll.store.Value = .Null
+    match reply {
+        .MessageSent { run, .. } => sent.run = .Some(run.value.clone())
+        .MessageQueued { id: q } => {
+            sent.queued = .Some(q.value.clone())
+            sent.status = "queued behind its current turn"
+            pending = .Text("queued:${q.value}|$behind")
+        }
+        .Queued { .. } => {
+            sent.status = "queued: $machine is offline, and gets the message when it is back"
+            pending = .Text(request)
+        }
+        _ => fail invalid("Unexpected message response.")
+    }
+    let run_id: ftll.store.Value = match sent.run { .Some(r) => .Text(r.clone()), .None => .Null }
+    let schema: ftll.store.Value = if call.args.get_view("output_schema") is .Some(v) && !v.is_null() { .Text(v.encode()) } else { .Null }
+    let _ = db.execute("INSERT OR REPLACE INTO agent_waits(waiter,thread,run,pending,schema,at) VALUES(?1,?2,?3,?4,?5,?6)", [.Text(agent_key(call.agent)),.Text(id.clone()),run_id,pending,schema,.Integer(call.now)])?
+    sent
+}
+
+priv fn stop(mirror: ftll.store.Db, call: Call, id: str) -> Option<str> needs { ftll.store.Sqlite, Router } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Some(run) = mirror.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid DESC LIMIT 1", [.Text(id.clone())])? else { return .None }
+    let _ = Router.command("${call.request}/interrupt", .Core(.RunInterrupt { thread: ftll.protocol.ThreadId { value: id.clone() }, run: ftll.protocol.RunId { value: run.clone() } }))?
+    .Some(run)
+}
+
+priv fn send(db: ftll.store.Db, dir: str, call: Call, id: str, steer: bool) -> ftll.protocol.ToolResult
+    needs { ftll.store.Sqlite, std.sys.Random, Router, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    operate(call.agent)?
+    let input = std.json.decode<Send>(call.args.encode()) catch { _ => fail invalid("A message needs text.") }
+    if input.text.trim().is_empty() || input.text.len() > 32768 { fail invalid("Give 1 to 32768 bytes of text.") }
+    if agent_key(call.agent) == id { fail refused("That is your own thread. Send to another thread, or just carry on.") }
+    let depth = hop(db, dir, call.agent)?
+    if id.starts_with("agent:") { return mail(db, call, id, input.text, depth)? }
+    let invasive = match input.mode {
+        "steer" | "restart" => true
+        "queue" | "auto" => steer
+        _ => fail invalid("Unknown send mode.")
+    }
+    let t = lookup(db, dir, id)?
+    reach(db, call.agent, t, invasive || input.fresh_context)?
+    let mirror = store_of(db, dir, t)?
+    defer ftll.store.close(move mirror)
+    let behind = mirror.last_run(id)? ?? ""
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    charge(db, agent_key(call.agent), id, call.now)?
+    db.commit()?
+    if input.fresh_context { let _ = Router.command("${call.request}/clear", .Core(.ThreadClear { thread: t.id.clone() }))? }
+    if input.mode == "restart" && stop(mirror,call,id)? is .Some(run) {
+        let end = std.sys.Clock.now()+15000000000
+        while std.sys.Clock.now() < end && mirror.integer("SELECT count(*) FROM runs WHERE id=?1 AND status='running'", [.Text(run.clone())])? != 0 {
+            std.sys.Clock.sleep(std.time.millis(100))
+        }
+    }
+    let text = "${attribution(call.agent,depth)}${input.text}${instruction(call.args)}"
+    ftll.protocol.ToolResult.json(started(db,call,id,machine_of(t)?,depth,"send",behind,text,invasive)?)
+}
+
+@derive(std.Json)
+priv struct Launch {
+    project: Option<ftll.protocol.ProjectId> = .None
+    machine: Option<ftll.protocol.MachineId> = .None
+    title: Option<str> = .None
+    model: Option<str> = .None
+    runtime_mode: Option<ftll.protocol.RuntimeMode> = .None
+    worktree: bool = false
+    base: Option<str> = .None
+    brief: str
+}
+
+@derive(std.Json)
+priv struct Launched { thread: str, machine: str, @std.Json(omit_empty) run: Option<str>, status: str }
+
+@derive(std.Json)
+priv struct LaunchResult { launched: Launched, next: str = "Call this tool with action `wait` and this thread to get its answer." }
+
+priv fn rank(mode: ftll.protocol.RuntimeMode) -> u64 {
+    match mode { .ApprovalRequired => 0, .AutoAcceptEdits => 1, .Auto => 2, .FullAccess => 3 }
+}
+
+priv fn placement(db: ftll.store.Db, dir: str, project: str, wanted: Option<ftll.protocol.MachineId>, call: Call) -> str
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if db.optional("SELECT machine FROM tool_launches WHERE request=?1", [.Text(call.request.clone())])? is .Some(id) { return id.clone() }
+    let values = ftll.construct.settings(db)?
+    let best: Option<str> = .None
+    let cost = std.u64.MAX
+    for m in ftll.construct.machines(db)? {
+        if wanted is .Some(id) && id != m.id { continue }
+        if m.status != .Online { continue }
+        let roles = ftll.protocol.fleet.roles(values, m.id)
+        let load = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if !roles.threads || roles.cordon == .Some(true) || roles.full(load.running_threads) { continue }
+        if load.running_threads.to_u64() >= cost { continue }
+        let log = m.log.value
+        if db.optional("SELECT machine FROM mirrors WHERE log=?1", [.Text(log.clone())])? != .Some(m.id.value.clone()) { continue }
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, log)?, log, false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(project)?.is_none() { continue }
+        best = .Some(m.id.value.clone())
+        cost = load.running_threads.to_u64()
+    }
+    let .Some(chosen) = best else { fail invalid("No online machine holding this project has a thread slot.") }
+    let _ = db.execute("INSERT OR IGNORE INTO tool_launches(request,machine,at) VALUES(?1,?2,?3)", [.Text(call.request.clone()),.Text(chosen.clone()),.Integer(call.now)])?
+    let .Some(id) = db.optional("SELECT machine FROM tool_launches WHERE request=?1", [.Text(call.request.clone())])? else { fail .Invalid }
+    id
+}
+
+priv fn launch(db: ftll.store.Db, dir: str, call: Call) -> Launched
+    needs { Router, ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    operate(call.agent)?
+    let input = std.json.decode<Launch>(call.args.encode()) catch { _ => fail invalid("A launch needs a brief.") }
+    if input.brief.trim().is_empty() || input.brief.len() > 32768 { fail invalid("Give 1 to 32768 bytes of brief.") }
+    let pin: Option<ftll.protocol.credential.Pin> = .None
+    if call.agent is .Thread(caller) {
+        if input.project is .Some(p) && p != caller.project { fail refused("You can only launch threads in your own project (${caller.project.value}), not ${p.value}.") }
+        input.project = .Some(caller.project.clone())
+        if input.runtime_mode is .Some(mode) && rank(mode) > rank(caller.runtime_mode) {
+            fail refused("A thread you launch may not do more without asking than you may: pick your own runtime mode or a stricter one.")
+        }
+        if input.runtime_mode.is_none() { input.runtime_mode = .Some(caller.runtime_mode) }
+        if caller.login is .Some(login) { pin = login.pin.clone() }
+        if pin.is_some() && input.model.is_some() && input.model != caller.model { fail refused("A child of a pinned thread must use its parent's model and login.") }
+        if input.model.is_none() { input.model = caller.model.clone() }
+    }
+    let .Some(project) = input.project else { fail invalid("Name the `project` to launch in (the project tool's `list` has them).") }
+    let depth = hop(db,dir,call.agent)?
+    let machine = placement(db,dir,project.value,input.machine,call)?
+    let title: Option<str> = if input.title is .Some(s) && !s.trim().is_empty() { .Some(clip(s,120,"")) } else { .None }
+    let workspace: ftll.protocol.WorkspaceChoice = if input.worktree { .NewWorktree { base: input.base.clone() } } else { .Local }
+    let create = ftll.protocol.placement.Command.ThreadCreate { project: project.clone(), title, model: input.model.clone(), workspace, on_: .Machine { machine: ftll.protocol.MachineId { value: machine.clone() } } }
+    let json = Router.command("${call.request}/create", .Placement(move create))?
+    let .Ok(.Thread { thread: child }) = try std.json.decode<ftll.protocol.CoreReply>(json) else { fail invalid("Invalid thread creation reply.") }
+    if child.project != project || child.id.value == agent_key(call.agent) { fail refused("Invalid child thread.") }
+    if pin is .Some(login) {
+        let revision = if child.login is .Some(current) { current.revision } else { 0 }
+        let confirmed = Router.command("${call.request}/login", .Core(.ThreadLoginSet { thread: child.id.clone(), revision, selection: .Pin(login.clone()) }))?
+        let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(confirmed) else { fail refused("The machine did not confirm the child's login.") }
+    }
+    if input.runtime_mode is .Some(mode) {
+        let confirmed = Router.command("${call.request}/mode", .Core(.ThreadRuntimeModeSet { thread: child.id.clone(), mode }))?
+        let .Ok(.Accepted) = try std.json.decode<ftll.protocol.CoreReply>(confirmed) else { fail refused("The machine did not confirm the child's runtime mode.") }
+    }
+    let id = child.id.value
+    let _ = db.execute("INSERT OR IGNORE INTO tool_children(thread,parent,project,machine,request,at,hop) VALUES(?1,?2,?3,?4,?5,?6,?7)", [.Text(id.clone()),.Text(agent_key(call.agent)),.Text(project.value.clone()),.Text(machine.clone()),.Text(call.request.clone()),.Integer(call.now),.Integer(depth)])?
+    if db.integer("SELECT count(*) FROM tool_children WHERE thread=?1 AND parent=?2 AND request=?3", [.Text(id.clone()),.Text(agent_key(call.agent)),.Text(call.request.clone())])? != 1 { fail refused("Invalid child thread.") }
+    let sent = started(db,call,id,machine,depth,"brief","","${input.brief}${instruction(call.args)}",false)?
+    Launched { thread: id.clone(), machine, run: sent.run.clone(), status: sent.status.clone() }
+}

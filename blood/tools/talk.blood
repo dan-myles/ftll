@@ -1,0 +1,112 @@
+namespace ftll.tools
+
+priv fn hop(db: ftll.store.Db, dir: str, agent: Agent) -> i64 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Thread(t) = agent else { return 1 }
+    let mirror = store_of(db, dir, t)?
+    defer ftll.store.close(move mirror)
+    let messages = mirror.strings("SELECT json_extract(json,'$.body.text') FROM items WHERE thread=?1 AND json_extract(json,'$.body.type')='user_message' ORDER BY ordinal DESC LIMIT 2", [.Text(t.id.value.clone())])?
+    let current: i64 = 0
+    if messages.len() < 2 {
+        current = db.integer("SELECT coalesce(max(hop),0) FROM tool_children WHERE thread=?1", [.Text(t.id.value.clone())])?
+    }
+    if current == 0 && !messages.is_empty() {
+        let lines = messages[0].split("\n")
+        let first: u64 = if lines[0] == "<ftll-board>" { 1 } else { 0 }
+        if lines.len() > first+1 && lines[first].starts_with("[FTLL: ") {
+            let parts = lines[first+1].split(" Hop ")
+            if parts.len() > 1 { current = std.num.parse_i64(parts[1].split(" ")[0]) ?? 0 }
+        }
+    }
+    if current < 0 || current >= 8 { fail refused("FTLL stopped this: the agents in this conversation have passed work back and forth $current times, and 8 is the most. Finish with what you have, or ask the user with ask_user.") }
+    current+1
+}
+
+priv fn charge(db: ftll.store.Db, sender: str, target: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let sent = db.integer("SELECT count(*) FROM agent_messages WHERE sender=?1 AND target=?2 AND at>?3", [.Text(sender.clone()), .Text(target.clone()), .Integer(now-600000)])?
+    if sent >= 12 { fail refused("FTLL held this back: you've sent $target $sent messages in the last 10 minutes, the most it allows. Wait for an answer, or finish without one.") }
+    let _ = db.execute("INSERT INTO agent_messages(sender,target,at) VALUES(?1,?2,?3)", [.Text(sender.clone()), .Text(target.clone()), .Integer(now)])?
+    let _ = db.execute("DELETE FROM agent_messages WHERE at<?1", [.Integer(now-604800000)])?
+}
+
+priv fn clean(title: str) -> str {
+    let out = ""
+    for c in title.chars() {
+        if c == 34 || c < 32 || (c >= 127 && c < 160) { out.push(" ") } else { std.text.push_char(mut out,c) }
+    }
+    clip(std.text.join(std.text.split_whitespace(out)," "),80,"…")
+}
+
+priv fn attribution(agent: Agent, depth: i64) -> str {
+    let address = agent_key(agent)
+    let who = match agent {
+        .Thread(t) => "the agent in thread \"${clean(t.title)}\" ($address)"
+        .Outside { name, .. } => "the agent ${clean(name)}"
+    }
+    "[FTLL: $who sent this, not the user.]\n[To answer, use the thread tool: action send, thread $address. Hop $depth of 8.]\n\n"
+}
+
+@derive(std.Json)
+priv struct Posted { to: str, seq: i64, status: str }
+
+priv fn mail(db: ftll.store.Db, call: Call, address: str, text: str, depth: i64) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Thread(t) = call.agent else { fail refused("Agents outside FTLL message each other outside FTLL; send to a thread instead.") }
+    let name = address[6..address.len()].clone()
+    let id = t.id.value
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let allowed = db.integer("SELECT EXISTS(SELECT 1 FROM agent_messages WHERE sender=?1 AND target=?2 AND at>?3 UNION ALL SELECT 1 FROM tool_children WHERE parent=?1 AND thread=?2)", [.Text(address.clone()), .Text(id.clone()), .Integer(call.now-604800000)])?
+    if allowed == 0 { fail refused("There is no $address you can answer: an agent outside FTLL gets messages only from the threads it messaged or launched.") }
+    let added = db.execute("INSERT OR IGNORE INTO agent_mail(agent,request,sender,title,text,hop,at) VALUES(?1,?2,?3,?4,?5,?6,?7)", [.Text(name.clone()), .Text(call.request.clone()), .Text(id.clone()), .Text(t.title.clone()), .Text(text.clone()), .Integer(depth), .Integer(call.now)])?
+    if added == 1 { charge(db, id, address, call.now)? }
+    let _ = db.execute("DELETE FROM agent_mail WHERE agent=?1 AND (at<?2 OR seq<=(SELECT seq FROM agent_mail WHERE agent=?1 ORDER BY seq DESC LIMIT 1 OFFSET 1000))", [.Text(name.clone()), .Integer(call.now-604800000)])?
+    let seq = db.integer("SELECT seq FROM agent_mail WHERE request=?1 AND sender=?2 AND agent=?3", [.Text(call.request.clone()), .Text(id.clone()), .Text(name)])?
+    db.commit()?
+    ftll.protocol.ToolResult.json(Posted { to: address.clone(), seq, status: "in its mailbox; it reads it with its inbox tool" })
+}
+
+@derive(std.Json)
+priv struct Mail {
+    seq: i64
+    @std.Json(rename: "from") sender: str
+    @std.Json(omit_empty) title: Option<str>
+    text: str
+    hop: i64
+    @std.Json(rename: "at") time: i64
+}
+
+@derive(std.Json)
+priv struct Inbox { messages: Vec<Mail>, next_after: Option<i64> }
+
+priv fn inbox(db: ftll.store.Db, call: Call, action: str) -> ftll.protocol.ToolResult needs { ftll.store.Sqlite, std.sys.Clock } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let .Outside { name, .. } = call.agent else { fail refused("The inbox is for agents outside FTLL.") }
+    if action != "read" && action != "wait" { fail invalid("Use read or wait.") }
+    let limit = count(call.args, "limit", 50, 50)
+    let seconds = count(call.args,"timeout_secs",300,900)
+    let end = std.sys.Clock.now()+seconds*1000000000
+    loop {
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        if receipt(db,call)? is .Some(saved) { db.commit()?; return saved.clone() }
+        let cursor = db.integer("SELECT coalesce(max(seq),0) FROM agent_read WHERE agent=?1", [.Text(name.clone())])?
+        let after = (call.args.get("after") ?? .Null).as_i64() ?? cursor
+        let messages: Vec<Mail> = []
+        let next: Option<i64> = .None
+        for row in db.query("SELECT seq,sender,title,text,hop,at FROM agent_mail WHERE agent=?1 AND seq>?2 ORDER BY seq LIMIT ?3", [.Text(name.clone()),.Integer(after),.Integer(limit.to_i64())])? {
+            let seq = row[0].integer()?
+            messages.push(Mail { seq, sender: row[1].text()?, title: if row[2] is .Text(title) { .Some(title.clone()) } else { .None }, text: row[3].text()?, hop: row[4].integer()?, time: row[5].integer()? })
+            next = .Some(seq)
+        }
+        if next is .Some(seq) {
+            let _ = db.execute("INSERT INTO agent_read(agent,seq) VALUES(?1,?2) ON CONFLICT(agent) DO UPDATE SET seq=max(seq,excluded.seq)", [.Text(name.clone()), .Integer(seq)])?
+        } else if action == "wait" {
+            db.commit()?
+            if std.sys.Clock.now() >= end { return rendered("{\"messages\":[],\"note\":\"Nothing came in $seconds s. Call wait again to keep waiting.\"}")? }
+            std.sys.Clock.sleep(std.time.millis(250))
+            continue
+        }
+        let result = ftll.protocol.ToolResult.json(Inbox { messages, next_after: next })
+        let _ = db.execute("INSERT INTO tool_calls(request,caller,tool,result,at) VALUES(?1,?2,'inbox',?3,?4)", [.Text(call.request.clone()), .Text(agent_key(call.agent)), .Text(std.json.encode(result)), .Integer(call.now)])?
+        db.commit()?
+        return result
+    }
+}
