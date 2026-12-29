@@ -17,7 +17,7 @@ priv fn grep_open(worker: Worker, job: GrepJob) -> bool {
     std.sync.Shared.with_mutex(client.calls) { mut state => state.searches.contains(job.key()) }
 }
 
-priv fn grep_search(worker: Worker, job: GrepJob) needs { std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+priv fn grep_search(worker: Worker, job: GrepJob) needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
     let kind: ftll.files.Pattern = if job.query.regex == .Some(true) { .Regex } else { .Literal }
     let matcher = ftll.files.compile(job.query.pattern,kind,job.query.case_sensitive == .Some(true)) catch {
         _ => fail ftll.protocol.RpcError.bad_request("Invalid search pattern")
@@ -25,13 +25,15 @@ priv fn grep_search(worker: Worker, job: GrepJob) needs { std.sys.Fs, std.os.Lib
     let path = job.root.canonical()?
     let root = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot open the search folder") }
     defer root.close_quiet()
-    let index = ftll.files.index(root) catch { _ => fail ftll.protocol.RpcError.internal("Cannot index the search folder") }
+    let handle = search_index(worker,path,root)?
+    defer std.sync.Shared.release(move handle)
     if !grep_open(worker,job) { return }
     if worker.sender.send(.SearchFrame(job.clone(),answer(job.rpc,.Core(.Subscribed)))).is_err() { return }
     let sub = Subscription { id: job.id.clone(), topic: .Shell, max_frame: job.limit }
     let cursor = ftll.files.Cursor.new()
     while grep_open(worker,job) {
-        let .Some(batch) = cursor.poll(root,index,matcher) else { break }
+        let batch = std.sync.Shared.with(handle) { index => cursor.poll(root,index,matcher) }
+        let .Some(batch) = batch else { break }
         let done = batch.done.is_some()
         if !done && batch.files.is_empty() { continue }
         let notice = notification(sub,.Plain(.Grep { value: move batch })) catch {

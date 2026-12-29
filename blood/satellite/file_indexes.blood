@@ -1,0 +1,181 @@
+namespace ftll.satellite
+
+// The table lock protects only the eight LRU entries. Each folder builds
+// under its own lock. Readers keep an immutable snapshot for their entire
+// query, including when a content search spans many batches.
+priv linear struct FolderIndex {
+    monitors: Vec<ftll.files.Monitor>
+    snapshots: Vec<std.sync.Shared<ftll.files.Index>>
+    verify: u64 = 0
+}
+
+priv linear struct FolderEntry {
+    identity: str
+    used: u64
+    index: std.sync.Shared<std.sync.Mutex<FolderIndex>>
+}
+
+priv linear struct HeldEditor {
+    scope: ftll.protocol.FilesScope
+    lease: ftll.files.EditorLease
+}
+
+priv linear struct FileCache {
+    folders: Vec<FolderEntry>
+    editors: Vec<HeldEditor>
+}
+
+priv fn file_cache() -> std.sync.Shared<std.sync.Mutex<FileCache>> {
+    std.sync.Shared.new_mutex(FileCache { folders: Vec.new_linear<FolderEntry>(), editors: Vec.new_linear<HeldEditor>() })
+}
+
+priv fn release_folder(move handle: std.sync.Shared<std.sync.Mutex<FolderIndex>>) needs { std.sys.Fs } {
+    std.sync.Shared.release_mutex_with(move handle) { move entry =>
+        let FolderIndex { monitors, snapshots, .. } = move entry
+        Vec.drain_with(move monitors) { move watcher => ftll.files.Monitor.close(move watcher) }
+        Vec.drain_with(move snapshots) { move index => std.sync.Shared.release(move index) }
+    }
+}
+
+priv fn close_editor(move held: HeldEditor) needs { std.sys.Fs, std.os.Libc } {
+    let HeldEditor { lease, .. } = move held
+    lease.close()
+}
+
+priv fn close_folder(move entry: FolderEntry) needs { std.sys.Fs } {
+    let FolderEntry { index, .. } = move entry
+    release_folder(move index)
+}
+
+priv fn close_file_cache(move table: std.sync.Shared<std.sync.Mutex<FileCache>>) needs { std.sys.Fs, std.os.Libc } {
+    std.sync.Shared.release_mutex_with(move table) { move cache =>
+        let FileCache { folders, editors } = move cache
+        Vec.drain_with(move folders) { move entry => close_folder(move entry) }
+        Vec.drain_with(move editors) { move editor => close_editor(move editor) }
+    }
+}
+
+priv fn take_folder(mut cache: FileCache, identity: str, now: u64) -> std.sync.Shared<std.sync.Mutex<FolderIndex>>
+    needs { std.sys.Fs } fails { ftll.protocol.RpcError } {
+    let i = cache.folders.len_linear()
+    let oldest: u64 = 0
+    while i > 0 {
+        i -= 1
+        if cache.folders.view_linear()[i].used + 900000000000 <= now {
+            let stale = cache.folders.swap_remove(i) catch { _ => fail ftll.protocol.RpcError.internal("Cannot expire file index") }
+            close_folder(move stale)
+        }
+    }
+    for slot in 0..cache.folders.len_linear() {
+        if cache.folders.view_linear()[slot].identity == identity {
+            let entry = cache.folders.swap_remove(slot) catch { _ => fail ftll.protocol.RpcError.internal("Cannot access file index") }
+            entry.used = now
+            let handle = entry.index.share()
+            cache.folders.push_linear(move entry)
+            return move handle
+        }
+        if cache.folders.view_linear()[slot].used < cache.folders.view_linear()[oldest].used { oldest = slot }
+    }
+    if cache.folders.len_linear() >= 8 {
+        let stale = cache.folders.swap_remove(oldest) catch { _ => fail ftll.protocol.RpcError.internal("Cannot evict file index") }
+        close_folder(move stale)
+    }
+    let handle = std.sync.Shared.new_mutex(FolderIndex { monitors: Vec.new_linear<ftll.files.Monitor>(), snapshots: Vec.new_linear<std.sync.Shared<ftll.files.Index>>() })
+    cache.folders.push_linear(FolderEntry { identity: identity.clone(), used: now, index: handle.share() })
+    move handle
+}
+
+priv fn snapshot_for(mut entry: FolderIndex, path: str, root: std.os.DirFd, now: u64)
+    -> std.sync.Shared<ftll.files.Index> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let old: Option<std.sync.Shared<ftll.files.Index>> = try entry.snapshots.pop_linear()
+    let snapshot: Option<ftll.files.Index> = .None
+    match move old {
+        .None => {}
+        .Some(previous) => {
+            match std.sync.Shared.try_unwrap(move previous) {
+                .Ok(index) => snapshot = .Some(move index)
+                .Err(busy) => {
+                    entry.snapshots.push_linear(busy.share())
+                    return move busy
+                }
+            }
+        }
+    }
+    let watching: Option<ftll.files.Monitor> = if entry.monitors.is_empty_linear() {
+        try ftll.files.monitor(path)
+    } else { try entry.monitors.pop_linear() }
+    match move watching {
+        .Some(monitor) => {
+            let next = std.mem.replace(mut snapshot,.None)
+            if next is .Some(saved) {
+                let refreshed: Option<bool> = try ftll.files.refresh(mut monitor,root,mut saved,0,now >= entry.verify)
+                if refreshed.is_some() { snapshot = .Some(move saved) }
+            }
+            entry.monitors.push_linear(move monitor)
+        }
+        .None => if now >= entry.verify { snapshot = .None }
+    }
+    if now >= entry.verify { entry.verify = now+2000000000 }
+    let fresh = snapshot ?? (ftll.files.index(root) catch { _ => fail ftll.protocol.RpcError.internal("Cannot index the search folder") })
+    let result = std.sync.Shared.new(move fresh)
+    entry.snapshots.push_linear(result.share())
+    move result
+}
+
+priv fn search_index(worker: Worker, path: str, root: std.os.DirFd) -> std.sync.Shared<ftll.files.Index>
+    needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let .Some(cache) = worker.files else { fail ftll.protocol.RpcError.internal("File search is unavailable") }
+    cached_index(cache,path,root)?
+}
+
+priv fn cached_index(cache: view std.sync.Shared<std.sync.Mutex<FileCache>>, path: str, root: std.os.DirFd)
+    -> std.sync.Shared<ftll.files.Index> needs { std.sys.Fs, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let stat = root.fstatat(".",0) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot read the search folder") }
+    let identity = "${std.sys.stat_dev(stat)}/${std.sys.stat_ino(stat)}/$path"
+    let now = std.sys.Clock.now()
+    let handle = std.sync.Shared.with_mutex(cache) { mut table => take_folder(mut table,identity,now)? }
+    defer release_folder(move handle)
+    std.sync.Shared.with_mutex(handle) { mut entry => snapshot_for(mut entry,path,root,now)? }
+}
+
+priv fn find_files(worker: Worker, location: FileRoot, command: ftll.protocol.FilesCommand, composer: bool)
+    -> Prepared needs { std.sys.Clock, std.sys.Fs, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let .Find { query,limit,.. } = command else { fail ftll.protocol.RpcError.bad_request("Expected a file search") }
+    let path = location.canonical()?
+    let root = std.os.DirFd.open_dir_nofollow(path) catch { _ => fail ftll.protocol.RpcError.bad_request("Cannot open the search folder") }
+    defer root.close_quiet()
+    let handle = search_index(worker,path,root)?
+    defer std.sync.Shared.release(move handle)
+    let result = std.sync.Shared.with(handle) { index => try ftll.files.matches(index,query,limit) }
+    let .Ok(reply) = result else { fail ftll.protocol.RpcError.bad_request("Cannot search for this name") }
+    if composer && reply is .Found { matches,.. } { return .Files(.Core(.Files { files: matches.clone() })) }
+    .Files(.Workspace(move reply))
+}
+
+priv fn close_thread_editors(worker: Worker, thread: ftll.protocol.ThreadId) needs { std.sys.Fs, std.os.Libc } {
+    let .Some(cache) = worker.files else { return }
+    let closed = std.sync.Shared.with_mutex(cache) { mut table =>
+        let stale = Vec.new_linear<HeldEditor>()
+        let i = table.editors.len_linear()
+        while i > 0 {
+            i -= 1
+            if table.editors.view_linear()[i].scope != .Thread(thread.clone()) { continue }
+            if (try table.editors.swap_remove(i)) is .Ok(handle) { stale.push_linear(move handle) }
+        }
+        move stale
+    }
+    Vec.drain_with(move closed) { move editor => close_editor(move editor) }
+}
+
+priv fn retain_editor(worker: Worker, scope: ftll.protocol.FilesScope, mut leases: Vec<ftll.files.EditorLease>)
+    needs { std.sys.Fs, std.os.Libc } {
+    let .Some(cache) = worker.files else { return }
+    let evicted: Option<HeldEditor> = std.sync.Shared.with_mutex(cache) { mut table =>
+        let .Ok(lease) = try leases.pop_linear() else { return .None }
+        table.editors.push_linear(HeldEditor { scope: scope.clone(), lease: move lease })
+        if table.editors.len_linear() <= 256 { return .None }
+        let previous: Option<HeldEditor> = try table.editors.swap_remove(0)
+        move previous
+    }
+    match move evicted { .Some(previous) => close_editor(move previous), .None => {} }
+}

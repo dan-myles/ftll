@@ -31,3 +31,32 @@ test "a thread file save checks its base and a replaced workspace never redirect
         assert std.sys.Fs.read_text("$dir/file")? == "outside"
     }
 }
+
+test "A replacement checkout gets a new index while old searches finish on their pinned snapshot" {
+    provide { std.sys.Host, std.os.Libc } {
+        let tmp = std.r#test.TempDir.new()?
+        defer tmp.close_quiet()
+        let parent = std.sys.Fs.resolve(tmp.path())?
+        let path = "$parent/tree"
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.write_text("$path/before","a")?
+        let table = file_cache()
+        defer close_file_cache(move table)
+        let first = std.os.DirFd.open_dir_nofollow(path)?
+        defer first.close_quiet()
+        let old = cached_index(table,path,first)?
+        defer std.sync.Shared.release(move old)
+        std.sys.Fs.rename(path,"$parent/old")?
+        std.sys.Fs.make_dir_all(path)?
+        std.sys.write_text("$path/after","b")?
+        let second = std.os.DirFd.open_dir_nofollow(path)?
+        defer second.close_quiet()
+        let fresh = cached_index(table,path,second)?
+        defer std.sync.Shared.release(move fresh)
+        assert (std.sync.Shared.with(old) { index => index.paths.contains("before") && !index.paths.contains("after") })
+        assert (std.sync.Shared.with(fresh) { index => index.paths.contains("after") && !index.paths.contains("before") })
+        let again = cached_index(table,path,second)?
+        defer std.sync.Shared.release(move again)
+        assert again.strong_count() == 3
+    }
+}

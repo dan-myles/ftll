@@ -318,6 +318,10 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
                 }
             }
         }
-        while (try run.retired.pop()) is .Ok(thread) { let _ = shells.errors.remove(thread); retire_shells(shells,thread) }
+        while (try run.retired.pop()) is .Ok(thread) {
+            let _ = shells.errors.remove(thread)
+            retire_shells(shells,thread)
+            if queue.try_send(.CloseEditors(thread.clone())).is_err() { run.retired.push(thread.clone()); break }
+        }
     }
 }

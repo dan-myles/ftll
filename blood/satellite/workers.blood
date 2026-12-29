@@ -16,6 +16,7 @@ priv struct DeliveryJob {
 
 priv enum Work {
     RetireFiles(MoveFiles)
+    CloseEditors(ftll.protocol.ThreadId)
     RetireSession(ftll.backend.SessionId)
     SetTitle(TitleWrite)
     Search(GrepJob)
@@ -91,7 +92,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Captured(job.clone(),move tree))
         }
         .RestorePilot(guard) => .Some(.RestoredPilot(guard.clone(),restore_pilot(data,guard)))
-        .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
+        .CloseEditors(_) | .RetireFiles(_) | .PullProjects | .Pilot(_) | .Search(_) | .LookScenes(_) | .InstallTools | .Reload | .Stage(_) | .Blob(_,_,_) | .ReportAccounts => .None
         .ProbeBackend => {
             let version: Option<str> = try ftll.backend.Backend.version()
             let error: Option<str> = if version.is_some() { .None } else { .Some("The agent did not report its version") }
@@ -157,6 +158,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
 }
 
 priv linear struct Worker {
+    files: Option<std.sync.Shared<std.sync.Mutex<FileCache>>> = .None
     rpc: Option<ConstructRpc> = .None
     backend: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = .None
     equipment: std.sync.Shared<std.sync.Mutex<Equipment>>
@@ -167,8 +169,9 @@ priv linear struct Worker {
     limit: Option<ftll.protocol.RuntimeMode>
 }
 
-priv fn dispose_worker(move worker: Worker) {
-    let Worker { receiver, sender, equipment, backend, rpc, .. } = move worker
+priv fn dispose_worker(move worker: Worker) needs { std.sys.Fs, std.os.Libc } {
+    let Worker { receiver, sender, equipment, backend, rpc, files, .. } = move worker
+    match move files { .Some(cache) => close_file_cache(move cache), .None => {} }
     match move rpc { .Some(client) => ConstructRpc.release(move client), .None => {} }
     release_backend(move backend)
     std.sync.Shared.release_mutex(move equipment)
@@ -189,6 +192,22 @@ priv fn work_loop(worker: Worker)
             let (result,restored) = pilot_worker(worker,task)
             if worker.sender.send(.Done(.Piloted(task.clone(),move result,restored))).is_err() { return }
             continue
+        }
+        if job is .CloseEditors(thread) {
+            close_thread_editors(worker,thread)
+            continue
+        }
+        if job is .Prepare(request,.Search(root,command)) {
+            let value = try find_files(worker,root,command,true)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move value))).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.Files(root,command)) {
+            if command is .Find { .. } {
+                let value = try find_files(worker,root,command,false)
+                if worker.sender.send(.Done(.Prepared(request.clone(),move value))).is_err() { return }
+                continue
+            }
         }
         if job is .Search(search) {
             if grep_open(worker,search) {
@@ -336,6 +355,7 @@ priv fn work_loop(worker: Worker)
         }
         if job is .Deliver(send) && worker.rpc is .Some(rpc) { hub_context(rpc,send) }
         if perform(mut leases,worker.data,job,worker.limit) is .Some(done) {
+            if job is .Prepare(_,.Files(_,.Open { scope,.. })) && !leases.is_empty_linear() { retain_editor(worker,scope,mut leases) }
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }
     }
@@ -368,11 +388,13 @@ priv fn start_workers(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.o
         queue.close()
         Vec.drain_with(move workers) { move thread => std.sys.Thread.join(move thread) }
     }
+    let files = file_cache()
+    defer close_file_cache(move files)
     let source = queue.with_receiver { r => r.share() }
     defer std.sync.Receiver.release(move source)
     for _ in 0..count {
         let handle: Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>> = match backend { .Some(state) => .Some(state.share()), .None => .None }
-        let worker = Worker { rpc: .Some(listener.rpc()), backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: listener.jobs.sink(), limit }
+        let worker = Worker { files: .Some(files.share()), rpc: .Some(listener.rpc()), backend: move handle, equipment: equipment.share(), data: data.clone(), env: std.sys.Env.snapshot(), receiver: source.share(), sender: listener.jobs.sink(), limit }
         match std.sys.Thread.spawn(move worker,{ move input => start_session_worker(move input) }) {
             .Ok(thread) => workers.push_linear(move thread)
             .Err(e) => { dispose_worker(move e.arg); fail e.error }
