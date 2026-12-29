@@ -12,6 +12,7 @@ pub struct MachineCall {
 
 pub fn MachineCall.authorize(call: MachineCall) fails { ftll.protocol.RpcError } {
     if call.peer == .Commander { return }
+    if login_step(call.command) { fail ftll.protocol.RpcError { code: .Forbidden, message: "Only the construct can complete a managed sign-in" } }
     match call.command {
         .Config(.Apply { .. }) | .Transfer(_) | .Repos(_) | .Build(_) | .Device(_) | .Credentials(_) |
         .Update(.Apply { .. }) | .Update(.Release { .. }) | .Update(.Opencode { .. }) =>
@@ -38,5 +39,5 @@ pub fn prepare_machine(call: MachineCall) -> MachineResult needs { MachineServic
 
 // These commands carry private values or report changing host state.
 priv fn live_reply(command: ftll.protocol.Command) -> bool {
-    command is .Credentials(_) || command is .Build(_) || command is .Device(_)
+    login_step(command) || command is .Credentials(_) || command is .Build(_) || command is .Device(_)
 }

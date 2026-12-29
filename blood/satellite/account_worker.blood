@@ -1,0 +1,63 @@
+namespace ftll.satellite
+
+// Backend reads and the network wait run outside the equipment lock. The
+// acknowledgement rechecks the version against the latest desired snapshot.
+priv fn report_accounts(worker: Worker) needs { ftll.backend.Backend, std.sys.Clock } {
+    let .Some(rpc) = worker.rpc else { return }
+    let accounts = std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.clone() }
+    if accounts.copies.is_empty() { return }
+    let .Ok(reports) = try accounts.scan() else { return }
+    for report in reports {
+        if worker.receiver.is_closed() { return }
+        let .Ok(reply) = try rpc.call(.Credential(report.clone()),30000) else { return }
+        std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.acknowledge(report,reply) }
+    }
+}
+
+priv fn send_captured(worker: Worker, attempt: str) -> bool needs { ftll.backend.Backend, std.sys.Clock } {
+    let .Some(rpc) = worker.rpc else { return false }
+    let accounts = std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.clone() }
+    let .Ok(reports) = try accounts.capture(attempt) else { return false }
+    for report in reports {
+        if worker.receiver.is_closed() { return false }
+        if !((try rpc.call(.Credential(report.clone()),30000)) is .Ok(.Account(.Kept { .. }))) { return false }
+    }
+    std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.captured(attempt) }
+    true
+}
+
+priv fn finish_login(worker: Worker, call: MachineCall) -> Prepared
+    needs { ftll.backend.Backend, std.sys.Clock } fails { ftll.protocol.RpcError } {
+    call.authorize()?
+    let .Provider(command) = call.command else { fail account_error() }
+    command.validate() catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid sign-in request") }
+    let (attempt,step) = match command {
+        .SignInWait { provider, attempt, .. } => (attempt.clone(),ftll.backend.SignInStep.Wait {
+            provider: provider.clone(), attempt: attempt.clone(), wait: std.time.millis(ftll.protocol.provider.WAIT_MS.to_i64()) })
+        .SignInCode { provider, attempt, code, .. } => (attempt.clone(),ftll.backend.SignInStep.Code {
+            provider: provider.clone(), attempt: attempt.clone(), code: code.clone() })
+        .SignInCancel { provider, attempt, .. } => (attempt.clone(),ftll.backend.SignInStep.Cancel { provider: provider.clone(), attempt: attempt.clone() })
+        _ => fail unsupported_feature("Expected a sign-in attempt")
+    }
+    let result = ftll.backend.Backend.sign_in(step) catch { _ => fail account_error() }
+    if step is .Cancel { .. } {
+        std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.captured(attempt) }
+        return .Machine(MachineResult { reply: .Core(.Accepted) })
+    }
+    let .State(state) = result else { fail account_error() }
+    let status: ftll.protocol.provider.SignInState = match state {
+        .Complete => if send_captured(worker,attempt) { .Complete } else {
+            .Failed { message: "Signed in here, but the login did not reach the construct. Import it from Accounts." }
+        }
+        .Failed { .. } => .Failed { message: "The provider could not complete sign-in" }
+        _ => state.clone()
+    }
+    .Machine(MachineResult { reply: .Provider(.SignInState { state: move status }) })
+}
+
+priv fn login_step(command: ftll.protocol.Command) -> bool {
+    match command {
+        .Provider(.SignInWait { .. }) | .Provider(.SignInCode { .. }) | .Provider(.SignInCancel { .. }) => true
+        _ => false
+    }
+}

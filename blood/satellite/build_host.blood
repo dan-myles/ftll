@@ -83,7 +83,7 @@ priv fn build_checkout(project: str, start: ftll.protocol.BuildStart, blobs: ftl
 }
 
 priv fn execute_build(worker: Worker, start: ftll.protocol.BuildStart, run: str) -> ftll.protocol.HostStatus
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
     let data = worker.data
     let project = "$data/builds/projects/${ftll.devices.project_folder(start.project)}"
     std.sys.Fs.make_dir_all(project) catch { _ => fail ftll.protocol.RpcError.internal("Cannot create build folder") }
@@ -93,17 +93,10 @@ priv fn execute_build(worker: Worker, start: ftll.protocol.BuildStart, run: str)
     let slot = build_checkout(project,start,blobs)?
     let result = ftll.protocol.HostStatus { build: start.build.clone(), running: false, log_len: 0 }
     if worker.receiver.is_closed() || (std.sys.Fs.exists("$run/stop") ?? true) { result.cancelled = true; return move result }
-    let child = ftll.devices.start_build(slot,start.build,start.spec,"$run/log") catch { _ => fail ftll.protocol.RpcError.internal("Cannot start build") }
-    defer std.sys.IoChild.abort(move child)
-    loop {
-        if worker.receiver.is_closed() || (std.sys.Fs.exists("$run/stop") ?? true) { result.cancelled = true; return move result }
-        let exit = ftll.devices.poll_build(mut child) catch { _ => fail ftll.protocol.RpcError.internal("Build timed out or failed") }
-        if exit is .Some(status) {
-            if status is .Code { code } { result.exit_code = .Some(code.to_i32()) }
-            else { result.error = .Some("Build interrupted") }
-            break
-        }
-    }
+    let outcome = if start.spec.has_secrets() { private_build(worker,start,slot,run)? } else { ordinary_build(worker,start,slot,run)? }
+    let .Some(status) = outcome else { result.cancelled = true; return move result }
+    if status is .Code { code } { result.exit_code = .Some(code.to_i32()) }
+    else { result.error = .Some("Build interrupted") }
     if !start.spec.artifacts.is_empty() { result.artifacts = collect_build(blobs,slot,start.spec.artifacts)? }
     move result
 }
@@ -111,7 +104,7 @@ priv fn execute_build(worker: Worker, start: ftll.protocol.BuildStart, run: str)
 // A run directory is a permanent claim. Only its creator can execute the command.
 // The live lock distinguishes an interrupted claim from an active worker.
 priv fn start_host_build(worker: Worker, request: ftll.protocol.RequestId, start: ftll.protocol.BuildStart)
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.protocol.RpcError } {
     let run = build_dir(worker.data,start.build)?
     start.spec.check() catch { _ => fail ftll.protocol.RpcError.bad_request("Invalid build specification") }
     let error = ftll.protocol.RpcError.internal("Cannot claim build")
@@ -124,7 +117,7 @@ priv fn start_host_build(worker: Worker, request: ftll.protocol.RequestId, start
         let _ = worker.sender.send(.Done(.Prepared(request.clone(),.Ok(.Build(move reply)))))
         return
     }
-    if start.spec.has_secrets() { fail unsupported_feature("The build needs a live secret provider") }
+    if start.spec.has_secrets() && worker.rpc.is_none() { fail unsupported_feature("The build needs a live secret provider") }
     let blobs = ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" }
     for input in [start.bundle.clone(),start.diff.clone(),start.untracked.clone()] {
         if input is .Some(id) && !blobs.has(id) { fail move_conflict("This machine lacks a build input") }

@@ -1,0 +1,30 @@
+namespace ftll.satellite
+
+priv fn private_build(worker: Worker, start: ftll.protocol.BuildStart, slot: str, run: str) -> Option<std.sys.Exit>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let error = ftll.protocol.RpcError.internal("The construct could not supply the build environment")
+    let .Some(rpc) = worker.rpc else { fail error.clone() }
+    let env = rpc.request<ftll.protocol.secret.Environment>(.Request(.BuildSecrets { build: start.build.clone() }),30000) catch { _ => fail error.clone() }
+    if worker.receiver.is_closed() || (std.sys.Fs.exists("$run/stop") ?? true) { return .None }
+    let job = ftll.devices.secret_build(slot,start.build,start.spec,env) catch { _ => fail ftll.protocol.RpcError.internal("Cannot start private build") }
+    defer job.abort()
+    loop {
+        if worker.receiver.is_closed() || (std.sys.Fs.exists("$run/stop") ?? true) { return .None }
+        let output = job.poll() catch { _ => fail ftll.protocol.RpcError.internal("Private build timed out or failed") }
+        if output is .Some(clean) {
+            ftll.link.write_private("$run/log",std.bytes.of_str(clean.text)) catch { _ => fail ftll.protocol.RpcError.internal("Cannot save the build log") }
+            return .Some(clean.exit)
+        }
+    }
+}
+
+priv fn ordinary_build(worker: Worker, start: ftll.protocol.BuildStart, slot: str, run: str) -> Option<std.sys.Exit>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.os.Libc } fails { ftll.protocol.RpcError } {
+    let child = ftll.devices.start_build(slot,start.build,start.spec,"$run/log") catch { _ => fail ftll.protocol.RpcError.internal("Cannot start build") }
+    defer std.sys.IoChild.abort(move child)
+    loop {
+        if worker.receiver.is_closed() || (std.sys.Fs.exists("$run/stop") ?? true) { return .None }
+        let exit = ftll.devices.poll_build(mut child) catch { _ => fail ftll.protocol.RpcError.internal("Build timed out or failed") }
+        if exit.is_some() { return exit }
+    }
+}

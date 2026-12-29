@@ -10,6 +10,7 @@ priv struct DeliveryJob {
 }
 
 priv enum Work {
+    ReportAccounts
     Detect
     Drain(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Preparation)
     Prepare(ftll.protocol.RequestId, Preparation)
@@ -20,6 +21,7 @@ priv enum Work {
 }
 
 priv enum Completion {
+    AccountsReported
     Detected(Vec<ftll.protocol.fleet.Label>)
     Drained(ftll.protocol.ThreadId,ftll.protocol.QueuedId,Result<Prepared,ftll.protocol.RpcError>)
     Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
@@ -31,6 +33,7 @@ priv enum Completion {
 priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
+        .ReportAccounts => .None
         .Detect => .Some(.Detected(ftll.devices.detect(data)))
         .Drain(thread,id,job) => {
             let value = try prepare_call(mut leases,data,job,limit,std.sys.Clock.wall().ns/1000000)
@@ -91,6 +94,16 @@ priv fn work_loop(worker: Worker)
     provide { SatelliteServices(move equipment) } {
     loop {
         let .Ok(job) = try worker.receiver.recv() else { return }
+        if job is .ReportAccounts {
+            report_accounts(worker)
+            if worker.sender.send(.Done(.AccountsReported)).is_err() { return }
+            continue
+        }
+        if job is .Prepare(request,.Machine(call)) && login_step(call.command) {
+            let result = try finish_login(worker,call)
+            if worker.sender.send(.Done(.Prepared(request.clone(),move result))).is_err() { return }
+            continue
+        }
         if job is .Prepare(request,.Build(_,.Start { value })) {
             start_host_build(worker,request,value) catch {
                 ftll.protocol.RpcError { code, message } => {
