@@ -38,8 +38,8 @@ typed data for transfer landing when needed.
 | src/approvals/mod.rs | approvals.blood handles policy admission, answer limits, update holds and status. answers.blood prepares, sends and commits decisions. workers.blood schedules responses. Missing question file integration. |
 | src/orchestrator/import.rs | import.blood |
 | src/server/mod.rs | handshake.blood accepts loopback clients. connection.blood decodes requests and restricts log subscriptions to the construct. |
-| src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. Missing live worker scheduling. |
-| src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. Missing reconnect and scheduling. |
+| src/server/subscriptions.rs | subscriptions.blood reads snapshots, resumes cursors and pages the log. service.blood refreshes subscriptions after commits. Large snapshots still share the SQLite owner. |
+| src/uplink.rs | uplink.blood prepares registration and load notices, checks the construct role and verifies the reply. relay.blood drives readiness, heartbeat and reconnect for loopback TCP, pinned TLS and stdio. Missing paired QUIC, device lanes and backend health. |
 | tests/it/uplink.rs | uplink_tests.blood exercises role refusal, registration and scoped log delivery over a socket pair. Missing live reconnect tests. |
 | tests/it/handshake.rs | handshake_tests.blood uses connected sockets for role and legacy refusals. server_tests.blood exercises the host over ephemeral loopback TCP and verifies shell delivery. |
 
@@ -52,7 +52,7 @@ The following files still need implementation or registration.
 
 | Rust satellite | Missing |
 | --- | --- |
-| src/lib.rs, src/server/mod.rs | Missing startup integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
+| src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for --no-opencode. Missing combined listener and uplink, backend startup and machine service integration. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
 | src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. Missing backend supervision and full reconciliation |
 | src/deferred.rs, src/hub.rs, src/handoff.rs | Deferred requests, hub and handoff |
@@ -61,7 +61,11 @@ The following files still need implementation or registration.
 | git, repos | Git actions, PR and candidate workers, locks and transfer |
 | terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
 
-Missing live interoperability checks.
+A temporary main called standalone with --no-opencode. On ephemeral TCP,
+the Rust construct accepted registration, announced the satellite in its
+fleet and forwarded project.add. Retrying returned the identical project.
+Missing live agent, approval and mid-run SIGKILL checks.
+
 needs ftll.opencode: a public State constructor taking normal and optional
 restricted clients. Blood rejects the struct literal outside the package
 because restricted_pid, syncing, dirty and ids are private.

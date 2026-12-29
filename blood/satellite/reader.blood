@@ -3,6 +3,7 @@ namespace ftll.satellite
 // Each worker owns its SQLite handle. The host only moves frames and wakes
 // when a reader publishes a result. A peer stays on one worker for ordering.
 priv enum ReadJob {
+    Heartbeat(u64)
     Done(Completion)
     Events(Vec<ftll.backend.BackendEvent>)
     Open(u64, Peer, u32)
@@ -51,6 +52,7 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
 priv fn read_job(db: ftll.store.Db, mut clients: Map<u64,Connection>, job: ReadJob)
     -> Option<ReadResult> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     match job {
+        .Heartbeat(slot) => .Some(.Frames(slot,heartbeat(machine_load(db)?,.None),false))
         .Done(_) | .Events(_) => fail .Invalid
         .Open(slot,peer,limit) => { clients.insert(slot,Connection { peer, limit }); .None }
         .Left(slot) => { let _ = clients.remove(slot); .None }

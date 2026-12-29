@@ -1,0 +1,58 @@
+namespace ftll.satellite
+
+// The standalone core can serve stored data before the optional machine
+// services are wired. Unsupported operations must fail before any mutation.
+pub layer CoreOnly: MachineServices {
+    fn prepare(call: MachineCall) -> MachineResult fails { ftll.protocol.RpcError } {
+        fail unsupported_feature("This command needs machine services")
+    }
+    fn commit(db: ftll.store.Db, call: MachineCall, result: MachineResult) fails { ftll.store.Error, ftll.protocol.RpcError } {
+        fail unsupported_feature("This command needs machine services")
+    }
+}
+
+pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Stdio,
+        std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite }
+    fails { std.sys.IoError, ftll.link.LinkError, ftll.store.Error } {
+    let software = ftll.link.software()
+    let machine = ftll.protocol.MachineId { value: config.machine.clone() }
+    let info = registration(db,machine,software)?
+    if config.listen == .Stdio { return uplink(.None,move info)? }
+    let target = construct_target(config,ftll.keychain.open(config.data_dir),.None)?
+    if target.is_some() {
+        if target is .Some(dest) && dest.route is .Iroh(_,_) { fail ftll.link.LinkError.Protocol("Paired QUIC is unavailable") }
+        return uplink(move target,move info)?
+    }
+    let .Port(port) = config.listen else { fail ftll.link.LinkError.Protocol("No construct configured") }
+    let local = welcome(machine,info.log,software)
+    let identity = ftll.link.ServerIdentity.generate()?
+    let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(port),.{})?
+    let bound = std.sys.Net.local_port(socket) catch { e => { std.sys.Net.close_quiet(move socket); fail e } }
+    let host = listen(move socket,move identity,move local)?
+    errdefer { let _ = Listener.close(move host) }
+    std.sys.Stdio.write_out(std.bytes.of_str("FTLL satellite listening on 127.0.0.1:$bound\n"))?
+    move host
+}
+
+pub fn standalone(args: [str]) -> u8
+    needs { std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+        std.sys.Stdio, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
+    let config = Config.from_args(args) catch { e => { std.sys.Stdio.eprintln(e.message); return 2 } }
+    if config.opencode.is_some() {
+        std.sys.Stdio.eprintln("OpenCode supervision is unavailable in this build. Use --no-opencode for stored data.")
+        return 2
+    }
+    let guard = lock(config.data_dir) catch { _ => { std.sys.Stdio.eprintln("Cannot lock satellite data directory"); return 1 } }
+    defer std.sys.Fs.close_quiet(move guard)
+    config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
+    let db = open_store(config.data_dir,transfer_subject()) catch { _ => { std.sys.Stdio.eprintln("Cannot open satellite store"); return 1 } }
+    defer ftll.store.close(move db)
+    let mode = managed_mode(policy_path()) catch { _ => { std.sys.Stdio.eprintln("Cannot load managed policy"); return 1 } }
+    let listener = start_role(config,db) catch { _ => { std.sys.Stdio.eprintln("Cannot start satellite link"); return 1 } }
+    defer { let _ = Listener.close(move listener) }
+    provide { WithoutAgent, CoreOnly } {
+        serve(listener,db,Orchestrator { max_mode: mode }) catch { _ => { std.sys.Stdio.eprintln("Satellite stopped"); return 1 } }
+    }
+    0
+}

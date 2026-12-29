@@ -1,0 +1,165 @@
+namespace ftll.satellite
+
+priv linear struct Relay {
+    info: ftll.protocol.machine.Registration
+    target: Option<ConstructTarget>
+    jobs: std.sync.Sink<ReadJob>
+    results: std.sync.Channel<ReadResult>
+    ready: std.sync.Sink<std.sys.Waker>
+}
+
+priv fn close_relay(move relay: Relay) {
+    let Relay { jobs, results, ready, .. } = move relay
+    jobs.close()
+    ready.close()
+    std.sync.Sink.release(move jobs)
+    std.sync.Sink.release(move ready)
+    std.sync.Channel.release(move results)
+}
+
+priv fn open_route(target: Option<ConstructTarget>) -> ftll.link.Stream
+    needs { std.sys.Net, std.sys.Dns, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError, std.sys.IoError, std.sys.DnsError, std.os.Errno } {
+    let .Some(dest) = target else { return ftll.link.Stream.stdio()? }
+    match dest.route {
+        .Local(addr) => ftll.link.Stream.take(ftll.link.connect(addr)?)?
+        .Pinned(endpoint,digest) => {
+            let pin = ftll.link.Pin.exact(digest.clone())?
+            ftll.link.Stream.take_tls(endpoint.connect()?,mut pin)?
+        }
+        .Iroh(_,_) => fail ftll.link.LinkError.Protocol("Paired QUIC is unavailable")
+    }
+}
+
+priv fn interest(need: ftll.link.Interest) -> std.sys.Interest {
+    if need.events == std.os.POLLOUT { .of(.Writable) } else { .of(.Readable) }
+}
+
+priv fn wait_link(mut poll: std.sys.Poller, read: ftll.link.Interest, write: ftll.link.Step<()>, next: u64)
+    needs { std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let until = std.num.min(read.until,next)
+    let flags = interest(read)
+    let other: Option<i32> = .None
+    if write is .Wait(w) {
+        until = std.num.min(until,w.until)
+        if w.fd == read.fd {
+            if w.events == std.os.POLLOUT { flags = flags.with(.Writable) } else { flags = flags.with(.Readable) }
+        } else {
+            std.sys.Poll.register(mut poll,w.fd,std.sys.Token { raw: 2 },interest(w))?
+            other = .Some(w.fd)
+        }
+    }
+    std.sys.Poll.register(mut poll,read.fd,std.sys.Token { raw: 1 },flags)?
+    let ready: Vec<std.sys.PollEvent> = []
+    let now = std.sys.Clock.now()
+    let _ = std.sys.Poll.wait(mut poll,mut ready,.Some(if until <= now { 0 } else { until-now }))?
+    std.sys.Poll.deregister(mut poll,read.fd)?
+    if other is .Some(fd) { std.sys.Poll.deregister(mut poll,fd)? }
+}
+
+priv fn write_reply(mut link: ftll.link.Link, stream: ftll.link.Stream, frame: ftll.link.Frame)
+    needs { std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } fails { ftll.link.LinkError } {
+    match frame {
+        .Reply(id,data) => link.answer(stream,id,data.clone(),false)?
+        .Error(id,data) => link.answer(stream,id,data.clone(),true)?
+        _ => link.write(stream,frame)?
+    }
+}
+
+priv fn relay_session(relay: Relay, mut poll: std.sys.Poller, slot: u64)
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    fails { ftll.link.LinkError, std.sys.IoError, std.sys.DnsError, std.os.Errno } {
+    let stream = open_route(relay.target)?
+    defer stream.close()
+    let hello = if relay.target is .Some(target) { target.hello(relay.info) } else { satellite_hello(relay.info,.None) }
+    let peer = stream.dial(hello)?
+    let link = ftll.link.Link.new(true,hello.max_frame,peer.max_frame)?
+    register(mut link,stream,peer,relay.info)?
+    if relay.jobs.try_send(.Open(slot,.Commander,peer.max_frame)) is .Err(_) { fail ftll.link.LinkError.Closed }
+    let next = std.sys.Clock.now()+HEARTBEAT_NS
+    loop {
+        if relay.results.is_closed() { return }
+        for _ in 0..32 {
+            let .Ok(result) = relay.results.try_recv() else { break }
+            match result {
+                .Frames(owner,frames,more) => {
+                    if owner != slot { continue }
+                    for frame in frames { write_reply(mut link,stream,frame)? }
+                    if more && relay.jobs.try_send(.Refresh(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
+                }
+                .Stop(owner) => if owner == slot { fail ftll.link.LinkError.Closed }
+                .Failed => fail ftll.link.LinkError.Closed
+                .Command(_,_,_) => fail ftll.link.LinkError.Protocol("Unexpected command result")
+            }
+        }
+        if std.sys.Clock.now() >= next {
+            if relay.jobs.try_send(.Heartbeat(slot)) is .Err(_) { fail ftll.link.LinkError.Closed }
+            next = std.sys.Clock.now()+HEARTBEAT_NS
+        }
+        let frame = link.poll_frame(stream)?
+        let write = link.flush_ready(stream)?
+        match frame {
+            .Wait(read) => if relay.results.len() == 0 { wait_link(mut poll,read,write,next)? }
+            .Ready(.Request(id,_,data)) => {
+                if relay.jobs.try_send(.Request(slot,id,data.clone())) is .Err(_) { fail ftll.link.LinkError.Closed }
+            }
+            .Ready(.Cancel(_)) => ()
+            .Ready(_) => fail ftll.link.LinkError.Protocol("Unexpected frame on construct link")
+        }
+    }
+}
+
+priv fn run_relay(move relay: Relay) -> bool
+    needs { std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl } {
+    defer close_relay(move relay)
+    let .Ok(poll) = try std.sys.Poll.open() else { return false }
+    defer { std.sys.Poll.close(mut poll) ?? () }
+    let .Ok(wake) = try poll.waker(std.sys.WAKE_TOKEN) else { return false }
+    if relay.ready.send(move wake) is .Err(e) {
+        match move e {
+            .Closed { item: w } | .Full { item: w } => std.sys.Waker.release(move w)
+        }
+        return false
+    }
+    let slot: u64 = 0
+    let delay: u64 = 250000000
+    loop {
+        slot += 1
+        let start = std.sys.Clock.now()
+        let result: Option<()> = try relay_session(relay,mut poll,slot)
+        if relay.results.is_closed() || result.is_some() { return true }
+        if relay.target.is_none() { return false }
+        if relay.jobs.send(.Left(slot)) is .Err(_) { return false }
+        if std.sys.Clock.now()-start >= HEARTBEAT_NS { delay = 250000000 }
+        let until = std.sys.Clock.now()+delay
+        let ready: Vec<std.sys.PollEvent> = []
+        loop {
+            if relay.results.is_closed() { return true }
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            if (try std.sys.Poll.wait(mut poll,mut ready,.Some(until-now))).is_err() { return false }
+        }
+        delay = std.num.min(delay*2,30000000000)
+    }
+}
+
+// With no target the construct provided stdin and stdout. Closing that link
+// stops the process. A configured route reconnects with fresh subscription ids.
+pub fn uplink(move target: Option<ConstructTarget>, move info: ftll.protocol.machine.Registration) -> Listener
+    needs { std.sys.Threads, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.os.Libc, ftll.link.OpenSsl }
+    fails { std.sys.IoError } {
+    let ready = std.sync.Channel.new<std.sys.Waker>(1)
+    defer std.sync.Channel.close_drain(move ready,{ move w => std.sys.Waker.release(move w) })
+    let jobs = std.sync.Channel.new<ReadJob>(256)
+    errdefer std.sync.Channel.release(move jobs)
+    let results = std.sync.Channel.new<ReadResult>(256)
+    let sender = results.sink()
+    errdefer std.sync.Sink.release(move sender)
+    let relay = Relay { info: move info, target: move target, jobs: jobs.sink(), results: move results, ready: ready.sink() }
+    let worker = match std.sys.Thread.spawn(move relay,{ move input => run_relay(move input) }) {
+        .Ok(handle) => move handle
+        .Err(error) => { close_relay(move error.arg); fail error.error }
+    }
+    let wake = ready.recv() catch { _ => { let _ = std.sys.Thread.join(move worker); fail std.sys.io(.Invalid,"Satellite uplink") } }
+    Listener { worker: move worker, jobs: move jobs, results: move sender, wake: move wake }
+}
