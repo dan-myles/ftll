@@ -124,6 +124,14 @@ priv fn queue_entries(db: ftll.store.Db, dir: str, now: i64) -> Vec<ftll.protoco
     entries
 }
 
+pub fn queue_count(db: ftll.store.Db, dir: str, now: i64) -> u32 needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let count: u32 = 0
+    for entry in queue_entries(db,dir,now)? {
+        if db.integer("SELECT count(*) FROM queue_answers WHERE entry=?1 AND state!='failed'",[.Text(entry.key.clone())])? == 0 { count += 1 }
+    }
+    count
+}
+
 pub fn queue_snapshot(db: ftll.store.Db, dir: str, now: i64) -> ftll.protocol.Queue needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     combined_queue(db, dir, now, [])?
 }

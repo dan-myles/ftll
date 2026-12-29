@@ -154,7 +154,7 @@ priv fn exchange_page(socket: ftll.link.HttpSocket, stream: ftll.link.Stream, li
 }
 
 priv fn page_loop(owner: LiveOwner, local: str, queue: std.sync.Channel<ftll.link.HttpSocket>) needs { Pages, std.os.Libc, std.sys.Clock, ftll.link.OpenSsl } {
-    let live = Live { calls: owner.calls.sink(), wake: owner.wake.share() }
+    let live = Live { calls: owner.calls.sink(), wake: owner.wake.share(), page: true }
     defer release_live(move live)
     loop {
         let socket = queue.recv() catch { std.sync.ChannelClosed {} => return }

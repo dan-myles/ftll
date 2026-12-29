@@ -96,8 +96,9 @@ priv fn remirror_request(mut state: Broker, db: ftll.store.Db, dir: str, caller:
 }
 
 pub fn Live.network(live: Live) -> ftll.protocol.machine.Network needs { std.sys.Clock } fails { Rejected } {
-    let .Some(slot) = live.outside else { fail service_denied() }
-    let bytes = exchange(live,.None,.Network(slot),.None,.None,[],5000)?
+    // HTTP requests authenticate in Pages.respond and have no socket session.
+    let op: LaneOp = if live.page { .PageNetwork } else if live.outside is .Some(slot) { .Network(slot) } else { fail service_denied() }
+    let bytes = exchange(live,.None,op,.None,.None,[],5000)?
     std.json.decode_bytes<ftll.protocol.machine.Network>(bytes) catch { _ => fail bad_request() }
 }
 
@@ -112,6 +113,7 @@ priv fn dispatch_machine(db: ftll.store.Db, listener: Listener, mut state: Broke
     let result: Result<Vec<u8>,Rejected> = try {
         if std.sys.Clock.now() >= deadline { fail offline() }
         match io {
+            .PageNetwork => .Ok(std.bytes.of_str(std.json.encode(network_status(listener))))
             .Network(slot) => {
                 let .Some(session) = state.sessions.get_view(slot) else { fail offline() }
                 if session.satellite { fail service_denied() }
