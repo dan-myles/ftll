@@ -16,7 +16,7 @@ Paths are relative to native/crates/ftll-ui/src. Partial entries block cutover.
 | files/scenes.rs | files_scenes.blood | Partial. files-tree, files-goto, files-search, files-code, files-edit, files-conflict, files-markdown, files-recovery. |
 | search/mod.rs, view.rs, scenes.rs | search.blood, files_scenes.blood | Partial. Debounced thread search, keyboard selection, open thread and jump to a returned item. Highlights protocol byte ranges and shows branch and pull request matches. Missing palette integration. |
 | scripts/mod.rs, view.rs, running.rs, review.rs, keys.rs, view/checkout.rs, view/picker.rs | scripts.blood, area_files.blood | Partial. Trusted script list, run, stop, refresh, clone by URL, cancel, pull, restore review by version with path selection and undo. Hosted repository and machine selection, open existing configuration in Files and confirm Git initialization. Missing terminal reveal, folder picker and remaining shortcuts. Commands need Repo service coverage. |
-| feedback/mod.rs, view.rs | feedback.blood | Partial. Search, scopes, pagination, priority, sort, workarounds, thread links, comments, tasks, cleanup, tags and merge commands. Status filters and report context. Missing board navigation and full statistics breakdown. |
+| feedback/mod.rs, view.rs | feedback.blood | Partial. Search, scopes, pagination, priority, sort, workarounds, thread links, comments, tasks, cleanup, tags and merge commands. Status filters and report context. Linked task navigation, priority, tag, model and machine totals. Live board handoff still needs verification. |
 | scripts/scenes.rs, feedback/scenes.rs | files_scenes.blood | Partial. scripts-menu, script-running, clone-dialog, clone-github, restore-confirm, feedback, feedback-issue. |
 
 

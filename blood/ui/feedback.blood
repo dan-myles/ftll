@@ -32,6 +32,7 @@ pub enum FeedbackAction {
     Status(u64, ftll.protocol.feedback.Status)
     SaveTags(u64)
     Merge(u64, u64)
+    Board(u64, u64)
     Task(u64)
     Cleanup(u64, bool)
 }
@@ -49,6 +50,21 @@ priv fn feedback_list(mut app: App, offset: u32) {
     app.files.feedback.target = .None
     app.files.feedback.issue = .None
     feedback_send(mut app, .List { query })
+}
+
+priv fn feedback_board(mut app: App, issue_id: u64, task: u64, mut cmds: ui.Cmds<Msg>) {
+    let .Some(issue) = app.files.feedback.issue else { return }
+    let .Some(link) = issue.summary.task else { return }
+    if issue_id != issue.summary.seq || task != link.seq { return }
+    if !app.side.list.project_index.contains(link.project) {
+        app.files.feedback.note = "The linked project isn’t available."
+        return
+    }
+    let project = link.project.clone()
+    // Use the hub's project switch, replacing its default overview with the linked task.
+    let overview = ui.Cmds.new<Msg>()
+    hub_area_update(mut app, .Project(move project), mut overview)
+    cmds.send(.Navigate(Route { area: .Hub, path: "board/$task" }))
 }
 
 priv fn feedback_update(mut app: App, action: FeedbackAction) {
@@ -96,6 +112,7 @@ priv fn feedback_update(mut app: App, action: FeedbackAction) {
         .Merge(id, into) if id == seq && into > 0 => {
             if into == (std.num.parse_u64(app.files.feedback.merge) ?? 0) { feedback_send(mut app, .Merge { seq, into }) }
         }
+        .Board(_, _) => ()
         .Task(id) if id == seq => {
             let .Some(issue) = app.files.feedback.issue else { return }
             let project = issue.summary.project.clone()
@@ -143,6 +160,14 @@ priv fn feedback_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, tit
     ftll.design.button(mut v, t, key, title, .Files(.Feedback(move action)), ftll.design.Button { tone: if active { .Primary } else { .Secondary } })
 }
 
+priv fn feedback_counts(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: str, pairs: Vec<ftll.protocol.Pair<str, u32>>) {
+    if pairs.is_empty() { return }
+    let labels: Vec<str> = []
+    for pair in pairs { labels.push("${pair.first}  ${pair.second}") }
+    let counts = std.text.join(labels, "   ·   ")
+    ftll.design.paragraph(mut v, t, key, "$title    $counts", t.ink2, ftll.design.TEXT_UI)
+}
+
 priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let f = app.files.feedback
@@ -174,6 +199,7 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
             let total = if page.total == 1 { "1 issue" } else { "${page.total} issues" }
             ftll.design.heading(mut v, t, "stats", total, "${page.stats.open} open · ${page.stats.closed} closed · ${page.stats.reports} reports · ${page.stats.with_workaround} with workarounds")
             v.scroll("results-${page.query.offset}", ui.Box { h: .Fill }) { mut v =>
+                if page.issues.is_empty() { ftll.design.heading(mut v, t, "empty", "No issues match these filters") }
                 for issue in page.issues {
                     ftll.design.row(mut v, t, "issue-${issue.seq}", issue.title, ftll.design.Row {
                         meta: "P${issue.priority} · ${feedback_status(issue.status)}",
@@ -181,6 +207,16 @@ priv fn feedback_view(app: App, mut v: ui.View<Msg>) {
                         height: ftll.design.SIZE_THREAD_TWO
                     })
                     v.on_click(.Files(.Feedback(.Read(issue.seq))))
+                }
+                if page.stats.open + page.stats.closed > 0 {
+                    v.col("breakdown", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
+                        ftll.design.rule(mut v, t, "rule")
+                        let counts = page.stats.priorities.counts
+                        ftll.design.heading(mut v, t, "priorities", "Priorities", "P0  ${counts[0]}   ·   P1  ${counts[1]}   ·   P2  ${counts[2]}   ·   P3  ${counts[3]}")
+                        feedback_counts(mut v, t, "tags", "Tags", page.stats.tags)
+                        feedback_counts(mut v, t, "machines", "Machines", page.stats.by_machine)
+                        feedback_counts(mut v, t, "models", "Models", page.stats.by_model)
+                    }
                 }
             }
             v.row("paging", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -222,7 +258,9 @@ priv fn issue_view(mut v: ui.View<Msg>, t: ftll.design.Theme, f: FeedbackPanel, 
             feedback_button(mut v, t, "save", "Save tags", .SaveTags(id))
         }
         v.row("task", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-            if info.task.is_none() { feedback_button(mut v, t, "create", "Create task", .Task(id)) }
+            if info.task is .Some(link) {
+                feedback_button(mut v, t, "board", "Open task #${link.seq}", .Board(id, link.seq))
+            } else { feedback_button(mut v, t, "create", "Create task", .Task(id)) }
             feedback_button(mut v, t, "cleanup", if info.automatic_cleanup { "Disable automatic cleanup" } else { "Enable automatic cleanup" }, .Cleanup(id, !info.automatic_cleanup))
         }
         ftll.design.heading(mut v, t, "discussion", "Discussion")

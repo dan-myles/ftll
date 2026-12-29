@@ -193,6 +193,7 @@ priv fn operations_scene(name: str, dark: bool) -> App {
         }
         app.files.feedback.request = .Some(1)
         if name == "feedback-issue" {
+            summary.task = .Some(ftll.protocol.feedback.TaskLink { project: summary.project.clone(), seq: 27 })
             app.files.feedback.target = .Some(14)
             feedback_reply(mut app, 1, .Feedback(.Issue { value: ftll.protocol.feedback.Issue {
                 summary, intent: "Keep edits when an agent writes to the same file.", details: "Compare both versions before retrying.",
@@ -203,8 +204,9 @@ priv fn operations_scene(name: str, dark: bool) -> App {
             statuses.insert(ftll.protocol.feedback.Status.Todo.name(), 1)
             feedback_reply(mut app, 1, .Feedback(.Page { value: ftll.protocol.feedback.Page {
                 query: ftll.protocol.feedback.Query { limit: 40 }, issues: [summary], total: 1, stats: ftll.protocol.feedback.Stats {
-                    open: 1, closed: 0, statuses, by_machine: [], by_model: [], reports: 2, with_workaround: 1,
-                    priorities: ftll.protocol.feedback.Priorities { counts: [0, 1, 0, 0] }, tags: []
+                    open: 1, closed: 0, statuses, by_machine: [ftll.protocol.Pair<str, u32> { first: "studio", second: 2 }],
+                    by_model: [ftll.protocol.Pair<str, u32> { first: "OpenCode", second: 2 }], reports: 2, with_workaround: 1,
+                    priorities: ftll.protocol.feedback.Priorities { counts: [0, 1, 0, 0] }, tags: [ftll.protocol.Pair<str, u32> { first: "files", second: 1 }]
                 }
             } }))
         }

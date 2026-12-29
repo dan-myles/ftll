@@ -108,6 +108,7 @@ priv fn files_area_update(mut app: App, move msg: FilesMsg, mut cmds: ui.Cmds<Ms
         .Trust(id, choice) => trust_choose(mut app, id, choice, mut cmds)
         .Permission(thread, action) => set_permission(mut app, thread, action)
         .Command(8) => cmds.send(.Navigate(Route { area: .Files, path: "feedback" }))
+        .Feedback(.Board(issue, task)) => feedback_board(mut app, issue, task, mut cmds)
         .Feedback(action) => feedback_update(mut app, action)
         .Command(6) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "scripts" }))
         .Command(7) => cmds.send(.Navigate(Route { area: .Files, place: .Sheet, path: "clone" }))
