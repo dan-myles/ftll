@@ -74,7 +74,10 @@ priv fn stage_update(worker: Worker, update: UpdateRequest) -> PreparedUpdate
     match update.command {
         .Apply { blob,size } => provide { BlobLink(client.share(),update.slot) } {
             let blobs = ftll.blobs.Blobs { dir: "${worker.data}/$BLOBS" }
-            fetch_update(blobs,blob,size) catch { _ => fail move_conflict("The new binary did not arrive intact") }
+            let prepared = fetch_update(blobs,blob,size) catch { _ => fail move_conflict("The new binary did not arrive intact") }
+            // The writer checks the digest of the final copy against this same blob.
+            ftll.release.verify_code(blobs.path(blob),false) catch { _ => fail move_conflict("The new binary failed macOS code verification.") }
+            move prepared
         }
         .Release { tag,source } => {
             update.gate.prepare_release(source,tag,update.automatic) catch { _ => fail move_conflict("Could not stage a newer signed release") }

@@ -153,11 +153,13 @@ priv fn install_release(move download: Download, open: str -> bool) needs {
     if download.expected is .Some(expected) && (expected.len() != 12 || !build.starts_with(expected)) {
         fail ftll.release.Error.Tampered
     }
+    ftll.release.verify_code(new,true)?
     ftll.release.says_version(binary, download.version)?
     // A colocated service may have installed the staged release while we
     // waited for consent. Its rollback copy still belongs to that update.
     let installed: Option<str> = try ftll.link.file_digest("${download.at}/Contents/MacOS/ftll")
     if installed == .Some(build.clone()) {
+        ftll.release.verify_code(download.at,true)?
         if !open(download.at) { fail ftll.release.Error.Unpack }
         return
     }
@@ -174,6 +176,7 @@ pub fn install_bundle(zip: Vec<u8>, build: str) needs {
     // was running. Keep its rollback bundle intact in that case.
     let installed: Option<str> = try ftll.link.file_digest("$at/Contents/MacOS/ftll")
     if build.len() == 64 && installed == .Some(build.clone()) {
+        ftll.release.verify_code(at,true)?
         if !reopen(at) { fail ftll.release.Error.Unpack }
         return
     }
@@ -200,6 +203,7 @@ priv fn replace_bundle(at: str, zip: Vec<u8>, build: str, open: str -> bool) nee
            std.sys.Fs.lstat(binary)?.kind != .File { fail ftll.release.Error.Unpack }
         let actual = ftll.link.file_digest(binary) catch { _ => fail ftll.release.Error.Tampered }
         if actual != build { fail ftll.release.Error.Tampered }
+        ftll.release.verify_code(new,true)?
         swap_app(at, new, open)?
         return
     }
@@ -228,6 +232,8 @@ test "changing the staged archive prevents install and a failed launch restores 
         let binary = "$new/Contents/MacOS/ftll"
         std.sys.write_text(binary, "#!/bin/sh\necho ftll 99.0.0\n")?
         app_command("/bin/chmod", ["755", binary.clone()])?
+        std.sys.write_text("$new/Contents/Info.plist",r#"<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>test.ftll</string><key>CFBundleExecutable</key><string>ftll</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#)?
+        app_command("/usr/bin/codesign", ["--sign", "-", new.clone()])?
         let build = ftll.link.file_digest(binary)?
         app_command("/usr/bin/ditto", ["-c", "-k", "--keepParent", new.clone(), "$dir/app.zip"])?
         let zip = std.sys.Fs.read_regular_bounded("$dir/app.zip", 1048576)?.into_vec()
@@ -339,6 +345,7 @@ pub fn installer(work: std.sync.Channel<Installation>, ops: std.sync.Channel<Op>
                 // The service replaces the shared app first. Leave its .prev
                 // alone, even if the release server is offline by now.
                 if expected.len() == 12 && bundle() is .Some(at) && bundled_build() == .Some(expected.clone()) &&
+                    (try ftll.release.verify_code(at,true)).is_ok() &&
                     (try ftll.release.says_version("$at/Contents/MacOS/ftll",version)).is_ok() {
                     if reopen(at) {
                         progress = .Restarting

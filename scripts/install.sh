@@ -68,7 +68,24 @@ fi
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ftll-install.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+stage=""
+cleanup() {
+  rm -rf "$work"
+  if [ -n "$stage" ]; then
+    if [ -d "$stage/previous" ]; then
+      echo "install.sh: previous app retained at $stage/previous" >&2
+    else
+      rm -rf "$stage"
+    fi
+  fi
+}
+trap cleanup EXIT
+
+verify_code() {
+  if [[ $target == *-apple-darwin ]]; then
+    /usr/bin/codesign --verify --strict --deep '-R=!(anchor apple)' "$1" || die "$1 failed macOS code verification"
+  fi
+}
 
 # The assets.
 if [ -n "$from" ]; then
@@ -97,9 +114,13 @@ if [ "$cli" = 1 ]; then
   dir="${prefix:-$HOME/.local/bin}"
   mkdir -p "$dir"
   tar -xzf "$work/$asset" -C "$work"
-  run install -m 0755 "$work/ftll" "$dir/ftll"
-  [ "$(uname -s)" = Darwin ] && xattr -d com.apple.quarantine "$dir/ftll" 2>/dev/null || true
+  stage=$(mktemp -d "$dir/.ftll-install.XXXXXX")
+  install -m 0755 "$work/ftll" "$stage/ftll"
+  verify_code "$stage/ftll"
+  [ "$(uname -s)" = Darwin ] && xattr -d com.apple.quarantine "$stage/ftll" 2>/dev/null || true
   ftll="$dir/ftll"
+  [ ! -d "$ftll" ] || die "$ftll is a directory"
+  run mv -f "$stage/ftll" "$ftll"
   note "installed $ftll ($("$ftll" --version))"
   run "$ftll" path install --dir "$dir"
   note "made sure $dir is on your shell's PATH (ftll path install)"
@@ -112,19 +133,27 @@ else
     dir="$HOME/Applications"
   fi
   mkdir -p "$dir"
-  ditto -x -k "$work/$asset" "$work/unpacked"
-  [ -d "$work/unpacked/FTLL.app" ] || die "$asset holds no FTLL.app"
-  codesign --verify --strict "$work/unpacked/FTLL.app" || die "FTLL.app's signature doesn't verify"
+  stage=$(mktemp -d "$dir/.ftll-install.XXXXXX")
+  ditto -x -k "$work/$asset" "$stage/unpacked"
+  new="$stage/unpacked/FTLL.app"
+  [ -d "$new" ] && [ ! -L "$new" ] || die "$asset holds no FTLL.app"
+  verify_code "$new"
+  verify_code "$new/Contents/MacOS/ftll"
+  xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
   app="$dir/FTLL.app"
-  if [ -e "$app" ]; then
-    run rm -rf "$app"
-    note "removed the FTLL.app that was in $dir"
+  if [ -e "$app" ] || [ -L "$app" ]; then
+    [ -d "$app" ] && [ ! -L "$app" ] || die "$app is not an app directory"
+    mv "$app" "$stage/previous"
   fi
-  run ditto "$work/unpacked/FTLL.app" "$app"
-  xattr -dr com.apple.quarantine "$app" 2>/dev/null || true
+  if ! mv "$new" "$app"; then
+    if [ -d "$stage/previous" ]; then mv "$stage/previous" "$app"; fi
+    die "could not install $app"
+  fi
+  # Keep the old bundle intact until the replacement has launched.
   ftll="$app/Contents/MacOS/ftll"
   note "installed $app ($("$ftll" --version))"
   run "$ftll" path install
+  rm -rf "$stage/previous"
   note "installed the ftll command (ftll path install)"
 fi
 

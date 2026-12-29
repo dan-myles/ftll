@@ -36,3 +36,9 @@ the saved zip and unpacks those bytes again beside the destination. The
 earlier version probe's directory is never promoted. Pass verified bytes
 from Release.fetch(APP_ASSET) to app_digest with a writable parent directory
 to read the full SHA-256 of the embedded CLI without running it.
+
+On macOS verify_code checks the code signature before a release probe,
+a local --from probe, satellite binary promotion or desktop bundle swap.
+Ad hoc and linker signatures qualify. Apple platform code cannot be
+relocated into an FTLL installation. An app also needs a verified inner
+CLI. Asset authentication and the final digest check still apply.

@@ -193,11 +193,12 @@ priv fn update_local(dest: Installation, source: str) -> u8 needs { UpdateServic
         let _ = std.sys.Process.run(cmd) catch { _ => fail ServiceError { message: "the build failed" } }
         "$dir/ftll"
     } else { std.sys.Fs.resolve(source)? }
+    let digest = ftll.link.file_digest(binary) catch { _ => fail ServiceError { message: "Cannot read $binary" } }
+    ftll.release.verify_code(binary,false) catch { _ => fail ServiceError { message: "$binary failed macOS code verification" } }
     let version = manage(binary,["--version"])?
     if !(version.status is .Code { code: 0 }) || !version.stdout.trim().starts_with("ftll ") {
         fail ServiceError { message: "$binary isn't an ftll build (it says ${std.json.encode(version.stdout.trim())})" }
     }
-    let digest = ftll.link.file_digest(binary) catch { _ => fail ServiceError { message: "Cannot read $binary" } }
     let .Some(id) = ftll.protocol.BlobId.parse(digest) else { fail ServiceError { message: "Invalid build digest" } }
     let guard = update_guard(dest.binary)?
     defer std.sys.Fs.close_quiet(move guard)

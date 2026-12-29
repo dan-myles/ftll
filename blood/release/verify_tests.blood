@@ -125,3 +125,17 @@ test "the signed zip determines the embedded build and the entire installed app 
         assert std.sys.Fs.exists("$app.prev")? && !std.sys.Fs.exists("$app/changed")?
     }
 }
+
+test "macOS accepts ad hoc code and rejects unsigned staged files before a probe" {
+    if !std.os.macos() { return }
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.new()?
+        defer temp.close_quiet()
+        let file = temp.join("ftll")?
+        std.sys.write_text(file,"#!/bin/sh\nexit 0\n")?
+        let _ = run("/bin/chmod",["700",file.clone()],60000000000,65536)?
+        assert (try verify_code(file,false)).is_err()
+        let _ = run("/usr/bin/codesign",["--sign","-",file.clone()],60000000000,65536)?
+        verify_code(file,false)?
+    }
+}
