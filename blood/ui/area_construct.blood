@@ -9,6 +9,8 @@ pub struct ConstructArea {
     totals: ThreadTotals = ThreadTotals {}
     details: Option<ftll.protocol.Thread> = .None
     size: ui.Size = ui.Size.new(0.0, 0.0)
+    grip: Option<f32> = .None
+    references: CanvasThreads = CanvasThreads {}
     session: ftll.canvas.Session = ftll.canvas.session()
     fleet_feed: u64 = 0
     last_frame: u64 = 0
@@ -62,6 +64,8 @@ pub enum ConstructMsg {
     Confirm
     Cancel
     Undo(u64)
+    Grip(Option<f32>)
+    Width(Option<ftll.canvas.Hold>)
     Canvas(ftll.canvas.Event)
     Answer(str,str)
     Scene(SceneAction)
@@ -201,6 +205,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.pending.clear()
             app.construct.brief = .None
             app.construct.full_brief = false
+            app.construct.grip = .None
             app.construct.active = false
             app.construct.previous = .None
             app.construct.pause = false
@@ -279,6 +284,11 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.pause = false
             app.construct.control = area_request(mut app, .Construct, .Chief(move command))
         }
+        .Grip(offset) => app.construct.grip = offset
+        .Width(hold) => {
+            if hold.is_none() { app.construct.grip = .None }
+            app.construct.session.state.hold = hold
+        }
         .Canvas(event) => {
             if !app.construct.active || app.construct.pause { return }
             if app.construct.session.state.handle(event, std.perf.now_ns() / 1000000) is .Some(effect) {
@@ -307,6 +317,7 @@ priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
     match event {
         .Core(.RunStarted { run }) if app.construct.session.thread == .Some(run.thread.clone()) => app.construct.session.state.working = .Some("Working")
         .Core(.RunFinished { thread, .. }) if app.construct.session.thread == .Some(thread.clone()) => app.construct.session.state.working = .None
+        .Core(.ThreadPrLinked | .ThreadPrUpdated | .ThreadPrUnlinked | .ThreadCreated | .ThreadImported | .ThreadDeleted) => app.construct.references.refresh_pulls = true
         .Queue(.Answered { entry, .. }) => { let _ = app.construct.pending.remove(entry) }
         _ => ()
     }
@@ -335,6 +346,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                         }
                     }
                 }
+                if app.construct.active { canvas_captains(mut app.construct.session.state.live, app.construct.hubs, value) }
                 app.construct.hubs = value.clone()
             }
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) && !app.construct.pending.is_empty() {
@@ -352,6 +364,8 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             if id == app.construct.queue_feed && item is .Plain(.Queue { value }) { app.construct.brief = value.brief.clone() }
             let size = app.construct.size
             match try app.construct.session.ingest(item, std.perf.now_ns() / 1000000, size) {
+                .Ok(_) if id == app.construct.fleet_feed => { if item is .Plain(.Fleet { value }) { canvas_fleet(mut app.construct.session.state.live, value) } }
+                .Ok(_) if id == app.construct.canvas_feed => canvas_index(mut app.construct)
                 .Ok(.Some(.SubscribeThread { thread })) => app.watch = .Some(thread.clone())
                 .Err(e) => {
                     app.construct.error = e.why.clone()
@@ -372,7 +386,10 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             else { return }
             app.construct.error = reason.clone()
         }
-        .Shell(snapshot) => app.construct.swarm.projects = snapshot.projects.clone()
+        .Shell(snapshot) => {
+            app.construct.references.refresh_pulls = true
+            app.construct.swarm.projects = snapshot.projects.clone()
+        }
         .Thread(snapshot) => {
             if snapshot.thread.id == app.thread {
                 app.construct.details = .Some(snapshot.thread.clone())
@@ -426,6 +443,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                         }
                     }
                     app.construct.session.chat.paused = value.state == .Paused
+                    canvas_usage(mut app.construct.session.state.live, value.today)
                     app.construct.chief = .Some(value.clone())
                 }
                 .Chief(.Activity { entries }) => app.construct.activity = entries.clone()

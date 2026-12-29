@@ -1,0 +1,197 @@
+namespace ftll.ui
+
+// Gather references when the document changes. A shell revision only needs
+// indexed reads of the threads on this canvas.
+pub struct CanvasThreads {
+    revision: Option<u64> = .None
+    pulls: Set<str> = Set.new()
+    refresh_pulls: bool = true
+    ids: Set<ftll.protocol.ThreadId> = Set.new()
+}
+
+priv fn canvas_thread_refs(mut refs: CanvasThreads, value: ftll.protocol.canvas.Value) {
+    match value {
+        .Live(b) if b.source == .Thread => { let _ = refs.ids.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
+        .Live(b) if b.source == .Pr => { let _ = refs.pulls.insert(b.id.clone()) }
+        .Expr(src) => {
+            if (try ftll.canvas.compile_expr(src)) is .Ok(program) {
+                for b in program.bindings {
+                    if b.source == .Thread { let _ = refs.ids.insert(ftll.protocol.ThreadId { value: b.id.clone() }) }
+                }
+            }
+        }
+        .List(values) | .Pair(values) => { for part in values { canvas_thread_refs(mut refs, part) } }
+        _ => ()
+    }
+}
+
+priv fn canvas_index(mut c: ConstructArea) {
+    for id in c.references.ids.items_view() {
+        canvas_forget_thread(mut c.session.state.live, id)
+    }
+    for id in c.references.pulls.items_view() { canvas_forget_pull(mut c.session.state.live, id) }
+    c.references = CanvasThreads {}
+    for node in c.session.state.doc.nodes {
+        for key in node.props.keys_view() {
+            if node.props.get_view(key) is .Some(value) { canvas_thread_refs(mut c.references, value) }
+        }
+    }
+}
+
+priv fn canvas_forget_thread(mut live: ftll.canvas.Live, id: ftll.protocol.ThreadId) {
+    let key = "thread:${id.value}"
+    let _ = live.words.remove("$key.title")
+    let _ = live.words.remove("$key.status")
+    let _ = live.numbers.remove("$key.running")
+    let _ = live.numbers.remove("$key.waiting")
+}
+
+priv fn canvas_threads(mut c: ConstructArea, list: SideList) -> bool {
+    let pulls = c.references.refresh_pulls && !c.references.pulls.is_empty()
+    if c.references.revision == .Some(list.revision) && !pulls { return false }
+    if pulls {
+        c.references.refresh_pulls = false
+        for id in c.references.pulls.items_view() { canvas_forget_pull(mut c.session.state.live, id) }
+        for row in list.rows {
+            if row.deleted { continue }
+            let .Some(pr) = row.data.pr else { continue }
+            let id = "${row.data.project.value}/${pr.number}"
+            if c.references.pulls.contains(id) { canvas_pull(mut c.session.state.live, id, pr) }
+        }
+    }
+    c.references.revision = .Some(list.revision)
+    if c.references.ids.is_empty() && !pulls { return false }
+    for id in c.references.ids.items_view() {
+        let .Some(i) = list.index.lookup(id) else { canvas_forget_thread(mut c.session.state.live, id); continue }
+        if list.rows[i].deleted { canvas_forget_thread(mut c.session.state.live, id); continue }
+        let thread = list.rows[i].data
+        let key = "thread:${id.value}"
+        let name = match thread.status {
+            .Running => "Running"
+            .Idle => "Idle"
+            .Failed => "Failed"
+            .Interrupted => "Interrupted"
+            .NeedsInput => "Needs input"
+            .NeedsApproval => "Needs approval"
+        }
+        c.session.state.live.words.insert("$key.status", name)
+        c.session.state.live.words.insert("$key.title", thread.title.clone())
+        c.session.state.live.numbers.insert("$key.running", if thread.status == .Running { 1.0 } else { 0.0 })
+        let waiting = thread.status == .NeedsInput || thread.status == .NeedsApproval
+        c.session.state.live.numbers.insert("$key.waiting", if waiting { 1.0 } else { 0.0 })
+    }
+    c.session.state.observe(std.perf.now_ns() / 1000000)
+    true
+}
+
+priv fn canvas_captains(mut live: ftll.canvas.Live, before: ftll.protocol.hub.project.Hubs, after: ftll.protocol.hub.project.Hubs) {
+    for cap in before.captains {
+        let key = "swarm:${cap.id.value}"
+        let _ = live.words.remove("$key.name")
+        let _ = live.words.remove("$key.state")
+        let _ = live.numbers.remove("$key.running")
+        let _ = live.numbers.remove("$key.waiting")
+    }
+    for cap in after.captains {
+        let key = "swarm:${cap.id.value}"
+        let name = match cap.state { .Off => "Off", .Idle => "Idle", .Waiting => "Waiting", .Starting => "Starting", .Working => "Working" }
+        live.words.insert("$key.name", cap.name.clone())
+        live.words.insert("$key.state", name)
+        live.numbers.insert("$key.running", if cap.state == .Working { 1.0 } else { 0.0 })
+        live.numbers.insert("$key.waiting", if cap.state == .Waiting { 1.0 } else { 0.0 })
+    }
+}
+
+priv fn canvas_usage(mut live: ftll.canvas.Live, today: ftll.protocol.chief.Today) {
+    live.words.insert("usage:today.tokens", "${today.tokens}")
+    live.words.insert("usage:today.budget", "${today.budget}")
+    live.numbers.insert("usage:today.tokens", today.tokens.to_f32())
+    live.numbers.insert("usage:today.budget", today.budget.to_f32())
+    if today.budget > 0 { live.numbers.insert("usage:today.share", today.tokens.to_f32() / today.budget.to_f32()) }
+    else { let _ = live.numbers.remove("usage:today.share") }
+}
+
+priv fn canvas_fleet(mut live: ftll.canvas.Live, fleet: ftll.protocol.machine.Fleet) {
+    for key in live.words.keys() {
+        if key.starts_with("build:") || key.starts_with("move:") { let _ = live.words.remove(key) }
+    }
+    for key in live.numbers.keys() {
+        if key.starts_with("build:") || key.starts_with("move:") { let _ = live.numbers.remove(key) }
+    }
+    for entry in fleet.moves {
+        let key = "move:${entry.thread.value}"
+        if live.words.contains("$key.state") { continue }
+        let phase = match entry.step {
+            .Freezing => "Freezing"
+            .Exporting => "Exporting"
+            .Carrying => "Transferring"
+            .Importing => "Importing"
+            .Switching => "Switching"
+            .CleaningUp => "Cleaning up"
+            .Done => "Done"
+            .Failed => "Failed"
+        }
+        live.words.insert("$key.state", phase)
+        let progress: f32 = match entry.step { .Done => 1.0, .Failed => 0.0, _ => (entry.step.number() - 1).to_f32() / 6.0 }
+        live.numbers.insert("$key.progress", progress)
+    }
+    let .Some(activity) = fleet.activity else { return }
+    let queued: Map<str,u64> = Map.new()
+    let free: Vec<Vec<ftll.protocol.fleet.Want>> = []
+    for build in activity.builds {
+        let key = "build:${build.id}"
+        let status = match build.state {
+            .Queued => "Queued"
+            .Syncing => "Syncing"
+            .Running => "Running"
+            .Succeeded => "Succeeded"
+            .Failed => "Failed"
+            .Cancelled => "Cancelled"
+            .Lost => "Lost"
+        }
+        live.words.insert("$key.state", status)
+        if build.state == .Queued {
+            live.numbers.insert("$key.progress", 0.0)
+            if build.host is .Some(id) {
+                let count = queued.get(id.value) ?? 0
+                queued.insert(id.value.clone(), count + 1)
+            } else {
+                let requirements: Vec<ftll.protocol.fleet.Want> = []
+                for label in build.labels {
+                    let .Ok(want) = try ftll.protocol.fleet.Want.parse(label) else { break }
+                    requirements.push(move want)
+                }
+                if requirements.len() == build.labels.len() { free.push(move requirements) }
+            }
+        } else if build.state == .Succeeded { live.numbers.insert("$key.progress", 1.0) }
+        else if build.progress is .Some(p) && p.total > 0 {
+            live.numbers.insert("$key.progress", std.num.min(p.completed, p.total).to_f32() / p.total.to_f32())
+        }
+    }
+    for m in fleet.machines {
+        let .Some(host) = m.host else { continue }
+        if !host.roles.build { continue }
+        let count = queued.get(m.machine.id.value) ?? 0
+        for wants in free { if ftll.protocol.fleet.matches(wants, host.labels) { count += 1 } }
+        live.numbers.insert("machine:${m.machine.name}.queue", count.to_f32())
+        queued.insert(m.machine.id.value.clone(), count)
+    }
+    for m in fleet.machines {
+        if m.host is .Some(host) && host.roles.build {
+            let count = queued.get(m.machine.id.value) ?? 0
+            live.numbers.insert("machine:${m.machine.id.value}.queue", count.to_f32())
+        }
+    }
+}
+
+priv fn canvas_forget_pull(mut live: ftll.canvas.Live, id: str) {
+    let _ = live.words.remove("pr:$id.state")
+    let _ = live.words.remove("pr:$id.checks")
+    let _ = live.words.remove("pr:$id.reviews")
+}
+
+priv fn canvas_pull(mut live: ftll.canvas.Live, id: str, pr: ftll.protocol.ThreadPr) {
+    live.words.insert("pr:$id.state", match pr.state { .Open => "Open", .Draft => "Draft", .Merged => "Merged", .Closed => "Closed" })
+    live.words.insert("pr:$id.checks", match pr.checks { .Pending => "Pending", .Passing => "Passing", .Failing => "Failing", .None => "No checks" })
+    live.words.insert("pr:$id.reviews", match pr.review { .Approved => "Approved", .ChangesRequested => "Changes requested", .None => "No decision" })
+}

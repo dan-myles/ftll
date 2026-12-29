@@ -8,7 +8,7 @@ shell routes these to Construct pages `construct`, `swarms` and
 | Rust under ftll-ui/src | Blood under blood/ui | Remaining work |
 | --- | --- | --- |
 | chief/mod, shell, view, pause | area_construct, construct_view | Turn restore and timing in the shared footer, editor formatting. |
-| chief/canvas and children | ftll.canvas.Session and construct_view | Drag placement, additional live bindings and motion differences listed in the canvas port. |
+| chief/canvas and children | ftll.canvas.Session, construct_live and construct_view | Verify pointer resizing in a window. Run and swarm cost history, image bindings and the remaining motion differences in the canvas port. |
 | chief/brief, scenes | construct_scenes, construct_brief, captain_drive and construct_pending | Detailed reviews and connected verification of dismissal and promotion. |
 | captains/mod, directory, view, form, create, repositories | swarms, captain_settings | Verify promotion, deletion, scheduling and worker placement against a disposable connected project. |
 | captains/drive | captain_drive | Editing is line by line. New files use validated paths. Drafts survive captain switches within the window. |
@@ -25,7 +25,6 @@ Desktop snapshots use the normal conversation and composer event paths.
 The scripted client has no live render or machine connection. A rendered
 scene verifies layout only. It cannot establish that the service accepted
 a command or that a live stream is smooth. Keep the Rust references.
-
 
 A disposable Rust commander with a local OpenCode session fixture accepted the
 Blood client’s Construct open, pause and resume commands. The client received
