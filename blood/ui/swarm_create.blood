@@ -106,10 +106,11 @@ priv fn swarm_form(app: App, mut v: ui.View<Msg>) {
 
 priv fn swarm_create_sheet(app: App, mut v: ui.View<Msg>) {
     let page = app.construct.swarm
-    if !page.creating { return }
     let .Some(route) = app.nav.page else { return }
     if route.area != .Construct || !route.path.starts_with("swarms") { return }
     let t = app.theme
+    if page.launch is .Some(form) { launch_view(app, mut v, form); return }
+    if !page.creating { return }
     let busy = page.creating_id != 0
     let width = swarm_sheet_width(v.width())
     let height = (v.height() - 200.0).max(96.0)

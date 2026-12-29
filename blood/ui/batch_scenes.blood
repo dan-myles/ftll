@@ -1,0 +1,76 @@
+namespace ftll.ui
+
+priv fn batch_scene(name: str, dark: bool) -> Option<App> {
+    let source = match name {
+        "named-create" | "named-directory" => "named-swarms",
+        "batch-start" | "batch-review" | "batch-repos" => "named-swarm-launch",
+        "batch-view" | "batch-view-settled" => "named-swarm-batch",
+        "batch-settled" => "swarms-project",
+        _ => return .None
+    }
+    let app = swarm_scene(source, dark)?
+    if name.starts_with("named-") {
+        let site = ftll.protocol.ProjectId { value: "site" }
+        app.construct.swarm.projects.push(ftll.protocol.Project { id: site.clone(), name: "website", path: "website", created_at: 0 })
+        app.construct.hubs.captains[0].repositories.push(site)
+        app.construct.hubs.captains.push(ftll.protocol.captain.Captain {
+            id: ftll.protocol.captain.CaptainId { value: "release" }, name: "Installer checks",
+            settings: ftll.protocol.hub.project.Settings { goal: .Some("Check the desktop installer before release.") },
+            project: app.project_id.clone(), state: .Waiting, runs_on: .Any, turns: 3, session_started_at: 0, created_at: 0 })
+        if name == "named-create" {
+            app.construct.swarm.creating = true
+            app.construct.swarm.name = "Desktop release"
+            app.construct.swarm.goal.doc = ui.doc.Document.new("Prepare the next desktop release and report any blockers.", ui.doc.HistoryLimit {})
+        }
+    } else if source == "named-swarm-launch" {
+        let .Some(form) = std.mem.replace(mut app.construct.swarm.launch, .None) else { return .None }
+        if name == "batch-repos" {
+            app.construct.hubs.captains[0].name = "Rust upgrades"
+            app.construct.swarm.projects[1].name = "website"
+            form.repositories.push(app.construct.swarm.projects[1].id.clone())
+            form.title = "Rust toolchain upgrade"
+            form.brief = "Update the toolchain to the latest stable Rust release. Run the tests and open a pull request if they pass."
+            form.parallel = 3
+            form.items = ""
+        } else {
+            form.title = "Move crates to edition 2024"
+            form.brief = "Move {key} to edition 2024 and fix what breaks"
+            form.items = "ftll-store, ftll-link, ftll-mcp, ftll-ui, ftll-client"
+            form.collect = if name == "batch-review" { 2 } else { 1 }
+        }
+        app.construct.swarm.launch = .Some(move form)
+    } else {
+        let finished = name.ends_with("-settled")
+        let batch = app.construct.hubs.batches[0].clone()
+        batch.items.clear()
+        batch.title = "Move crates to edition 2024"
+        batch.max_parallel = 4
+        batch.created_at = SAMPLE_TIME - 252000
+        batch.state = if finished { .Done } else { .Running }
+        if finished {
+            batch.ended_at = .Some(SAMPLE_TIME)
+            batch.report = .Some(true)
+            app.construct.swarm.report_requested = true
+            app.construct.swarm.report = "Move crates to edition 2024\n11 done, 1 failed · 4m 12s\n\nftll-protocol · done\nMoved ftll-protocol to edition 2024. All tests pass.\n\nftll-link · failed\nIts agent’s turn failed both times."
+        }
+        for key in ["protocol", "client", "store", "link", "mcp", "backend", "opencode", "satellite", "commander", "design", "ui", "keychain"] {
+            let i = batch.items.len()
+            let state: ftll.protocol.swarm.ItemState = if i == 3 { .Failed } else if finished || i < 5 { .Done }
+                else if i == 5 { .Waiting } else if i < 9 { .Running } else { .Queued }
+            let row = ftll.protocol.swarm.Item { project: app.project_id.clone(), key: "ftll-$key", state, attempt: if i == 3 { 2 } else { 1 } }
+            if state != .Queued {
+                row.machine = .Some(ftll.protocol.MachineId { value: if i % 2 == 0 { "studio" } else { "this-mac" } })
+                row.thread = .Some(ftll.protocol.ThreadId { value: "t-ftll-$key" })
+            }
+            batch.items.push(move row)
+        }
+        if name != "batch-settled" {
+            app.construct.hubs.captains[0].name = "Rust upgrades"
+            app.construct.hubs.captains[0].settings.goal = .Some("Move the workspace to Rust edition 2024")
+        }
+        app.construct.hubs.batches[0] = move batch
+    }
+    app.hub.snapshot = app.construct.hubs.clone()
+    side_hubs(mut app.side, app.hub.snapshot)
+    .Some(move app)
+}

@@ -452,7 +452,7 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let page = app.construct.swarm
     let hubs = app.construct.hubs
-    if page.editor.is_none() && page.launch.is_none() && !page.selected.is_empty() {
+    if page.editor.is_none() && !page.selected.is_empty() {
         for cap in hubs.captains {
             if cap.id.value != page.selected { continue }
             swarm_workspace(app, mut v, cap.project, .Named { captain: cap.id.clone() }, cap.name, cap.thread, cap.crew,
@@ -476,7 +476,6 @@ priv fn swarm_view(app: App, mut v: ui.View<Msg>) {
     }
     if !page.creating && !app.construct.error.is_empty() { ftll.design.paragraph(mut v, t, "error", app.construct.error, t.failure) }
     if page.editor is .Some(edit) { captain_editor(app, mut v, edit); return }
-    if page.launch is .Some(form) { launch_view(app, mut v, form); return }
     v.scroll("list", ui.Box { h: .Fill, pad: ui.Insets.all(40.0), gap: 12.0 }) { mut v =>
         if page.selected.is_empty() {
             let empty = hubs.hubs.is_empty() && hubs.captains.is_empty()

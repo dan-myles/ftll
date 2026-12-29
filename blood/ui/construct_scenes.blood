@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
+    if name.starts_with("batch-") || name == "named-directory" || name == "named-create" { return batch_scene(name, dark) }
     if name == "construct" { return construct_area_scene("commander", dark) }
     if name == "motion-named-swarm" { return swarm_scene("named-swarm", dark) }
     if name == "commander-ideas" || name == "commander-decision" || name == "commander-morning" {
