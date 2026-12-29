@@ -26,7 +26,7 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "state-searching" || name == "state-no-matches" {
-        let app = side_area_scene("sidebar-search", dark)?
+        let app = side_list_scene("sidebar-search", dark)?
         app.side.hits.clear()
         app.side.cursor = 0
         app.side.list.query = if name == "state-searching" { "worktree" } else { "evnt" }
@@ -59,14 +59,14 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "group-dialog" {
-        let app = side_area_scene("sidebar-groups", dark)?
+        let app = side_list_scene("sidebar-groups", dark)?
         app.side.list.selected.insert(app.thread.clone(), true)
         app.side.menu = .Group
         app.side.edit = "Diff review"
         return .Some(move app)
     }
     if name == "project-details" {
-        let app = side_area_scene("sidebar-grouped", dark)?
+        let app = side_list_scene("sidebar-grouped", dark)?
         app.side.list.projects[0].name = "FTLL desktop"
         app.side.list.projects[0].path = "~/Developer/ftll"
         app.side.list.projects[0].remote = .Some("git@github.com:dan/ftll.git")
@@ -75,8 +75,8 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         return .Some(move app)
     }
     if name == "project-edit" || name == "project-identity" || name == "project-identity-edit" || name == "repo-menu" {
-        let app = if name == "project-edit" { side_area_scene("projects-index", dark)? }
-            else if name == "repo-menu" { side_area_scene("sidebar-grouped", dark)? }
+        let app = if name == "project-edit" { side_list_scene("projects-index", dark)? }
+            else if name == "repo-menu" { side_list_scene("sidebar-grouped", dark)? }
             else { hub_area_scene("hub", dark)? }
         if name == "repo-menu" {
             app.side.menu = .Project(0)
@@ -117,6 +117,10 @@ priv fn side_area_scene(name: str, dark: bool) -> Option<App> {
         }
         return .Some(move app)
     }
+    side_list_scene(name, dark)
+}
+
+priv fn side_list_scene(name: str, dark: bool) -> Option<App> {
     let names: Vec<str> = ["sidebar", "sidebar-preview", "sidebar-github", "sidebar-transfer", "sidebar-snooze", "sidebar-matches", "projects-index", "projects-filter", "sidebar-swarms", "sidebar-tabs", "import-conversation", "sidebar-side-chat", "sidebar-menu-before-forks", "sidebar-create", "sidebar-publish", "sidebar-menu", "sidebar-search", "sidebar-archived", "sidebar-settled", "sidebar-filter",
         "sidebar-working", "sidebar-groups", "sidebar-confirm", "sidebar-rename", "sidebar-grouped", "sidebar-toast"]
     if !names.contains(name) { return .None }

@@ -71,8 +71,12 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
 }
 
 priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
-    if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
-    if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+    // Area fixtures build on these transcripts. Dispatching them through every
+    // area again nests several full App values on the main thread's stack.
+    if name != "streaming" && name != "demo" && name != "composer-idle" {
+        if area_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+        if preferences_scene(name, dark) is .Some(screen) { return .Some(move screen) }
+    }
     if name == "palette" || name == "palette-action" || name == "palette-no-command" {
         let .Some(app) = scene("home", dark) else { return .None }
         let query = if name == "palette" { "" } else if name == "palette-action" { ">hide" } else { ">hide all panes" }
