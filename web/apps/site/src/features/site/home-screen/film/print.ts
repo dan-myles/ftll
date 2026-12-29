@@ -47,6 +47,8 @@ export const PRINT_FRAGMENT = `#version 300 es
 precision highp float;
 precision highp int;
 uniform sampler2D u_image;
+uniform sampler2D u_next;
+uniform float u_take;
 uniform float u_cell;
 uniform float u_time;
 uniform float u_name;
@@ -86,6 +88,13 @@ vec3 pick(int ramp, float tone, float grid) {
   return INKS[ramp * 6 + step_];
 }
 
+// How far this grain has gone from the old vision to the new one. Wide enough
+// that no edge ever crosses the screen, only a change of light.
+float turned(vec4 seen) {
+  float x = clamp(u_take * 1.9 - 0.9 * seen.a, 0., 1.);
+  return x * x * (3. - 2. * x);
+}
+
 bool lettered(ivec2 at) {
   if (at.x < 0 || at.x > 29 || at.y < 0 || at.y > 8) return false;
   return ((NAME[at.y] >> (29 - at.x)) & 1) == 1;
@@ -94,15 +103,19 @@ bool lettered(ivec2 at) {
 void main() {
   vec2 size = floor(u_screen / u_cell);
   vec2 grain = floor(gl_FragCoord.xy / u_cell);
-  vec4 seen = texelFetch(u_image, ivec2(clamp(grain, vec2(0.), size - 1.)), 0);
-  int ramp_ = int(seen.g * 16. + 0.5);
+  ivec2 here = ivec2(clamp(grain, vec2(0.), size - 1.));
+  vec4 old = texelFetch(u_image, here, 0), next = texelFetch(u_next, here, 0);
+  float gone = turned(next);
   // Behind the name, the picture sinks a stop or two.
-  float tone = seen.r * mix(1., 0.55, u_name);
+  float tone = mix(old.r, next.r, gone) * mix(1., 0.55, u_name);
   // Soft light: shadows never quite close and highlights never quite burn.
   tone = 0.045 + 0.84 * tone - 0.16 * tone * tone;
-  tone += seen.b * (0.62 - 0.45 * tone);
+  tone += next.b * (0.62 - 0.45 * tone);
   float grid = bayer(ivec2(grain));
-  vec3 c = pick(ramp_, tone, grid);
+  // One tone, two sets of inks: the light changes first, then its colour.
+  vec3 c = mix(
+    pick(int(old.g * 16. + 0.5), tone, grid),
+    pick(int(next.g * 16. + 0.5), tone, grid), gone);
 
   // The name. One letter pixel is a whole number of grains.
   float unit = max(2., floor(min(size.x * 0.70 / 30., size.y * 0.36 / 9.)));
@@ -112,12 +125,13 @@ void main() {
   ivec2 shadow = ivec2(floor((set - vec2(floor(unit * 0.6))) / unit));
   // It arrives and leaves the way the visions do: along the smoke.
   float burn = 0.58 * noise(set / unit * vec2(0.17, 0.55) + 3.) + 0.42 * grid;
-  float there = step(burn, u_name * 1.10 - 0.05);
+  float there = smoothstep(burn - 0.30, burn + 0.30, u_name * 1.60 - 0.30);
   if (lettered(letter)) {
     float down = (set.y + 0.5) / (9. * unit);
     // Chrome shows you the room: the vision, upside down and a little bent.
     vec2 room = vec2(grain.x + (set.x / (30. * unit) - 0.5) * size.x * 0.30, size.y * (0.92 - 0.80 * grain.y / size.y));
-    float bend = texelFetch(u_image, ivec2(clamp(room, vec2(0.), size - 1.)), 0).r;
+    ivec2 seen = ivec2(clamp(room, vec2(0.), size - 1.));
+    float bend = mix(texelFetch(u_image, seen, 0).r, texelFetch(u_next, seen, 0).r, gone);
     float gleam = exp(-pow((set.x / (30. * unit) - fract(u_time * 0.30) * 2.2 + 0.6 + down * 0.12) * 12., 2.));
     vec3 chrome = pick(5, down + 0.30 * (bend - 0.30) - 0.10 * gleam, grid);
     chrome = mix(chrome, vec3(0.957, 0.945, 0.918), step(grid, gleam * 0.5));

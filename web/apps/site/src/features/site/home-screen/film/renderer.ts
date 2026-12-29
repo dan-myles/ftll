@@ -1,5 +1,7 @@
+import type { Shot } from "./reel.ts"
+
 import { DOWN_FRAGMENT, FINISH_FRAGMENT, PRINT_FRAGMENT } from "./print.ts"
-import { SWARM, frameAt, nextFrom } from "./reel.ts"
+import { EVERY, SWARM, frameAt } from "./reel.ts"
 import {
   GRAIN_FRAGMENT,
   GRAIN_VERTEX,
@@ -149,12 +151,15 @@ const run = (
   // `#12` in the address opens the film twelve seconds in.
   let time = Number(location.hash.slice(1)) || 0
   let cell = 1
-  /** What the last frame showed, and what this one will: they swap each frame. */
+  /** The vision that is leaving, and the one that is here. */
   let past: Target | null = null
   let vision: Target | null = null
   let sheet: Target | null = null
   let glow: Target[] = []
-  let step = 0
+  /** The film's own clock, which a press hurries along. */
+  let film = time
+  let hurry = 1
+  let hurried = 0
   let last = 0
   let frame = 0
   let ready = false
@@ -212,51 +217,53 @@ const run = (
     gl.uniform1i(to.at(name), unit)
   }
 
+  const see = (into: Target, shot: Shot) => {
+    const aspect = canvas.width / canvas.height
+    aim(into, scene)
+    gl.uniform1f(scene.at("u_time"), time * PACE)
+    gl.uniform1f(scene.at("u_part"), shot.part)
+    gl.uniform1f(scene.at("u_aspect"), aspect)
+    gl.uniform1f(scene.at("u_flip"), shot.flip)
+    gl.uniform2f(scene.at("u_focus"), ...shot.focus)
+    gl.uniform1i(scene.at("u_scene"), shot.scene)
+    gl.uniform2f(scene.at("u_look"), look.x, look.y)
+    gl.drawArrays(gl.TRIANGLES, 0, 3)
+    if (shot.scene !== SWARM) {
+      return
+    }
+    // The same sand on a smaller drawing piles up, so each grain weighs less.
+    const across = (into.height * Math.min(1, aspect * 0.86)) / 360
+    gl.enable(gl.BLEND)
+    gl.blendFunc(gl.ONE, gl.ONE)
+    gl.useProgram(grain.program)
+    gl.bindVertexArray(grains)
+    gl.uniform1f(grain.at("u_time"), time * PACE)
+    gl.uniform1f(grain.at("u_part"), shot.part)
+    gl.uniform1f(grain.at("u_aspect"), aspect)
+    gl.uniform1f(grain.at("u_flip"), shot.flip)
+    gl.uniform1f(grain.at("u_gain"), Math.min(1.25, across ** 1.5))
+    gl.uniform1f(grain.at("u_count"), SAND)
+    gl.drawArrays(gl.POINTS, 0, SAND)
+    gl.bindVertexArray(empty)
+    gl.disable(gl.BLEND)
+  }
+
   const draw = () => {
     if (!(past && vision && sheet)) {
       return
     }
-    ;[past, vision] = [vision, past]
-    const now = frameAt(time)
-    const aspect = canvas.width / canvas.height
+    const now = frameAt(film)
     gl.disable(gl.BLEND)
     gl.bindVertexArray(empty)
-
-    aim(vision, scene)
-    gl.uniform1f(scene.at("u_time"), time * PACE)
-    gl.uniform1f(scene.at("u_part"), now.part)
-    gl.uniform1f(scene.at("u_aspect"), aspect)
-    gl.uniform1f(scene.at("u_take"), now.take)
-    gl.uniform1f(scene.at("u_dt"), step)
-    gl.uniform2f(scene.at("u_from"), ...now.from)
-    gl.uniform2f(scene.at("u_focus"), ...now.focus)
-    feed(scene, "u_last", 0, past)
-    gl.uniform1i(scene.at("u_scene"), now.scene)
-    gl.uniform2f(scene.at("u_look"), look.x, look.y)
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
-
-    if (now.scene === SWARM) {
-      gl.enable(gl.BLEND)
-      gl.blendFunc(gl.ONE, gl.ONE)
-      gl.useProgram(grain.program)
-      gl.bindVertexArray(grains)
-      gl.uniform1f(grain.at("u_time"), time * PACE)
-      gl.uniform1f(grain.at("u_part"), now.part)
-      gl.uniform1f(grain.at("u_aspect"), aspect)
-      // The same sand on a smaller drawing piles up, so each grain weighs less.
-      const across = (vision.height * Math.min(1, aspect * 0.86)) / 360
-      gl.uniform1f(
-        grain.at("u_gain"),
-        now.take ** 2 * Math.min(1.25, across ** 1.5),
-      )
-      gl.uniform1f(grain.at("u_count"), SAND)
-      gl.drawArrays(gl.POINTS, 0, SAND)
-      gl.bindVertexArray(empty)
-      gl.disable(gl.BLEND)
+    if (now.from) {
+      see(past, now.from)
     }
+    see(vision, now.to)
 
     aim(sheet, print)
-    feed(print, "u_image", 0, vision)
+    feed(print, "u_image", 0, now.from ? past : vision)
+    feed(print, "u_next", 1, vision)
+    gl.uniform1f(print.at("u_take"), now.take)
     gl.uniform1f(print.at("u_cell"), cell)
     gl.uniform1f(print.at("u_time"), time * PACE)
     gl.uniform1f(print.at("u_name"), now.name)
@@ -289,7 +296,10 @@ const run = (
     const dt = last ? Math.min((now - last) / 1000, 0.1) : 0
     last = now
     time += dt
-    step = dt
+    // A press carries the film to its next vision, without a jump.
+    const rate = film < hurried ? 5 : 1
+    hurry += (rate - hurry) * (1 - Math.exp(-2.5 * dt))
+    film += dt * hurry
     const k = 1 - Math.exp(-1.6 * dt)
     look.x += (look.tx - look.x) * k
     look.y += (look.ty - look.y) * k
@@ -300,6 +310,7 @@ const run = (
   const wake = () => {
     if (reduce.matches) {
       time = STILL
+      film = STILL
       draw()
     } else if (!frame && running()) {
       last = 0
@@ -313,7 +324,7 @@ const run = (
   }
   // A press moves on to the next vision.
   const onPress = () => {
-    time = nextFrom(time)
+    hurried = Math.max(hurried, film) + EVERY
   }
   const onLost = (event: Event) => {
     event.preventDefault()

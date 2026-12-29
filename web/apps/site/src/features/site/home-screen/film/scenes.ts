@@ -36,12 +36,9 @@ precision highp float;
 uniform float u_time;
 uniform float u_part;
 uniform float u_aspect;
-uniform float u_take;
-uniform float u_dt;
-uniform vec2 u_from;
 uniform vec2 u_focus;
+uniform float u_flip;
 uniform int u_scene;
-uniform sampler2D u_last;
 uniform vec2 u_look;
 in vec2 v_uv;
 out vec4 color;
@@ -151,7 +148,7 @@ vec2 eclipse(vec2 p) {
   float hair = fbm(u * 2.7 + 0.35 * sin(r * 5. + u_time * 0.1) + vec2(r * 0.7 - u_time * 0.07, 3.), 5);
   hair *= 0.35 + 1.5 * fbm(u * 10. + vec2(20., r * 1.4 - u_time * 0.12), 4);
   float crown = exp(-2.7 * max(r - R, 0.)) * (0.10 + 1.9 * hair * hair * 2.2);
-  float tone = 0.80 * crown + 0.9 * exp(-26. * abs(r - R)) + 0.02;
+  float tone = 0.62 * crown + 0.9 * exp(-26. * abs(r - R)) + 0.02;
   // Baily's beads: the last light through the valleys at the edge.
   tone += 1.4 * exp(-900. * dot(d - R * vec2(0.80, 0.60), d - R * vec2(0.80, 0.60)));
   tone += 0.5 * exp(-28. * length(d - R * vec2(0.80, 0.60)));
@@ -401,16 +398,6 @@ vec2 swarm(vec2 p) {
   return vec2(tone, 4.);
 }
 
-float bayer(ivec2 q) {
-  q &= 7;
-  int v = 0;
-  for (int i = 0; i < 3; i++) {
-    int x = (q.x >> i) & 1, y = (q.y >> i) & 1;
-    v |= ((x ^ y) << (5 - 2 * i)) | (y << (4 - 2 * i));
-  }
-  return (float(v) + 0.5) / 64.;
-}
-
 vec2 see(vec2 p) {
   if (u_scene == 0) return dawn(p);
   if (u_scene == 1) return eclipse(p);
@@ -439,33 +426,21 @@ void main() {
   // A tall screen sees less to the sides, so the picture steps back a little.
   float back = mix(1.32, 1., smoothstep(0.5, 1.3, u_aspect));
   vec2 p = (v_uv * 2. - 1.) * vec2(u_aspect, 1.) * back;
-  ivec2 at = ivec2(gl_FragCoord.xy);
   float smoke = wisps(p);
 
-  // The next vision comes in along the smoke, grain by grain, while the last
-  // one goes on drifting underneath it.
-  vec2 bend = vec2(fbm(p * 0.9 + 2.0, 3), fbm(p * 0.9 + 9.0, 3)) - 0.5;
-  float tide = fbm(p * vec2(0.8, 1.7) + bend * 2.6 + float(u_scene) * 5.3, 5);
-  float order = 0.62 * smoothstep(0.24, 0.76, tide) + 0.38 * bayer(at);
-  if (order > u_take * 1.02) {
-    vec2 wind = vec2(fbm(p * 1.3 + u_time * 0.3, 3), fbm(p * 1.3 + 7. - u_time * 0.3, 3)) - 0.5;
-    vec2 q = u_from + (p - u_from) * exp(-u_dt * 0.05) + (wind * 0.42 + vec2(-0.045, 0.)) * u_dt * u_take;
-    vec2 size = vec2(textureSize(u_last, 0));
-    vec2 uv = q / back / vec2(u_aspect, 1.) * 0.5 + 0.5;
-    // Whole grains move, by chance, so nothing blurs and no two inks mix.
-    vec2 chance = vec2(hash(vec2(at) + fract(u_time) * 91.), hash(vec2(at) - fract(u_time) * 57.)) - 0.5;
-    vec4 old = texelFetch(u_last, ivec2(clamp(floor(uv * size + chance), vec2(0.), size - 1.)), 0);
-    color = vec4(old.rg, smoke, 1.);
-    return;
-  }
+  // Where the next vision will show first: a slow, wide tide, the same for
+  // both visions, so the print can lay one over the other.
+  vec2 bend = vec2(fbm(p * 0.6 + u_time * 0.05, 3), fbm(p * 0.6 + 9. - u_time * 0.05, 3)) - 0.5;
+  float tide = smoothstep(0.26, 0.74, fbm(p * vec2(0.55, 0.95) + bend * 1.8, 3));
 
   // Within a vision the camera only ever leans in, slowly.
-  float lean = 1.08 - 0.13 * u_part;
-  vec2 q = u_focus + (p - u_focus) * lean + u_look * vec2(0.030, 0.018);
+  float lean = 1.09 - 0.16 * u_part;
+  vec2 q = vec2(p.x * u_flip, p.y);
+  q = u_focus + (q - u_focus) * lean + u_look * vec2(0.030 * u_flip, 0.018);
   vec2 seen = see(q);
   // The foot of the frame stays dark enough to read a line of type on.
   float foot = 1. - 0.42 * smoothstep(0.17, 0.02, v_uv.y);
-  color = vec4(clamp(seen.x, 0., 1.) * foot, seen.y / 16., smoke, 1.);
+  color = vec4(clamp(seen.x, 0., 1.) * foot, seen.y / 16., smoke, tide);
 }`
 
 /** The Lorenz attractor, as sand: every point is one grain on one long path. */
@@ -477,6 +452,7 @@ uniform float u_part;
 uniform float u_aspect;
 uniform float u_gain;
 uniform float u_count;
+uniform float u_flip;
 out float v_tone;
 ${TOOLS}
 void main() {
@@ -497,6 +473,7 @@ void main() {
   // Light travels the path, so it reads as something still being written.
   float run = pow(0.5 + 0.5 * cos(6.2832 * (id / u_count * 26. - u_time * 0.8)), 10.);
   v_tone = (0.10 + 0.55 * run) * smoothstep(-1., 0.9, p.z + 0.3) * u_gain * (1. - 0.55 * loose);
+  p.x *= u_flip;
   gl_Position = vec4(p.xy * k * fit * (1.02 + 0.14 * u_part) / vec2(u_aspect, 1.) + vec2(0., 0.04), 0., 1.);
   gl_PointSize = 1.;
 }`
