@@ -1,0 +1,59 @@
+namespace ftll.opencode
+
+// OpenCode computes the replacement before it asks. The patch may omit
+// lines, so checking hunk context alone would lose edits outside the diff.
+// Tool time survives a disconnected stream and a satellite restart.
+priv fn edit_start(message: std.json.Value, call_id: str) -> Option<i64> {
+    for part in rows(message, "content") {
+        if string(part, "type") != "tool" || string(part, "id") != call_id { continue }
+        let time = field(part, "time")
+        let ms = field(time, "ran").as_i64() ?? (field(time, "created").as_i64() ?? 0)
+        if ms <= 0 || ms > std.i64.MAX / 1000000 { return .None }
+        return .Some(ms * 1000000)
+    }
+    .None
+}
+
+priv fn unchanged_file(directory: str, file: str, status: str, started: i64) -> bool needs { std.sys.Fs } {
+    if !directory.starts_with("/") || file.is_empty() || file.contains("\0") { return false }
+    let path = if file.starts_with("/") { file.clone() } else { "$directory/$file" }
+    let meta = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => return status == "added",
+        std.sys.IoError { .. } => return false,
+    }
+    if status == "added" || meta.kind != .File { return false }
+    meta.modified.ns < started && meta.changed.ns < started
+}
+
+priv fn current_edit(c: Client, session: str, permission: std.json.Value) -> bool
+    needs { Network, std.sys.Fs } fails { Error } {
+    let source = field(permission, "source")
+    let message = string(source, "messageID")
+    let call_id = string(source, "id")
+    if !is_segment(message) || call_id.is_empty() { return false }
+    let info = field(call(c, .Get, "session/$session", "")?, "data")
+    let directory = string(field(info, "location"), "directory")
+    let step = field(call(c, .Get, "session/$session/message/$message", "")?, "data")
+    let .Some(started) = edit_start(step, call_id) else { return false }
+    let files = rows(field(permission, "metadata"), "files")
+    if files.is_empty() { return false }
+    for entry in files {
+        if !unchanged_file(directory, string(entry, "file"), string(entry, "status"), started) { return false }
+    }
+    true
+}
+
+priv fn answer_permission(c: Client, root: str, approval: ftll.protocol.ApprovalId, decision: ftll.protocol.ApprovalDecision)
+    needs { Network, std.sys.Fs } fails { ftll.backend.BackendError } {
+    let request = pending_request(c, root, "permission", approval) catch { e => fail answer_error(e, approval) }
+    let id = string(request, "sessionID")
+    if decision != .Reject && approval_item(request, .None, .None) is .ApprovalRequest { kind: .FileEdit, .. } {
+        let current = current_edit(c, id, request) catch { e => fail answer_error(e, approval) }
+        if !current {
+            let body = r#"{"decision":"reject","message":"The file changed or its original state could not be verified. Read it again and propose a new edit that preserves the user's changes."}"#
+            let _ = call(c, .Post, "session/$id/permission/${approval.value}/reply", body) catch { e => fail answer_error(e, approval) }
+            fail .Refused("This edit is out of date. FTLL declined it and asked the agent to read the file again.")
+        }
+    }
+    reply(c, id, approval.value, decision != .Reject) catch { e => fail answer_error(e, approval) }
+}

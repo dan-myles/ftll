@@ -375,8 +375,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     fn answer_approval(session: ftll.backend.SessionId, approval: ftll.protocol.ApprovalId,
         decision: ftll.protocol.ApprovalDecision) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
-        let id = asker(r.api, r.id, "permission", approval) catch { e => fail answer_error(e, approval) }
-        reply(r.api, id, approval.value, decision != .Reject) catch { e => fail answer_error(e, approval) }
+        answer_permission(r.api, r.id, approval, decision)?
     }
 
     fn answer_question(session: ftll.backend.SessionId, request: ftll.protocol.ApprovalId,

@@ -158,6 +158,16 @@ priv fn ask(mut t: Tracker, id: str, data: std.json.Value, form: bool, confirmed
     t.open.insert(move key, move req)
 }
 
+// An interrupted tool may never send permission.replied. Only its own
+// execution has ended. Independent asks and other sessions can still wait.
+priv fn expire_tools(mut t: Tracker, session: str) needs { ftll.backend.EventSink } {
+    for key in t.open.keys() {
+        let .Some(req) = t.open.get_view(key) else { continue }
+        if req.session != session || req.form || string(field(req.data, "source"), "type") != "tool" { continue }
+        settle(mut t, key, .Null, .Failed)
+    }
+}
+
 priv fn settle(mut t: Tracker, key: str, data: std.json.Value, status: ftll.protocol.ItemStatus)
     needs { ftll.backend.EventSink } {
     let closed = ClosedRequest { key: "", message: "" }
@@ -280,6 +290,9 @@ priv fn map_event(mut t: Tracker, event: std.json.Value) needs { ftll.backend.Ev
     let form = field(data, "form")
     let id = session_of(event)
     if kind == "shell.created" { watch_shell(mut t, event); return }
+    if kind == "session.execution.succeeded" || kind == "session.execution.interrupted" || kind == "session.execution.failed" {
+        expire_tools(mut t, id)
+    }
     if id != t.root { child_lifecycle(mut t, id, kind, data) }
     let prefix = if id == t.root { "" } else { "$id/" }
     match kind {

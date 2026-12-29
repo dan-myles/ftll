@@ -14,7 +14,7 @@
 | src/context.rs | session.blood | Project context, planner rules, instruction read-back |
 | src/instructions.rs | instructions.blood | Discovery, bounded entries and replacement. No content cache |
 | src/session_transfer.rs | transfer.blood | Export, import, conflict read-back and handoff. Brief fallback and message ID checks |
-| src/requests.rs | approvals.blood, requests.blood, mapper.blood | Live approvals, forms, settlement and web method classification |
+| src/requests.rs | approvals.blood, requests.blood, edits.blood, mapper.blood | Live approvals, forms, settlement, stale edit checks and web method classification |
 | src/lib.rs | backend.blood | Backend layer, restricted session routing and capability reporting. Initial and replacement server supervision in pump.blood |
 | src/api.rs | http.blood, session.blood | Direct HTTP and Blood services replace Rust futures |
 | src/mapper.rs | mapper.blood, diagnostics.blood | Live text, tool, usage, request and execution events. Recovery, images, patches and todos in pump.blood and attachments.blood |
@@ -67,6 +67,20 @@ The supervisor retires that server once it can do so without disrupting other wo
 Managed keys are mirrored on credential writes. Call sync_keys at startup and after replacement before accepting restricted sessions.
 Provider checks use HTTPS with redirects disabled. The live check uses no
 personal provider credentials. No private keys are needed to run it.
+
+## Edit approvals
+
+OpenCode can end a tool execution without replying to the permission. A terminal
+event expires that session’s tool approvals before the run ends. A child’s
+requests stay open until its own execution ends.
+
+Before approving a file edit, FTLL checks each target against the source tool’s
+recorded start. A new path must still be absent. A modified file must predate
+the tool in both modification and status-change time. This check works after a
+reconnect and covers edits outside the patch. A same-millisecond change can
+cause a conservative refusal. OpenCode 2.4.6 offers no conditional write after
+the reply, so writes racing the interval between approval and application can
+still conflict.
 
 ## Test correspondence
 

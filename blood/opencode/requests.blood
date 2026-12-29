@@ -80,7 +80,7 @@ priv fn approval_item(data: std.json.Value, decision: Option<ftll.protocol.Appro
     }
 }
 
-priv fn asker(c: Client, root: str, kind: str, id: ftll.protocol.ApprovalId) -> str
+priv fn pending_request(c: Client, root: str, kind: str, id: ftll.protocol.ApprovalId) -> std.json.Value
     needs { Network } fails { Error } {
     if !is_segment(id.value) { fail .Invalid }
     for session in session_tree(c, root)? {
@@ -89,7 +89,12 @@ priv fn asker(c: Client, root: str, kind: str, id: ftll.protocol.ApprovalId) -> 
             e => fail e,
         }
         let data = field(response, "data")
-        if string(data, "id") == id.value && string(data, "sessionID") == session { return session.clone() }
+        if string(data, "id") == id.value && string(data, "sessionID") == session { return data }
     }
     fail .Http(404)
+}
+
+priv fn asker(c: Client, root: str, kind: str, id: ftll.protocol.ApprovalId) -> str
+    needs { Network } fails { Error } {
+    string(pending_request(c, root, kind, id)?, "sessionID")
 }

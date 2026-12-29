@@ -1,0 +1,47 @@
+namespace ftll.opencode
+
+test "interrupted tools expire before the run ends and other requests survive" {
+    let t = Tracker { root: "root", restricted: false, run: .Some(ftll.protocol.RunId { value: "basil" }) }
+    t.children.insert("child", "")
+    t.cards.insert("child", "tool:a")
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } {
+        let ask = r#"{"type":"permission.asked","data":{"id":"edit","sessionID":"root","action":"edit","resources":["herbs.txt"],"source":{"type":"tool","messageID":"m","id":"call"}}}"#
+        t.apply(raw(ask)?)
+        t.apply(raw(ask.replace("root","child").replace("edit","side"))?)
+        t.apply(raw(r#"{"type":"permission.asked","data":{"id":"external","sessionID":"root","action":"read"}}"#)?)
+        t.apply(fixture_event("!", 1)?)
+        assert t.open.contains("side") && t.open.contains("external") && !t.open.contains("edit")
+        t.apply(raw(ask)?)
+        assert !t.open.contains("edit")
+        t.apply(fixture_event("c.!", 2)?)
+        assert !t.open.contains("side") && t.open.contains("external")
+    }
+    let seen: Vec<str> = []
+    while events.try_recv() is .Ok(e) {
+        if e.kind is .Item { key, status: .Failed, body: .ApprovalRequest { decision: .None, .. }, .. } { seen.push(key.clone()) }
+        if e.kind is .RunFinished { outcome: .Interrupted { .. } } { seen.push("end") }
+    }
+    assert seen == ["approval:edit", "end", "child/approval:side"]
+}
+
+test "approval checks the original tool start and never overwrites a new file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let message = raw(r#"{"content":[{"type":"tool","id":"other","time":{"ran":7}},{"type":"tool","id":"edit","time":{"created":9,"ran":10}}]}"#)?
+        assert edit_start(message,"edit") == .Some(10000000)
+        assert edit_start(message,"missing").is_none()
+        assert unchanged_file(dir,"herbs.txt","added",1)
+        assert !unchanged_file(dir,"herbs.txt","modified",1)
+        std.sys.write_text("$dir/herbs.txt","Mint\nThyme\n")?
+        let meta = std.sys.Fs.stat("$dir/herbs.txt")?
+        let stamp = std.num.max(meta.modified.ns, meta.changed.ns)
+        assert !unchanged_file(dir,"herbs.txt","added",stamp+1)
+        assert !unchanged_file(dir,"herbs.txt","modified",stamp)
+        assert unchanged_file(dir,"herbs.txt","modified",stamp+1)
+    }
+}
