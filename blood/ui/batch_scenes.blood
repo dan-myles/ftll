@@ -76,6 +76,7 @@ priv fn batch_scene(name: str, dark: bool) -> Option<App> {
                 hub.nav.panel = .None
                 hub.nav.page = .Some(Route { area: .Construct, path: "swarms-view/${batch.id.value}" })
                 hub.construct.hubs = hub.hub.snapshot.clone()
+                hub.construct.swarm.projects = [ftll.protocol.Project { id: batch.project.clone(), name: "ftll", path: "/src/ftll", created_at: 0 }]
                 hub.construct.swarm.selected = "project/${batch.project.value}"
                 hub.construct.swarm.batch = batch.id.value.clone()
                 hub.construct.swarm.tab = 1

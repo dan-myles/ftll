@@ -72,14 +72,34 @@ priv fn batch_latest(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, b: ftl
     let meta = if t.language == .Spanish { "Inicio $start · $elapsed · ${b.max_parallel} a la vez · hasta ${b.retry.attempts} intentos" }
         else { "Started at $start · $elapsed elapsed · ${b.max_parallel} at a time · up to ${b.retry.attempts} tries" }
     ftll.design.paragraph(mut v,t,"time",meta,t.ink2,ftll.design.TEXT_UI)
-    let progress = if t.language == .Spanish { "${r.landed()} de ${r.total()} finalizados · ${r.running} en curso · ${r.waiting} en espera · ${r.queued} en cola" }
-        else { "${r.landed()} of ${r.total()} landed · ${r.running} at work · ${r.waiting} waiting on you · ${r.queued} queued" }
-    ftll.design.paragraph(mut v,t,"progress",if b.settled() { batch_progress(t, r) } else { progress },t.ink,ftll.design.TEXT_UI_STRONG)
+    let progress = if t.language == .Spanish { "de ${r.total()} finalizados · ${r.running} en curso · ${r.waiting} en espera · ${r.queued} en cola" }
+        else { "of ${r.total()} landed · ${r.running} at work · ${r.waiting} waiting on you · ${r.queued} queued" }
+    if b.settled() { ftll.design.paragraph(mut v,t,"progress",batch_progress(t,r),t.ink,ftll.design.TEXT_UI_STRONG) }
+    else {
+        v.row("progress",ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            ftll.design.label(mut v,t,"landed","${r.landed()}",ftll.design.TEXT_HOME_HEAD,t.ink)
+            ftll.design.paragraph(mut v,t,"standing",progress,t.ink,ftll.design.TEXT_UI)
+        }
+    }
+    // Keep only six indices in launch order. A status update must not move
+    // a row across a neighbouring click target as its worker finishes.
     let recent: Vec<u64> = []
+    let prompted = false
     for i in 0..b.items.len() {
         let item = b.items[i]
-        if item.state == .Waiting {
+        recent.push(i)
+        if recent.len() > 6 {
+            let oldest: u64 = 0
+            for n in 1..recent.len() {
+                let a = b.items[recent[n]]
+                let z = b.items[recent[oldest]]
+                if (a.ended_at ?? a.started_at ?? 0) <= (z.ended_at ?? z.started_at ?? 0) { oldest = n }
+            }
+            let _ = recent.remove(oldest) catch { std.NotFound {} => return }
+        }
+        if !prompted && item.state == .Waiting {
             if item.thread is .Some(id) {
+                prompted = true
                 v.row("ask-$i",ui.Box { gap: 10.0, align: .Center }) { mut v =>
                     v.col("question",ui.Box { gap: 6.0 }) { mut v =>
                         ftll.design.paragraph(mut v,t,"task",if t.language == .Spanish { "${item.key} necesita tu respuesta" } else { "${item.key} needs you" },t.signal,ftll.design.TEXT_UI_STRONG)
@@ -91,12 +111,7 @@ priv fn batch_latest(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, b: ftl
                     if ticket.thread == item.thread { construct_pending(app,mut v,ticket); break }
                 }
             }
-        } else if item.state != .Queued { recent.push(i) }
-    }
-    recent.sort_by { i,j =>
-        let a = b.items[i]
-        let z = b.items[j]
-        (z.ended_at ?? z.started_at ?? 0).cmp(a.ended_at ?? a.started_at ?? 0)
+        }
     }
     v.row("latest",ui.Box { align: .Center }) { mut v =>
         ftll.design.label(mut v,t,"results",t.word("Latest results"),ftll.design.TEXT_UI_STRONG,t.ink)
@@ -104,14 +119,14 @@ priv fn batch_latest(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, b: ftl
         let all = if t.language == .Spanish { "Ver todos (${r.total()})" } else { "Show all ${r.total()}" }
         ftll.design.button(mut v,t,"all",all,.Construct(.Swarm(.Results)),quiet)
     }
-    for i in 0..std.num.min(6,recent.len()) {
+    for i in 0..recent.len() {
         let item = b.items[recent[i]]
         ftll.design.rule(mut v,t,"line-$i")
         v.row("item-${item.key}",ui.Box { gap: 8.0, align: .Center, style: v.style(ui.Style { hover_bg: .Some(t.raised) }) }) { mut v =>
             swarm_mark(mut v,t,match item.state { .Done => "Finished", .Failed => "Failed", .Canceled => "Canceled", _ => "Running" })
             v.text_box("key",item.key,.Fill,.Fixed(22.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI_STRONG), color: .Some(t.ink) }))
             if item.machine.is_some() { ftll.design.label(mut v,t,"machine",side_machine_name(app,item.machine),ftll.design.TEXT_CAPTION,t.ink2) }
-            v.text_box("note",item.note ?? item.answer ?? item.state.name(),.Fill,.Fixed(22.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
+            v.text_box("note",item.answer ?? item.note ?? t.word(item.state.name()),.Fill,.Fixed(22.0),v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink2) }))
             if item.started_at is .Some(at) { ftll.design.label(mut v,t,"elapsed",elapsed_work(std.num.max(0,(item.ended_at ?? app.now_ms) - at)),ftll.design.TEXT_CAPTION,t.ink2) }
         }
         if item.thread is .Some(id) { v.on_click(.WatchThread(id.clone())); v.describe_click_label(item.key) }
