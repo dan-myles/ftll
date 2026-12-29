@@ -1,0 +1,145 @@
+namespace ftll.satellite
+
+@derive(Copy)
+priv struct TerminalCall {
+    slot: u64
+    request: u64
+    size: ftll.protocol.TerminalSize
+    attach: bool
+    after: Option<u64> = .None
+}
+
+priv linear struct ShellWorker {
+    info: ftll.protocol.TerminalInfo
+    root: FileRoot
+    program: str
+    args: Vec<str> = ["-l"]
+    calls: std.sync.Channel<TerminalCall>
+    output: std.sync.Sink<ReadJob>
+    rpc: ConstructRpc
+}
+
+priv fn release_shell(move worker: ShellWorker) {
+    let ShellWorker { calls, output, rpc, .. } = move worker
+    calls.close()
+    std.sync.Channel.release(move calls)
+    std.sync.Sink.release(move output)
+    ConstructRpc.release(move rpc)
+}
+
+priv fn shell_reply(worker: ShellWorker, call: TerminalCall, frame: ftll.link.Frame) {
+    let _ = worker.output.send(.Read(.Frames(call.slot,[frame.clone()],false)))
+}
+
+priv fn shell_status(worker: ShellWorker, info: ftll.protocol.TerminalInfo) {
+    let _ = worker.output.send(.TerminalState(info.thread.clone(),info.id.clone(),.Some(info.clone())))
+}
+
+priv fn terminal_control(worker: ShellWorker, mut views: Vec<TerminalView>, mut session: ftll.terminals.Session,
+    mut info: ftll.protocol.TerminalInfo, call: TerminalCall)
+    needs { std.sys.Clock, pty.PtySys, ftll.terminals.JobControl } {
+    if info.size != call.size {
+        if info.status is .Running && (try session.resize(call.size)).is_err() {
+            shell_reply(worker,call,failure(call.request,move_conflict("Cannot resize this terminal")))
+            return
+        }
+        info.size = call.size
+        shell_status(worker,info)
+    }
+    if !call.attach {
+        shell_reply(worker,call,answer(call.request,.Core(.Accepted)))
+        return
+    }
+    if views.len_linear() >= 64 {
+        shell_reply(worker,call,failure(call.request,move_conflict("Too many terminal viewers")))
+        return
+    }
+    let offered = terminal_action(worker.rpc,call.slot,.Offer(.Terminal,.None),lane_limit())
+    if offered.is_none() {
+        drop_response(move offered)
+        shell_reply(worker,call,failure(call.request,move_conflict("Cannot offer a terminal lane")))
+        return
+    }
+    views.push_linear(TerminalView { slot: call.slot, request: call.request, size: info.size, after: call.after, sending: move offered })
+    if info.status is .Running { let _ = session.redraw() ?? () }
+}
+
+priv fn pump_views(worker: ShellWorker, mut views: Vec<TerminalView>, session: ftll.terminals.Session,
+    writer: ftll.terminals.Writer, info: ftll.protocol.TerminalInfo, closing: bool) needs { std.sys.Clock } {
+    let index = views.len_linear()
+    while index != 0 {
+        index -= 1
+        let viewer = views.swap_remove(index) catch { std.NotFound { .. } => return }
+        let ok = terminal_output(mut viewer,worker.rpc,session,info,closing)
+        if ok && !closing && info.status is .Running && viewer.phase is .Stream {
+            ok = terminal_input(mut viewer,worker.rpc,writer)
+        }
+        if ok { views.push_linear(move viewer) }
+        else {
+            if viewer.phase is .Offer {
+                let err = failure(viewer.request,move_conflict("Could not open the terminal lane"))
+                let _ = worker.output.send(.Read(.Frames(viewer.slot,[move err],false)))
+            }
+            drop_view(worker.rpc,move viewer)
+        }
+    }
+}
+
+priv fn run_shell(worker: ShellWorker, mut session: ftll.terminals.Session, writer: ftll.terminals.Writer)
+    needs { std.sys.Clock, pty.PtySys, std.os.Libc, ftll.terminals.JobControl } {
+    let views = Vec.new_linear<TerminalView>()
+    defer Vec.drain_with(move views) { move viewer => drop_view(worker.rpc,move viewer) }
+    let info = session.info()
+    shell_status(worker,info)
+    while !worker.calls.is_closed() {
+        for _ in 0..32 {
+            let .Ok(call) = worker.calls.try_recv() else { break }
+            terminal_control(worker,mut views,mut session,mut info,call)
+        }
+        pump_views(worker,mut views,session,writer,info,false)
+        if info.status is .Running {
+            let _ = session.pump() catch { std.sys.IoError { .. } => break }
+            if session.info().status is .Exited { .. } {
+                info = session.info()
+                shell_status(worker,info)
+            }
+        } else if views.is_empty_linear() {
+            let .Ok(call) = try worker.calls.recv() else { break }
+            terminal_control(worker,mut views,mut session,mut info,call)
+        } else if worker.calls.recv_timeout(5000000) is .Ok(call) {
+            terminal_control(worker,mut views,mut session,mut info,call)
+        }
+    }
+    let until = std.sys.Clock.now()+250000000
+    while !views.is_empty_linear() && std.sys.Clock.now() < until {
+        pump_views(worker,mut views,session,writer,info,true)
+        if !views.is_empty_linear() { std.sys.Clock.sleep(std.time.millis(2)) }
+    }
+}
+
+priv fn open_shell(worker: ShellWorker) needs { std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process, std.os.Libc, pty.PtySys, ftll.terminals.JobControl }
+    fails { ftll.protocol.RpcError, std.sys.IoError } {
+    let info = worker.info.clone()
+    info.cwd = worker.root.canonical()?
+    let session = ftll.terminals.start(info,worker.program,worker.args)?
+    let writer = session.writer() catch {
+        _ => {
+            let _ = ftll.terminals.Session.close(move session)
+            fail ftll.protocol.RpcError.internal("Cannot start the terminal writer")
+        }
+    }
+    run_shell(worker,mut session,writer)
+    let _ = ftll.terminals.Session.close(move session)
+    let _ = ftll.terminals.Writer.close(move writer)
+}
+
+priv fn shell_thread(move worker: ShellWorker) needs { pty.PtySys, ftll.terminals.JobControl, std.sys.Fs, std.sys.Clock, std.sys.Threads, std.sys.Process, std.os.Libc } {
+    defer release_shell(move worker)
+    let result: Option<()> = try open_shell(worker)
+    worker.calls.close()
+    while worker.calls.try_recv() is .Ok(call) {
+        let reason = if result.is_some() { "Terminal closed" } else { "Could not start a shell in this workspace" }
+        shell_reply(worker,call,failure(call.request,move_conflict(reason)))
+    }
+    let _ = worker.output.send(.TerminalState(worker.info.thread.clone(),worker.info.id.clone(),.None))
+}

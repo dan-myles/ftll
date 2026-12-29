@@ -3,6 +3,7 @@ namespace ftll.satellite
 // Each worker owns its SQLite handle. The host only moves frames and wakes
 // when a reader publishes a result. A peer stays on one worker for ordering.
 priv enum ReadJob {
+    TerminalState(ftll.protocol.ThreadId,ftll.protocol.TerminalId,Option<ftll.protocol.TerminalInfo>)
     SearchFrame(GrepJob,ftll.link.Frame)
     SearchDone(u64,u64)
     Changed
@@ -59,7 +60,7 @@ priv fn respond(db: ftll.store.Db, mut conn: Connection, slot: u64, id: u64, byt
     let envelope = client_request(bytes)?
     match envelope.request {
         .Plain(request) => {
-            if conn.peer == .Commander && (request is .BlobGet { .. } || request is .BlobPut { .. } || request is .DeviceWatch { .. } || request is .SceneWatch { .. }) {
+            if conn.peer == .Commander && (terminal_request(request) || request is .BlobGet { .. } || request is .BlobPut { .. } || request is .DeviceWatch { .. } || request is .SceneWatch { .. }) {
                 return .Blob(slot,id,request.clone())
             }
             if request is .SubscribeGrep { scope, query } {
@@ -99,7 +100,7 @@ priv fn read_job(db: ftll.store.Db, mut clients: Map<u64,Connection>, job: ReadJ
             .Some(.Frames(search.slot,[frame.clone()],false))
         }
         .Heartbeat(slot) => .Some(.Frames(slot,heartbeat(machine_load(db)?,.None),false))
-        .Changed | .Upgrade(_) | .Read(_) | .CaughtUp(_) | .Done(_) | .Events(_) => fail .Invalid
+        .TerminalState(_,_,_) | .Changed | .Upgrade(_) | .Read(_) | .CaughtUp(_) | .Done(_) | .Events(_) => fail .Invalid
         .Open(slot,peer,limit) => { clients.insert(slot,Connection { peer, limit }); .None }
         .Left(slot) => { let _ = clients.remove(slot); .None }
         .Request(slot,id,bytes) => {

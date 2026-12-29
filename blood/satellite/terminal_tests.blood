@@ -1,0 +1,77 @@
+namespace ftll.satellite
+
+test "a terminal lane starts with reset and preserves input through a half close" {
+    provide { pty.PtySys, ftll.terminals.JobControl, std.sys.Host, std.tasks.PoolTasks, std.sys.Threads.Live, std.os.Libc, ftll.link.OpenSsl, ftll.store.Sqlite } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let db = ftll.store.open(":memory:",[satellite_subject()])?
+        defer ftll.store.close(move db)
+        let info = registration(db,ftll.protocol.MachineId { value: "test" },"test")?
+        let socket = std.sys.Net.listen(std.sys.SocketAddr.localhost(0),.{})?
+        defer std.sys.Net.close_quiet(move socket)
+        let target = ConstructTarget { route: .Local(std.sys.SocketAddr.localhost(std.sys.Net.local_port(socket)?)), credential: .Local("fixture") }
+        let host = uplink(dir.path(),.Some(move target),move info)?
+        defer { let _ = Listener.close(move host) }
+        let fd = std.sys.Net.accept(socket)?
+        defer std.sys.Net.close_quiet(move fd)
+        let stream = ftll.link.Stream.socket(fd)?
+        defer stream.close()
+        let welcome = ftll.protocol.Welcome { protocol: ftll.protocol.PROTOCOL_VERSION, role: .Commander, name: "test" }
+        let _ = stream.accept(welcome,{ _ => .None })?
+        let until = std.sys.Clock.now()+60000000000
+        let .Request(id,_,_) = stream.read_frame(ftll.protocol.MAX_FRAME,until)? else { fail ftll.link.LinkError.InvalidHandshake }
+        stream.send(answer(id,.Core(.Accepted)),ftll.protocol.MAX_FRAME,until)?
+        let .Ok(.Open(slot,_,_)) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+        stream.send(.Request(42,60000,[1]),ftll.protocol.MAX_FRAME,until)?
+        let .Ok(.Request(_,42,_)) = host.jobs.recv_timeout(60000000000) else { fail ftll.link.LinkError.Timeout }
+        let .Some(terminal) = ftll.protocol.TerminalId.parse("test") else { fail ftll.store.Error.Invalid }
+        let thread = ftll.protocol.ThreadId { value: "t" }
+        let size = ftll.protocol.TerminalSize { cols: 80, rows: 24 }
+        let terminal_info = ftll.protocol.TerminalInfo { thread, id: terminal, cwd: dir.path().clone(), label: "sh", size, status: .Running, created_at: 0 }
+        let root = FileRoot { path: dir.path().clone(), worktree: false }
+        let calls = std.sync.Channel.new<TerminalCall>(1)
+        let sender = calls.sink()
+        let actor = ShellWorker { info: terminal_info.clone(), root, program: "/bin/sh", args: ["-c",r#"read word; printf 'got-%s' "$word""#],
+            calls: move calls, output: host.events(), rpc: host.rpc() }
+        let handle = match std.sys.Thread.spawn(move actor,{ move input => shell_thread(move input) }) {
+            .Ok(worker) => ShellHandle { info: move terminal_info, sender: move sender, worker: move worker }
+            .Err(e) => { release_shell(move e.arg); std.sync.Sink.release(move sender); fail e.error }
+        }
+        defer join_shell(move handle)
+        let _ = handle.sender.try_send(TerminalCall { slot, request: 42, size, attach: true })
+        terminal_exchange(stream,until)?
+    }
+}
+
+priv fn terminal_exchange(stream: ftll.link.Stream, until: u64) needs { ftll.link.OpenSsl, std.sys.Clock, std.os.Libc }
+    fails { ftll.link.LinkError } {
+    let max = ftll.protocol.MAX_FRAME
+    let .Reply(42,data) = stream.read_frame(max,until)? else { fail .InvalidHandshake }
+    let reply = std.json.decode_bytes<ftll.protocol.Reply>(data) catch { _ => fail .InvalidHandshake }
+    let .Core(.TerminalAttached { ticket, reset, from_, .. }) = reply else { fail .InvalidHandshake }
+    if !reset || from_ != 0 { fail .InvalidHandshake }
+    let lane = ticket.lane.value
+    stream.send(.LaneAccept(lane,ftll.protocol.DEFAULT_WINDOW),max,until)?
+    let .LaneCredit(_,_) = stream.read_frame(max,until)? else { fail .InvalidHandshake }
+    stream.send(.LaneData(lane,std.bytes.of_str("hello\r")),max,until)?
+    stream.send(.LaneEnd(lane),max,until)?
+    let decoder = ftll.protocol.TerminalDecoder.new()
+    let text = ""
+    let started = false
+    let exited = false
+    loop {
+        let frame = stream.read_frame(max,until)?
+        if frame is .LaneEnd(_) { break }
+        let .LaneData(_,bytes) = frame else { fail .InvalidHandshake }
+        decoder.push(bytes)
+        while (decoder.next_frame() catch { _ => fail ftll.link.LinkError.InvalidHandshake }) is .Some(chunk) {
+            match chunk {
+                .Reset { .. } => started = true
+                .Output(part) if started => text.push(std.text.from_utf8_lossy(part))
+                .Exited(.Some(0)) => exited = true
+                _ => fail .InvalidHandshake
+            }
+        }
+    }
+    if !exited || !text.contains("got-hello") { fail .InvalidHandshake }
+}

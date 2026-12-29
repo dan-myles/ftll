@@ -1,0 +1,118 @@
+namespace ftll.satellite
+
+priv linear struct ShellHandle {
+    info: ftll.protocol.TerminalInfo
+    sender: std.sync.Sink<TerminalCall>
+    worker: std.sys.Thread<()>
+}
+
+priv linear struct Shells {
+    slots: ftll.terminals.Slots = ftll.terminals.Slots.new()
+    live: Vec<ShellHandle> = Vec.new_linear<ShellHandle>()
+}
+
+priv fn join_shell(move handle: ShellHandle) {
+    let ShellHandle { sender, worker, .. } = move handle
+    sender.close()
+    std.sync.Sink.release(move sender)
+    std.sys.Thread.join(move worker)
+}
+
+priv fn close_shells(move shells: Shells) {
+    let Shells { live, .. } = move shells
+    for handle in live.view_linear() { handle.sender.close() }
+    Vec.drain_with(move live) { move handle => join_shell(move handle) }
+}
+
+priv fn terminal_state(mut shells: Shells, thread: ftll.protocol.ThreadId, id: ftll.protocol.TerminalId, state: Option<ftll.protocol.TerminalInfo>)
+    fails { ftll.store.Error } {
+    for i in 0..shells.live.len_linear() {
+        if shells.live.view_linear()[i].info.thread != thread || shells.live.view_linear()[i].info.id != id { continue }
+        let handle = shells.live.swap_remove(i) catch { _ => fail .Invalid }
+        if state is .Some(info) {
+            handle.info = info.clone()
+            shells.live.push_linear(move handle)
+        } else {
+            shells.slots.release(thread,id)
+            join_shell(move handle)
+        }
+        return
+    }
+}
+
+priv fn retire_shells(shells: Shells, thread: ftll.protocol.ThreadId) {
+    for handle in shells.live.view_linear() {
+        if handle.info.thread == thread { handle.sender.close() }
+    }
+}
+
+priv fn terminal_request(request: ftll.protocol.PlainRequest) -> bool {
+    match request {
+        .TerminalList { .. } | .TerminalAttach { .. } | .TerminalClose { .. } | .TerminalResize { .. } => true
+        _ => false
+    }
+}
+
+priv fn terminal_call(mut shells: Shells, listener: Listener, db: ftll.store.Db, slot: u64, rpc: u64, request: ftll.protocol.PlainRequest)
+    -> Option<ftll.protocol.Reply> needs { ftll.store.Sqlite, std.sys.Threads, std.sys.Fs, std.sys.Clock, std.sys.Process, std.os.Libc, std.sys.Env, pty.PtySys, ftll.terminals.JobControl }
+    fails { ftll.store.Error, ftll.protocol.RpcError } {
+    let (thread,id,size) = match request {
+        .TerminalList { thread } => {
+            let _ = thread_record(db,thread)?
+            let terminals: Vec<ftll.protocol.TerminalInfo> = []
+            for handle in shells.live.view_linear() {
+                if handle.info.thread == thread { terminals.push(handle.info.clone()) }
+            }
+            return .Some(.Core(.Terminals { terminals: move terminals }))
+        }
+        .TerminalClose { thread, terminal } => {
+            for handle in shells.live.view_linear() {
+                if handle.info.thread == thread && handle.info.id == terminal { handle.sender.close() }
+            }
+            return .Some(.Core(.Accepted))
+        }
+        .TerminalAttach { thread, terminal, size, .. } | .TerminalResize { thread, terminal, size } => (thread.clone(),terminal.clone(),size)
+        _ => fail ftll.store.Error.Invalid
+    }
+    if !size.valid() { fail ftll.protocol.RpcError.bad_request("Terminal size is out of range") }
+    let call = TerminalCall { slot, request: rpc, size, attach: false }
+    let open: Option<ftll.protocol.TerminalOpen> = .None
+    if request is .TerminalAttach { open: options, after, .. } {
+        open = options.clone()
+        call.attach = true
+        call.after = after
+        if open is .Some(start) && start.command is .Some(line) && (line.len() > ftll.protocol.MAX_TERMINAL_COMMAND || line.contains("\0")) {
+            fail ftll.protocol.RpcError.bad_request("Terminal commands may contain at most 8192 bytes and no NUL")
+        }
+    }
+    for handle in shells.live.view_linear() {
+        if handle.info.thread != thread || handle.info.id != id { continue }
+        if handle.sender.try_send(call) is .Err(_) { fail move_conflict("This terminal is busy or closing") }
+        return .None
+    }
+    let .Some(start) = open else { fail ftll.protocol.RpcError { code: .NotFound, message: "No such terminal" } }
+    refuse_moving(db,thread)?
+    let root = file_root(db,.Thread(thread.clone()))?
+    let shell = std.sys.Env.var("SHELL") ?? "/bin/sh"
+    if !shell.starts_with("/") || shell.contains("\0") { fail move_conflict("Expected an absolute login shell path") }
+    let name = std.path.file_name(shell) ?? "shell"
+    let info = ftll.protocol.TerminalInfo { thread: thread.clone(), id: id.clone(), size, cwd: root.path.clone(),
+        command: start.command.clone(), label: move name, created_at: std.sys.Clock.wall().ns/1000000, status: .Running }
+    let reserved = shells.slots.reserve(thread,id) catch { _ => fail move_conflict("Terminal limit reached") }
+    if !reserved { fail move_conflict("Terminal already starting") }
+    let calls = std.sync.Channel.new<TerminalCall>(64)
+    let sender = calls.sink()
+    let _ = sender.try_send(move call)
+    let worker = ShellWorker { info: info.clone(), root: move root, program: move shell, calls: move calls,
+        output: listener.events(), rpc: listener.rpc() }
+    match std.sys.Thread.spawn(move worker,{ move input => shell_thread(move input) }) {
+        .Ok(handle) => shells.live.push_linear(ShellHandle { info: move info, sender: move sender, worker: move handle })
+        .Err(err) => {
+            release_shell(move err.arg)
+            std.sync.Sink.release(move sender)
+            shells.slots.release(thread,id)
+            fail ftll.protocol.RpcError.internal("Could not start a terminal worker")
+        }
+    }
+    .None
+}

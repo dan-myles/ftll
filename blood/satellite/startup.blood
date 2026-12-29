@@ -30,7 +30,7 @@ pub fn start_role(config: Config, db: ftll.store.Db) -> Listener
 }
 
 pub fn standalone(args: [str]) -> u8
-    needs { ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    needs { ftll.release.Verify, InstallMode, pty.PtySys, ftll.terminals.JobControl, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
     if args.len == 1 && args[0] == "--watchdog" {
         provide { http.DnsLookup } { return ftll.opencode.watchdog() }
@@ -40,7 +40,7 @@ pub fn standalone(args: [str]) -> u8
 }
 
 pub fn run_config(move config: Config) -> u8
-    needs { ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
+    needs { ftll.release.Verify, InstallMode, pty.PtySys, ftll.terminals.JobControl, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock,
         std.sys.Stdio, std.sys.TlsRoots, std.os.Libc, Socket, ftll.keychain.Security, ftll.link.OpenSsl, ftll.store.Sqlite } {
     let guard = lock(config.data_dir) catch { _ => { std.sys.Stdio.eprintln("Cannot lock satellite data directory"); return 1 } }
     defer std.sys.Fs.close_quiet(move guard)

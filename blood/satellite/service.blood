@@ -74,7 +74,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
                 notify_reader(mut run,lanes,index)?
             }
         }
-        .Changed | .Upgrade(_) => fail ftll.store.Error.Invalid
+        .TerminalState(_,_,_) | .Changed | .Upgrade(_) => fail ftll.store.Error.Invalid
     }
     if job is .Open(slot,.Commander,_) {
         run.fleet.commander = .Some(slot)
@@ -116,7 +116,7 @@ priv fn handle_job(mut run: Scheduler, lanes: Vec<Lane>, db: ftll.store.Db, list
 // Run from the process entry thread. It is the sole database writer. The
 // socket poller and blocking command workers wake it by sending channel jobs.
 pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.State>>>, equipment: view std.sync.Shared<std.sync.Mutex<Equipment>>, data: str, listener: Listener, db: ftll.store.Db, move state: Orchestrator)
-    needs { ftll.backend.Backend, ftll.keychain.Security, ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
+    needs { pty.PtySys, ftll.terminals.JobControl, ftll.backend.Backend, ftll.keychain.Security, ftll.release.Verify, InstallMode, std.tasks.Tasks, std.sys.Threads, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc,
         ftll.store.Sqlite, std.sys.Net, std.sys.Poll, std.sys.Dns, std.sys.TlsRoots, ftll.link.OpenSsl, MachineServices }
     fails { ftll.store.Error, ftll.link.LinkError, std.sys.IoError } {
     // A previous process may have stopped after the refusal but before
@@ -146,6 +146,8 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
     let _ = queue.try_send(.InstallTools)
     let persisted = load_loadout("$data/$OPENCODE_HOME") catch { _ => fail ftll.store.Error.Invalid }
     if persisted.settings.is_some() { state.limit = thread_limit(persisted.settings) }
+    let shells = Shells {}
+    defer { listener.jobs.close(); close_shells(move shells) }
     let run = Scheduler { state: move state, agents: backend.is_some() }
     let before = db.last_seq()?
     drain_one(mut run,db,queue,std.sys.Clock.wall().ns / 1000000)?
@@ -187,6 +189,23 @@ pub fn serve(backend: view Option<std.sync.Shared<std.sync.Mutex<ftll.opencode.S
             if finish_update(run,listener,db,update,result)? { return }
             continue
         }
+        if job is .TerminalState(thread,id,info) {
+            terminal_state(mut shells,thread,id,info)?
+            continue
+        }
+        if job is .Read(.Blob(slot,id,request)) && terminal_request(request) {
+            if run.fleet.commander != .Some(slot) { continue }
+            let result = terminal_call(mut shells,listener,db,slot,id,request) catch {
+                ftll.protocol.RpcError { code, message } => {
+                    listener.deliver(.Frames(slot,[failure(id,ftll.protocol.RpcError { code, message: message.clone() })],false))?
+                    continue
+                }
+                e => fail e
+            }
+            if result is .Some(reply) { listener.deliver(.Frames(slot,[answer(id,reply)],false))? }
+            continue
+        }
         handle_job(mut run,lanes,db,listener,queue,job)?
+        while (try run.retired.pop()) is .Ok(thread) { retire_shells(shells,thread) }
     }
 }

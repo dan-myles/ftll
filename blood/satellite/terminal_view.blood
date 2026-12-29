@@ -1,0 +1,124 @@
+namespace ftll.satellite
+
+// Each attachment owns one bounded input and output request. History
+// remains in the PTY worker. A slow viewer can only fall behind its cursor.
+@derive(Copy)
+priv enum TerminalPhase { Offer, Answer, Ready, Stream, Exit, Finish }
+
+priv linear struct TerminalView {
+    slot: u64
+    request: u64
+    lane: u64 = 0
+    after: Option<u64>
+    size: ftll.protocol.TerminalSize
+    phase: TerminalPhase = .Offer
+    chunk: Vec<u8> = []
+    input: Vec<u8> = []
+    sending: Option<std.sync.Channel<LaneResult>> = .None
+    reading: Option<std.sync.Channel<LaneResult>> = .None
+    ended: bool = false
+}
+
+priv fn terminal_action(rpc: ConstructRpc, slot: u64, action: LaneAction, until: u64)
+    -> Option<std.sync.Channel<LaneResult>> {
+    let reply = std.sync.Channel.new<LaneResult>(1)
+    if queue_lane(rpc,slot,action,until,reply) { return .Some(move reply) }
+    std.sync.Channel.release(move reply)
+    .None
+}
+
+priv fn drop_response(move response: Option<std.sync.Channel<LaneResult>>) {
+    if move response is .Some(reply) { std.sync.Channel.release(move reply) }
+}
+
+priv fn drop_view(rpc: ConstructRpc, move viewer: TerminalView) {
+    let TerminalView { slot, lane, sending, reading, .. } = move viewer
+    drop_response(move sending)
+    drop_response(move reading)
+    if lane != 0 { drop_response(terminal_action(rpc,slot,.Reset(lane),std.u64.MAX)) }
+}
+
+priv fn terminal_input(mut viewer: TerminalView, rpc: ConstructRpc, writer: ftll.terminals.Writer) -> bool {
+    if viewer.reading is .Some(reply) {
+        let result = reply.try_recv()
+        if result is .Err(.Closed) { return false }
+        let .Ok(frame) = result else { return true }
+        drop_response(std.mem.replace(mut viewer.reading,.None))
+        match frame {
+            .Data(bytes) => viewer.input = bytes.clone()
+            .End => viewer.ended = true
+            _ => return false
+        }
+    }
+    if !viewer.input.is_empty() {
+        let sent = writer.offer(viewer.input) catch { std.sys.IoError { .. } => return false }
+        if !sent { return true }
+        viewer.input = []
+    }
+    let action: LaneAction = if viewer.ended { .Monitor(viewer.lane) } else { .Receive(viewer.lane) }
+    drop_response(std.mem.replace(mut viewer.reading,terminal_action(rpc,viewer.slot,action,std.u64.MAX)))
+    viewer.reading.is_some()
+}
+
+priv fn terminal_output(mut viewer: TerminalView, rpc: ConstructRpc, session: ftll.terminals.Session,
+    info: ftll.protocol.TerminalInfo, closing: bool) -> bool needs { std.sys.Clock } {
+    let slot = viewer.slot
+    if viewer.sending is .Some(reply) {
+        let result = reply.try_recv()
+        if result is .Err(.Closed) { return false }
+        let .Ok(frame) = result else { return true }
+        drop_response(std.mem.replace(mut viewer.sending,.None))
+        match viewer.phase {
+            .Offer => {
+                let .Offered(lane) = frame else { return false }
+                viewer.lane = lane
+                let ticket = ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: lane }, kind: .Terminal, size: .None }
+                let from = viewer.after ?? 0
+                let reset = false
+                if session.frame(viewer.after) is .Some(.Reset { offset, .. }) {
+                    from = offset
+                    reset = true
+                    viewer.after = .None
+                }
+                viewer.size = info.size
+                let response = answer(viewer.request,.Core(.TerminalAttached { terminal: info.clone(), ticket, from_: from, reset }))
+                viewer.phase = .Answer
+                drop_response(std.mem.replace(mut viewer.sending,terminal_action(rpc,slot,.Answer(move response),lane_limit())))
+                return viewer.sending.is_some()
+            }
+            .Answer => {
+                viewer.phase = .Ready
+                drop_response(std.mem.replace(mut viewer.sending,terminal_action(rpc,slot,.Ready(viewer.lane),lane_limit())))
+                return viewer.sending.is_some()
+            }
+            .Ready => viewer.phase = .Stream
+            .Stream | .Exit => ()
+            .Finish => { viewer.lane = 0; return false }
+        }
+    }
+    if viewer.chunk.is_empty() {
+        if viewer.phase is .Exit {
+            viewer.phase = .Finish
+            drop_response(std.mem.replace(mut viewer.sending,terminal_action(rpc,slot,.FinishViewer(viewer.lane),lane_limit())))
+            return viewer.sending.is_some()
+        }
+        let frame: ftll.protocol.TerminalFrame = if closing { .Closed }
+            else if viewer.size != info.size { .Resized(info.size) }
+            else if session.frame(viewer.after) is .Some(next) { next.clone() }
+            else { return true }
+        match frame {
+            .Reset { offset, .. } => viewer.after = .Some(offset)
+            .Output(bytes) => viewer.after = .Some((viewer.after ?? 0)+bytes.len())
+            .Resized(size) => viewer.size = size
+            .Exited(_) | .Closed => viewer.phase = .Exit
+        }
+        viewer.chunk = frame.to_bytes()
+    }
+    let all = std.mem.replace(mut viewer.chunk,[])
+    let count = std.num.min(all.len(),ftll.protocol.DATA_CHUNK)
+    let data: Vec<u8> = []
+    data.push_bytes(all[0..count])
+    if count < all.len() { viewer.chunk.push_bytes(all[count..all.len()]) }
+    drop_response(std.mem.replace(mut viewer.sending,terminal_action(rpc,slot,.Send(viewer.lane,move data),std.u64.MAX)))
+    viewer.sending.is_some()
+}

@@ -29,6 +29,7 @@ priv fn observe_commits(mut run: Scheduler, db: ftll.store.Db, before: i64, now:
     for row in records {
         let seq = row[0].integer()?
         let event = std.json.decode<ftll.protocol.CoreEvent>(row[1].text()?) catch { _ => fail .Invalid }
+        if event is .ThreadDeleted { thread } { run.retired.push(thread.clone()) }
         observe_activity(mut run.activity,event,now)
         let job = match event {
             .ThreadCreated(thread) => GitCapture { thread: thread.id.clone(), seq }

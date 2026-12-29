@@ -30,7 +30,7 @@ typed data for transfer landing when needed.
 | src/approvals/managed.rs | managed.blood and policy_tests.blood |
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
 | src/projects.rs | projects.blood |
-| src/manage.rs scratch and delete | scratch.blood, dispatch.blood, orchestrator.blood, manage.blood and startup.blood. Construct-only creation commits the project and thread with one receipt. Deleting the bootstrap session keeps the folder. Running threads must be stopped first. Terminal and answer-file cleanup on deletion remain. |
+| src/manage.rs scratch and delete | scratch.blood, dispatch.blood, orchestrator.blood, manage.blood and startup.blood. Construct-only creation commits the project and thread with one receipt. Deleting the bootstrap session keeps the folder. Running threads must be stopped first. Answer-file cleanup on deletion remains. |
 | src/threads.rs | threads.blood |
 | src/queue.rs | threads.blood and queue.blood |
 | src/orchestrator.rs | orchestrator.blood, events.blood, periods.blood and recovery.blood commit batches with checkpoints. scheduler.blood, service.blood and workers.blood run the command pool and gate each thread. The delivery gate stays held until the backend finishes a send. Missing independent run scheduling. |
@@ -65,7 +65,9 @@ The following files still need implementation or registration.
 | files, attachments, artifacts | files.blood resolves scopes, refuses moved worktrees, serializes writes by workspace and routes list, read, write, find, editors, open and exist to workers. Native workers retain up to 32 editor leases each until role shutdown. grep.blood streams bounded search batches on workers and drops the cursor on disconnect or unsubscribe. Missing workspace teardown, shared indexes, notifications and live artifact verification. |
 | git/mod.rs, git/workspace.rs, git/ops.rs | git_reads.blood handles scoped refs, history, branch and working tree diffs, commit diffs, push previews and worktree lists via ftll.worktree. git_turns.blood compares scoped checkpoints and grouped workspaces. Missing mutations, subscriptions, PR and candidate workers, ordered member locks and transfer. |
 | git/checkpoint.rs, git/group.rs | git_checkpoints.blood queues captures per thread on creation, first run and completion, pins each repository tree and stores the checkpoint. git_tests.blood checks turn boundaries and ownership. workspace.blood creates grouped and single worktrees, checks setup trust and resolves existing checkouts. Missing grouped restore, configured branch prefixes, PR checkout, auto-pull and setup launches. |
-| terminal, scripts, clone, create | Terminal lanes, script ownership and project setup |
+| src/terminal/mod.rs, src/terminal/pty.rs | terminals.blood reserves one ftll.terminals slot per thread and terminal. terminal_worker.blood canonicalizes the directory and runs one PTY and input writer per slot. service.blood closes deleted threads. |
+| src/terminal/serve.rs, src/terminal/history.rs | terminal_view.blood pumps credit-limited input and output through lane_bridge.blood with ftll.terminals history offsets, resets and mode replay. terminal_tests.blood verifies a real PTY through a socket. The Rust construct attached, sent input, half-closed and received the shell output and exit. Listing and closing succeeded. Missing direct loopback lanes. |
+| scripts, clone, create | Script ownership and project setup |
 
 A temporary main called standalone with --no-opencode. On ephemeral TCP,
 the Rust construct accepted registration, announced the satellite in its
