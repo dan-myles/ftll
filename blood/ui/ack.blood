@@ -48,6 +48,7 @@ priv fn create_thread(mut app: App, prompt: str) needs { Client } {
 // The host has already checked the originating window and thread. A command
 // may complete after another action or an edit to the same field.
 pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> bool needs { Client } {
+    if app.models.accounts.read == .Some(serial) { login_reply(mut app.models, reply); return false }
     if app.clear_request == .Some(serial) {
         app.clear_request = .None
         if reply is .Core(.Accepted) { clear_next(mut app) }
@@ -86,6 +87,17 @@ pub fn acknowledge(mut app: App, serial: u64, reply: ftll.protocol.Reply) -> boo
 }
 
 pub fn reject(mut app: App, serial: u64, reason: str) {
+    if app.models.accounts.read == .Some(serial) {
+        app.models.accounts.read = .None
+        app.problem = reason.clone()
+        return
+    }
+    if app.models.accounts.changing == .Some(serial) {
+        app.models.accounts.changing = .None
+        app.models.accounts.refresh = true
+        app.problem = reason.clone()
+        return
+    }
     if app.clear_request == .Some(serial) {
         app.clear_request = .None
         app.clearing.clear()

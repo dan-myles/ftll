@@ -57,6 +57,10 @@ pub layer Scripted: Client {
             .QueueMove { thread, id, to } => [.Core(.QueueMoved { thread: thread.clone(), id: id.clone(), to })]
             .DeliveryRetry { thread, item } => [.Core(.DeliveryRetrying { thread: thread.clone(), item: item.clone() })]
             .DeliveryDiscard { thread, item } => [.Core(.DeliveryDiscarded { thread: thread.clone(), item: item.clone() })]
+            .ThreadLoginSet { thread, revision, selection } => {
+                let pin: Option<ftll.protocol.credential.Pin> = match selection { .Default => .None, .Pin(p) => .Some(p.clone()) }
+                [.Core(.ThreadLoginChanged { thread: thread.clone(), login: ftll.protocol.credential.ThreadLogin { revision: revision + 1, pin } })]
+            }
             .ThreadConfigure { thread, model, variant } => [.Core(.ThreadConfigured { thread: thread.clone(), model: model.clone(), variant: variant.clone() })]
             .QueueUpdate { thread, id, text } => [.Core(.QueueUpdated { thread: thread.clone(), id: id.clone(), text: text.clone() })]
             .QueueSendNow { thread, id } => {
@@ -77,7 +81,7 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
     let events = Client.dispatch(command, ctx) catch {
         Unavailable { reason } => { app.problem = move reason; return false }
     }
-    app.problem = ""
+    if !(command is .ThreadLogins) { app.problem = "" }
     if !events.is_empty() && app.clear_request == .Some(app.serial) { app.clear_request = .None }
     if events.is_empty() && (command is .MessageSend || command is .QueueUpdate) {
         app.pending_submit = .Some(Submission {
@@ -119,8 +123,22 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
         .QueueRemoved { thread, id } => {
             if thread == app.thread && app.editing == .Some(id.clone()) { cancel_edit(mut app) }
         }
+        .ThreadRuntimeModeSet { thread, mode } => { if thread == app.thread { app.runtime_mode = mode } }
+        .ThreadLoginChanged { thread, login } => {
+            if thread == app.thread {
+                app.models.accounts.current = login.clone()
+                app.models.accounts.changing = .None
+                app.models.accounts.refresh = true
+                if app.models.picker == .Login { app.models.picker = .Closed }
+            }
+        }
         .ThreadConfigured { thread, model, variant } => {
             if app.thread == thread {
+                if app.models.id != (model.clone() ?? "") {
+                    app.models.accounts.choices.clear()
+                    app.models.accounts.refresh = true
+                    if app.models.picker == .Login { app.models.picker = .Closed }
+                }
                 app.models.id = model.clone() ?? ""
                 app.models.variant = variant.clone() ?? ""
                 app.model = app.models.id.clone()
@@ -132,7 +150,13 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
             if thread == app.thread { app.status = title.clone() }
         }
         .RunStarted { run } => {
-            if run.thread == app.thread { app.stopped = false; app.run = .Some(run.id.clone()) }
+            if run.thread == app.thread {
+                app.models.accounts.running = run.login.clone()
+                app.models.accounts.refresh = run.login.is_some() || app.models.accounts.refresh
+                if app.models.picker == .Login { app.models.picker = .Closed }
+                app.stopped = false
+                app.run = .Some(run.id.clone())
+            }
         }
         .ItemUpserted { item } => {
             if item.thread == app.thread { upsert(mut app, item) }
@@ -151,6 +175,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                         sync_height(mut app.transcript, row)
                     }
                 }
+                app.models.accounts.running = .None
                 app.stopped = outcome_ is .Interrupted
                 app.run = .None
                 app.notice = .Some(app.status.clone())
@@ -229,12 +254,19 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
     for item in snapshot.items { upsert(mut app, item) }
+    if app.project_id != snapshot.thread.project { app.models = Models {} }
+    app.runtime_mode = snapshot.thread.runtime_mode
+    app.models.accounts = ThreadAccounts {
+        current: snapshot.thread.login.clone() ?? ftll.protocol.credential.ThreadLogin { revision: 0 }, refresh: true
+    }
     app.stopped = false
     for run in snapshot.runs {
         app.stopped = run.status is .Interrupted
-        if run.status is .Running { app.run = .Some(run.id.clone()) }
+        if run.status is .Running {
+            app.run = .Some(run.id.clone())
+            app.models.accounts.running = run.login.clone()
+        }
     }
-    if app.project_id != snapshot.thread.project { app.models = Models {} }
     app.project_id = snapshot.thread.project.clone()
     app.status = snapshot.thread.title.clone()
     app.model = snapshot.thread.model.clone() ?? snapshot.thread.backend.clone()

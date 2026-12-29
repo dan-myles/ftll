@@ -105,8 +105,15 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
                 v.on_click(.Picker(.Effort))
                 v.describe_label("Choose an effort")
             }
+            login_chip(app, mut v)
             ftll.design.icon(mut v, "permission", ftll.design.GLYPH_SHIELD, t.ink2)
-            ftll.design.label(mut v, t, "mode", "Ask before changes", ftll.design.TEXT_UI, t.ink)
+            let mode = match app.runtime_mode {
+                .ApprovalRequired => "Ask before changes"
+                .AutoAcceptEdits => "Auto-accept edits"
+                .Auto => "Automatic"
+                .FullAccess => "Full access"
+            }
+            ftll.design.label(mut v, t, "mode", t.word(mode), ftll.design.TEXT_UI, t.ink)
             v.spacer("fill", .Fill, .Hug)
             let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 })
             if width >= ftll.design.SIZE_PROSE { context_usage(app, mut v) }

@@ -25,6 +25,7 @@ pub struct App {
     review: Option<DraftLink> = .None
     project_id: ftll.protocol.ProjectId = ftll.protocol.ProjectId { value: "" }
     project: str = ""
+    runtime_mode: ftll.protocol.RuntimeMode = .ApprovalRequired
     models: Models = Models {}
     model: str = ""
     age: str = ""
@@ -113,6 +114,7 @@ pub fn reset_thread(mut app: App) {
     app.terminal_offset = 0
     app.terminal_size = .None
     app.terminal_title = "Terminal"
+    app.runtime_mode = .ApprovalRequired
     app.models = Models {}
     app.model = ""
     app.find = Find {}

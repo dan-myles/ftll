@@ -1,0 +1,95 @@
+namespace ftll.ui
+
+pub struct ThreadAccounts {
+    current: ftll.protocol.credential.ThreadLogin = ftll.protocol.credential.ThreadLogin { revision: 0 }
+    running: Option<ftll.protocol.credential.Pin> = .None
+    choices: Vec<ftll.protocol.credential.LoginChoice> = []
+    read: Option<u64> = .None
+    changing: Option<u64> = .None
+    refresh: bool = false
+}
+
+priv fn same_login(a: Option<ftll.protocol.credential.Pin>, b: Option<ftll.protocol.credential.Pin>) -> bool {
+    let .Some(left) = a else { return b.is_none() }
+    let .Some(right) = b else { return false }
+    left.account == right.account && left.version == right.version
+}
+
+priv fn login_label(accounts: ThreadAccounts, at: u64) -> str {
+    let choice = accounts.choices[at]
+    if choice.label.is_empty() { return choice.pin.account.value.clone() }
+    for i in 0..accounts.choices.len() {
+        if i != at && accounts.choices[i].label == choice.label { return "${choice.label} (${choice.pin.account.value})" }
+    }
+    choice.label.clone()
+}
+
+priv fn login_option(accounts: ThreadAccounts, k: u64) -> str {
+    if k > 0 { return login_label(accounts, k - 1) }
+    for i in 0..accounts.choices.len() {
+        if accounts.choices[i].active { return "Machine default (${login_label(accounts, i)})" }
+    }
+    "Machine default"
+}
+
+priv fn login_index(accounts: ThreadAccounts) -> Option<u64> {
+    let pin = if accounts.running.is_some() { accounts.running.clone() } else { accounts.current.pin.clone() }
+    if pin.is_none() { return .Some(0) }
+    for i in 0..accounts.choices.len() {
+        if same_login(pin, .Some(accounts.choices[i].pin.clone())) { return .Some(i + 1) }
+    }
+    .None
+}
+
+priv fn can_switch(app: App) -> bool {
+    app.run.is_none() && app.models.accounts.changing.is_none() && app.pending_submit.is_none() &&
+        app.composer.queue.is_empty() && app.composer.undelivered.is_empty()
+}
+
+// The host drains this once after a snapshot or a model/account change.
+// A read racing a newer revision cannot replace the current choices.
+pub fn load_logins(mut app: App) needs { Client } {
+    if !app.models.accounts.refresh || app.models.accounts.read.is_some() || app.thread.value.is_empty() { return }
+    app.models.accounts.refresh = false
+    if app.models.id.is_empty() && app.models.accounts.current.pin.is_none() && app.models.accounts.running.is_none() { return }
+    let command: ftll.protocol.CoreCommand = .ThreadLogins { thread: app.thread.clone() }
+    if request(mut app, move command) { app.models.accounts.read = .Some(app.serial) }
+}
+
+priv fn login_reply(mut m: Models, reply: ftll.protocol.Reply) {
+    m.accounts.read = .None
+    let .Core(.ThreadLogins { current, choices }) = reply else { return }
+    if current.revision != m.accounts.current.revision || !same_login(current.pin, m.accounts.current.pin) || m.accounts.refresh { return }
+    m.accounts.choices = choices.clone()
+    if m.picker == .Login { filter_models(mut m) }
+}
+
+priv fn choose_login(mut app: App, k: u64) needs { Client } {
+    if !can_switch(app) || k > app.models.accounts.choices.len() { return }
+    app.models.picker = .Closed
+    if login_index(app.models.accounts) == .Some(k) { return }
+    let selection: ftll.protocol.credential.Selection = if k == 0 { .Default } else { .Pin(app.models.accounts.choices[k - 1].pin.clone()) }
+    let command: ftll.protocol.CoreCommand = .ThreadLoginSet {
+        thread: app.thread.clone(), revision: app.models.accounts.current.revision, selection: move selection
+    }
+    app.models.accounts.changing = .Some(app.serial + 1)
+    if !request(mut app, move command) { app.models.accounts.changing = .None }
+}
+
+priv fn login_chip(app: App, mut v: ui.View<Msg>) {
+    let a = app.models.accounts
+    if a.choices.is_empty() && a.current.pin.is_none() && a.running.is_none() { return }
+    let label = if a.changing.is_some() { "Changing account…" }
+        else if login_index(a) is .Some(i) { if i == 0 { "Machine default" } else { login_label(a, i - 1) } }
+        else if a.read.is_some() { "Checking account…" }
+        else if a.running is .Some(pin) { pin.account.value.clone() }
+        else { "Login unavailable" }
+    let enabled = can_switch(app)
+    let t = app.theme
+    v.row("login", ui.Box { w: .Hug, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "name", label, ftll.design.TEXT_CAPTION, t.ink2)
+        if enabled { ftll.design.icon(mut v, "list", ftll.design.GLYPH_CHEVRON_DOWN, t.ink2) }
+    }
+    if enabled { v.on_click(.Picker(.Login)); v.describe_click_label("Account for this thread"); v.describe_label("Account for this thread, $label") }
+    else { v.describe_label(if app.run.is_some() { "Running with $label" } else { "Send or discard pending messages before switching accounts." }) }
+}

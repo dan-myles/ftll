@@ -90,3 +90,9 @@ marks the delivery discarded. Clearing a queue captures the IDs before
 confirmation time, removes the tail first and waits for each Accepted
 reply in the live client. A failure stops the chain. The scripted layer
 completes each removal synchronously with QueueRemoved.
+
+Call load_logins in the live host after folding updates. Reads coalesce
+while one is in flight. The picker compares account IDs and versions and
+sends the current thread revision when selecting a login. Running,
+queued or unresolved sends prevent switching. Account changes made in
+settings still need to invalidate the catalog in other windows.

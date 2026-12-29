@@ -120,6 +120,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
         }
         for i in 0..desk.pages.len() {
             if live {
+                ftll.ui.load_logins(mut desk.pages[i].state)
                 let open = desk.pages[i].state.terminal.is_some()
                 if open && !desk.pages[i].attached {
                     let _ = ops.try_send(.Terminal(desk.pages[i].state.thread.clone()))

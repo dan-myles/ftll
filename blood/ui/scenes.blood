@@ -58,6 +58,11 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         } else { follow_link(mut app, "ftll://new?project=p-ftll&prompt=Explain+how+the+diff+panel+keeps+the+cursor+visible.") }
         return .Some(move app)
     }
+    if name == "composer-logins" || name == "composer-logins-reduced" || name == "composer-login-running" || name == "composer-login-missing" {
+        composer_scene(mut app, name)
+        composer_login_scene(mut app, name)
+        return .Some(move app)
+    }
     if name == "composer-undelivered" || name == "composer-models" || name == "composer-idle" || name == "composer-queue" || name == "composer-queue-slot" || name == "composer-queue-paused" || name == "composer-queue-returned" || name == "sent-image-loading" || name == "sent-image-missing" {
         composer_scene(mut app, name)
         return .Some(move app)
@@ -154,7 +159,7 @@ priv fn composer_scene(mut app: App, name: str) {
     if name == "composer-models" { app.models.picker = .Model; filter_models(mut app.models) }
     app.recent = ["Stream replies into the transcript", "Split the protocol into modules"]
     app.status = "Event log in SQLite"
-    let running = name == "composer-queue" || name == "composer-queue-returned"
+    let running = name == "composer-login-running" || name == "composer-queue" || name == "composer-queue-returned"
     item(mut app, .UserMessage { text: "Where does the daemon write events?", attachments: [
         ftll.protocol.AttachmentMeta { name: "apps/daemon/src/store/mod.rs", kind: .File, size: .Some(4210) },
         ftll.protocol.AttachmentMeta { name: "schema.png", kind: .Image, size: .Some(48120) }
@@ -214,4 +219,29 @@ priv fn header_pixels() -> Vec<u8> {
     let widths = [100u64, 86u64, 95u64, 58u64]
     for i in 0..4 { header_patch(mut pixels, 14, 51 + i * 10, widths[i], 3, t.ink3) }
     move pixels
+}
+
+priv fn composer_login_scene(mut app: App, name: str) {
+    app.theme.reduced_motion = name == "composer-logins-reduced"
+    let accounts = ThreadAccounts {}
+    for label in ["Work", "Personal"] {
+        let account = ftll.protocol.credential.AccountId { value: "acc_${std.text.lower(label)}" }
+        accounts.choices.push(ftll.protocol.credential.LoginChoice {
+            pin: ftll.protocol.credential.Pin { account, version: 7 }, label: label.clone(), active: label == "Work"
+        })
+    }
+    if name == "composer-login-running" { accounts.running = .Some(accounts.choices[1].pin.clone()) }
+    else {
+        accounts.current = ftll.protocol.credential.ThreadLogin { revision: 3, pin: .Some(accounts.choices[1].pin.clone()) }
+        if name == "composer-login-missing" { accounts.choices.truncate(1) }
+        app.models.picker = .Login
+    }
+    app.models.accounts = move accounts
+    app.models.available.push(ftll.protocol.ModelInfo {
+        provider_name: "OpenAI", provider: "openai", name: "GPT-4.1", id: "openai/gpt-4.1", context: .Some(1048576), variants: [], images: true
+    })
+    app.models.id = "openai/gpt-4.1"
+    app.models.variant = ""
+    update_model(mut app)
+    filter_models(mut app.models)
 }
