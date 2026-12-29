@@ -134,3 +134,32 @@ priv fn save_board(db: ftll.store.Db, change: BoardChange, result: str) needs { 
     let _ = db.execute("DELETE FROM board_receipts WHERE at<?1", cutoff)?
     let _ = db.execute("DELETE FROM board_notices WHERE state!='pending' AND at<?1", cutoff)?
 }
+
+priv fn apply_board(db: ftll.store.Db, change: BoardChange, command: ftll.protocol.hub.board.Command) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    expire_board(db, change.now)?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if board_receipt(db, change.request)? { db.commit()?; return }
+    db.batch("SAVEPOINT decision")?
+    let outcome = try {
+        match command {
+            .TaskCreate { .. } => create_task(db, change, command)?
+            .TaskSetStatus { seq, status, .. } => move_task(db, change, seq, status)?
+            .ReviewGrant { seq, ask, .. } => review_decision(db, change, seq, ask, true)?
+            .ReviewChanges { .. } => review_changes(db, change, command)?
+            .Post { channel, kind, body, task, answers, .. } => user_post(db, change, channel, kind, body, task, answers)?
+        }
+    } catch {
+        Rejected { code, message } => {
+            db.batch("ROLLBACK TO decision; RELEASE decision")?
+            let error = Rejected { code: code.clone(), message: message.clone() }
+            save_board(db, change, "{\"Err\":${std.json.encode(error)}}")?
+            db.commit()?
+            fail error
+        }
+        _ => ?
+    }
+    db.batch("RELEASE decision")?
+    save_board(db, change, "{\"Ok\":${std.json.encode(outcome)}}")?
+    db.commit()?
+}

@@ -45,6 +45,16 @@ pub fn route(db: ftll.store.Db, caller: Caller, payload: str, now: i64, listener
     if tag == "machine.list" {
         return std.json.encode(ftll.protocol.CoreReply.Machines { machines: machines(db)? })
     }
+    if tag.starts_with("board.") {
+        let .Some(server) = listener else { fail unsupported() }
+        let command = std.json.decode<ftll.protocol.hub.board.Command>(request.encode()) catch { _ => fail bad_request() }
+        let change = BoardChange { project: command.project(), request: "user/$id", now }
+        if !board_receipt(db, change.request)? {
+            if !mirror_project_exists(db, server.dir, change.project.value)? { fail Rejected { code: "not_found", message: "no such project ${change.project.value}" } }
+            apply_board(db, change, command)?
+        }
+        return std.json.encode(ftll.protocol.CoreReply.Accepted)
+    }
     if tag == "artifact.kv" || tag == "dream.list" || tag.starts_with("memory.") {
         let .Some(server) = listener else { fail unsupported() }
         let project = ftll.protocol.ProjectId { value: field(request, "project")? }

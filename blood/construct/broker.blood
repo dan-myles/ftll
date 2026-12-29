@@ -18,6 +18,7 @@ priv struct Broker {
     calls: Vec<Call> = []
     streams: Vec<StreamRelay> = []
     bridges: Vec<Bridge> = []
+    board_retry: Map<i64, i64> = Map.new()
     pump: bool = false
     feeds: Feeds
     revision: u64 = 1

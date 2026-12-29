@@ -116,6 +116,7 @@ priv fn gather_wake(db: ftll.store.Db, dir: str, hub: ftll.protocol.hub.project.
 priv enum HubAction {
     Create(Placing)
     Send(i64, i64)
+    Notice(i64)
 }
 
 priv struct HubCall {
@@ -164,6 +165,12 @@ priv fn hub_result(db: ftll.store.Db, feeds: Feeds, call: HubCall, frame: ftll.l
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     match call.action {
+        .Notice(id) => {
+            if error.is_none() || error == .Some("not_found") || error == .Some("bad_request") || error == .Some("forbidden") {
+                let status = if error.is_none() { "sent" } else { "failed" }
+                let _ = db.execute("UPDATE board_notices SET state=?2 WHERE id=?1 AND state='pending'", [.Integer(id), .Text(status)])?
+            }
+        }
         .Create(placing) => pm_result(db, call.project, placing, reply, error, feeds.links.contains(placing.machine.value), now)?
         .Send(wake, attempt) => {
             let args: Vec<ftll.store.Value> = [.Integer(wake), .Integer(attempt), .Text(call.project.clone())]
@@ -321,10 +328,11 @@ priv fn drive_hubs(mut state: Broker, db: ftll.store.Db, dir: str, schedule: boo
         let .Some(hub) = call.hub else { continue }
         if call.result is .Some(frame) {
             hub_result(db, state.feeds, hub, frame, now)?
-        } else if call.expires > clock { let _ = active.insert(hub.project.clone()) }
+        } else if call.expires > clock && !(hub.action is .Notice(_)) { let _ = active.insert(hub.project.clone()) }
     }
     state.calls.retain { call => call.hub.is_none() || (call.result.is_none() && call.expires > clock) }
     if !schedule { return }
+    drive_board(mut state, db, dir, now)?
     let due = db.strings("SELECT project FROM hubs h WHERE enabled=1 AND paused=0 AND (pm IS NULL OR placing IS NOT NULL OR alert IS NOT NULL OR EXISTS(SELECT 1 FROM hub_inbox WHERE project=h.project AND wake IS NULL) OR EXISTS(SELECT 1 FROM hub_wakes WHERE project=h.project AND state IN ('sending','sent'))) ORDER BY project", [])?
     if due.is_empty() { return }
     let cleanup = db.integer("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='cleanup_hubs'", [])? != 0

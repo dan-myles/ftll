@@ -1,0 +1,51 @@
+namespace ftll.construct
+
+priv fn expire_board(db: ftll.store.Db, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let due = db.query("SELECT project,seq,lease_until FROM board_tasks WHERE lease_until IS NOT NULL AND lease_until<=?1 ORDER BY lease_until,project,seq", [.Integer(now)])?
+    for row in due {
+        let project = row[0].text()?
+        let seq = row[1].integer()?.to_u64()
+        let until = row[2].integer()?
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        let task = board_task(db, project, seq)?
+        if task is .Some(current) && current.lease is .Some(lease) && lease.until == until {
+            let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: "board/expire/$project/$seq/$until", now }
+            let holder = if lease.title.is_empty() { "thread ${lease.thread.value}" } else { lease.title.clone() }
+            let _ = db.execute("UPDATE board_tasks SET status=CASE WHEN status='in_progress' THEN 'todo' ELSE status END,
+                lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,updated=?3 WHERE project=?1 AND seq=?2 AND lease_until=?4",
+                [.Text(project.clone()), .Integer(seq.to_i64()), .Integer(now), .Integer(until)])?
+            append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.LeaseExpired { project: change.project.clone(), seq, thread: lease.thread.clone() }))?
+            append_event(db, now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: current.status, to: .Todo, by: .System }))?
+            board_inbox(db, change, "lease_expired", "$holder's lease on #$seq ${current.title} ran out",
+                "task #$seq is to do again; it was held by thread ${lease.thread.value} on ${lease.machine.value}", "board:${change.request}:0")?
+            save_board(db, change, r#"{"Ok":{}}"#)?
+        }
+        db.commit()?
+    }
+}
+
+priv fn drive_board(mut state: Broker, db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error } {
+    expire_board(db, now)?
+    let busy: Set<i64> = Set.new()
+    for call in state.calls {
+        if call.hub is .Some(hub) && hub.action is .Notice(id) { let _ = busy.insert(id) }
+    }
+    let rows = db.query("SELECT id,project,thread,text FROM board_notices WHERE state='pending' ORDER BY id LIMIT 50", [])?
+    let later: Map<i64, i64> = Map.new()
+    for row in rows {
+        let id = row[0].integer()?
+        if busy.contains(id) { continue }
+        if state.board_retry.lookup(id) is .Some(deadline) && deadline > now { later.insert(id, deadline); continue }
+        let thread = ftll.protocol.ThreadId { value: row[2].text()? }
+        let request = ftll.protocol.ClientRequest { id: ftll.protocol.RequestId { value: "board/notice/$id" }, delivery: .Some(.WhenOnline { ttl: 86400000 }),
+            request: .Command(.Core(.MessageSend { thread, text: row[3].text()?, delivery: .Queue })) }
+        let call = HubCall { project: row[1].text()?, action: .Notice(id) }
+        later.insert(id, now + 5000)
+        dispatch_hub(mut state, db, dir, call, request, now) catch {
+            Rejected { .. } => continue
+            _ => ?
+        }
+    }
+    state.board_retry = move later
+}

@@ -30,8 +30,8 @@ The registry connection must remain on its owner.
 | `hub/artifact/page.rs` |  | Missing |
 | `hub/artifact/share.rs` |  | Missing |
 | `hub/artifact/tool.rs` |  | Missing |
-| `hub/board/mod.rs` | [schema.blood](schema.blood), [hub_read.blood](hub_read.blood) | Waiting items and counts. Task and post commands remain. |
-| `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery remains. |
+| `hub/board/mod.rs` | [board_write.blood](board_write.blood), [board_tasks.blood](board_tasks.blood), [board_driver.blood](board_driver.blood) | Client commands, receipts, expiry, notices and inbox. Agent operations, scheduler hooks and feedback integration remain. |
+| `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery uses the hub driver and the outbox. |
 | `hub/board/tool.rs` |  | Missing |
 | `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
 | `hub/bootstrap.rs` |  | Missing |

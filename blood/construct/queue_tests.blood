@@ -109,3 +109,34 @@ test "board answers preserve old keys, reject stale asks and replay either side 
         assert db.integer("SELECT count(*) FROM board_notices WHERE state='pending'", [])? == 1
     }
 }
+
+test "board writes replay refusals after dependencies change and release expired leases once" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let db = open(":memory:", Subjects.new())?
+        defer ftll.store.close(move db)
+        let project = ftll.protocol.ProjectId { value: "p" }
+        let change = BoardChange { project: project.clone(), request: "user/create", now: 1 }
+        let create = ftll.protocol.hub.board.Command.TaskCreate { project: project.clone(), title: "first", labels: ["One", "one"] }
+        apply_board(db, change, create)?
+        apply_board(db, change, create)?
+        change.request = "user/second"
+        apply_board(db, change, .TaskCreate { project: project.clone(), title: "second", depends_on: [1] })?
+        let finish = ftll.protocol.hub.board.Command.TaskSetStatus { project: project.clone(), seq: 2, status: .Done }
+        change.request = "user/blocked"
+        for i in 0..2 {
+            let blocked = try { apply_board(db, change, finish)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
+            assert blocked
+            if i == 0 {
+                let first = BoardChange { project: project.clone(), request: "user/done", now: 2 }
+                apply_board(db, first, .TaskSetStatus { project: project.clone(), seq: 1, status: .Done })?
+            }
+        }
+        assert db.integer("SELECT count(*) FROM board_labels", [])? == 1
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE status='todo'", [])? == 1
+        db.batch("UPDATE board_tasks SET status='in_progress',lease_until=5,lease_thread='t',lease_machine='m' WHERE seq=2")?
+        expire_board(db, 5)?
+        expire_board(db, 6)?
+        assert db.integer("SELECT count(*) FROM board_receipts WHERE request='board/expire/p/2/5'", [])? == 1
+        assert db.integer("SELECT count(*) FROM board_tasks WHERE status='todo' AND lease_thread IS NULL", [])? == 1
+    }
+}

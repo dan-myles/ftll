@@ -1,0 +1,112 @@
+namespace ftll.construct
+
+priv fn board_names(input: Vec<str>, labels: bool) -> Vec<str> fails { Rejected } {
+    let names: Vec<str> = []
+    for raw in input {
+        let name = raw.trim()
+        if !name.is_empty() { names.push(if labels { std.text.lower(name) } else { name.clone() }) }
+    }
+    names.sort()
+    names.dedup()
+    if labels && names.len() > ftll.protocol.hub.board.MAX_LABELS { fail board_invalid("a task has at most 10 labels") }
+    if !labels && names.len() > ftll.protocol.hub.board.MAX_TASK_ARTIFACTS { fail board_invalid("a task links at most 16 artifacts") }
+    for name in names {
+        if labels {
+            if board_cut(name, ftll.protocol.hub.board.MAX_LABEL) != name { fail board_invalid("label ${std.json.encode(name)} is longer than 40 characters") }
+        } else {
+            ftll.protocol.hub.artifact.check_slug(name) catch { ftll.protocol.hub.artifact.Invalid { message } => fail board_invalid(message) }
+        }
+    }
+    names
+}
+
+priv fn create_task(db: ftll.store.Db, change: BoardChange, command: ftll.protocol.hub.board.Command) -> BoardOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let .TaskCreate { title, body, priority, labels, depends_on, artifacts, .. } = command else { fail bad_request() }
+    let project = change.project.value
+    let name = title.trim()
+    if name.is_empty() { fail board_invalid("a task needs a title") }
+    if board_cut(name, ftll.protocol.hub.board.MAX_TITLE) != name { fail board_invalid("a title is at most 200 characters") }
+    check_board_body(body)?
+    let tags = board_names(labels, true)?
+    let rank = priority ?? 2
+    if rank > 3 { fail board_invalid("priority is 0 (urgent) to 3 (low)") }
+    let deps = depends_on.clone()
+    deps.sort()
+    deps.dedup()
+    if deps.len() > ftll.protocol.hub.board.MAX_DEPS { fail board_invalid("a task depends on at most 20 others") }
+    for dep in deps {
+        if dep > std.i64.MAX.to_u64() || board_task(db, project, dep)?.is_none() { fail missing_task(dep) }
+    }
+    let slugs = board_names(artifacts, false)?
+    let next = db.integer("SELECT coalesce((SELECT seq FROM board_next WHERE project=?1),1)", [.Text(project.clone())])?
+    if next > 100000 { fail board_conflict("this Board holds its most tasks (100000)") }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(next)]
+    let _ = db.execute("INSERT INTO board_tasks(project,seq,title,body,status,priority,creator,cap,created,updated) VALUES(?1,?2,?3,?4,'todo',?5,'You',2,?6,?6)",
+        [.Text(project.clone()), .Integer(next), .Text(name), .Text(body.clone()), .Integer(rank.to_i64()), .Integer(change.now)])?
+    let _ = db.execute("INSERT OR REPLACE INTO board_next(project,seq) VALUES(?1,?2+1)", args)?
+    for tag in tags { let _ = db.execute("INSERT INTO board_labels(project,seq,label) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Text(tag.clone())])? }
+    for dep in deps { let _ = db.execute("INSERT INTO board_deps(project,seq,on_seq) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Integer(dep.to_i64())])? }
+    for slug in slugs { let _ = db.execute("INSERT INTO board_task_artifacts(project,seq,slug) VALUES(?1,?2,?3)", [.Text(project.clone()), .Integer(next), .Text(slug.clone())])? }
+    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskCreated { project: change.project.clone(), seq: next.to_u64(), by: .User }))?
+    BoardOutcome { task: board_task(db, project, next.to_u64())? }
+}
+
+priv fn move_task(db: ftll.store.Db, change: BoardChange, seq: u64, status: ftll.protocol.hub.board.TaskStatus) -> BoardOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let project = change.project.value
+    let .Some(task) = board_task(db, project, seq)? else { fail missing_task(seq) }
+    let from = task.status
+    let to = std.text.lower(status.words())
+    if from == status { return BoardOutcome { task: .Some(task.clone()), note: .Some("#$seq is $to already") } }
+    if !status.settled() && status != .Todo { fail board_conflict("#$seq can't go from ${std.text.lower(from.words())} to $to that way: claim, complete, land or reopen it") }
+    let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
+    let blockers = "SELECT count(*) FROM board_deps d JOIN board_tasks t ON t.project=d.project AND t.seq=d.on_seq WHERE d.project=?1 AND d.seq=?2 AND t.status NOT IN ('done','cancelled')"
+    if status == .Done && db.integer(blockers, args)? != 0 { fail board_conflict("#$seq waits on dependencies that aren't done") }
+    let deps = "SELECT t.seq,t.title,t.status FROM board_deps d JOIN board_tasks t ON t.project=d.project AND t.seq=d.seq WHERE d.project=?1 AND d.on_seq=?2 ORDER BY t.seq"
+    if from.settled() && !status.settled() {
+        for row in db.query(deps, args)? {
+            let state = row[2].text()?
+            if state != "todo" && state != "cancelled" { fail board_conflict("#${row[0].integer()?} builds on #$seq and has started; reopen it as a new task instead") }
+        }
+    }
+    let _ = db.execute("UPDATE board_tasks SET status=?3,lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,review_waiting=0,updated=?4 WHERE project=?1 AND seq=?2",
+        [.Text(project.clone()), .Integer(seq.to_i64()), .Text(status.name()), .Integer(change.now)])?
+    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: from, to: status, by: .User }))?
+    let n: u64 = 0
+    if status == .Done {
+        board_inbox(db, change, "task_completed", "#$seq ${task.title} is done", "task #$seq", "board:${change.request}:0")?
+        n += 1
+    }
+    let outcome = BoardOutcome { task: board_task(db, project, seq)? }
+    if status.settled() && !from.settled() {
+        for row in db.query(deps, args)? {
+            let dependent = row[0].integer()?
+            if row[2].text()? != "todo" || db.integer(blockers, [.Text(project.clone()), .Integer(dependent)])? > 0 { continue }
+            outcome.unblocked.push(dependent.to_u64())
+            append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskUnblocked { project: change.project.clone(), seq: dependent.to_u64() }))?
+            board_inbox(db, change, "task_ready", "#$dependent ${row[1].text()?} is ready", "task #$dependent; its dependencies are done", "board:${change.request}:$n")?
+            n += 1
+        }
+    }
+    outcome
+}
+
+priv fn review_changes(db: ftll.store.Db, change: BoardChange, command: ftll.protocol.hub.board.Command) -> BoardOutcome needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let .ReviewChanges { seq, expected_round, expected_ask, expected_updated, body, .. } = command else { fail bad_request() }
+    let .Some(task) = board_task(db, change.project.value, seq)? else { fail missing_task(seq) }
+    let conflict = board_conflict("Review #$seq changed. Check the latest version before sending.")
+    let .Some(review) = task.review else { fail conflict }
+    if review.round != expected_round || review.ask != expected_ask || task.updated_at != expected_updated || task.status.settled() || (task.status != .InReview && review.waiting != .Some(true)) { fail conflict }
+    let updated = change.clone()
+    updated.now = std.num.max(change.now, std.i64.saturating_add(task.updated_at, 1))
+    let outcome = user_post(db, updated, .Some("review"), .Review, body, .Some(seq), .None)?
+    board_inbox(db, change, "board_answer", "Changes requested on #$seq ${task.title}", body, "board:${change.request}:0")?
+    if task.lease is .Some(lease) { board_notice(db, change, lease.thread.value, "Changes requested on task #$seq. The review cap is unchanged.\n\n$body")? }
+    if task.status == .InReview {
+        let _ = db.execute("UPDATE board_tasks SET status='todo',lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,result=?3,updated=?4 WHERE project=?1 AND seq=?2",
+            [.Text(change.project.value.clone()), .Integer(seq.to_i64()), .Text(body.clone()), .Integer(updated.now)])?
+        append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: .InReview, to: .Todo, by: .User }))?
+    } else {
+        let _ = db.execute("UPDATE board_tasks SET review_waiting=0,updated=?3 WHERE project=?1 AND seq=?2", [.Text(change.project.value.clone()), .Integer(seq.to_i64()), .Integer(updated.now)])?
+    }
+    outcome
+}
