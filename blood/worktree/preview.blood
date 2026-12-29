@@ -1,0 +1,62 @@
+namespace ftll.worktree
+
+priv fn prefix(text: str, limit: u64) -> str {
+    let seen: u64 = 0
+    for i in 0..text.len() {
+        if text.is_char_boundary(i) {
+            if seen == limit { return text[0..i].clone() }
+            seen += 1
+        }
+    }
+    text.clone()
+}
+
+priv fn outgoing(raw: str) -> Vec<ftll.protocol.OutgoingCommit> {
+    let commits: Vec<ftll.protocol.OutgoingCommit> = []
+    let fields = raw.split("\0")
+    let i: u64 = 1
+    while i + 3 < fields.len() {
+        let item = ftll.protocol.OutgoingCommit { short: prefix(fields[i], 12), author: prefix(fields[i + 1], 96),
+            subject: prefix(fields[i + 2], 256), additions: 0, deletions: 0 }
+        for stat in fields[i + 3].trim().split(", ") {
+            let pair = stat.split(" ")
+            if pair.len() < 2 { continue }
+            if pair[1].starts_with("insertion") { item.additions = count(pair[0]) }
+            if pair[1].starts_with("deletion") { item.deletions = count(pair[0]) }
+        }
+        commits.push(item)
+        i += 4
+    }
+    commits
+}
+
+pub fn preview(dir: str) -> ftll.protocol.PushPreview needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let state = status(dir, false, 0)
+    let .Some(source) = state.branch else { fail .Invalid }
+    let .Some(name) = state.remote else { fail .Invalid }
+    let branch = std.text.strip_prefix(state.upstream ?? "", "$name/") ?? source.clone()
+    let destination = "$name/$branch"
+    let head = revision(dir, "HEAD")?
+    let tip = revision(dir, "refs/remotes/$destination") ?? ""
+    let base = tip.clone()
+    if base.is_empty() && state.base is .Some(default_branch) && default_branch != source {
+        base = (read(dir, ["merge-base", "--", head.clone(), default_branch.clone()]) ?? "").trim()
+    }
+    let urls = read(dir, ["remote", "get-url", "--push", "--all", "--", name.clone()])?
+    let input = std.bytes.Bytes.new()
+    for part in [source.clone(), head.clone(), destination.clone(), tip, base.clone(), urls] {
+        input.push_str(part)
+        input.push_byte(0)
+    }
+    let digest = std.enc.hex_32(std.crypto.sha256(input.view_of()))
+    let range = if base.is_empty() { head.clone() } else { "$base..$head" }
+    if base.is_empty() { base = read(dir, ["hash-object", "-t", "tree", "--stdin"])?.trim() }
+    let n = count(read(dir, ["rev-list", "--count", range.clone(), "--"])?.trim())
+    let names = read(dir, ["diff", "--no-ext-diff", "--no-textconv", "--name-only", "-z", base, head, "--"])?
+    let files: u32 = 0
+    for i in 0..names.len() { if names.byte(i) == 0 { files += 1 } }
+    let commits = outgoing(read(dir, ["log", "--no-ext-diff", "--no-textconv", "--no-show-signature", "--shortstat",
+        "--diff-merges=first-parent", "--format=%x00%h%x00%an%x00%s%x00", "-20", range, "--"])?.clone())
+    if commits.len() != std.num.min(n.to_u64(), 20) { fail .Invalid }
+    ftll.protocol.PushPreview { source: source.clone(), destination, count: n, files, commits, digest }
+}

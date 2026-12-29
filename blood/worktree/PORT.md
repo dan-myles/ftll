@@ -19,9 +19,9 @@ Run on blocking workers with a trusted repository directory. A path comparison b
 | git/retire.rs | Missing atomic retirement and administrative cleanup. |
 | git/watch.rs | Missing status watcher. Satellite core: subscription fanout and lifecycle. |
 | git/create.rs | Missing first-publication preflight. |
-| git/preview.rs | Missing outgoing range preview. |
+| git/preview.rs | preview.blood computes outgoing range digests, stats and summaries. |
 | git/publish.rs | Missing push bundle preparation and tracking ref updates. Satellite core: Construct transfer. |
-| git/pull.rs | Missing pull and initialization flow. |
+| git/pull.rs | repos.blood initializes and fast-forwards. Satellite core: fetch through Construct and schedule auto-pull. |
 | git/upstream.rs | repos.blood checks expanded and saved GitHub URLs. Satellite core: Construct routing. |
 | git/forge.rs | Missing forge commands and response parsing. |
 | git/gitlab.rs | Missing pinned GitLab project API. |

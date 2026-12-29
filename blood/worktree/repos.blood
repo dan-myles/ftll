@@ -86,3 +86,29 @@ pub fn removable(dir: str) -> Option<str> needs { std.sys.Env, std.sys.Process }
     }
     .None
 }
+
+pub fn initialize(dir: str, origin: Option<str>) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if origin is .Some(url) && (url.trim() != url || ftll.protocol.RepoKey.remote(url).is_none()) { fail .Invalid }
+    if !std.sys.Fs.exists("$dir/.git")? { let _ = git(dir, ["init", "--quiet"], 60, [])? }
+    if origin is .Some(url) {
+        let saved = execute(dir, ["config", "--get", "remote.origin.url"], 20, [], 1048576, true)?
+        if saved.is_empty() { let _ = git(dir, ["remote", "add", "origin", url.clone()], 60, [])? }
+    }
+}
+
+// For a Construct fetch the caller supplies the fetched tip after updating tracking refs.
+pub fn pull(dir: str, managed: bool, fetched: Option<str>) -> ftll.protocol.Pulled
+    needs { std.sys.Process, std.sys.Env } fails { Error, std.sys.IoError } {
+    let state = status(dir, false, 0)
+    let .Some(branch) = state.branch else { fail .Invalid }
+    if state.upstream.is_none() { fail .Invalid }
+    let before = revision(dir, "HEAD")?
+    if upstream(dir, managed)? {
+        let .Some(tip) = fetched else { fail .Invalid }
+        if revision(dir, "@{u}")? != tip { fail .Invalid }
+        let _ = git(dir, ["merge", "--ff-only", "--quiet", "@{u}"], 300, [])?
+    } else {
+        let _ = git(dir, ["pull", "--ff-only", "--no-rebase", "--quiet"], 300, [])?
+    }
+    ftll.protocol.Pulled { branch: branch.clone(), before, after: revision(dir, "HEAD")? }
+}

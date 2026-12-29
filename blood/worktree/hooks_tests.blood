@@ -47,6 +47,10 @@ test "push approvals bind the destination, current hook bytes and configured com
             n += 1
             std.sys.write_text("$dir/file", "$n")?
             let _ = commit_all(dir, "With checks $n", "")?
+            let reviewed = preview(dir)?
+            assert reviewed.count == 1
+            assert reviewed.files == (if n == 1 { 2u32 } else { 1u32 })
+            assert reviewed.commits[0].subject == "With checks $n"
             push(dir, id, "origin", "main", .Some(approval), remembered)?
             if choice == .Always {
                 for hash in current.fingerprints { let _ = remembered.insert(hash.clone()) }
