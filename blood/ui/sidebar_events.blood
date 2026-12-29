@@ -99,3 +99,31 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
     row.data.updated_at = at
     true
 }
+
+// The Hub feed owns the source snapshot. Only session IDs that entered or
+// left its membership need to move in the thread list.
+pub fn side_hubs(mut side: SideArea, hubs: ftll.protocol.hub.project.Hubs) {
+    let next: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    let visible: u64 = 0
+    for hub in hubs.hubs {
+        if hub.enabled { visible += 1 }
+        for id in hub.sessions { next.insert(id.clone(), true) }
+        if hub.pm is .Some(id) { next.insert(id.clone(), true) }
+    }
+    for captain in hubs.captains {
+        if captain.archived != .Some(true) { visible += 1 }
+        for id in captain.sessions { next.insert(id.clone(), true) }
+        if captain.thread is .Some(id) { next.insert(id.clone(), true) }
+    }
+    side.list.swarm_count = visible
+    let old = std.mem.replace(mut side.list.hidden, move next)
+    let changed: Vec<u64> = []
+    for id in old.keys_view() {
+        if !side.list.hidden.contains(id) && side.list.index.lookup(id) is .Some(i) { changed.push(i) }
+    }
+    for id in side.list.hidden.keys_view() {
+        if !old.contains(id) && side.list.index.lookup(id) is .Some(i) { changed.push(i) }
+    }
+    if !changed.is_empty() { side.list.revision += 1 }
+    for slot in changed { side.list.relocate(slot) }
+}

@@ -174,11 +174,15 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.scroll = std.num.clamp(app.side.list.scroll + dy, 0.0, limit)
         }
         .Hold(hold) => {
-            if hold { app.side.list.held = true }
+            if hold {
+                if !app.side.list.held { app.side.list.held_swarms = app.side.list.swarm_count }
+                app.side.list.held = true
+            }
             else if app.side.drag.is_none() && app.side.menu == .None { app.side.list.release_order() }
         }
         .Press(i, y, toggle, extend) => {
             if i >= app.side.list.rows.len() || app.side.list.rows[i].deleted { return }
+            if !app.side.list.held { app.side.list.held_swarms = app.side.list.swarm_count }
             app.side.list.held = true
             if toggle || extend {
                 side_pick(mut app.side.list, i, app.side.anchor, extend, toggle)

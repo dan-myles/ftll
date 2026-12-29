@@ -45,6 +45,9 @@ pub struct SideList {
     now: i64 = 0
     projects: Vec<ftll.protocol.Project> = []
     project_index: Map<ftll.protocol.ProjectId, u64> = Map.new()
+    hidden: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    swarm_count: u64 = 0
+    held_swarms: u64 = 0
     children: Map<ftll.protocol.ThreadId, Vec<u64>> = Map.new()
     rows: Vec<SideThread> = []
     index: Map<ftll.protocol.ThreadId, u64> = Map.new()
@@ -127,7 +130,7 @@ priv fn side_destination(s: SideList, i: u64) -> Option<(str, str)> {
         if side_matches(t, project.name, s.query) { return .Some(("results", "Results")) }
         return .None
     }
-    if shelf is .Archived || project.sidebar.archived { return .None }
+    if shelf is .Archived || project.sidebar.archived || s.hidden.contains(t.id) { return .None }
     if s.page == .Inbox {
         if side_waits(t) || t.status is .Failed { return .Some(("inbox-$p", project.name.clone())) }
         return .None
@@ -167,7 +170,7 @@ priv fn side_root(s: SideList, i: u64) -> u64 {
         if !origin.side_chat { break }
         let .Some(parent) = s.index.lookup(origin.thread) else { break }
         let source = s.rows[parent].data
-        if !source.sidebar.shelf.is_open() || source.project != row.project { break }
+        if s.hidden.contains(source.id) || s.hidden.contains(row.id) || !source.sidebar.shelf.is_open() || source.project != row.project { break }
         if parent == i { return i }
         root = parent
     }
@@ -255,6 +258,7 @@ pub fn SideList.layout(mut s: SideList) {
     s.groups.clear()
     s.waiting = 0
     s.archived = 0
+    for project in s.projects { if project.sidebar.archived { s.archived += 1 } }
     s.revision += 1
     let held = s.held
     s.held = false
