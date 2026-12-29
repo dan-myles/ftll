@@ -213,6 +213,12 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         if cursor < low || cursor >= t.heights.total() { break }
         let (i, k, y) = t.locate(cursor)
         if history && i >= t.inherited { break }
+        if t.messages[i].stopped && k == 0 && t.messages[i].blocks[k].caption_language != theme.language {
+            let key = if t.messages[i].blocks[k].failed { "Turn failed" } else { "Turn interrupted" }
+            t.messages[i].blocks[k].text = theme.word(key)
+            t.messages[i].blocks[k].caption_language = theme.language
+            t.messages[i].blocks[k].layout = Wrap {}
+        }
         let f = font(theme, t.messages[i].blocks[k])
         let prompt = construct && t.messages[i].blocks[k].kind == .User
         if prompt { f = ftll.design.Theme { text_scale: theme.text_scale / 1.4, ..theme.clone() }.font(ftll.design.FONT_LEAD) }

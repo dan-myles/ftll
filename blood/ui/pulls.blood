@@ -286,7 +286,7 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
         }
         .IssueLink => {
             let thread = app.thread.clone()
-            git_propose(mut app.git, "Link issue", if es { "Vincula #$number a este hilo." } else { "Link #$number to this thread." }, .Issues(.Plain(.Link { thread, number: .Some(number) })))
+            git_propose(mut app.git, "Link issue", "", .Issues(.Plain(.Link { thread, number: .Some(number) })))
             return
         }
         _ => return

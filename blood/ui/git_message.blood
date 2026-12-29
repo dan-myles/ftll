@@ -74,7 +74,7 @@ priv fn git_editor(mut v: ui.View<Msg>, t: ftll.design.Theme, f: GitForm, field:
 // Each field can still be regenerated until the author edits it.
 pub struct GitDraft {
     request: Option<u64> = .None
-    problem: str = ""
+    problem: AppProblem = .None
     subject: str = ""
     body: str = ""
     title: str = ""
@@ -108,10 +108,8 @@ fn git_generated(mut f: GitForm, message: ftll.protocol.GitMessage) {
 fn git_draft_problem(mut app: App, reason: str) {
     app.git.form.generated.request = .None
     app.git.form.generated.problem = if reason.contains("ModelNotFoundError") || reason.contains("HTTP 404") {
-        let model = git_text_model(app, git_model_level(app))
-        let name = if model.is_empty() { "This model" } else { move model }
-        if app.theme.language == .Spanish { "$name no puede redactar borradores. Elige un modelo de texto o termina este a mano." } else { "$name can’t write drafts. Pick a text model, or finish this one by hand." }
-    } else { reason.clone() }
+        .DraftModel(git_text_model(app, git_model_level(app)))
+    } else { .Raw(reason.clone()) }
 }
 
 fn git_model_level(app: App) -> ftll.protocol.settings.Level {

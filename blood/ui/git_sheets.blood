@@ -245,7 +245,7 @@ fn git_sheet(app: App, mut v: ui.View<Msg>) {
         }
         if git_recoverable(app) {
             v.row("recovery", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-                ftll.design.paragraph(mut v, t, "problem", g.form.generated.problem, t.ink)
+                ftll.design.paragraph(mut v, t, "problem", g.form.generated.problem.text(t), t.ink)
                 ftll.design.button(mut v, t, "model", t.word("Text model"), .Git(.TextModel))
             }
         }

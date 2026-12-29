@@ -107,7 +107,7 @@ priv fn git_action_scene(mut app: App, name: str) {
             app.git.form.message = git_document("Deliver answers through the outbox")
             app.git.form.base = "main"
             git_present(mut app, "pr")
-            git_draft_problem(mut app, "opencode/big-pickle can’t write drafts. Pick a text model, or finish this one by hand.")
+            app.git.form.generated.problem = .DraftModel("opencode/big-pickle")
         }
         "git-plan" => {
             app.git.screen = .Plan

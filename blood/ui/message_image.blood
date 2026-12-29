@@ -21,7 +21,7 @@ priv fn tool_images(mut message: Message, item: ftll.protocol.TurnItemId, images
         let name = part.name.clone() ?? "Tool image"
         if !line.text.is_empty() { line.text.push("  ") }
         line.text.push(name)
-        line.files.push(SentFile { item: item.clone(), name, image: true, uri: part.uri.clone() })
+        line.files.push(SentFile { item: item.clone(), tool_default: part.name.is_none(), name, image: true, uri: part.uri.clone() })
     }
     if !line.files.is_empty() { message.push(move line) }
 }
@@ -67,7 +67,7 @@ priv fn expand_image(mut app: App, key: SentImage, mut cmds: ui.Cmds<Msg>) needs
     let .Some((row, n)) = image_location(app, key) else { return }
     let file = app.transcript.messages[row].blocks[n].files[key.position.to_u64()]
     if !file.image || file.item != key.item { return }
-    let next = MessageImage { key: .Some(key.clone()), name: file.name.clone() }
+    let next = MessageImage { key: .Some(key.clone()), name: if file.tool_default { "" } else { file.name.clone() } }
     if file.preview is .Some(id) {
         next.width = 128
         next.height = 128
@@ -90,6 +90,7 @@ priv fn expand_image(mut app: App, key: SentImage, mut cmds: ui.Cmds<Msg>) needs
 priv fn message_image(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let viewer = app.sent.viewer
+    let name = if viewer.name.is_empty() { t.word("Tool image") } else { viewer.name.clone() }
     let .Some(key) = viewer.key else { return }
     let .Some((row, n)) = image_location(app, key) else { return }
     let files = app.transcript.messages[row].blocks[n].files
@@ -105,7 +106,7 @@ priv fn message_image(app: App, mut v: ui.View<Msg>) {
     v.key(.Right, ui.Mods {}, .StepImage(true))
     v.col("picture", ui.Box { gap: 23.0, pad: ui.Insets.all(24.0), align: .Center }) { mut v =>
         v.row("header", ui.Box { align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "name", viewer.name, ftll.design.TEXT_TITLE, t.ink)
+            ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_TITLE, t.ink)
             v.spacer("space", .Fill, .Hug)
             if viewer.png.is_some() { ftll.design.button(mut v, t, "save", t.word("Save PNG"), .SaveImage, ftll.design.Button { tone: .Quiet }) }
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close image"), .CloseArea(.Sheet))
@@ -115,7 +116,7 @@ priv fn message_image(app: App, mut v: ui.View<Msg>) {
             let y = viewer.y
             v.col("stage", ui.Box { h: .Fixed(scale * art.aspect), align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 v.image_styled("image", ui.Size.new(scale, scale * art.aspect), art.id, v.style(ui.Style { scale: actual / scale, anchor_x: x, anchor_y: y }))
-                v.describe_image(viewer.name)
+                v.describe_image(name)
             }
             if actual > scale {
                 let mode = viewer.zoom

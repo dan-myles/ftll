@@ -427,7 +427,7 @@ fn reviews_view(app: App, mut v: ui.View<Msg>, place: Place) {
             if full && !r.browsing { icon_button(mut v,t,"back",ftll.design.GLYPH_CHEVRON_LEFT,t.word("Pull requests"),.Git(.Review(.Back))) }
             ftll.design.label(mut v,t,"project",if github { "${app.project} / GitHub" } else { app.project.clone() },ftll.design.TEXT_UI_STRONG,t.ink)
             v.spacer("space", .Fill, .Hug)
-            if github { icon_button(mut v,t,"layout",ftll.design.GLYPH_PANEL_RIGHT,if full { "Show list and detail" } else { "Show list" },.Git(.Review(.Layout))) }
+            if github { icon_button(mut v,t,"layout",ftll.design.GLYPH_PANEL_RIGHT,t.word(if full { "Show list and detail" } else { "Show list" }),.Git(.Review(.Layout))) }
             ftll.design.segmented(mut v, t, "kind", [t.word("Pull requests"), t.word("Issues")], if r.issues { 1 } else { 0 }, 240.0, |i| .Git(.Review(.Browse(i == 1))))
             icon_button(mut v, t, "close", ftll.design.GLYPH_X, t.word("Close"), .CloseArea(place))
         }

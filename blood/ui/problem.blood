@@ -12,6 +12,7 @@ pub enum AppProblem {
     ReviewLimit
     InputLimit
     ModelLimit
+    DraftModel(str)
 }
 
 pub fn AppProblem.is_empty(problem: AppProblem) -> bool {
@@ -35,6 +36,11 @@ pub fn AppProblem.text(problem: AppProblem, t: ftll.design.Theme) -> str {
             else { "Shorten the review to ${ftll.protocol.MAX_PROMPT_CHARS} characters" }
         .InputLimit => if es { "El mensaje de comparación admite hasta ${ftll.protocol.swarm.MAX_INPUT} bytes." }
             else { "A comparison prompt can contain up to ${ftll.protocol.swarm.MAX_INPUT} bytes." }
+        .DraftModel(model) => {
+            let name = if model.is_empty() { t.word("This model") } else { model.clone() }
+            if es { "$name no puede redactar borradores. Elige un modelo de texto o termina este a mano." }
+            else { "$name can’t write drafts. Pick a text model, or finish this one by hand." }
+        }
         .ModelLimit => if es { "Elige hasta ${ftll.protocol.swarm.MAX_MODELS} modelos." }
             else { "Choose up to ${ftll.protocol.swarm.MAX_MODELS} models." }
     }

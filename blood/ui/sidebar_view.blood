@@ -79,7 +79,8 @@ priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Opt
     }
     let status: ftll.design.Status = if count > 0 || paused || state == .Waiting { .Waiting } else if state == .Working || state == .Starting { .Running } else { .Idle }
     let selected = if app.nav.page is .Some(route) {
-        route.area == .Construct && route.path.starts_with("swarms") && app.construct.swarm.selected == key
+        if route.area == .Hub { route.path != "home" && key == "project/${app.hub.project.value}" }
+        else { route.area == .Construct && route.path.starts_with("swarms") && app.construct.swarm.selected == key }
     } else { pm is .Some(id) && id == app.thread }
     let style = if selected { ftll.design.selected_row(app.theme) } else { app.theme.interactive(app.theme.row_ground, .Rest) }
     v.col("swarm-$key", ui.Box { style: v.style(style) }) { mut v =>
@@ -137,7 +138,8 @@ priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
         let hub = hubs.hubs[entry.hub]
         let p = entry.project
         if !heading { ftll.design.label(mut v, app.theme, "swarms", app.theme.word("Swarms"), ftll.design.TEXT_SECTION, app.theme.ink2); heading = true }
-        side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, hub.paused)
+        let paused = hub.paused || (hub.alert is .Some(alert) && alert.kind.stops())
+        side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, paused)
     }
     for captain in hubs.captains {
         if captain.archived == .Some(true) { continue }

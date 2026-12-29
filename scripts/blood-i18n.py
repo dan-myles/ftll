@@ -10,12 +10,13 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "blood/design/spanish.blood"
 STRING = r'"(?:[^"\\]|\\.)*"'
 PAIR = re.compile(rf"^        ({STRING}) => ({STRING})$")
-LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |(?:status|notice|problem|error) = \.(?:Local|Detail)\(|CommandEntry \{{[^}}]*?title:\s*|native_word\([^,]+,\s*)({STRING})')
+LOOKUP = re.compile(rf'(?:\.word\(|settings_word\(\w+, |\.Local\(|\.Restricted\(|(?:status|notice|problem|error) = \.Detail\(|CommandEntry \{{[^}}]*?title:\s*|native_word\([^,]+,\s*)({STRING})')
 # Limit raw string warnings to arguments that carry interface copy. Window
 # keys, command IDs and user-supplied values must not go through word().
 COPY = re.compile(
     rf'(?:describe_(?:label|click_label|pane_title|image)\('
     rf'|(?:label|button|paragraph|row|heading|field|switch)\(mut v,\s*[\w.]+,\s*{STRING},\s*'
+    rf'|icon_button\(mut v,\s*[\w.]+,\s*{STRING},\s*[\w.]+,\s*'
     rf'|(?:hint|tooltip|placeholder):\s*)({STRING})'
 )
 SCHEMA = re.compile(rf'(?:section|title|label|placeholder): ({STRING})')

@@ -250,7 +250,7 @@ priv fn machine_map(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg
                             }
                         }
                     }
-                    if !node.online { detail.push(" · Offline") }
+                    if !node.online { detail.push(" · ${t.word("Offline")}") }
                     else if (full || node.key == "viewer") && node.link is .Some(link) && link.rtt_ms is .Some(ms) { detail.push(" · $ms ms") }
 
                     ftll.design.label(mut v, t, "detail", detail, ftll.design.TEXT_CAPTION, if (i == 0 || node.key == "viewer") && node.online { t.palette.live } else { t.ink3 })

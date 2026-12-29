@@ -268,7 +268,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Generate => {
             git_send(mut app, .Core(.GitMessage { thread, action }))
             app.git.form.generated.request = app.git.pending
-            app.git.form.generated.problem = ""
+            app.git.form.generated.problem = .None
         }
         .Draft => app.git.form.draft = !app.git.form.draft
         .Toggle(path) => {
@@ -301,17 +301,15 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             app.git.workspace.searched = move name
             git_send(mut app, .Core(.GitRefs { thread, query, limit: ftll.protocol.MAX_REFS }))
         }
-        .Switch(branch) => git_propose(mut app.git, "Switch branch", if es { "Cambia a $branch en este espacio de trabajo." } else { "Check out $branch in this workspace." }, .Core(.GitSwitch { thread, branch }))
+        .Switch(branch) => git_propose(mut app.git, "Switch branch", "", .Core(.GitSwitch { thread, branch }))
         .Stay => app.git.workspace.stay = !app.git.workspace.stay
         .Create => {
             let name = app.git.workspace.branch.trim().clone()
             if name.is_empty() { app.git.error = .Local("Enter a branch name"); return }
             let base = app.git.workspace.base.trim().clone()
             let from_: Option<str> = if base.is_empty() { .None } else { .Some(base.clone()) }
-            let origin = from_.clone() ?? "HEAD"
             let stay = app.git.workspace.stay
-            let effect = if stay { app.theme.word("Keep the current branch checked out.") } else { if es { "Cambia esta copia de trabajo a $name." } else { "Switch this checkout to $name." } }
-            git_propose(mut app.git, "Create branch", if es { "Crea $name a partir de $origin. $effect" } else { "Create $name from $origin. $effect" }, .Core(.GitBranchCreate { thread, name, from_, stay: .Some(stay) }))
+            git_propose(mut app.git, "Create branch", "", .Core(.GitBranchCreate { thread, name, from_, stay: .Some(stay) }))
         }
         .Local => git_choose_workspace(mut app, "Start a thread in the project checkout", .Local)
         .Worktree(path) => {
@@ -332,7 +330,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
             if force && (!app.git.error.is_empty() || app.git.reader.files.is_empty()) { return }
             let .Some(w) = app.git.workspace.checkout else { return }
             if !w.worktree || w.parked.is_some() { return }
-            let detail = if force { if es { "Elimina ${w.path}, incluidos los cambios sin confirmar. Esta acción no se puede deshacer." } else { "Delete ${w.path} including uncommitted changes. This cannot be undone." } } else { if es { "Elimina ${w.path} si no tiene cambios. Conserva su rama." } else { "Remove ${w.path} if clean. Keep its branch." } }
+            let detail = w.path.clone()
             if !force { git_overlay(mut app, "remove") }
             git_propose(mut app.git, if force { "Delete changes and remove" } else { "Remove worktree" }, detail, .Core(.GitWorktreeRemove { thread, force }))
         }
@@ -364,7 +362,7 @@ fn git_edit(mut app: App, move edit: GitEdit) {
         .Pull => git_propose(mut app.git, "Pull", "Fast-forward the current checkout from its upstream.", .Repo(.GitPull { thread }))
         .Link => {
             let pr = app.git.workspace.link.trim().clone()
-            if !pr.is_empty() { git_propose(mut app.git, "Link pull request", if es { "Vincula $pr a este hilo." } else { "Link $pr to this thread." }, .Core(.GitPrLink { thread, pr })) }
+            if !pr.is_empty() { git_propose(mut app.git, "Link pull request", "", .Core(.GitPrLink { thread, pr })) }
         }
         .Unlink => git_propose(mut app.git, "Unlink pull request", "Remove this thread’s pull request link.", .Core(.GitPrUnlink { thread }))
         .Watch(watch) => git_propose(mut app.git, if watch { "Watch pull request" } else { "Stop watching" }, "Change notifications for this thread’s linked pull request.", .Core(.GitPrWatch { thread, watch }))

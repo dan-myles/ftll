@@ -12,6 +12,30 @@ fn git_copy(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, text: str) {
     ftll.design.label(mut v, t, key, text, ftll.design.TEXT_UI, t.ink2)
 }
 
+priv fn git_confirmation_detail(proposal: GitProposal, t: ftll.design.Theme) -> str {
+    let es = t.language == .Spanish
+    match proposal.command {
+        .Core(.GitWorktreeRemove { force, .. }) => {
+            let path = proposal.detail
+            if force {
+                if es { "Elimina $path, incluidos los cambios sin confirmar. Esta acción no se puede deshacer." }
+                else { "Delete $path including uncommitted changes. This cannot be undone." }
+            } else if es { "Elimina $path si no tiene cambios. Conserva su rama." }
+            else { "Remove $path if clean. Keep its branch." }
+        }
+        .Core(.GitSwitch { branch, .. }) => if es { "Cambia a $branch en este espacio de trabajo." } else { "Check out $branch in this workspace." }
+        .Core(.GitBranchCreate { name, from_, stay, .. }) => {
+            let origin = from_.clone() ?? "HEAD"
+            let effect = if stay ?? false { t.word("Keep the current branch checked out.") }
+                else if es { "Cambia esta copia de trabajo a $name." } else { "Switch this checkout to $name." }
+            if es { "Crea $name a partir de $origin. $effect" } else { "Create $name from $origin. $effect" }
+        }
+        .Core(.GitPrLink { pr, .. }) => if es { "Vincula $pr a este hilo." } else { "Link $pr to this thread." }
+        .Issues(.Plain(.Link { number: .Some(number), .. })) => if es { "Vincula #$number a este hilo." } else { "Link #$number to this thread." }
+        _ => t.word(proposal.detail)
+    }
+}
+
 fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
     let t = app.theme
     v.col("confirmation", git_stack()) { mut v =>
@@ -19,7 +43,7 @@ fn git_confirmation(app: App, mut v: ui.View<Msg>, proposal: GitProposal) {
         git_copy(mut v, t, "project", "${app.project} · ${app.status}")
         if app.git.workspace.checkout is .Some(w) { git_copy(mut v, t, "path", w.path) }
         v.scroll("details", ui.Box { h: .Fill }) { mut v =>
-            ftll.design.paragraph(mut v, t, "detail", t.word(proposal.detail), t.ink, ftll.design.TEXT_UI)
+            ftll.design.paragraph(mut v, t, "detail", git_confirmation_detail(proposal, t), t.ink, ftll.design.TEXT_UI)
         }
         v.row("buttons", git_bar()) { mut v =>
             git_button(mut v, t, "cancel", t.word("Cancel"), .Cancel)

@@ -1,6 +1,7 @@
 namespace ftll.ui
 
 pub struct SentFile {
+    tool_default: bool = false
     stored: bool = false
     size: Option<u64> = .None
     mime: Option<str> = .None
@@ -51,30 +52,31 @@ priv fn sent_files(mut v: ui.View<Msg>, theme: ftll.design.Theme, files: Vec<Sen
     v.row("files", ui.Box { h: .Fill, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
         for i in 0..files.len() {
             let file = files[i]
+            let name = if file.tool_default { theme.word("Tool image") } else { file.name.clone() }
             let key = SentImage { item: file.item.clone(), position: i.to_u32() }
             if sent.images.get_view(key) is .Some(.Some(art)) {
                 let size = ftll.design.SIZE_HOME_SYMBOL
                 ftll.design.artwork(mut v, "sent-$i", art, std.num.min(size, size / art.aspect))
                 v.on_click(.ExpandImage(key.clone()))
-                v.describe_click_label(if theme.language == .Spanish { "Abrir ${file.name}" } else { "Open ${file.name}" })
-                v.describe_image(file.name)
-                icon_button(mut v, theme, "copy-$i", ftll.design.GLYPH_COPY, "Copy image", .CopySent(file.item.clone(), i.to_u32()))
+                v.describe_click_label(if theme.language == .Spanish { "Abrir $name" } else { "Open $name" })
+                v.describe_image(name)
+                icon_button(mut v, theme, "copy-$i", ftll.design.GLYPH_COPY, theme.word("Copy image"), .CopySent(file.item.clone(), i.to_u32()))
             } else if file.preview is .Some(image) {
                 v.image("preview-$i", ui.Size.new(ftll.design.SIZE_HOME_SYMBOL, ftll.design.SIZE_HOME_SYMBOL), image)
-                v.describe_image(file.name)
+                v.describe_image(name)
                 v.on_click(.ExpandImage(key.clone()))
             } else {
                 let label = if !file.image { file.name.clone() }
-                    else if file.missing || sent.images.contains(key) { "Image unavailable" } else { "Loading image…" }
+                    else if file.missing || sent.images.contains(key) { theme.word("Image unavailable") } else { theme.word("Loading image…") }
                 v.row_ix(i, ui.Box { w: .Hug, h: .Fixed(ftll.design.SIZE_CONTROL), pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0),
                     gap: ftll.design.SPACE_X1, align: .Center,
                     style: v.style(ui.Style { bg: .Some(theme.raised), radius: ftll.design.RADIUS_CHIP }) }) { mut v =>
                     if file.image {
-                        icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, "Copy image", .CopySent(file.item.clone(), i.to_u32()))
+                        icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, theme.word("Copy image"), .CopySent(file.item.clone(), i.to_u32()))
                     } else { ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, theme.ink3) }
                     ftll.design.label(mut v, theme, "name", label, ftll.design.TEXT_UI, theme.ink)
                 }
-                v.describe_label(file.name)
+                v.describe_label(name)
             }
         }
     }
