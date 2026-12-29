@@ -25,6 +25,7 @@ pub struct Reviews {
     rows: Vec<ftll.protocol.PullsRow> = []
     tickets: Vec<ftll.protocol.IssuesRow> = []
     issue: Option<ftll.protocol.IssuesView> = .None
+    closing: Option<u64> = .None
     page: Option<ftll.protocol.PullsView> = .None
     tab: ReviewTab = .Conversation
     stops: Vec<ftll.protocol.PullsStop> = []
@@ -107,6 +108,7 @@ pub enum ReviewMsg {
     Guide
     Stop(u64)
     Pilot(PilotMsg)
+    IssuePrompt(Option<u64>)
     IssueClose(ftll.protocol.IssuesReason)
     IssueLink
     IssueStart
@@ -156,6 +158,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
     }
     app.git.screen = .Pulls
     app.git.reviews.browsing = true
+    app.git.reviews.closing = .None
     app.git.reviews.swarms = false
     app.git.reviews.filter = index
     if issues {
@@ -169,6 +172,7 @@ fn review_list(mut app: App, issues: bool, index: u64) {
 }
 
 priv fn review_read(mut app: App, number: u64) {
+    app.git.reviews.closing = .None
     app.git.reviews.browsing = false
     let project = app.project_id.clone()
     if app.git.reviews.number != number {
@@ -253,10 +257,21 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
     let name = app.git.reviews.name.clone()
     let act: ftll.protocol.IssuesAct = match move msg {
         .Post => .Comment { body }
-        .State => .Reopen
-        .IssueClose(reason) => .Close { reason }
-        .Label(add, value) => if add { .Labels { add: [name.clone()] } } else { .Labels { remove: [value.clone()] } }
-        .Reviewer(add, value) => if add { .Assignees { add: [name.clone()] } } else { .Assignees { remove: [value.clone()] } }
+        .State => {
+            if p.row.state == .Open { return }
+            .Reopen
+        }
+        .IssuePrompt(target) => {
+            if target.is_none() || (target == .Some(number) && p.row.state == .Open) { app.git.reviews.closing = target }
+            return
+        }
+        .IssueClose(reason) => {
+            if p.row.state != .Open || app.git.reviews.closing != .Some(number) { return }
+            app.git.reviews.closing = .None
+            .Close { reason }
+        }
+        .Label(add, value) => if add { .Labels { add: [app.git.reviews.label.trim().clone()] } } else { .Labels { remove: [value.clone()] } }
+        .Reviewer(add, value) => if add { .Assignees { add: [name] } } else { .Assignees { remove: [value.clone()] } }
         .IssueStart => {
             let title = "#$number · ${p.row.title}"
             let detail = "Create a thread in the project checkout and link it to $title. Leave the issue brief in the composer without sending it."
@@ -279,7 +294,8 @@ priv fn review_issue(mut app: App, move msg: ReviewMsg) {
         .Assignees { add, remove } => if add.is_empty() { "Unassign ${remove[0]}" } else { "Assign ${add[0]}" }
     }
     let title = p.row.title.clone()
-    git_propose(mut app.git, "Update issue", "#$number · $title\n$detail", .Issues(.Act { project, number, act: move act }))
+    let label = if act is .Close || act is .Reopen { detail.clone() } else { "Update issue" }
+    git_propose(mut app.git, label, "#$number · $title\n$detail", .Issues(.Act { project, number, act: move act }))
 }
 
 fn review_update(mut app: App, move msg: ReviewMsg) {
@@ -708,9 +724,9 @@ fn pulls_reply(mut app: App, reply: ftll.protocol.Reply) {
             else { review_jump(mut app.git, ftll.design.code_font(app.theme, .Plain).line_height) }
         }
         .Core(.Accepted) if sent is .Some(.Pulls(.Act { .. })) || sent is .Some(.Issues(.Act { .. })) => {
-            app.git.reviews.body = ""
-            app.git.reviews.name = ""
-            app.git.reviews.label = ""
+            if sent is .Some(.Pulls(_)) || sent is .Some(.Issues(.Act { act: .Comment { .. }, .. })) { app.git.reviews.body = "" }
+            if sent is .Some(.Pulls(_)) || sent is .Some(.Issues(.Act { act: .Assignees { .. }, .. })) { app.git.reviews.name = "" }
+            if sent is .Some(.Pulls(_)) || sent is .Some(.Issues(.Act { act: .Labels { .. }, .. })) { app.git.reviews.label = "" }
             app.git.reviews.reply = .None
             app.git.reader.note = ""
             app.git.reader.anchor = .None

@@ -1,0 +1,117 @@
+namespace ftll.ui
+
+priv fn issue_status(t: ftll.design.Theme, state: ftll.protocol.IssueState) -> str {
+    match state { .Open => t.word("Open"), .Completed => t.word("Completed"), .NotPlanned => t.word("Not planned") }
+}
+
+priv fn issue_close(mut v: ui.View<Msg>, t: ftll.design.Theme, number: u64) {
+    v.row("reason", ui.Box { align: .Center, gap: 8.0, pad: ui.Insets.all(12.0), style: v.style(ui.Style { bg: .Some(t.well) }) }) { mut v =>
+        ftll.design.paragraph(mut v, t, "question", if t.language == .Spanish { "¿Cerrar #$number?" } else { "Close #$number?" }, t.ink, ftll.design.TEXT_UI_STRONG)
+        git_button(mut v, t, "keep", t.word("Keep open"), .Review(.IssuePrompt(.None)))
+        ftll.design.button(mut v, t, "skip", t.word("Not planned"), .Git(.Review(.IssueClose(.NotPlanned))))
+        ftll.design.button(mut v, t, "done", t.word("Close as done"), .Git(.Review(.IssueClose(.Completed))), ftll.design.Button { tone: .Primary })
+    }
+}
+
+priv fn issue_people(app: App, mut v: ui.View<Msg>, row: ftll.protocol.IssuesRow) {
+    let t = app.theme
+    let linked: Vec<u64> = []
+    let current = false
+    for i in 0..app.side.list.rows.len() {
+        let item = app.side.list.rows[i]
+        if item.deleted || item.data.project != app.project_id { continue }
+        if item.data.issue is .Some(issue) && issue.number == row.number {
+            linked.push(i)
+            if item.data.id == app.thread { current = true }
+        }
+    }
+    v.col("people", ui.Box { gap: 4.0 }) { mut v =>
+        ftll.design.rule(mut v, t, "top")
+        for i in 0..std.num.max(1,row.assignees.len()) {
+            v.row("assigned-$i", ui.Box { align: .Center, min_h: 30.0, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
+                if i == 0 { ftll.design.label(mut v,t,"label",t.word("Assigned"),ftll.design.TEXT_UI,t.ink) }
+                v.spacer("gap",.Fill,.Hug)
+                if i < row.assignees.len() {
+                    let name = row.assignees[i]
+                    ftll.design.chip(mut v,t,"person","$name  ×")
+                    v.on_click(.Git(.Review(.Reviewer(false,name.clone()))))
+                } else { git_copy(mut v,t,"empty",t.word("Nobody yet")) }
+            }
+        }
+        ftll.design.rule(mut v, t, "middle")
+        v.row("threads", ui.Box { min_h: 28.0, align: .Center, pad: ui.Insets.xy(10.0,0.0) }) { mut v =>
+            ftll.design.label(mut v,t,"label",t.word("Threads"),ftll.design.TEXT_UI,t.ink)
+            v.spacer("gap",.Fill,.Hug)
+            if !current && !app.thread.value.is_empty() { git_button(mut v,t,"link",t.word("Link this thread…"),.Review(.IssueLink)) }
+            git_copy(mut v,t,"count","${linked.len()}")
+        }
+        for i in linked {
+            let thread = app.side.list.rows[i].data
+            ftll.design.rule(mut v,t,"edge-$i")
+            ftll.design.row(mut v,t,"linked-$i",thread.title,ftll.design.Row { meta: "›" })
+            v.on_click(.WatchThread(thread.id.clone()))
+        }
+        ftll.design.rule(mut v, t, "bottom")
+        v.row("assign", ui.Box { align: .Center }) { mut v =>
+            ftll.design.field(mut v,t,"name",t.word("Assign someone: a login"),app.git.reviews.name,|move q| .Git(.Review(.Name(move q))))
+            v.on_key(.Enter,ui.Mods {},.Git(.Review(.Reviewer(true,""))))
+            if !app.git.reviews.name.trim().is_empty() { git_button(mut v,t,"submit",t.word("Assign"),.Review(.Reviewer(true,""))) }
+        }
+    }
+}
+
+priv fn git_issue_view(app: App, mut v: ui.View<Msg>, p: ftll.protocol.IssuesView) {
+    let t = app.theme
+    let r = app.git.reviews
+    let row = p.row
+    let closing = r.closing == .Some(row.number) && row.state == .Open
+    v.scroll("issue-${row.number}", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        v.row("heading", ui.Box { gap: 8.0 }) { mut v =>
+            ftll.design.paragraph(mut v,t,"title",row.title,t.ink,ftll.design.TEXT_TITLE)
+            git_copy(mut v,t,"number","#${row.number}")
+            if p.url.starts_with("https://") {
+                icon_button(mut v,t,"open",ftll.design.GLYPH_EXTERNAL_LINK,t.word("Open issue in browser"),.Git(.Review(.Web(p.url.clone()))))
+            }
+        }
+        v.row("actions", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+            ftll.design.label(mut v,t,"state",issue_status(t,row.state),ftll.design.TEXT_UI_STRONG,if row.state == .Open { t.ok } else { t.ink2 })
+            let author = row.author.clone() ?? t.word("Someone")
+            git_copy(mut v,t,"author",if t.language == .Spanish { "$author la abrió" } else { "$author opened it" })
+            v.spacer("space",.Fill,.Hug)
+            if row.state != .Open { git_button(mut v,t,"reopen",t.word("Reopen…"),.Review(.State)) }
+            else if !closing { git_button(mut v,t,"close",t.word("Close…"),.Review(.IssuePrompt(.Some(row.number)))) }
+            ftll.design.button(mut v,t,"start",t.word("Start a thread"),.Git(.Review(.IssueStart)),ftll.design.Button { tone: .Primary })
+        }
+        for group in 0..(row.labels.len()/3+1) {
+            v.row("tags-$group",ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                for i in group*3..std.num.min(group*3+3,row.labels.len()) {
+                    let label = row.labels[i].name
+                    ftll.design.chip(mut v,t,"tag-$i","$label  ×")
+                    v.on_click(.Git(.Review(.Label(false,label.clone()))))
+                }
+                if group == row.labels.len()/3 {
+                    ftll.design.field(mut v,t,"label",t.word("Add a label"),r.label,|move text| .Git(.Review(.LabelName(move text))))
+                    v.on_key(.Enter,ui.Mods {},.Git(.Review(.Label(true,""))))
+                    if !r.label.trim().is_empty() { git_button(mut v,t,"add",t.word("Add"),.Review(.Label(true,""))) }
+                }
+            }
+        }
+        if closing { issue_close(mut v,t,row.number) }
+        issue_people(app,mut v,row)
+        review_description(app,mut v,"")
+        for comment in p.comments {
+            v.row("by-${comment.id}",ui.Box { gap: 8.0, align: .Center }) { mut v =>
+                ftll.design.label(mut v,t,"author",comment.author.clone() ?? t.word("Someone"),ftll.design.TEXT_UI_STRONG,t.ink)
+                git_copy(mut v,t,"action",t.word("commented"))
+                v.spacer("space",.Fill,.Hug)
+                git_copy(mut v,t,"age",review_age(app.now_ms,comment.at))
+            }
+            ftll.design.paragraph(mut v,t,"body-${comment.id}",comment.body,t.ink)
+        }
+        ftll.design.field(mut v,t,"comment",t.word("Leave a comment"),r.body,|move text| .Git(.Review(.Body(move text))))
+        v.row("submit",ui.Box {}) { mut v =>
+            v.spacer("space",.Fill,.Hug)
+            ftll.design.button(mut v,t,"post",t.word("Comment…"),.Git(.Review(.Post)))
+        }
+    }
+}

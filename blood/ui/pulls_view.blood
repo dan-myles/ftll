@@ -14,7 +14,7 @@ priv fn review_state(state: ftll.protocol.PrState) -> str {
 priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let r = app.git.reviews
-    let labels: Vec<str> = if r.issues { [t.word("Open"), t.word("Assigned"), t.word("Mine"), t.word("Closed")] } else { [t.word("Open"), t.word("Needs my review"), t.word("Mine"), t.word("Closed")] }
+    let labels: Vec<str> = if r.issues { [t.word("Open"), t.word("Assigned to me"), t.word("Mine"), t.word("Closed")] } else { [t.word("Open"), t.word("Needs my review"), t.word("Mine"), t.word("Closed")] }
     let orders: Vec<str> = [t.word("Newest"), t.word("Updated"), t.word("Oldest"), t.word("Largest"), t.word("Smallest"), t.word("Ready first"), t.word("Blocked first")]
     let full = review_single(app)
     v.col("browser", ui.Box { w: if full { .Fill } else { .Fixed(review_list_width(v.width())) }, h: .Fill, gap: ftll.design.SPACE_X3, pad: ui.Insets.all(if full { 24.0 } else { ftll.design.SPACE_X4 }) }) { mut v =>
@@ -31,6 +31,10 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
         v.row("search-field", ui.Box { align: .Center }) { mut v =>
             ftll.design.field(mut v, t, "query", if full { t.word("Filter by number, author or label") } else { t.word("Search") }, r.query, |move q| .Git(.Review(.Query(move q))))
             v.on_key(.Enter, ui.Mods {}, .Git(.Review(.Filter(r.filter))))
+            if r.issues {
+                icon_button(mut v,t,"views",if r.saved_open { ftll.design.GLYPH_X } else { ftll.design.GLYPH_STAR },
+                    if r.saved_open { t.word("Done") } else { t.word("Saved views") },.Git(.Review(.Views)))
+            }
             if !r.query.is_empty() { icon_button(mut v, t, "clear", ftll.design.GLYPH_X, t.word("Clear search"), .Git(.Review(.Clear))) }
         }
         if !r.issues {
@@ -44,10 +48,10 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
                 v.on_click(.Git(.Review(.Swarms)))
             }
         }
-        v.row("search", ui.Box { align: .Center }) { mut v =>
-            git_button(mut v, t, "views", if r.saved_open { t.word("Done") } else { t.word("Saved views") }, .Review(.Views))
-            v.spacer("space", .Fill, .Hug)
-            if !r.issues {
+        if !r.issues {
+            v.row("search", ui.Box { align: .Center }) { mut v =>
+                git_button(mut v, t, "views", if r.saved_open { t.word("Done") } else { t.word("Saved views") }, .Review(.Views))
+                v.spacer("space", .Fill, .Hug)
                 git_copy(mut v, t, "sort-label", t.word("Sort"))
                 git_button(mut v, t, "sort", orders[r.order], .Review(.SortMenu))
             }
@@ -124,12 +128,25 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
                 return
             }
             if r.issues {
+                let counts: Map<u64, u64> = Map.new()
+                for row in app.side.list.rows {
+                    if !row.deleted && row.data.project == app.project_id && row.data.issue is .Some(link) {
+                        let n = counts.lookup(link.number) ?? 0
+                        counts.insert(link.number, n+1)
+                    }
+                }
                 for issue in r.tickets {
-                    let author = issue.author.clone() ?? ""
+                    let author = issue.author.clone() ?? t.word("Someone")
+                    let detail = "#${issue.number} · $author"
+                    if !issue.labels.is_empty() { detail.push(" · ${issue.labels[0].name}") }
+                    let n = counts.lookup(issue.number) ?? 0
+                    if n > 0 { detail.push(if n == 1 { t.word(" · 1 thread") } else { " · $n threads" }) }
+                    if issue.state != .Open { detail.push(" · ${issue_status(t, issue.state)}") }
                     ftll.design.row(mut v, t, "issue-${issue.number}", issue.title, ftll.design.Row {
-                        selected: r.number == issue.number, detail: "#${issue.number} · $author", meta: if issue.state == .Open { t.word("Open") } else { t.word("Closed") }
+                        selected: r.number == issue.number, detail, meta: review_age(app.now_ms, issue.updated)
                     })
                     v.on_click(.Git(.Review(.Select(issue.number))))
+                    ftll.design.rule(mut v,t,"edge-${issue.number}")
                 }
             } else {
                 for row in r.rows {
@@ -159,27 +176,6 @@ priv fn review_sidebar(app: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn review_tags(app: App, mut v: ui.View<Msg>, labels: Vec<ftll.protocol.PullsLabel>, people: Vec<str>) {
-    let t = app.theme
-    let r = app.git.reviews
-    for group in 0..(labels.len() + 2) / 3 {
-        v.row("tags-$group", git_bar()) { mut v =>
-            for i in group * 3..std.num.min(group * 3 + 3, labels.len()) {
-                ftll.design.button(mut v, t, "tag-$i", "${labels[i].name}  ×", .Git(.Review(.Label(false, labels[i].name.clone()))))
-            }
-        }
-    }
-    for i in 0..people.len() {
-        let role = if r.issues { t.word("Assigned to") } else { t.word("Waiting on") }
-        git_button(mut v, t, "user-$i", "$role  ${people[i]}  ×", .Review(.Reviewer(false, people[i].clone())))
-    }
-    v.row("edit", git_bar()) { mut v =>
-        ftll.design.field(mut v, t, "name", t.word("Label or login"), r.name, |move q| .Git(.Review(.Name(move q))))
-        git_button(mut v, t, "tag", t.word("Label"), .Review(.Label(true, "")))
-        git_button(mut v, t, "person", if r.issues { t.word("Assign") } else { t.word("Request review") }, .Review(.Reviewer(true, "")))
-    }
-}
-
 priv fn review_composer(app: App, mut v: ui.View<Msg>, open: bool) {
     let t = app.theme
     let r = app.git.reviews
@@ -187,7 +183,7 @@ priv fn review_composer(app: App, mut v: ui.View<Msg>, open: bool) {
     ftll.design.field(mut v, t, "comment", t.word("Leave a comment"), r.body, |move q| .Git(.Review(.Body(move q))))
     v.row("submit", git_bar()) { mut v =>
         git_button(mut v, t, "post", t.word("Comment…"), .Review(.Post))
-        if open && !r.issues && r.reply.is_none() {
+        if open && r.reply.is_none() {
             if r.page is .Some(page) && !review_mine(r, page) {
                 git_button(mut v, t, "changes", t.word("Request changes…"), .Review(.Verdict(.RequestChanges)))
                 git_button(mut v, t, "approve", t.word("Approve…"), .Review(.Verdict(.Approve)))
@@ -215,7 +211,7 @@ priv fn review_description(app: App, mut v: ui.View<Msg>, url: str) {
             ftll.design.label(mut v, t, "body-$i", line.text, ftll.design.TEXT_READ, t.ink)
         } else {
             let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }
-            let pad = if app.git.reviews.issues { ftll.design.SPACE_X8 * 2.0 } else { 48.0 }
+            let pad = 48.0
             let width = std.num.max(100.0, v.width() - side - (panel_width(app, v.width()) ?? 0.0) - (if review_single(app) { 0.0 } else { review_list_width(v.width()) + 1.0 }) - pad)
             ftll.design.prose(mut v, t, "body-$i", width, runs)
         }
@@ -223,33 +219,6 @@ priv fn review_description(app: App, mut v: ui.View<Msg>, url: str) {
             let target = line.links[j].url
             if target.starts_with("https://") { git_button(mut v, t, "link-$i-$j", target, .Review(.Web(target.clone()))) }
         }
-    }
-}
-
-priv fn git_issue_view(app: App, mut v: ui.View<Msg>, p: ftll.protocol.IssuesView) {
-    let t = app.theme
-    v.scroll("issue", git_stack()) { mut v =>
-        git_title(mut v, t, "#${p.row.number} · ${p.row.title}")
-        review_description(app, mut v, p.url)
-        review_tags(app, mut v, p.row.labels, p.row.assignees)
-        for comment in p.comments {
-            let author = comment.author.clone() ?? t.word("Comment")
-            git_copy(mut v, t, comment.id, "$author\n${comment.body}")
-        }
-        review_composer(app, mut v, p.row.state == .Open)
-        for row in app.side.list.rows {
-            if row.deleted || row.data.project != app.project_id { continue }
-            if row.data.issue is .Some(issue) && issue.number == p.row.number {
-                ftll.design.row(mut v, t, "linked-${row.data.id.value}", row.data.title, ftll.design.Row { meta: t.word("Linked thread") })
-                v.on_click(.WatchThread(row.data.id.clone()))
-            }
-        }
-        git_button(mut v, t, "start", t.word("Start a thread…"), .Review(.IssueStart))
-        if !app.thread.value.is_empty() { git_button(mut v, t, "link", t.word("Link this thread…"), .Review(.IssueLink)) }
-        if p.row.state == .Open {
-            git_button(mut v, t, "done", t.word("Close as completed…"), .Review(.IssueClose(.Completed)))
-            git_button(mut v, t, "skip", t.word("Close as not planned…"), .Review(.IssueClose(.NotPlanned)))
-        } else { git_button(mut v, t, "reopen", t.word("Reopen…"), .Review(.State)) }
     }
 }
 

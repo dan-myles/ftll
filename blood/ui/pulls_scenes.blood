@@ -36,14 +36,27 @@ fn review_scene(scene_name: str, dark: bool) -> Option<App> {
     if name == "state-pulls-loading" { app.git.pending = .Some(1); return .Some(move app) }
     if name == "pulls-no-gh" { app.git.error = .Local(ftll.protocol.Forge.Missing.why() ?? ""); return .Some(move app) }
     if name == "issues" {
-        let row = ftll.protocol.IssuesRow { number: 51, title: "Keep the review anchored while scrolling", author: .Some("ana"), state: .Open, updated: 0 }
+        let row = ftll.protocol.IssuesRow { number: 42, title: "The sidebar flickers when a swarm wakes", author: .Some("ana"),
+            state: .Open, updated: app.now_ms - 7200000, assignees: ["you"], labels: [ftll.protocol.PullsLabel { name: "bug" }, ftll.protocol.PullsLabel { name: "ui" }] }
         app.git.reviews.issues = true
-        app.git.reviews.number = 51
-        app.git.reviews.tickets = [row.clone()]
-        let issue = ftll.protocol.IssuesView { row, url: "", body: "The **selected line** moves when the next patch loads." }
-        app.git.reviews.description = markdown(issue.body)
-        app.git.reviews.issue = .Some(move issue)
-        if scene_name == "issues-close" { review_update(mut app, .IssueClose(.Completed)) }
+        app.git.reviews.number = row.number
+        app.git.reviews.tickets = [row.clone(),
+            ftll.protocol.IssuesRow { number: 41, title: "Pairing over a relay asks twice", author: .Some("bo"), state: .Open, updated: app.now_ms - 21600000, labels: [ftll.protocol.PullsLabel { name: "fleet" }] },
+            ftll.protocol.IssuesRow { number: 39, title: "Search misses words in tool output", author: .Some("cy"), state: .Open, updated: app.now_ms - 108000000 },
+            ftll.protocol.IssuesRow { number: 36, title: "Export a thread as markdown", author: .Some("you"), state: .Open, updated: app.now_ms - 324000000, labels: [ftll.protocol.PullsLabel { name: "idea" }] }]
+        let url = "https://github.com/o/ftll/issues/42"
+        for i in 0..app.side.list.rows.len() {
+            if app.side.list.rows[i].data.id == app.thread {
+                app.side.list.rows[i].data.issue = .Some(ftll.protocol.ThreadIssue { number: row.number, url: url.clone(), title: row.title.clone() })
+                break
+            }
+        }
+        let issue = ftll.protocol.IssuesView { row, url, me: .Some("you"),
+            body: "When a swarm's orchestrator wakes, every row in the sidebar redraws for a frame.\n\n1. Open two swarms\n2. Let one wake on a timer\n",
+            comments: [ftll.protocol.IssuesComment { id: "IC1", author: .Some("bo"), body: "Seen it too, only with the L frame on.", at: app.now_ms - 3600000 }] }
+        app.git.pending = .Some(1)
+        git_area_receive(mut app, .Reply(1, .Issues(.View { view_: move issue })))
+        if scene_name == "issues-close" { review_update(mut app, .IssuePrompt(.Some(42))) }
         return .Some(move app)
     }
     let row = sample_pull(app.now_ms, 96, "Hub overview counts come from totals and indexes", "ana")
