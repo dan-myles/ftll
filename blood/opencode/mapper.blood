@@ -30,6 +30,11 @@ pub struct Tracker {
     pub mark: Option<str> = .None,
     pub run: Option<ftll.protocol.RunId> = .None,
     pub prompt: Option<str> = .None,
+    priv delivered: bool = false,
+    priv dispatching: bool = false,
+    priv generation: u64 = 0,
+    priv steers: Set<str> = Set.new(),
+    priv floor: Map<str, u64> = Map.new(),
     pub children: Map<str, str> = Map.new(),
     priv cards: Map<str, str> = Map.new(),
     priv open: Map<str, Request> = Map.new(),
@@ -50,6 +55,7 @@ priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { f
     emit(t, .RunFinished { outcome: move outcome })
     t.run = .None
     t.prompt = .None
+    t.delivered = false
     t.text.clear()
     t.tools.clear()
 }
@@ -135,7 +141,7 @@ priv fn tool_item(mut t: Tracker, id: str, key: str, tool: Tool, data: std.json.
             let agent = string(input, "subagent_type")
             if is_segment(child) {
                 t.children.insert(child.clone(), agent.clone())
-                t.cards.insert(child.clone(), key.clone())
+                t.cards.insert(child.clone(), if id == t.root { key.clone() } else { "$id/$key" })
             }
             .Subagent { session: child, agent, description: string(input, "description"),
                 prompt: string(input, "prompt"), result: output }
@@ -160,14 +166,20 @@ pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend
     if kind == "permission.replied" { settle(mut t, string(data, "requestID"), data, .Completed); return }
     if kind == "form.replied" || kind == "form.cancelled" { settle(mut t, string(data, "id"), data, .Completed); return }
     if id != t.root && !t.children.contains(id) { return }
+    if field(field(event, "durable"), "seq").as_u64() is .Some(seq) {
+        if t.floor.lookup(id) is .Some(prev) && seq <= prev { return }
+        t.floor.insert(id.clone(), seq)
+    }
     let prefix = if id == t.root { "" } else { "$id/" }
     match kind {
+        "session.inbox.delivered" | "session.inbox.cancelled" if id == t.root =>
+            inbox_event(mut t, string(data, "inboxID"), kind == "session.inbox.cancelled"),
         "permission.asked" => ask(mut t, id, data, false, false),
         "form.created" => ask(mut t, id, form, true, false),
         "session.renamed" if id == t.root => emit(t, .Renamed { title: string(data, "title") }),
-        "session.execution.succeeded" if id == t.root => finish(mut t, .Completed),
-        "session.execution.failed" if id == t.root => finish(mut t, .Failed { message: "OpenCode execution failed" }),
-        "session.execution.interrupted" if id == t.root => finish(mut t, .Interrupted { reason: "Interrupted" }),
+        "session.execution.succeeded" if id == t.root => live_end(mut t, .Completed),
+        "session.execution.failed" if id == t.root => live_end(mut t, .Failed { message: "OpenCode execution failed" }),
+        "session.execution.interrupted" if id == t.root => live_end(mut t, .Interrupted { reason: "Interrupted" }),
         "session.execution.started" if id == t.root && t.run is .None => {
             let event_id = string(event, "id")
             if !event_id.is_empty() {
@@ -218,4 +230,52 @@ pub fn Tracker.apply(mut t: Tracker, event: std.json.Value) needs { ftll.backend
         },
         _ => (),
     }
+}
+
+@derive(std.Json)
+priv struct Claim {
+    pub child: str,
+    pub card: str,
+}
+
+@derive(std.Json)
+priv struct Mark {
+    pub cursor: str,
+    pub markers: u32,
+    pub children: Vec<Claim> = [],
+}
+
+priv fn save_mark(mut t: Tracker, cursor: str, markers: u32) needs { ftll.backend.EventSink } {
+    let mark = Mark { cursor: cursor.clone(), markers }
+    for child in t.cards.keys_view() {
+        if mark.children.len() == 64 { break }
+        mark.children.push(Claim { child: child.clone(), card: t.cards.lookup(child) ?? "" })
+    }
+    let encoded = std.json.encode(mark)
+    if t.mark == .Some(encoded.clone()) { return }
+    t.mark = .Some(encoded.clone())
+    emit(t, .Checkpoint { mark: encoded })
+}
+
+priv fn mark_of(t: Tracker) -> Mark {
+    std.json.decode<Mark>(t.mark.clone() ?? "") ?? Mark { cursor: "", markers: 0 }
+}
+
+priv fn live_end(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { ftll.backend.EventSink } {
+    if t.run is .None || (t.prompt is .Some(_) && !t.delivered) { return }
+    let mark = mark_of(t)
+    finish(mut t, move outcome)
+    if mark.markers < std.u32.MAX { save_mark(mut t, mark.cursor, mark.markers + 1) }
+}
+
+priv fn inbox_event(mut t: Tracker, id: str, cancelled: bool) needs { ftll.backend.EventSink } {
+    let primary = t.prompt == .Some(id.clone())
+    if !primary && !t.steers.remove(id) { return }
+    if !cancelled {
+        if primary { t.delivered = true }
+        return
+    }
+    emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
+        error: "Not sent: stopped before the agent took the message", withdrawn: true })
+    if primary { finish(mut t, .Interrupted { reason: "user" }) }
 }

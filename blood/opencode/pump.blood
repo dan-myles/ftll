@@ -1,0 +1,266 @@
+namespace ftll.opencode
+
+priv fn replay_part(mut t: Tracker, session: str, msg: std.json.Value, active: bool)
+    needs { ftll.backend.EventSink } {
+    let id = string(msg, "id")
+    let parts = rows(msg, "content")
+    let texts: u64 = 0
+    let thoughts: u64 = 0
+    for i in 0..parts.len() {
+        let part = parts[i]
+        let kind = string(part, "type")
+        let streaming = active && i + 1 == parts.len() && field(field(msg, "time"), "completed").is_null()
+        if kind == "tool" {
+            let state = field(part, "state")
+            let status: ftll.protocol.ItemStatus = match string(state, "status") {
+                "completed" => .Completed,
+                "running" if active => .Running,
+                "running" | "error" => .Failed,
+                _ => continue,
+            }
+            let key = "tool:${string(part, "id")}"
+            let tool = Tool { name: string(part, "name"), input: field(state, "input") }
+            tool_item(mut t, session, key, tool, state, status)
+            if status == .Running {
+                let full = if t.root == session { key } else { "$session/$key" }
+                t.tools.insert(move full, move tool)
+            }
+        } else if kind == "text" || kind == "reasoning" {
+            let ordinal = if kind == "text" { texts } else { thoughts }
+            if kind == "text" { texts += 1 } else { thoughts += 1 }
+            let key = "$kind:$id:$ordinal"
+            let text = string(part, "text")
+            text_item(t, session, key, text, kind == "reasoning", streaming)
+            if streaming {
+                let full = if t.root == session { key } else { "$session/$key" }
+                t.text.insert(move full, move text)
+            }
+        }
+    }
+}
+
+priv fn marker_outcome(msg: std.json.Value) -> ftll.protocol.RunOutcome {
+    match string(msg, "outcome") {
+        "succeeded" => .Completed,
+        "failed" => .Failed { message: "The run failed." },
+        _ => .Interrupted { reason: "user" },
+    }
+}
+
+priv fn has_prompt(items: Vec<std.json.Value>, prompt: str) -> bool {
+    for entry in items {
+        if string(entry, "id") == prompt { return true }
+    }
+    false
+}
+
+priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend.EventSink } {
+    let .Some(root) = snapshots.get_view(0) else { return }
+    let mark = mark_of(t)
+    let pending: Set<str> = Set.new()
+    let missing = false
+    let queued = false
+    if t.prompt is .Some(id) {
+        queued = has_prompt(root.inbox, id)
+        t.delivered = has_prompt(root.history, id)
+        missing = !queued && !t.delivered
+    }
+    let steers = t.steers.clone()
+    for id in steers.items_view() {
+        if has_prompt(root.inbox, id) { continue }
+        let _ = t.steers.remove(id)
+        if !has_prompt(root.history, id) {
+            emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
+                error: "OpenCode stopped before the agent took the message", withdrawn: false })
+        }
+    }
+    let skip = mark.markers
+    let idle = false
+    for snap in snapshots {
+        if snap.seq is .Some(seq) { t.floor.insert(snap.id.clone(), seq) }
+        if snap.id != root.id {
+            t.children.insert(snap.id.clone(), snap.title.clone())
+            if !t.cards.contains(snap.id) {
+                item(t, root.id, "unclaimed:${snap.id}", if snap.active { .Running } else { .Completed },
+                    .Subagent { session: snap.id.clone(), agent: snap.title.clone(), description: snap.title.clone(), prompt: "" })
+            }
+        }
+        let start = snap.history.len()
+        if snap.id == root.id {
+            for i in 0..snap.history.len() {
+                let msg = snap.history[i]
+                if t.prompt == .Some(string(msg, "id")) { start = i; skip = 0; break }
+                if !mark.cursor.is_empty() && string(msg, "id") == mark.cursor { start = i; break }
+                if t.mark is .None && t.run is .None && string(msg, "type") == "idle" { start = i; break }
+            }
+            if queued || missing { start = 0 }
+        }
+        for i in 0..start {
+            let msg = snap.history[start - i - 1]
+            let kind = string(msg, "type")
+            if snap.id == root.id {
+                if skip > 0 {
+                    if kind == "idle" { skip -= 1 }
+                    continue
+                }
+                if kind == "idle" {
+                    if i + 1 == start { idle = true }
+                    else { finish(mut t, marker_outcome(msg)) }
+                    continue
+                }
+                if t.run is .None {
+                    t.run = .Some(ftll.protocol.RunId { value: "opencode:${string(msg, "id")}" })
+                    emit(t, .RunRecovered)
+                }
+            }
+            if kind == "assistant" { replay_part(mut t, snap.id, msg, snap.active) }
+        }
+        for permission in snap.permissions {
+            let _ = pending.insert(string(permission, "id"))
+            ask(mut t, snap.id, permission, false, true)
+        }
+        for form in snap.forms {
+            let _ = pending.insert(string(form, "id"))
+            ask(mut t, snap.id, form, true, true)
+        }
+    }
+    for key in t.open.keys() {
+        if !pending.contains(key) { settle(mut t, key, .Null, .Failed) }
+    }
+    if !root.title.is_empty() { emit(t, .Renamed { title: root.title.clone() }) }
+    if queued || root.active { return }
+    if missing && t.prompt is .Some(id) {
+        emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
+            error: "OpenCode did not receive the message", withdrawn: false })
+        finish(mut t, .Failed { message: "OpenCode stopped before taking the message." })
+    } else if idle {
+        finish(mut t, marker_outcome(root.history[0]))
+    } else if t.run is .Some(_) {
+        finish(mut t, .Failed { message: "OpenCode stopped before this run finished." })
+    }
+    if root.history.get_view(0) is .Some(last) {
+        let key = string(last, "id")
+        if !key.is_empty() { save_mark(mut t, key, 0) }
+    }
+}
+
+priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+    needs { Network, ftll.backend.EventSink } fails { Error } {
+    let keys = std.sync.Shared.with_mutex(shared) { mut s => s.tracked.keys() }
+    let missed: Option<Error> = .None
+    for key in keys {
+        if key.starts_with(RESTRICTED) != restricted { continue }
+        let root = if restricted { key[RESTRICTED.len()..key.len()].clone() } else { key.clone() }
+        let ticket: Option<(u64, str)> = std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.get_view(key) is .Some(t) && !t.dispatching { .Some((t.generation, mark_of(t).cursor)) }
+            else { .None }
+        }
+        let .Some((generation, cursor)) = ticket else { missed = .Some(.Gap); continue }
+        let batch = recover_root(c, root, if cursor.is_empty() { .None } else { .Some(cursor) }) catch {
+            Error.Http(404) => {
+                std.sync.Shared.with_mutex(shared) { mut s =>
+                    if s.tracked.remove(key) is .Some(t) {
+                        finish(mut t, .Failed { message: "OpenCode no longer has this session." })
+                    }
+                }
+                continue
+            },
+            err => { missed = .Some(err); continue },
+        }
+        let applied = std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.remove(key) is .Some(t) {
+                let current = t.generation == generation && !t.dispatching
+                if current { reconcile(mut t, batch) }
+                s.tracked.insert(key.clone(), move t)
+                current
+            } else { true }
+        }
+        if !applied { missed = .Some(.Gap) }
+    }
+    if missed is .Some(err) { fail err }
+}
+
+priv fn stream_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+    needs { Network, http.Tls, ftll.backend.EventSink } fails { Error } {
+    let stream = subscribe(c)?
+    defer http.HttpStream.close(move stream)
+    let parser = Decoder {}
+    while !std.tasks.scope_cancelled() {
+        let event = next_event(mut stream, mut parser)?
+        if string(event, "type") == "server.connected" {
+            reconcile_all(shared, c, restricted)?
+            continue
+        }
+        std.sync.Shared.with_mutex(shared) { mut s =>
+            for key in s.tracked.keys() {
+                if key.starts_with(RESTRICTED) != restricted { continue }
+                if s.tracked.remove(key) is .Some(t) {
+                    t.apply(event)
+                    s.tracked.insert(key.clone(), move t)
+                }
+            }
+        }
+    }
+}
+
+pub fn pump(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
+    needs { Network, ftll.backend.EventSink } fails { Error } {
+    provide { http.TlsNone } {
+        let delay: i64 = 250
+        while !std.tasks.scope_cancelled() {
+            let connected = std.sys.Clock.now()
+            stream_once(shared, c, restricted) catch {
+                e => {
+                    let _ = version(c) catch { failure => fail failure }
+                    if e is .Version { fail e }
+                    if std.sys.Clock.now() - connected > 30000000000 { delay = 250 }
+                    std.sys.Clock.sleep(std.time.millis(delay))
+                    delay = std.num.min(delay * 2, 30000)
+                },
+            }
+        }
+    }
+}
+
+priv fn serve_once(shared: view std.sync.Shared<std.sync.Mutex<State>>, move server: Server, restricted: bool)
+    needs { Network, std.sys.Process, ftll.backend.EventSink } fails { Error } {
+    defer stop(move server)
+    let c = server.api.clone()
+    std.sync.Shared.with_mutex(shared) { mut state =>
+        if restricted { state.restricted = .Some(c.clone()) }
+        else { state.normal = c.clone() }
+    }
+    pump(shared, c, restricted)?
+}
+
+pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: ServerConfig, move initial: Server)
+    needs { Network, std.sys.Env, std.sys.Process, std.sys.Random, ftll.backend.EventSink } fails { Error } {
+    let restricted = !config.project_config
+    let delay: i64 = 250
+    serve_once(shared, move initial, restricted) catch {
+        Error.Version => fail .Version,
+        Error.Transport | Error.Http(_) | Error.Gap => delay = 250,
+        e => fail e,
+    }
+    while !std.tasks.scope_cancelled() {
+        std.sys.Clock.sleep(std.time.millis(delay))
+        delay = std.num.min(delay * 2, 30000)
+        if std.tasks.scope_cancelled() { return }
+        let replacement = start(config) catch {
+            Error.Version => fail .Version,
+            Error.Invalid => fail .Invalid,
+            Error.Startup | Error.Transport | Error.Http(_) => continue,
+            e => fail e,
+        }
+        let began = std.sys.Clock.now()
+        serve_once(shared, move replacement, restricted) catch {
+            Error.Version => fail .Version,
+            Error.Transport | Error.Http(_) | Error.Gap => {
+                if std.sys.Clock.now() - began > 30000000000 { delay = 250 }
+                continue
+            },
+            e => fail e,
+        }
+        if std.sys.Clock.now() - began > 30000000000 { delay = 250 }
+    }
+}

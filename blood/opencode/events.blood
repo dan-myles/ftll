@@ -12,11 +12,61 @@ pub fn subscribe(c: Client) -> http.HttpStream needs { Network, http.Tls } fails
     stream
 }
 
-pub fn next_event(mut stream: http.HttpStream, mut parser: http.SseParser) -> std.json.Value
+pub const MAX_EVENT: u64 = 16 * 1024 * 1024
+
+pub struct Decoder {
+    priv chunk: Vec<u8> = [],
+    priv at: u64 = 0,
+}
+
+pub fn next_event(mut stream: http.HttpStream, mut decoder: Decoder) -> std.json.Value
     needs { Network, http.Tls } fails { Error } {
-    let item = stream.next_sse(mut parser) catch { _ => fail .Gap }
-    let .Some(event) = item else { fail .Gap }
-    std.json.Value.parse(event.data) catch { _ => fail .Gap }
+    let line = std.bytes.Bytes.new()
+    let data = ""
+    let started = false
+    loop {
+        if decoder.at == decoder.chunk.len() {
+            let input = stream.next_chunk() catch { _ => fail .Gap }
+            let .Some(chunk) = input else { fail .Gap }
+            decoder.chunk = move chunk
+            decoder.at = 0
+        }
+        let b = decoder.chunk[decoder.at]
+        decoder.at += 1
+        if b != 10 {
+            if line.len() >= MAX_EVENT { fail .Gap }
+            line.push_byte(b)
+            continue
+        }
+        let text = line.to_str() catch { _ => fail .Gap }
+        line.clear()
+        if text.ends_with("\r") { text = text[0..text.len() - 1].clone() }
+        if text.is_empty() && started {
+            return std.json.Value.parse(data) catch { _ => fail .Gap }
+        }
+        if !text.starts_with("data:") { continue }
+        let skip: u64 = if text.starts_with("data: ") { 6 } else { 5 }
+        if started { data.push("\n") }
+        started = true
+        if data.len() + text.len() - skip > MAX_EVENT { fail .Gap }
+        data.push(text[skip..text.len()])
+    }
+}
+
+priv fn sequence(c: Client, id: str) -> Option<u64> needs { Network } fails { Error } {
+    provide { http.TlsNone } {
+        let path = "experimental/${path_for(id)?}/log?after=9007199254740991&follow=false"
+        let req = request(c, .Get, path)?.with_header("Accept", "text/event-stream") catch { _ => fail .Invalid }
+        let stream = http.HttpStream.open(req.with_timeout(http.ClientTimeout { total_ms: 10000 }),
+            http.StreamConfig { allow_http: true, allow_private_ips: true, max_body_bytes: .Some(1048576) }) catch { _ => fail .Transport }
+        defer http.HttpStream.close(move stream)
+        if !stream.is_ok() { fail .Http(stream.status()) }
+        let decoder = Decoder {}
+        loop {
+            let event = next_event(mut stream, mut decoder)?
+            if string(event, "type") == "log.synced" { return field(event, "seq").as_u64() }
+        }
+    }
 }
 
 pub fn interrupt(c: Client, session: str) -> bool needs { Network } fails { Error } {

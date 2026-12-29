@@ -3,7 +3,7 @@ namespace ftll.opencode
 priv fn connected(c: Client) -> http.HttpStream needs { Network, http.Tls } fails { Error } {
     let stream = subscribe(c)?
     errdefer http.HttpStream.close(move stream)
-    let parser = http.SseParser.new()
+    let parser = Decoder {}
     let first = next_event(mut stream, mut parser)?
     if string(first, "type") != "server.connected" { fail .Gap }
     stream
@@ -14,7 +14,7 @@ priv enum Goal { Reply, Permission, Kill, Interrupt }
 
 priv fn run_until(c: Client, mut stream: http.HttpStream, session: str, id: str, text: str, goal: Goal)
     needs { Network, http.Tls, std.sys.Stdio } fails { Error, std.sys.IoError } {
-    let parser = http.SseParser.new()
+    let parser = Decoder {}
     send(c, session, id, ftll.backend.prompt(text))?
     let began = std.sys.Clock.now()
     let answer = ""
@@ -113,7 +113,12 @@ pub fn main() -> u8 {
         let port = std.num.parse_u64(std.sys.Env.var("FTLL_SMOKE_PORT") ?? "") ?? 0
         if port < 10000 || port > 65535 { return 2 }
         try {
-            exercise(ServerConfig { home, port: port.to_u16(), project_config: false })?
+            let config = ServerConfig { home: home.clone(), port: port.to_u16(), project_config: false }
+            let file = "$home/opencode.json"
+            let (base, _) = render([], home, .Null, Set.new(), "deadbolt")?
+            std.sys.write_text(file, base.encode())?
+            let _ = config.loadout(file, Map.new())
+            exercise(config)?
             0
         } catch {
             Error.Http(status) => { std.sys.Stdio.eprintln("HTTP $status"); 1 },

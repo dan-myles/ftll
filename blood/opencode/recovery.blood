@@ -2,6 +2,7 @@ namespace ftll.opencode
 
 pub struct Snapshot {
     pub id: str,
+    pub seq: Option<u64>,
     pub parent: Option<str>,
     pub title: str,
     pub active: bool,
@@ -78,25 +79,42 @@ pub fn session_tree(c: Client, root: str) -> Vec<str> needs { Network } fails { 
     ids
 }
 
+priv fn snapshot(c: Client, id: str, cursor: Option<str>) -> Snapshot needs { Network } fails { Error } {
+    let path = path_for(id)?
+    for _ in 0..4 {
+        let before = sequence(c, id)?
+        let info = field(call(c, .Get, path, "")?, "data")
+        if string(info, "id") != id { fail .Invalid }
+        let active = field(call(c, .Get, "session/active", "")?, "data")
+        if !active.is_object() { fail .Invalid }
+        let snap = Snapshot {
+            id: id.clone(), seq: before, parent: field(info, "parentID").as_str(), title: string(info, "title"),
+            active: active.get_view(id) is .Some(_),
+            history: history(c, id, cursor)?,
+            inbox: list(c, "$path/inbox")?,
+            permissions: list(c, "$path/permission")?,
+            forms: list(c, "$path/form")?,
+        }
+        if before == sequence(c, id)? { return snap }
+    }
+    fail .Gap
+}
+
+priv fn recover_root(c: Client, root: str, cursor: Option<str>) -> Vec<Snapshot> needs { Network } fails { Error } {
+    let snapshots: Vec<Snapshot> = [snapshot(c, root, cursor)?]
+    let ids = session_tree(c, root)?
+    for id in ids {
+        if id == root { continue }
+        let child = snapshot(c, id, .None) catch { Error.Http(404) => continue, e => fail e }
+        snapshots.push(move child)
+    }
+    snapshots
+}
+
 pub fn recover(c: Client, roots: Vec<str>) -> Vec<Snapshot> needs { Network } fails { Error } {
     let snapshots: Vec<Snapshot> = []
-    let active = field(call(c, .Get, "session/active", "")?, "data")
-    if !active.is_object() { fail .Invalid }
     for root in roots {
-        let ids = session_tree(c, root)?
-        for id in ids {
-            let path = "session/$id"
-            let info = field(call(c, .Get, path, "")?, "data")
-            if string(info, "id") != id { fail .Invalid }
-            snapshots.push(Snapshot {
-                id: id.clone(), parent: field(info, "parentID").as_str(), title: string(info, "title"),
-                active: active.get_view(id) is .Some(_),
-                history: history(c, id, .None)?,
-                inbox: list(c, "$path/inbox")?,
-                permissions: list(c, "$path/permission")?,
-                forms: list(c, "$path/form")?,
-            })
-        }
+        for snap in recover_root(c, root, .None)? { snapshots.push(snap.clone()) }
     }
     snapshots
 }

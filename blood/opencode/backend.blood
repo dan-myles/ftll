@@ -11,7 +11,12 @@ pub fn State.know(mut s: State, session: ftll.backend.SessionId, mark: Option<st
     let restricted = session.value.starts_with(RESTRICTED)
     let root = if restricted { session.value[RESTRICTED.len()..session.value.len()].clone() }
         else { session.value.clone() }
-    s.tracked.insert(session.value.clone(), Tracker { root, restricted, mark: mark.clone() })
+    let t = Tracker { root, restricted, mark: mark.clone() }
+    for claim in mark_of(t).children {
+        if t.cards.len() >= 64 { break }
+        if is_segment(claim.child) && !claim.card.is_empty() { t.cards.insert(claim.child.clone(), claim.card.clone()) }
+    }
+    s.tracked.insert(session.value.clone(), move t)
 }
 
 priv fn backend_error(e: Error) -> ftll.backend.BackendError {
@@ -56,10 +61,13 @@ priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll
     let conflict = std.sync.Shared.with_mutex(shared) { mut s =>
         if !s.tracked.contains(session.value) { s.know(session, .None) }
         let .Some(tracker) = s.tracked.remove(session.value) else { return true }
-        let busy = tracker.run is .Some(previous) && previous != run
+        let busy = tracker.dispatching || (tracker.run is .Some(previous) && previous != run)
         if !busy {
+            tracker.dispatching = true
+            tracker.generation += 1
+            if tracker.run is .Some(_) && prompt is .Some(id) { let _ = tracker.steers.insert(id.clone()) }
+            else { tracker.prompt = prompt.clone(); tracker.delivered = false }
             tracker.run = .Some(run.clone())
-            if prompt is .Some(_) { tracker.prompt = prompt.clone() }
         }
         s.tracked.insert(session.value.clone(), move tracker)
         busy
@@ -67,8 +75,19 @@ priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll
     if conflict { fail .Busy }
 }
 
+priv fn dispatched(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId) {
+    std.sync.Shared.with_mutex(shared) { mut s =>
+        if s.tracked.remove(session.value) is .Some(t) {
+            t.dispatching = false
+            t.generation += 1
+            s.tracked.insert(session.value.clone(), move t)
+        }
+    }
+}
+
 priv fn rejected(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll.backend.SessionId,
     run: ftll.protocol.RunId, e: Error) -> ftll.backend.BackendError {
+    dispatched(shared, session)
     if e is .Transport || e is .Gap { return .InDoubt }
     std.sync.Shared.with_mutex(shared) { mut s =>
         if s.tracked.remove(session.value) is .Some(t) {
@@ -80,7 +99,7 @@ priv fn rejected(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: f
 }
 
 pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<State>>): ftll.backend.Backend
-    needs { Network, std.sys.Random, std.sys.Fs } {
+    needs { Network, std.sys.Random, std.sys.Fs, std.sys.TlsRoots } {
     let shared: std.sync.Shared<std.sync.Mutex<State>> = move handle
     defer release_state(move shared)
 
@@ -121,8 +140,15 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
     fn send(session: ftll.backend.SessionId, run: ftll.protocol.RunId, message: ftll.backend.MessageRef,
         prompt: ftll.backend.Prompt) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
+        if r.restricted {
+            let info = call(r.api, .Get, "session/${r.id}", "") catch { e => fail backend_error(e) }
+            let directory = string(field(field(info, "data"), "location"), "directory")
+            if directory.is_empty() { fail backend_error(.Invalid) }
+            refresh(r.api, r.id, directory, home) catch { e => fail backend_error(e) }
+        }
         begin(shared, session, run, .Some(message.value.clone()))?
         ftll.opencode.send(r.api, r.id, message.value, prompt) catch { e => fail rejected(shared, session, run, e) }
+        dispatched(shared, session)
     }
 
     fn interrupt(session: ftll.backend.SessionId, run: ftll.protocol.RunId) fails { ftll.backend.BackendError } {
@@ -162,12 +188,14 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
         let r = route(shared, session)?
         begin(shared, session, run, .None)?
         ftll.opencode.run_command(r.api, r.id, name, arguments) catch { e => fail rejected(shared, session, run, e) }
+        dispatched(shared, session)
     }
 
     fn compact(session: ftll.backend.SessionId, run: ftll.protocol.RunId) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
         begin(shared, session, run, .None)?
         ftll.opencode.compact(r.api, r.id) catch { e => fail rejected(shared, session, run, e) }
+        dispatched(shared, session)
     }
 
     fn forget_session(session: ftll.backend.SessionId) {
