@@ -209,10 +209,15 @@ priv fn login_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
             ftll.design.label(mut v, t, "service", provider, ftll.design.FONT_SUBHEAD, t.ink)
             let instruction = if flow.paste == .Some(true) { t.word("Sign in, then paste the code the page shows.") } else { if t.language == .Spanish { "Termina de iniciar sesión en ${flow.machine.value}." } else { "Finish signing in on ${flow.machine.value}." } }
             ftll.design.paragraph(mut v, t, "status", instruction, t.ink2)
-            if p.remote.live && !flow.url.is_empty() && p.local && (p.fleet.home.is_none() || p.fleet.home == .Some(flow.machine.clone())) {
-                ftll.design.button(mut v, t, "browser", t.word("Open sign-in page"), .Preferences(.BrowserLogin))
-            } else if p.remote.live && !flow.url.is_empty() {
-                ftll.design.button(mut v, t, "link", t.word("Copy sign-in link"), .Preferences(.CopyLogin(false)))
+            if p.remote.live && !flow.url.is_empty() {
+                if valid_login_url(flow.url) {
+                    if local_login(p, flow) {
+                        ftll.design.button(mut v, t, "browser", t.word("Open sign-in page"), .Preferences(.BrowserLogin))
+                    }
+                    ftll.design.button(mut v, t, "link", t.word("Copy sign-in link"), .Preferences(.CopyLogin(false)))
+                } else {
+                    ftll.design.paragraph(mut v, t, "invalid-link", t.word("The provider did not return a secure sign-in link."), t.ink2)
+                }
             }
             if p.remote.live && flow.code.is_some() {
                 ftll.design.button(mut v, t, "challenge", t.word("Copy device code"), .Preferences(.CopyLogin(true)))

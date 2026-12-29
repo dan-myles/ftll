@@ -7,10 +7,11 @@ priv fn settings_feeds(mut app: App) {
     let visible = app.preferences.open && !app.preferences.setup.open
     let fleet = app.preferences.remote.fleet
     let queue = app.preferences.remote.queue_id
-    if visible && fleet == 0 {
+    let need_fleet = visible || (app.preferences.setup.open && app.preferences.login.listing)
+    if need_fleet && fleet == 0 {
         let id = area_follow(mut app, .Settings, .SubscribeFleet)
         app.preferences.remote.fleet = id
-    } else if !visible && fleet != 0 {
+    } else if !need_fleet && fleet != 0 {
         area_unfollow(mut app, fleet)
         app.preferences.remote.fleet = 0
         app.preferences.fleet.loaded = false

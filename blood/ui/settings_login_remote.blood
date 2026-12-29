@@ -83,14 +83,24 @@ priv fn cancel_login(mut p: Preferences) {
     p.login = LoginForm {}
 }
 
+priv fn valid_login_url(url: str) -> bool {
+    if !url.starts_with("https://") || url.contains("\\") { return false }
+    if url.len() <= 8 || url.byte(8) == '/' || url.byte(8) == '?' || url.byte(8) == '#' { return false }
+    for c in url.chars() { if control(c) || c == 32 { return false } }
+    let .Ok(parsed) = try std.url.parse(url) else { return false }
+    parsed.scheme == "https" && !parsed.host.is_empty() && parsed.userinfo.is_empty()
+}
+
+priv fn local_login(p: Preferences, flow: ftll.protocol.provider.SignIn) -> bool {
+    p.remote.live && p.login.listing && p.local && p.fleet.loaded && p.fleet.home == .Some(flow.machine.clone())
+}
+
 priv fn open_login_page(mut app: App) {
     let .Some(flow) = app.preferences.login.wait else { return }
-    if !app.preferences.local || !app.preferences.login.listing { return }
-    if app.preferences.fleet.home is .Some(id) && id != flow.machine { return }
-    if !flow.url.starts_with("https://") || flow.url.len() <= 8 {
+    if !local_login(app.preferences, flow) { return }
+    if !valid_login_url(flow.url) {
         app.preferences.error = .Local("The provider did not return a secure sign-in link.")
         return
     }
-    for c in flow.url.chars() { if control(c) || c == 32 { app.preferences.error = .Local("Invalid sign-in link."); return } }
     app.url = .Some(flow.url.clone())
 }

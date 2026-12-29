@@ -289,7 +289,8 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
     if action is .CopyLogin(code) {
         if app.preferences.login.listing && app.preferences.remote.live && app.preferences.login.wait is .Some(flow) {
             if code { app.clipboard = flow.code.clone() }
-            else if flow.url.starts_with("https://") { app.clipboard = .Some(flow.url.clone()) }
+            else if valid_login_url(flow.url) { app.clipboard = .Some(flow.url.clone()) }
+            else { app.preferences.error = .Local("The provider did not return a secure sign-in link.") }
         }
         return
     }
