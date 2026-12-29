@@ -25,6 +25,8 @@ pub struct ConstructArea {
     active: bool = false
     overview: bool = false
     tools: bool = false
+    errand: str = ""
+    errand_request: u64 = 0
     brief: Option<ftll.protocol.QueueBrief> = .None
     read_through: Option<i64> = .None
     full_brief: bool = false
@@ -45,6 +47,8 @@ pub enum ConstructMsg {
     Retry
     CopyReply
     Tools
+    Errand(str)
+    StartErrand
     FullBrief
     ReadBrief(bool)
     Overview
@@ -59,6 +63,7 @@ pub enum ConstructMsg {
     Answer(str,str)
     Scene(SceneAction)
     Visual(VisualMsg)
+    Captain(CaptainAction)
     Drive(DriveMsg)
     Launch(LaunchMsg)
     Swarm(SwarmMsg)
@@ -72,6 +77,9 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "construct.open", title: "Open Construct", command: .Area(.Construct, 0) })
     entries.push(CommandEntry { id: "swarms.open", title: "Open swarms", command: .Area(.Construct, 1) })
     if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "thread.scene", title: "Open 3D scene", command: .Area(.Construct, 3) }) }
+    if !app.thread.value.is_empty() && !app.project_id.value.is_empty() && !app.construct.active {
+        entries.push(CommandEntry { id: "thread.promote", title: "Make this thread a swarm", command: .Area(.Construct, 4) })
+    }
     entries.push(CommandEntry { id: "thread.details", title: "Thread details", command: .Area(.Construct, 2) })
 }
 
@@ -133,7 +141,8 @@ priv fn construct_effect(mut app: App, effect: ftll.canvas.EffectKind, mut cmds:
 priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
         .Command(code) => {
-            if code == 3 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "scene" })) }
+            if code == 4 { cmds.send(.Navigate(Route { area: .Construct, path: "swarms-promote" })) }
+            else if code == 3 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "scene" })) }
             else if code == 2 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "details" })) }
             else { cmds.send(.Navigate(Route { area: .Construct, path: if code == 1 { "swarms" } else { "construct" } })) }
         }
@@ -144,6 +153,12 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
             if route.path.starts_with("swarms") {
                 app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
+                if route.path == "swarms-promote" {
+                    app.construct.swarm.creating = true
+                    app.construct.swarm.promote = .Some(app.thread.clone())
+                    app.construct.swarm.project = app.project_id.value.clone()
+                    app.construct.swarm.name = app.status.clone()
+                }
                 if route.path.starts_with("swarms/") { app.construct.swarm.selected = route.path[7..].clone() }
                 return
             }
@@ -178,6 +193,14 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.canvas_feed = 0
             app.construct.queue_feed = 0
             app.construct.fleet_feed = 0
+        }
+        .Errand(text) => { if app.construct.errand_request == 0 { app.construct.errand = move text } }
+        .StartErrand => {
+            if !app.construct.active || app.construct.errand_request != 0 { return }
+            let spec = ftll.protocol.chief.ErrandSpec { brief: app.construct.errand.trim() }
+            if (try spec.check()) is .Err(e) { app.construct.error = e.message.clone(); return }
+            app.construct.error = ""
+            app.construct.errand_request = area_request(mut app, .Construct, .Chief(.Errand { spec }))
         }
         .Tools => app.construct.tools = !app.construct.tools
         .FullBrief => app.construct.full_brief = !app.construct.full_brief
@@ -248,6 +271,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .Answer(key, option) => construct_answer(mut app, key, option)
         .Scene(action) => stage_update(mut app, action)
         .Visual(action) => visual_update(mut app, action)
+        .Captain(action) => captain_change(mut app, move action)
         .Drive(action) => drive_update(mut app, move action)
         .Launch(action) => launch_update(mut app, move action)
         .Swarm(action) => swarm_update(mut app, move action, mut cmds)
@@ -278,6 +302,7 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
                 app.construct.swarm.board = .Some(value.clone())
                 return
             }
+            if id != app.construct.hub_feed && id != app.construct.canvas_feed && id != app.construct.queue_feed && id != app.construct.fleet_feed { return }
             if id == app.construct.hub_feed && item is .Plain(.Hub { value }) {
                 if !app.construct.active && !app.construct.swarm.selected.is_empty() {
                     for cap in value.captains {
@@ -305,7 +330,8 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
             }
         }
         .FeedStopped(id, reason) => {
-            if id == app.construct.hub_feed { app.construct.hub_feed = 0 }
+            if id == app.construct.swarm.board_feed { app.construct.swarm.board_feed = 0 }
+            else if id == app.construct.hub_feed { app.construct.hub_feed = 0 }
             else if id == app.construct.fleet_feed { app.construct.fleet_feed = 0 }
             else if id == app.construct.queue_feed { app.construct.queue_feed = 0 }
             else if id == app.construct.canvas_feed { app.construct.canvas_feed = 0 }
@@ -325,9 +351,19 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
         }
         .Reply(serial, reply) => {
             if serial == app.construct.dismissing { app.construct.dismissing = 0 }
+            if serial == app.construct.errand_request {
+                app.construct.errand_request = 0
+                app.construct.errand = ""
+                let _ = area_request(mut app, .Construct, .Chief(.Snapshot))
+            }
+            captain_saved(mut app, serial, true)
             launch_done(mut app, serial, "")
             if serial == app.construct.swarm.creating_id {
                 app.construct.swarm.creating = false
+                app.construct.swarm.selected = app.construct.swarm.destination.clone()
+                for cap in app.construct.hubs.captains {
+                    if cap.id.value == app.construct.swarm.selected && cap.thread.is_some() { app.watch = cap.thread.clone() }
+                }
                 app.construct.swarm.creating_id = 0
             }
             if serial == app.construct.control {
@@ -363,6 +399,8 @@ priv fn construct_area_receive(mut app: App, input: AreaInput) {
         }
         .Failed(serial, reason) => {
             if serial == app.construct.dismissing { app.construct.dismissing = 0; app.construct.read_through = .None }
+            if serial == app.construct.errand_request { app.construct.errand_request = 0 }
+            captain_saved(mut app, serial, false)
             launch_done(mut app, serial, reason)
             if serial == app.construct.opening { app.construct.opening = 0 }
             if serial == app.construct.control { app.construct.control = 0 }

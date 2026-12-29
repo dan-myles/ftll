@@ -7,6 +7,7 @@ pub struct AgentVisual {
     dark: bool = false
     serial: u64 = 0
     art: Option<ftll.design.Art> = .None
+    plot: Option<ftll.chart.Plot> = .None
     png: Vec<u8> = []
     problem: str = ""
     source_open: bool = false
@@ -15,6 +16,7 @@ pub struct AgentVisual {
 
 pub struct Visuals {
     thread: str = ""
+    has_scene: bool = false
     rows: Map<u64,AgentVisual> = Map.new()
     requests: Map<u64,u64> = Map.new()
     images: Vec<ui.ImageId> = []
@@ -27,6 +29,14 @@ pub struct Visuals {
 priv fn visual_record(mut app: App, item: ftll.protocol.TurnItem) {
     if item.thread != app.thread { return }
     let .Tool { name, input, .. } = item.body else { return }
+    if name == "ftll_3d" && item.status == .Completed {
+        let data = std.json.Value.parse(input) catch { std.json.Bad { .. } => return }
+        if data.get_view("action") is .Some(action) && action.as_str() != .Some("describe") {
+            if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
+            app.construct.visuals.has_scene = true
+        }
+        return
+    }
     let .Some(source) = ftll.protocol.VisualSource.of_tool(name, input) else { return }
     let row = app.items.get(item.id) ?? app.transcript.messages.len()
     if app.construct.visuals.thread != app.thread.value { visual_reset(mut app) }
@@ -107,14 +117,20 @@ priv fn visual_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Wi
             entry.art = .None
             entry.png.clear()
             entry.problem = ""
-            entry.serial = area_request(mut app, .Construct, .Visual(.Render { source: entry.source.clone(), width, dark: entry.dark }))
-            app.construct.visuals.requests.insert(entry.serial, row)
+            entry.plot = .None
+            if entry.source is .Chart { spec, .. } {
+                entry.serial = schedule_picture(mut app, .Visual(row), .Chart(spec.clone(), width))
+            } else {
+                entry.serial = area_request(mut app, .Construct, .Visual(.Render { source: entry.source.clone(), width, dark: entry.dark }))
+                app.construct.visuals.requests.insert(entry.serial, row)
+            }
         }
         if !entry.png.is_empty() {
             let bytes = std.mem.replace(mut entry.png, [])
             entry.serial = schedule_picture(mut app, .Visual(row), .Visual(move bytes))
         }
         let height: f32 = if entry.source_open { 300.0 }
+            else if entry.plot is .Some(plot) { plot.height.to_f32() + 52.0 }
             else if entry.art is .Some(art) { (app.transcript.width * art.aspect).min(if entry.expanded { 4000.0 } else { 720.0 }) + 52.0 }
             else { 160.0 }
         if app.transcript.messages[row].blocks[0].layout.height != height {
@@ -136,7 +152,7 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             v.spacer("fill", .Fill, .Hug)
             ftll.design.button(mut v, t, "source", if entry.source_open { "Preview" } else { "Source" }, .Construct(.Visual(.Source(row))))
             if entry.source_open { ftll.design.button(mut v, t, "copy", "Copy", .Construct(.Visual(.Copy(row)))) }
-            else { ftll.design.button(mut v, t, "expand", if entry.expanded { "Collapse" } else { "Expand" }, .Construct(.Visual(.Expand(row)))) }
+            else if entry.art is .Some(art) && app.transcript.width * art.aspect > 720.0 { ftll.design.button(mut v, t, "expand", if entry.expanded { "Collapse" } else { "Expand" }, .Construct(.Visual(.Expand(row)))) }
             ftll.design.button(mut v, t, "open", "Open", .Construct(.Visual(.Open(row))))
         }
         if entry.source_open {
@@ -144,10 +160,11 @@ priv fn visual_view(app: App, mut v: ui.View<Msg>, row: u64, entry: AgentVisual,
             v.scroll("source", ui.Box { h: .Fill }) { mut v =>
                 ftll.design.paragraph(mut v, t, "code", source[0..source.floor_char_boundary(std.num.min(4000, source.len()))], t.ink, ftll.design.BRAND_CODE)
             }
-        } else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
+        } else if entry.plot is .Some(plot) { ftll.canvas.inline_chart(mut v, t, plot) }
+        else if entry.art is .Some(art) { ftll.design.artwork(mut v, "image", art, app.transcript.width) }
         else if !entry.problem.is_empty() {
             ftll.design.paragraph(mut v, t, "problem", entry.problem, t.failure)
-            ftll.design.button(mut v, t, "retry", "Try again", .Construct(.Visual(.Retry(row))))
+            if entry.source is .Html { .. } { ftll.design.button(mut v, t, "retry", "Try again", .Construct(.Visual(.Retry(row)))) }
         } else { ftll.design.label(mut v, t, "loading", "Rendering…", ftll.design.TEXT_UI, t.ink2) }
     }
 }
@@ -164,6 +181,7 @@ priv fn visual_cache(mut cache: Visuals, row: u64, mut window: ui.Window) needs 
     if cache.rows.remove(old) is .Some(entry) {
         if entry.art is .Some(art) { window.release_image(art.id) }
         entry.art = .None
+        entry.plot = .None
         entry.width = 0
         entry.serial = 0
         cache.rows.insert(old, move entry)

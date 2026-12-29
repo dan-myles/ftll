@@ -18,6 +18,9 @@ priv fn thread_details(app: App, mut v: ui.View<Msg>) {
             ftll.design.row(mut v, t, "copies", "Checkouts", ftll.design.Row { meta: "${project.checkouts.len()}" })
         }
         if project_only { return }
+        if app.construct.visuals.thread == app.thread.value && app.construct.visuals.has_scene {
+            ftll.design.button(mut v, t, "scene", "Open 3D scene", .Construct(.Command(3)))
+        }
         ftll.design.rule(mut v, t, "rule")
         let state = if app.run.is_some() { "Running" } else if app.construct.details is .Some(thread) && thread.id == app.thread {
             match thread.status { .Running => "Running", .Failed => "Failed", .Interrupted => "Interrupted", .NeedsApproval => "Needs approval", .NeedsInput => "Needs input", .Idle => "Idle" }

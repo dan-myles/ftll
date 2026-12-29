@@ -2,6 +2,7 @@ namespace ftll.ui
 
 pub enum PictureSource {
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
+    Chart(str, u32)
     Visual(Vec<u8>)
     Frame(Vec<u8>)
 }
@@ -25,16 +26,29 @@ pub struct PictureResult {
     pub window_id: u64
     pub serial: u64
     pub target: PictureTarget
+    pub plot: Option<ftll.chart.Plot> = .None
+    pub problem: str = ""
     pub pixels: Option<image.Image>
 }
 
 pub fn render_picture(job: PictureJob) -> PictureResult {
-    let pixels = match job.source {
+    let result = PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: .None }
+    result.pixels = match job.source {
+        .Chart(spec, width) => {
+            match try ftll.chart.checked(spec) {
+                .Ok(value) => match try ftll.chart.layout(value, width.to_f64()) {
+                    .Ok(plot) => result.plot = .Some(move plot)
+                    .Err(e) => result.problem = e.reason.clone()
+                }
+                .Err(e) => result.problem = e.reason.clone()
+            }
+            .None
+        }
         .Ground(t, width, height, chat) => ftll.design.construct_print(t, width, height, chat)
         .Visual(bytes) => (try image.decode(bytes, image.Caps { max_pixels: 1600 * 4000 * 4 })).ok()
         .Frame(bytes) => (try image.decode(bytes, image.Caps { max_pixels: 1280 * 720 })).ok()
     }
-    PictureResult { window_id: job.window_id, serial: job.serial, target: job.target, pixels: move pixels }
+    move result
 }
 
 priv fn schedule_picture(mut app: App, target: PictureTarget, move source: PictureSource) -> u64 {
@@ -75,8 +89,9 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             if entry.serial == result.serial {
                 entry.serial = 0
                 if result.pixels is .Some(pixels) { entry.art = ftll.design.upload(mut window, pixels) }
-                if entry.art.is_some() { visual_cache(mut app.construct.visuals, row, mut window) }
-                if entry.art.is_none() { entry.problem = "Couldn’t display this visual." }
+                entry.plot = result.plot.clone()
+                if entry.art.is_some() || entry.plot.is_some() { visual_cache(mut app.construct.visuals, row, mut window) }
+                else { entry.problem = if result.problem.is_empty() { "Couldn’t display this visual." } else { result.problem.clone() } }
             }
             app.construct.visuals.rows.insert(row, move entry)
         }

@@ -13,6 +13,7 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
             }
             v.scroll("content", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
                 if c.tab == 0 {
+                    if !c.error.is_empty() { ftll.design.paragraph(mut v, t, "error", c.error, t.failure) }
                     if c.chief is .Some(chief) {
                         let today = chief.today
                         ftll.design.label(mut v, t, "title", "Today", ftll.design.TEXT_TITLE, t.ink)
@@ -31,8 +32,12 @@ priv fn construct_panel(mut v: ui.View<Msg>, app: App) {
                         for pair in today.running {
                             ftll.design.row(mut v, t, "run-${pair.first}", pair.first, ftll.design.Row { meta: "${pair.second}" })
                         }
+                        ftll.design.heading(mut v, t, "errands", "Errands")
+                        ftll.design.field(mut v, t, "brief", "What should the Construct do?", c.errand, |move text| .Construct(.Errand(move text)))
+                        ftll.design.button(mut v, t, "send", if c.errand_request == 0 { "Start errand" } else { "Starting…" }, .Construct(.StartErrand))
                         for errand in today.errands {
-                            ftll.design.row(mut v, t, "errand-${errand.id}", errand.id, ftll.design.Row {})
+                            let state = match errand.state { .Starting => "Starting", .Running => "Running", .Finished => "Finished", .Failed => "Failed", .Partial => "Partial" }
+                            ftll.design.row(mut v, t, "errand-${errand.id}", errand.id, ftll.design.Row { meta: state })
                             if errand.thread is .Some(id) { v.on_click(.WatchThread(id.clone())) }
                         }
                     }
@@ -119,7 +124,9 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
             let h = ui.engine.points(app.transcript.heights.total()).min(app.transcript.height)
             construct_history(app, mut v, h)
             v.col("reply", ui.Box { pad: ui.Insets { left: 56.0 }, gap: 8.0 }) { mut v =>
-                if !app.transcript.messages.is_empty() {
+                let last = app.transcript.messages.len()
+                let footer = last > 0 && for block in app.transcript.messages[last - 1].blocks { if block.kind == .Footer { break true } } else { false }
+                if last > 0 && (!footer || app.transcript.anchor != app.transcript.head) {
                     v.row("tools", ui.Box { gap: 14.0, pad: ui.Insets { bottom: 22.0 } }) { mut v =>
                         ftll.design.icon(mut v, "copy", ftll.design.GLYPH_COPY, t.ink2, 14.0)
                         v.on_click(.Construct(.CopyReply))
@@ -136,6 +143,8 @@ priv fn conversation_column(app: App, mut v: ui.View<Msg>, chat: ftll.canvas.Box
                 } else {
                     let style = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 24.0 })
                     v.row("composer", ui.Box { h: .Fixed(48.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0), gap: 12.0, style }) { mut v =>
+                        let field = v.scope_id().child("draft")
+                        icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, "Start dictation", .Voice(.Dictate(field)))
                         let input = v.style(ui.Style { bg: .Some(t.panel), font: t.font(ftll.design.TEXT_READ), color: .Some(if app.draft.is_empty() { t.ink3 } else { t.ink }) })
                         v.field("draft", "Message your construct", app.draft, ui.FieldSpec { style: input, h: .Fixed(36.0) }, |move text| .Edit(move text))
                         v.on_key(.Enter, ui.Mods {}, .Submit)
