@@ -63,6 +63,7 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
     let cols = if !r.split || r.columns == 0 { text.len() * 4 + 1 } else { r.columns }
     let column: u64 = 0
     let row: u64 = 0
+    let hit = if r.finding && r.counted { patch_first(r,line.start) } else { r.matches.len() }
     let edge = if r.split { patch_break(text, 0, cols) } else { text.len() }
     for i in 0..spans.len() {
         let span = spans[i]
@@ -79,6 +80,32 @@ priv fn patch_code(mut v: ui.View<Msg>, t: ftll.design.Theme, r: PatchReader, so
                 else if token.is_char_boundary(k) { size += 1 }
             }
             let x = origin + column.to_f32() * cell
+            let scanned = line.start + start
+            let col = column
+            while hit < r.matches.len() {
+                let m = r.matches[hit]
+                if m.file != r.file || m.start >= line.start + stop { break }
+                let a = std.num.max(m.start,line.start + start)
+                let b = std.num.min(m.end,line.start + stop)
+                if a < b {
+                    for pos in scanned..a {
+                        if source.byte(pos) == 9 { col += 4 - col % 4 }
+                        else if source.is_char_boundary(pos) { col += 1 }
+                    }
+                    let left = origin + col.to_f32() * cell
+                    let from = col
+                    for pos in a..b {
+                        if source.byte(pos) == 9 { col += 4 - col % 4 }
+                        else if source.is_char_boundary(pos) { col += 1 }
+                    }
+                    scanned = b
+                    let width = (col - from).to_f32() * cell
+                    let fill = t.palette.chart_3.with_alpha(if r.current_hit == .Some(hit) { 0.48 } else { 0.24 })
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: left, y: py, w: width, h: font.line_height }, fill })
+                }
+                if m.end > line.start + stop { break }
+                hit += 1
+            }
             if span.tone != .Space && py + font.line_height > 0.0 && x < v.width() && x + size.to_f32() * cell > 0.0 {
                 if i < marks.len() && marks[i] {
                     let color = ftll.design.changed_word(t, line.kind == .Add)

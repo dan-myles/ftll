@@ -109,6 +109,14 @@ pub fn patch_index(source: str) -> PatchIndex {
     p
 }
 
+@derive(Copy)
+pub struct PatchHit {
+    file: u64
+    line: u64
+    start: u64
+    end: u64
+}
+
 pub struct PatchReader {
     files: Vec<ftll.protocol.DiffFile> = []
     file: u64 = 0
@@ -126,7 +134,8 @@ pub struct PatchReader {
     left: bool = false
     dragging: bool = false
     finding: bool = false
-    matches: Vec<(u64,u64)> = []
+    matches: Vec<PatchHit> = []
+    current_hit: Option<u64> = .None
     counted: bool = false
     comparison: str = ""
     query: str = ""
@@ -148,6 +157,7 @@ fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     r.annotations.clear()
     r.annotated = .None
     r.layouts.insert(r.file, r.split)
+    r.current_hit = .None
     r.file = i
     if r.layouts.lookup(i) is .Some(previous) { r.split = previous }
     if i < r.first_file || i >= r.first_file + 4 { r.first_file = i }
@@ -175,6 +185,7 @@ fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
     if i >= r.index.lines.len() { return }
     let _ = r.folded.remove(r.file)
     r.navigating = false
+    r.current_hit = .None
     r.cursor = i
     r.anchor = .Some(i)
     r.left = r.index.lines[i].kind == .Remove
@@ -185,6 +196,7 @@ fn PatchReader.jump(mut r: PatchReader, i: u64, pitch: f32) {
 // next/previous scan, so typing cannot index a very large diff on every key.
 fn PatchReader.find_rows(mut r: PatchReader) {
     r.matches.clear()
+    r.current_hit = .None
     r.counted = false
     let q = std.text.lower(r.query.trim())
     if q.is_empty() { return }
@@ -198,22 +210,35 @@ fn PatchReader.find_rows(mut r: PatchReader) {
         let index = if file == r.file { r.index } else { patch_index(s) }
         for i in 0..index.lines.len() {
             let line = index.lines[i]
-            if std.text.lower(s[line.start..line.end]).contains(q) { r.matches.push((file,i)) }
+            if line.kind == .Hunk || line.kind == .Note { continue }
+            let raw = s[line.start..line.end]
+            let text = std.text.lower(raw)
+            // Keep offsets in the original UTF-8, as in Rune's line search.
+            if text.len() != raw.len() { text = raw.clone() }
+            let at: u64 = 0
+            while at < text.len() {
+                let .Ok(pos) = try std.text.find_from(text,q,at) else { break }
+                at = pos + q.len()
+                r.matches.push(PatchHit { file, line: i, start: line.start + pos, end: line.start + at })
+            }
         }
     }
     r.counted = true
 }
 
 fn patch_position(r: PatchReader) -> u64 {
+    if r.current_hit is .Some(i) { i + 1 } else { 0 }
+}
+
+fn patch_first(r: PatchReader, offset: u64) -> u64 {
     let lo: u64 = 0
     let hi = r.matches.len()
     while lo < hi {
         let mid = (lo + hi) / 2
-        let (file,line) = r.matches[mid]
-        if file == r.file && line == r.cursor { return mid + 1 }
-        if file < r.file || (file == r.file && line < r.cursor) { lo = mid + 1 } else { hi = mid }
+        let hit = r.matches[mid]
+        if hit.file < r.file || (hit.file == r.file && hit.start < offset) { lo = mid + 1 } else { hi = mid }
     }
-    0
+    lo
 }
 
 @derive(Copy, Eq) pub enum PatchTarget { Change, Search }
@@ -224,6 +249,18 @@ fn PatchReader.step(mut r: PatchReader, back: bool, target: PatchTarget, pitch: 
     if n == 0 { return }
     let q = std.text.lower(r.query.trim())
     if search && q.is_empty() { return }
+    if search && r.counted {
+        let count = r.matches.len()
+        if count == 0 { return }
+        let i = if r.current_hit is .Some(current) { (current + (if back { count - 1 } else { 1 })) % count }
+            else if back { count - 1 } else { 0 }
+        let hit = r.matches[i]
+        if hit.file != r.file { r.select_file(hit.file) }
+        r.jump(hit.line,pitch)
+        r.current_hit = .Some(i)
+        r.navigating = true
+        return
+    }
     for distance in 0..=n {
         let file = (r.file + (if back { n - distance } else { distance })) % n
         let .Some(s) = r.files[file].patch else { continue }

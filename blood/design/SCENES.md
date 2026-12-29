@@ -650,3 +650,52 @@ The area names identify the team responsible for each surface. D1 also covers U2
 | `state-inbox-clear` | U6 queue | screen | close | 2.08 | 1.77 | 3.18 | 2.77 |
 | `empty-texture-off` | U2 hub | screen | close | 2.74 | 1.78 | 3.61 | 2.75 |
 | `construct-live` | U5 Construct | screen | close | 0.48 | 0.34 | 0.55 | 0.39 |
+
+## Visual review of the twenty largest differences
+
+The table above records the capture before this review. I compared the
+twenty highest-ranked pairs side by side and rendered both themes again
+after the fixes. The findings below describe what a user can see or do.
+
+### Information and controls restored
+
+- `motion-boat` also shows Machines. Role squares now indicate Threads,
+  Builds, Devices, 3D and Drain. The heading reports total and online
+  machines for local and remote connections. Capacity and route details
+  come from the fleet and the most recent link sample. At the sampled
+  instant Blood still shows the Stop dialog. Rune confirms inline.
+- `code-pr` shows the linked PR summary, files, totals and a conversation
+  card. Merge opens the existing review flow after a fresh readiness
+  check. The buttons and file rows occupy different positions.
+- `git-actions-no-gh` explains why Push is unavailable. The menu still
+  opens over Changes and includes extra actions.
+- `git-diff-find` reports the current match and total. Above 512,000
+  bytes search keeps next and previous navigation without indexing all
+  files on each edit. Repeated matches on a line have separate highlights.
+- `motion-batch-view` restores agents, Wake now and the project controls
+  alongside results. Named swarms reuse their captain controls. Host
+  counts and the goal remain available below the results summary.
+- `github-guide` has Next file beside the current path as well as in the
+  footer. The hunk header and syntax colouring differ.
+- `fleet-thread-builds` shows the sample's 124 of 138 targets and progress.
+  The build panel retains its own title and text wraps differently.
+
+### Presentation and fixture differences
+
+- `hub-paused` and `hub-overview` put the waiting agent first. The
+  decision, activity, agents, pause or resume and batch actions are present.
+- `git-diff-large` offers Browse files. The reader already sees every file
+  in this sample, so it has no 20,000-line boundary to extend.
+- `autopilot-decision` shows more explanation before the patch. The
+  decision actions sit farther down the scrollable page.
+- `code-changes` and `review-comments` have different row heights and
+  editor placement. The review draft, file totals and actions are present.
+- `git-actions-menu` includes More Git actions and uses a taller menu.
+- `motion-recent` counts steps including thoughts. Rune counts tool calls.
+  The work summary, file list and sidebar ordering differ.
+- `git-diff-turn`, `git-diff-commit`, `git-diff-uncommitted` and
+  `git-diff-split` use a four-row scrolling file index, word highlights
+  and different wrap points. The commit and scope controls are present.
+- `settings-sign-in-code` omits credentials and links in snapshots. A live
+  device challenge offers copy actions and local browser handoff. The code
+  stays out of the visible text.

@@ -138,12 +138,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Query(text) => {
             r.query = move text
             r.find_rows()
-            if !r.matches.is_empty() {
-                let (file,line) = r.matches[0]
-                if r.file != file { r.select_file(file) }
-                r.jump(line,pitch)
-                r.navigating = true
-            }
+            if r.counted { r.step(false,.Search,pitch) }
         }
         .CancelNote => { r.note = PromptEditor {}; r.parent = .None; r.anchor = .None; r.dragging = false }
         .Layout(value) => if value != r.split { patch_switch_layout(mut r, pitch) }
@@ -156,6 +151,7 @@ priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
         .Start(i, left, extend) => {
             if i >= r.index.lines.len() { return }
             if !extend || r.anchor.is_none() || left != r.left { r.anchor = .Some(i) }
+            r.current_hit = .None
             r.cursor = i
             r.left = left
             r.navigating = false
@@ -329,7 +325,7 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
             if r.counted {
                 let n = r.matches.len()
                 let i = patch_position(r)
-                let label = if t.language == .Spanish { "$i de $n" } else { "$i of $n" }
+                let label = if n == 0 { t.word("No matches") } else if t.language == .Spanish { "$i de $n" } else { "$i of $n" }
                 ftll.design.label(mut v,t,"position",label,ftll.design.TEXT_CAPTION,t.ink2)
             }
             git_button(mut v, t, "previous", "↑", .Read(.Search(true)))
