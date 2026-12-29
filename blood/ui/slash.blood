@@ -1,0 +1,47 @@
+namespace ftll.ui
+
+pub struct SlashCommands {
+    loading: Option<u64> = .None
+    project: str = ""
+    entries: Vec<ftll.protocol.SlashCommand> = []
+}
+
+pub fn load_commands(mut app: App) needs { Client } {
+    if app.thread.value.is_empty() || app.project_id.value.is_empty() || app.slash.project == app.project_id.value || app.backend.is_empty() { return }
+    app.slash = SlashCommands { project: app.project_id.value.clone() }
+    app.serial += 1
+    let context = RequestContext { window: app.transcript.host, thread: app.thread.clone(), running: app.run.is_some(), ordinal: 0, serial: app.serial }
+    let _ = Client.dispatch(.SlashCommandList { project: app.project_id.clone() }, context) catch { Unavailable { .. } => return }
+    app.slash.loading = .Some(app.serial)
+}
+
+priv fn slash_available(app: App, name: str) -> bool {
+    if app.slash.project != app.project_id.value { return false }
+    for entry in app.slash.entries { if entry.name == name && entry.skill.is_none() { return true } }
+    false
+}
+
+priv fn run_slash(mut app: App, text: str) -> bool needs { Client } {
+    if !text.starts_with("/") || app.editing.is_some() { return false }
+    let words = std.text.split_whitespace(text)
+    let name = words[0][1..words[0].len()].clone()
+    if name == "goal" {
+        if app.run.is_some() { app.problem = "Stop the current run or wait for it to finish before changing the goal."; return true }
+        if !slash_available(app, name) { app.problem = "This session has no goal command available."; return true }
+    }
+    if name == "model" {
+        let cmds = ui.Cmds.new<Msg>()
+        open_picker(mut app, .Model, mut cmds)
+        if app.models.picker == .Model { app.draft = ""; app.prompts.revision += 1 }
+        return true
+    }
+    let thread = app.thread.clone()
+    let command: ftll.protocol.CoreCommand = match name {
+        "clear" => .ThreadClear { thread },
+        "compact" => .ThreadCompact { thread },
+        _ if slash_available(app, name) => .SlashCommandRun { thread, name: name.clone(), arguments: text[words[0].len()..text.len()].trim().clone() },
+        _ => return false
+    }
+    let _ = request(mut app, move command)
+    true
+}

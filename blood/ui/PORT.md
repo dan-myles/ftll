@@ -19,7 +19,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | composer/mentions.rs |  | Missing |
 | composer/mod.rs | chrome.blood, delivery.blood | Partial |
 | composer/pickers.rs | pickers.blood, chrome.blood | Partial |
-| composer/popovers.rs | pickers.blood | Partial |
+| composer/popovers.rs | pickers.blood, slash.blood | Partial. Project command discovery, backend command dispatch, /model, /clear and /compact. Command chooser, side questions and skill references missing. |
 | composer/prefs.rs | prompt_prefs.blood, ../desktop/remembered.blood | Partial. Stash, send key and default follow-up. Model for new threads. Variant and suggestions missing. |
 | composer/queue.rs | composer.blood, client.blood, ack.blood | Partial |
 | composer/references.rs |  | Missing |
@@ -52,8 +52,8 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | prompt_links/review.rs | links.blood | Partial |
 | scenes.rs | scenes.blood | Partial |
 | scenes/code.rs |  | Missing |
-| scenes/hill.rs |  | Missing |
-| scenes/motion.rs |  | Missing |
+| scenes/hill.rs | sidebar_hill.blood | Partial. See sidebar report. |
+| scenes/motion.rs | scenes.blood, ../desktop/main.blood | Partial. Timed goal updates. Other feeds missing. |
 | scenes/motion/machines.rs |  | Missing |
 | scenes/sidebar.rs | [Sidebar coverage](PORT-sidebar.md) | See area report |
 | scenes/states.rs |  | Missing |
@@ -66,7 +66,7 @@ Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover
 | theme.rs | ../design/theme.blood | Partial |
 | thread/diff.rs | tool_rows.blood, area_git.blood | Partial. Changed files, line counts and turn-scoped Review. Per-file drilldown still differs. |
 | thread/find.rs | find.blood, viewport.blood | Partial |
-| thread/goal.rs |  | Missing |
+| thread/goal.rs | goal.blood, client.blood, scenes.blood | Partial. Session goal, quoted controls, same-run notices, plan progress, edit guard, rollback and motion-goal events. Transitions and work duration row differ. Live backend command still needs verification. |
 | thread/images.rs | images.blood, scenes.blood, viewport.blood | Partial |
 | speech.rs | voice.blood, ../desktop/speech.blood | Partial. Uses Markdown block text, omits fenced code. Math pronunciation and localization incomplete. |
 | thread/items.rs | client.blood, delivery.blood, viewport.blood, voice.blood | Partial |

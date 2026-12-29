@@ -1,0 +1,167 @@
+namespace ftll.ui
+
+// Only user goal requests, their synchronous notices, and plans can change
+// the panel. Keep them separate from text deltas and visible row layout.
+pub struct Goal {
+    title: str = ""
+    status: str = ""
+    active: bool = false
+    steps: u64 = 0
+    done: u64 = 0
+}
+
+pub struct GoalEvent {
+    id: ftll.protocol.TurnItemId
+    ordinal: u64
+    run: Option<ftll.protocol.RunId>
+    change: GoalChange
+}
+
+pub enum GoalChange {
+    Request(str)
+    Reply(str)
+    Plan(u64, u64)
+}
+
+priv fn goal_argument(text: str) -> str {
+    let raw = text.trim()
+    for (l, r) in [("\"", "\""), ("'", "'"), ("“", "”"), ("‘", "’")] {
+        if raw.len() >= l.len() + r.len() && raw.starts_with(l) && raw.ends_with(r) {
+            return raw[l.len()..raw.len() - r.len()].trim().clone()
+        }
+    }
+    raw.clone()
+}
+
+priv fn goal_change(body: ftll.protocol.TurnItemBody) -> Option<GoalChange> {
+    match body {
+        .UserMessage { text, .. } => {
+            let s = text.trim()
+            if !s.starts_with("/goal") || std.text.split_whitespace(s)[0] != "/goal" { return .None }
+            .Some(.Request(goal_argument(s[5..s.len()])))
+        }
+        .SystemNotice { message } => .Some(.Reply(message.clone()))
+        .TodoList { todos } => {
+            let done: u64 = 0
+            let total: u64 = 0
+            for todo in todos {
+                if todo.status != .Cancelled { total += 1 }
+                if todo.status == .Completed { done += 1 }
+            }
+            .Some(.Plan(done, total))
+        }
+        _ => .None
+    }
+}
+
+priv fn resolve_goal(events: Vec<GoalEvent>, start: u64) -> Goal {
+    let n = events.len()
+    let resumed = false
+    let plan = false
+    let goal = Goal {}
+    while n > 0 {
+        n -= 1
+        let event = events[n]
+        if event.ordinal < start { break }
+        if event.change is .Plan(done, total) && !plan { plan = true; goal.steps = total; goal.done = done }
+        let .Request(arg) = event.change else { continue }
+        let action = std.text.lower(arg)
+        if action == "resume" { resumed = true; continue }
+        goal.active = true
+        goal.status = "Active goal"
+        if !action.is_empty() && action != "clear" && action != "pause" { goal.title = arg.clone(); return move goal }
+        if n + 1 >= events.len() { continue }
+        let next = events[n + 1]
+        if next.ordinal != event.ordinal + 1 || next.run != event.run { continue }
+        let .Reply(message) = next.change else { continue }
+        if message == "No goal is set." { return Goal {} }
+        let lines = message.split("\n")
+        if lines.len() < 2 { continue }
+        if lines[0] == "Paused goal" {
+            if !resumed { goal.status = "Paused goal"; goal.active = false }
+        } else if lines[0] == "Completed goal" { goal.status = "Completed goal"; goal.active = false }
+        else if lines[0] != "Active goal" { continue }
+        goal.title = lines[1].clone()
+        return move goal
+    }
+    Goal {}
+}
+
+priv fn refresh_goal(mut app: App) {
+    app.goal = resolve_goal(app.goal_events, app.composer.session_from ?? 0)
+}
+
+priv fn forget_goal(mut app: App, ordinal: Option<u64>, id: Option<ftll.protocol.TurnItemId>) {
+    let n = app.goal_events.len()
+    while n > 0 {
+        n -= 1
+        if (ordinal is .Some(start) && app.goal_events[n].ordinal >= start) || (id is .Some(key) && app.goal_events[n].id == key) {
+            let _ = app.goal_events.remove(n) catch { std.NotFound {} => break }
+        }
+    }
+    refresh_goal(mut app)
+}
+
+priv fn goal_observe(mut app: App, item: ftll.protocol.TurnItem) {
+    if app.items.contains(item.id) && !app.goal_events.is_empty() { forget_goal(mut app, .None, .Some(item.id.clone())) }
+    if item.parent.is_some() || item.run.is_none() || item.status == .Failed { return }
+    let .Some(change) = goal_change(item.body) else { return }
+    let index = app.goal_events.len()
+    app.goal_events.push(GoalEvent { id: item.id.clone(), ordinal: item.ordinal, run: item.run.clone(), change: move change })
+    while index > 0 && app.goal_events[index - 1].ordinal > item.ordinal {
+        app.goal_events.swap(index, index - 1)
+        index -= 1
+    }
+    refresh_goal(mut app)
+}
+
+priv fn can_edit_goal(app: App) -> bool {
+    !app.goal.title.is_empty() && app.run.is_none() && app.draft.is_empty() && app.editing.is_none() &&
+        app.pending_submit.is_none() && app.attachments.is_empty() && !has_conversation(app) && app.quote.is_empty() && slash_available(app, "goal")
+}
+
+priv fn goal_height(app: App) -> f32 {
+    if app.goal.title.is_empty() { return 0.0 }
+    ftll.design.SPACE_X3 + 41.0 + app.theme.font(ftll.design.TEXT_TURN_TITLE).line_height + app.theme.font(ftll.design.TEXT_ACTIVITY).line_height
+}
+
+priv fn goal_panel(app: App, mut v: ui.View<Msg>) {
+    let g = app.goal
+    if g.title.is_empty() { return }
+    let t = app.theme
+    let spanish = t.language == .Spanish
+    let status = if !spanish { g.status.clone() } else if g.active { "Objetivo activo" }
+        else if g.status == "Paused goal" { "Objetivo en pausa" } else { "Objetivo completado" }
+    if g.steps > 0 {
+        status.push(if spanish { " · ${g.done} de ${g.steps} pasos" } else { " · ${g.done} of ${g.steps} steps" })
+    }
+    v.col("goal", ui.Box { h: .Fixed(goal_height(app)), pad: ui.Insets { top: ftll.design.SPACE_X3 } }) { mut v =>
+        ftll.design.rule(mut v, t, "top")
+        v.row("info", ui.Box { h: .Fill, align: .Center, gap: 14.0 }) { mut v =>
+            ftll.design.lamp(mut v, t, "light", if g.active { .Live } else { .Off }, 7.0)
+            v.col("title", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                let f = t.font(ftll.design.TEXT_TURN_TITLE)
+                let sub = t.font(ftll.design.TEXT_ACTIVITY)
+                v.text_box("objective", g.title, .Fill, .Fixed(f.line_height), v.style(ui.Style { font: f, color: .Some(t.ink) }))
+                v.text_box("progress", status, .Fill, .Fixed(sub.line_height), v.style(ui.Style { font: sub, color: .Some(t.ink3) }))
+            }
+            ftll.design.button(mut v, t, "edit", if spanish { "Editar objetivo" } else { "Edit goal" }, .EditGoal,
+                ftll.design.Button { look: if can_edit_goal(app) { .Rest } else { .Disabled } })
+        }
+        ftll.design.rule(mut v, t, "bottom")
+    }
+}
+
+priv fn todo_message(todos: Vec<ftll.protocol.Todo>) -> Message {
+    let m = Message {}
+    let done: u64 = 0
+    let steps: Vec<ftll.design.Status> = []
+    for todo in todos {
+        if todo.status == .Completed { done += 1 }
+        steps.push(match todo.status { .Completed => .Done, .InProgress => .Running, .Cancelled => .Offline, .Pending => .Idle })
+    }
+    m.push(Line { text: "Plan    $done of ${todos.len()}", kind: .Plan, columns: done })
+    for todo in todos { m.push(Line { text: todo.content.clone(), kind: .Plan, passed: todo.status == .Completed || todo.status == .Cancelled }) }
+    m.plan = move steps
+    move m
+}

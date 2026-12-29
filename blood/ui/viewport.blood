@@ -16,7 +16,8 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     let x = origin + advance(w, span.start)
     let face = span_font(theme, line, span.tone, w.font)
     let color = theme.ink
-    if line.kind == .Code { color = ftll.design.code_ink(theme, span.tone) }
+    if line.kind == .Plan && line.passed { color = theme.ink3 }
+    else if line.kind == .Code { color = ftll.design.code_ink(theme, span.tone) }
     else if styled_text(line.kind) {
         let style = ftll.design.rich_style(theme, rich_role(line, span.tone))
         color = style.ink
@@ -122,6 +123,23 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
         if k == 0 && !app.construct.active && turn_author(app.transcript, i) {
             paint_author(app, mut v, i)
+        }
+        if line.kind == .Plan {
+            let steps = app.transcript.messages[i].plan
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.paragraph_gap, w: w.width, h: w.height - w.paragraph_gap }, fill: theme.raised })
+            if k > 0 { for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) } }
+            v.row("plan", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X3, pad: ui.Insets {
+                top: w.paragraph_gap, left: ftll.design.SPACE_X4, right: ftll.design.SPACE_X4
+            } }) { mut v =>
+                if k == 0 {
+                    ftll.design.label(mut v, theme, "label", "Plan", ftll.design.TEXT_UI_STRONG, theme.ink2)
+                    if steps.len() <= 32 { ftll.design.plan_bar(mut v, theme, "steps", steps) }
+                    v.spacer("fill", .Fill, .Hug)
+                    let count = if theme.language == .Spanish { "${line.columns} de ${steps.len()}" } else { "${line.columns} of ${steps.len()}" }
+                    ftll.design.label(mut v, theme, "count", count, ftll.design.TEXT_FIGURE, theme.ink2)
+                } else if k <= steps.len() { ftll.design.mark(mut v, theme, "status", steps[k - 1]) }
+            }
+            return
         }
         if line.delivery is .Some(failed) {
             delivery_view(mut v, theme, line.text, failed, app.resolving.contains(failed.item))

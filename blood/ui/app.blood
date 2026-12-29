@@ -54,6 +54,9 @@ pub struct App {
     sample_header: bool = false
     demo: bool = false
     transcript: Transcript = Transcript {}
+    goal: Goal = Goal {}
+    goal_events: Vec<GoalEvent> = []
+    slash: SlashCommands = SlashCommands {}
     composer: ftll.protocol.ComposerState = ftll.protocol.ComposerState {}
     resolving: Map<ftll.protocol.TurnItemId, u64> = Map.new()
     clear_request: Option<u64> = .None
@@ -147,6 +150,8 @@ pub enum Msg {
     PickMove(bool)
     ModelQuery(str)
     PickModel(u64)
+    GoalStep(u64)
+    EditGoal
     NextCopy
     CopyPrompt
     CancelPrompt
@@ -172,6 +177,9 @@ pub fn reset_thread(mut app: App) {
     app.model = ""
     app.find = Find {}
     app.transcript = Transcript { host: app.transcript.host }
+    app.goal = Goal {}
+    app.goal_events.clear()
+    app.slash = SlashCommands {}
     app.composer = ftll.protocol.ComposerState {}
     app.resolving.clear()
     app.clear_request = .None
@@ -374,6 +382,13 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if n > 0 { app.models.selected = (app.models.selected + (if back { n - 1 } else { 1 })) % n }
         }
         .ModelQuery(text) => { app.models.query = move text; filter_models(mut app.models) }
+        .GoalStep(step) => goal_step(mut app, step, mut cmds)
+        .EditGoal => if can_edit_goal(app) {
+            app.draft = "/goal ${app.goal.title}"
+            app.prompts.revision += 1
+            app.prompts.recall = .None
+            cmds.focus(draft_field())
+        }
         .NextCopy => if app.editing.is_none() && app.pending_submit.is_none() { app.next_copy = true }
         .CopyPrompt => copy_prompt_link(mut app)
         .CancelPrompt => { app.review = .None; app.creating = .None }

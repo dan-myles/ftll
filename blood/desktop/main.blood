@@ -358,6 +358,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let loaded = false
     let registered: u64 = 0
     let windows: u64 = 0
+    let animate_goal = !live && !snap && args.contains("motion-goal")
     let probe = args.contains("--desktop-probe")
     let profiling = live && std.sys.Env.var("FTLL_PROFILE_SHELL") == .Some("1")
     let target: Option<str> = if profiling { std.sys.Env.var("FTLL_PROFILE_THREAD") } else { .None }
@@ -395,6 +396,10 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             if (try fd.read(mut bytes)) is .Ok(0) { desk.wake = .None }
         }
         let first = desk.pages[0].id
+        if animate_goal {
+            animate_goal = false
+            let _ = r.send(mut desk, first, .Page { id: first, msg: .GoalStep(0) }, |mut state, move msg, mut cmds| route(mut state, move msg, mut cmds))
+        }
         let focused = first
         let front = false
         let changed = false
@@ -523,6 +528,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             if live {
                 ftll.ui.load_logins(mut desk.pages[i].state)
+                ftll.ui.load_commands(mut desk.pages[i].state)
                 ftll.ui.load_allowance(mut desk.pages[i].state)
                 allowance_clock(mut desk.pages[i].state)
                 let id = desk.pages[i].state.thread

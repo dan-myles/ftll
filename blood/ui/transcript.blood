@@ -4,7 +4,7 @@ namespace ftll.ui
 pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Kind { Body, Footer, Delivery, Files, User, Thought, Command, Heading, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
+pub enum Kind { Body, Plan, Footer, Delivery, Files, User, Thought, Command, Heading, Raw, Disclosure, CodeHeader, Code, Rule, Quote, Image, Table }
 
 @derive(Eq)
 pub struct Link { start: u64, end: u64, url: str }
@@ -34,6 +34,7 @@ pub struct Line {
 }
 
 pub struct Message {
+    plan: Vec<ftll.design.Status> = []
     wake: bool = false
     background: bool = false
     folded: bool = false

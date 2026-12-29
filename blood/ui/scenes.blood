@@ -167,6 +167,18 @@ priv fn scripted_scene(name: str, dark: bool) -> Option<App> {
         composer_login_scene(mut app, name)
         return .Some(move app)
     }
+    if name == "composer-goal" || name == "motion-goal" {
+        app.status = "Keep the cursor in view"
+        app.model = "Big Pickle"
+        app.recent = ["Event log in SQLite", "Split the protocol into modules"]
+        app.slash = SlashCommands { project: app.project_id.value.clone(), entries: [ftll.protocol.SlashCommand { name: "goal" }] }
+        item(mut app, .UserMessage { text: "/goal Keep the cursor visible at every width" })
+        item(mut app, goal_plan(false))
+        app.transcript.messages[1].time = "23:46"
+        item(mut app, .AssistantMessage { text: "Both panes now follow the same line. I’ll check the behavior at narrow widths.", streaming: false })
+        reply_footer(mut app.transcript, ftll.protocol.RunId { value: "r1" })
+        return .Some(move app)
+    }
     if name == "composer-recovered" {
         composer_scene(mut app, "composer-idle")
         app.draft = "Check the latest build before publishing."
@@ -378,4 +390,31 @@ priv fn composer_login_scene(mut app: App, name: str) {
     app.models.variant = ""
     update_model(mut app)
     filter_models(mut app.models)
+}
+
+priv fn goal_plan(checked: bool) -> ftll.protocol.TurnItemBody {
+    .TodoList { todos: [
+        ftll.protocol.Todo { content: "Reproduce the jump", status: .Completed },
+        ftll.protocol.Todo { content: "Keep the selected line", status: .Completed },
+        ftll.protocol.Todo { content: "Check narrow widths", status: if checked { .Completed } else { .InProgress } },
+        ftll.protocol.Todo { content: "Add a regression test", status: .Pending }
+    ] }
+}
+
+priv fn goal_step(mut app: App, step: u64, mut cmds: ui.Cmds<Msg>) {
+    if app.headless || app.thread.value != "t-stream" || app.status != "Keep the cursor in view" { return }
+    match step {
+        0 => { cmds.after(std.time.millis(400), .GoalStep(1)); return }
+        1 => apply(mut app, .Core(.ItemUpserted { item: ftll.protocol.TurnItem {
+            thread: app.thread.clone(), id: ftll.protocol.TurnItemId { value: "i1" }, ordinal: 1, status: .Completed,
+            started_at: .Some(85560000), run: .Some(ftll.protocol.RunId { value: "r1" }), body: goal_plan(true)
+        } }))
+        2 => item(mut app, .UserMessage { text: "/goal pause" })
+        3 => item(mut app, .SystemNotice { message: "Paused goal\nKeep the cursor visible at every width" })
+        4 => item(mut app, .UserMessage { text: "/goal clear" })
+        5 => item(mut app, .SystemNotice { message: "No goal is set." })
+        6 => item(mut app, .UserMessage { text: "/goal Keep the cursor visible at every width" })
+        _ => return
+    }
+    if step < 6 { cmds.after(std.time.millis(700), .GoalStep(step + 1)) }
 }

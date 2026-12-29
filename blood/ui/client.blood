@@ -84,13 +84,14 @@ priv fn request(mut app: App, move command: ftll.protocol.CoreCommand) -> bool n
     }
     if !(command is .ThreadLogins) { app.problem = "" }
     if !events.is_empty() && app.clear_request == .Some(app.serial) { app.clear_request = .None }
-    if events.is_empty() && (command is .MessageSend || command is .QueueUpdate) {
+    let slash = command is .ThreadClear || command is .ThreadCompact || command is .SlashCommandRun
+    if events.is_empty() && (command is .MessageSend || command is .QueueUpdate || slash) {
         let conversation: Option<u64> = .None
         if app.conversations.get_view(app.thread) is .Some(local) { conversation = .Some(local.revision) }
         app.pending_submit = .Some(Submission {
             revision: app.prompts.revision,
             delivery: match command { .MessageSend { delivery, .. } => delivery, _ => .Queue },
-            conversation,
+            conversation, slash,
             serial: app.serial, draft: app.draft.clone(), quote: app.quote.clone(),
             files: app.attachments.clone(), editing: app.editing.clone()
         })
@@ -114,6 +115,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 delivery_notice(mut app, item)
             }
             .ThreadSessionStarted { .. } => {
+                refresh_goal(mut app)
                 app.resolving.clear()
                 let ids = [row.item.clone() for row in app.composer.undelivered]
                 for item in ids { delivery_notice(mut app, item) }
@@ -191,6 +193,16 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                 app.allowance.known = .None
                 app.allowance.meter = .None
                 let ms = if app.started > 0 { app.now_ms - app.started } else { 0 }
+                if !(outcome_ is .Completed) {
+                    let n = app.goal_events.len()
+                    while n > 0 {
+                        n -= 1
+                        if app.goal_events[n].run == .Some(run.clone()) {
+                            let _ = app.goal_events.remove(n) catch { std.NotFound {} => break }
+                        }
+                    }
+                    refresh_goal(mut app)
+                }
                 finish_calls(mut app.transcript, run, ms)
                 reply_footer(mut app.transcript, run)
                 hub_finish_turn(mut app.transcript, run)
@@ -203,7 +215,8 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
     }
 }
 
-priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
+priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true) {
+    if eligible { goal_observe(mut app, item) }
     hub_turn_input(mut app.transcript, item)
     // The active request has a single interactive representation. Once
     // answered, the final upsert leaves a normal transcript entry.
@@ -221,7 +234,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
         .UserInputRequest { title, .. } => single(Line { text: title.clone() })
         .Compaction { reason, .. } => single(Line { text: reason.clone() })
         .Subagent { description, .. } => single(Line { text: description.clone() })
-        .TodoList { todos } => single(Line { text: "${todos.len()} tasks" })
+        .TodoList { todos } => todo_message(todos)
         .Usage => return
     }
     message.author = !(item.body is .UserMessage || item.body is .SystemNotice || item.body is .Compaction)
@@ -276,6 +289,9 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
     stop_voice(mut app)
     app.transcript = Transcript { host: app.transcript.host }
     hub_focus(mut app.transcript, app.hub.snapshot.is_pm(app.thread), app.hub.all_activity)
+    app.goal = Goal {}
+    app.goal_events.clear()
+    app.slash = SlashCommands {}
     app.items.clear()
     app.ordinals.clear()
     app.open_items.clear()
@@ -285,11 +301,15 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         queue: snapshot.queue.clone(), usage: snapshot.usage,
         session_from: snapshot.session_from, undelivered: snapshot.undelivered.clone()
     }
+    let eligible: Map<ftll.protocol.RunId, bool> = Map.new()
+    for run in snapshot.runs {
+        if run.status == .Completed || run.status == .Running { eligible.insert(run.id.clone(), true) }
+    }
     let completed: Map<ftll.protocol.RunId, i64> = Map.new()
     for run in snapshot.runs { if !(run.status is .Running) { completed.insert(run.id.clone(), (run.ended_at ?? run.started_at) - run.started_at) } }
     for i in 0..snapshot.items.len() {
         let item = snapshot.items[i]
-        upsert(mut app, item)
+        upsert(mut app, item, item.run is .Some(key) && eligible.contains(key))
         if item.run is .Some(id) && completed.lookup(id) is .Some(duration) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
             finish_calls(mut app.transcript, id, duration)
             reply_footer(mut app.transcript, id)

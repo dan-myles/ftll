@@ -84,6 +84,7 @@ priv fn submit(mut app: App, delivery: ftll.protocol.Delivery, move after: Optio
         if request(mut app, move command) && app.pending_submit.is_none() { cancel_edit(mut app) }
         return
     }
+    if run_slash(mut app, text.trim()) { return }
     let files: Vec<ftll.protocol.Attachment> = [.Path { path: path.clone() } for path in app.attachments]
     if app.conversations.get_view(thread) is .Some(local) {
         if files.len() >= ftll.protocol.MAX_ATTACHMENTS { app.problem = "Too many attachments"; return }
