@@ -51,7 +51,10 @@ processes use `std.sys.ProcSys`.
   expose `try_read` and `try_write` with the same contract. Retain the same
   write buffer until OpenSSL reports progress.
 - Use `Handshake.start` and `poll_dial`, or `Handshake.listen` and
-  `poll_accept`, for incremental FTLL admission. For an established
+  `poll_accept`, for incremental FTLL admission. To open a QUIC lane,
+  use `Quic.poll_stream`, then `LaneStream.start` on the ticket holder
+  and `PendingLane.new`, `poll`, `finish` on the offerer. Flush the
+  acceptance before waiting for credit. For an established
   `LaneStream`, use `poll_frame`, `queue` and `flush_ready`. Preserve the
   state across waits, and close on error. Reconnect backoff listens to
   its cancellation token. Dial and serve callbacks own their I/O deadlines.
@@ -156,6 +159,7 @@ required outbound probes from both sides. QAD went through the proxies.
 After the relayed handshake the endpoints went direct. At 800 of 1,600
 64 KiB chunks the proxies dropped all direct traffic. The receiver saw
 relay fallback at chunk index 803 and verified all 100 MiB in order.
+A second successful run used the nonblocking lane setup and I/O APIs.
 This exercised port translation and filtering on one host, without a
 physical network switch, actual suspend or separate WAN routers.
 

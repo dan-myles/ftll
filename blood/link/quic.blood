@@ -209,3 +209,81 @@ pub fn LaneStream.write(lane: LaneStream, mut link: Link, frame: Frame) needs { 
 pub fn LaneStream.close(move lane: LaneStream) needs { OpenSsl, std.os.Libc } {
     match lane { LaneStream { io, .. } => io.close() }
 }
+
+/// Poll a control or lane stream without waiting on a shared UDP socket.
+/// Register the returned interest until it is ready or the QUIC timer fires.
+pub fn Quic.poll_stream(conn: view Quic, accept: bool, until: u64) -> Step<Stream> from { conn }
+    needs { OpenSsl,std.sys.Clock } fails { LinkError } {
+    let now = std.sys.Clock.now()
+    if now >= until { fail .Timeout }
+    let timer = OpenSsl.events(conn.handle)
+    if timer < 0 { fail .Tls }
+    if OpenSsl.stream(conn.handle,if accept { 1 } else { 0 }) is .Some(p) {
+        return .Ready(Stream { input: conn.raw, output: conn.raw, ssl: .Some(p), quic: .Some(conn.handle) })
+    }
+    .Wait(Interest { fd: conn.raw,events: std.os.POLLIN,until: std.num.min(until,now+timer.to_u64()*1000000) })
+}
+
+/// Start the ticket holder's side on a newly opened lane stream. Flush the
+/// queued acceptance before waiting for the initial credit.
+pub fn LaneStream.start(move io: Stream, mut link: Link, ticket: ftll.protocol.LaneTicket) -> LaneStream
+    needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    errdefer io.close()
+    if link.closed || io.quic.is_none() { fail .Closed }
+    let frame = link.lanes.accept(ticket,std.sys.Clock.now()/1000000)?
+    let out = Outbox {}
+    errdefer link.lanes.reset(ticket.lane.value)
+    enqueue(mut out,frame,link.peer_limit)?
+    LaneStream { io, id: ticket.lane.value, out }
+}
+
+pub linear struct PendingLane {
+    priv io: Stream,
+    priv reader: PartialFrame = PartialFrame {},
+    priv until: u64,
+    priv confirmed: Option<u64> = .None,
+    priv reset: Option<str> = .None,
+    priv out: Outbox = Outbox {},
+}
+
+pub fn PendingLane.new(move io: Stream) -> PendingLane needs { std.sys.Clock } {
+    PendingLane { io, until: std.sys.Clock.now()+HANDSHAKE_NS }
+}
+
+pub fn PendingLane.close(move pending: PendingLane) needs { OpenSsl,std.os.Libc } {
+    match pending { PendingLane { io,.. } => io.close() }
+}
+
+/// Call finish only on Ready. A refusal must reach the peer before the
+/// pending stream is discarded.
+pub fn PendingLane.poll(mut pending: PendingLane, mut link: Link) -> Step<()>
+    needs { OpenSsl,std.os.Libc,std.sys.Clock } fails { LinkError } {
+    if link.closed || pending.io.quic.is_none() { fail .Closed }
+    if pending.confirmed.is_none() {
+        let frame = match poll_packet(mut pending.reader,pending.io,link.local_limit,pending.until)? {
+            .Wait(w) => return .Wait(w),
+            .Ready(frame) => move frame,
+        }
+        let .LaneAccept(id,window) = frame else { link.closed = true; fail .Protocol("expected lane accept") }
+        let reply = link.lanes.confirm(id,window,std.sys.Clock.now()/1000000) catch {
+            e => { link.closed = true; fail e },
+        }
+        if reply is .LaneReset(_,reason) { pending.reset = .Some(reason.clone()) }
+        pending.confirmed = .Some(id)
+        enqueue(mut pending.out,reply,link.peer_limit)?
+    }
+    if flush_outbox(mut pending.out,pending.io)? is .Wait(w) { return .Wait(w) }
+    if pending.reset is .Some(reason) { fail .LaneReset(reason.clone()) }
+    .Ready(())
+}
+
+pub fn PendingLane.finish(move pending: PendingLane) -> LaneStream needs { OpenSsl,std.os.Libc } fails { LinkError } {
+    match pending {
+        PendingLane { io,confirmed,reset,out,.. } => {
+            errdefer io.close()
+            if reset.is_some() || out.size != 0 { fail .Protocol("lane not ready") }
+            let .Some(id) = confirmed else { fail .Protocol("missing lane confirmation") }
+            LaneStream { io,id }
+        },
+    }
+}
