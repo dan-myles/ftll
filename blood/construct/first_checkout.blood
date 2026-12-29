@@ -1,0 +1,107 @@
+namespace ftll.construct
+
+// Read just this project from each mirror. First-message placement must not
+// load every thread in the fleet to decide whether a checkout is missing.
+priv fn mirrored_project(db: ftll.store.Db,dir: str,id: ftll.protocol.ProjectId) -> Option<ftll.protocol.Project>
+    needs { ftll.store.Sqlite,std.sys.Random } fails { ftll.store.Error,Rejected } {
+    let merged: Vec<ftll.protocol.Project> = []
+    for row in db.query("SELECT log,machine FROM mirrors ORDER BY log",[])? {
+        let log = row[0].text()?
+        let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        if mirror.project(id.value)? is .Some(json) {
+            let copy = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
+            merge_project(mut merged,move copy,ftll.protocol.MachineId { value: row[1].text()? })
+        }
+    }
+    if merged.is_empty() { return .None }
+    .Some(merged[0].clone())
+}
+
+// A named host may queue behind its last occupied slot. Auto only copies
+// when no eligible online host already has the project.
+priv fn first_checkout(project: ftll.protocol.Project,wanted: Option<ftll.protocol.MachineId>,
+    hosts: Vec<ftll.protocol.machine.Machine>,values: ftll.protocol.settings.Values,online: Vec<str>) -> Option<ftll.protocol.MachineId> {
+    let .Some(url) = project.remote else { return .None }
+    if project.sidebar.scratch || project.repo.is_none() || ftll.protocol.RepoKey.remote(url) != project.repo { return .None }
+    let best: Option<ftll.protocol.MachineId> = .None
+    let load = std.u32.MAX
+    for host in hosts {
+        if wanted is .Some(id) && id != host.id { continue }
+        if !online.contains(host.id.value) { continue }
+        let roles = ftll.protocol.fleet.roles(values,host.id)
+        let running = host.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if roles.cordon == .Some(true) || !roles.threads || (wanted.is_none() && roles.full(running.running_threads)) { continue }
+        if (project.checkouts.any { c => c.machine == host.id }) { return .None }
+        // machines() returns ID order, including ties in the live load.
+        if best.is_none() || running.running_runs < load {
+            best = .Some(host.id.clone())
+            load = running.running_runs
+        }
+    }
+    move best
+}
+
+priv fn prepare_placement(dir: str,live: Live,work: Work,loads: Map<str,ftll.protocol.machine.Load>) -> str
+    needs { Handlers,ftll.store.Sqlite,std.sys.Random,std.sys.Clock } fails { Rejected } {
+    let .Command { json,.. } = work else { fail bad_request() }
+    let envelope = std.json.decode<ftll.protocol.ClientRequest>(json) catch { _ => fail bad_request() }
+    let .Command(command) = envelope.request else { fail bad_request() }
+    let wanted: Option<ftll.protocol.MachineId> = .None
+    let id = match command {
+        .Placement(.ThreadCreate { project,on_,.. }) => {
+            if on_ is .Machine { machine } { wanted = .Some(machine.clone()) }
+            project.clone()
+        }
+        .Core(.ThreadCreate { project,.. } | .ThreadImport { project,.. }) => project.clone()
+        _ => fail bad_request()
+    }
+    try {
+        let db = ftll.store.connect("$dir/commander.sqlite",false)?
+        defer ftll.store.close(move db)
+        if outbox_state(db,envelope.id.value)?.is_some() { return json.clone() }
+        let .Some(project) = mirrored_project(db,dir,id)? else { return json.clone() }
+        if project.sidebar.scratch || project.repo.is_none() || project.remote.is_none() { return json.clone() }
+        if wanted is .Some(machine) && (project.checkouts.any { c => c.machine == machine }) { return json.clone() }
+        let hosts = machines(db)?
+        let online = live.online()?
+        if wanted.is_none() {
+            for i in 0..hosts.len() {
+                if loads.lookup(hosts[i].id.value) is .Some(load) {
+                    hosts[i].load = .Some(load)
+                }
+            }
+        }
+        if first_checkout(project,wanted,hosts,settings(db)?,online) is .Some(target) {
+            let ids: Vec<str> = [id.value.clone(),target.value.clone()]
+            let name = "checkout:${std.json.encode(ids)}"
+            let _ = Handlers.handle("repos",.Job { name },.Some(live))?
+        }
+        json.clone()
+    } catch {
+        Rejected { code,message } => fail Rejected { code: code.clone(),message: message.clone() }
+        _ => fail Rejected { code: "internal",message: "Could not check the project's checkouts." }
+    }
+}
+
+test "placement copies only matching repository origins to eligible machines" {
+    let url = "https://example.com/team/source.git"
+    let a = ftll.protocol.MachineId { value: "a" }
+    let b = ftll.protocol.MachineId { value: "b" }
+    let project = ftll.protocol.Project { id: ftll.protocol.ProjectId { value: "prj_source" },name: "source",path: "/a",created_at: 1,
+        repo: ftll.protocol.RepoKey.remote(url),remote: .Some(url.clone()),checkouts: [ftll.protocol.placement.Checkout { machine: a.clone(),path: "/a" }] }
+    let hosts: Vec<ftll.protocol.machine.Machine> = []
+    for id in [a.clone(),b.clone()] {
+        hosts.push(ftll.protocol.machine.Machine { id: id.clone(),name: id.value.clone(),os: "linux",arch: "x86_64",software: "test",
+            log: ftll.protocol.LogId { value: id.value.clone() },status: .Online,last_seen: 1 })
+    }
+    let values = ftll.protocol.settings.Values { rev: 0 }
+    assert first_checkout(project,.None,hosts,values,["a","b"]).is_none()
+    assert first_checkout(project,.None,hosts,values,["b"]) == .Some(b.clone())
+    assert first_checkout(project,.Some(b.clone()),hosts,values,["a","b"]) == .Some(b.clone())
+    values.put(ftll.protocol.fleet.CORDON,.Machine { machine: b.clone() },.Some(std.json.Value.parse("true")?))
+    assert first_checkout(project,.Some(b.clone()),hosts,values,["a","b"]).is_none()
+    values.put(ftll.protocol.fleet.CORDON,.Machine { machine: b.clone() },.None)
+    project.remote = .Some("https://example.com/team/other.git")
+    assert first_checkout(project,.None,hosts,values,["b"]).is_none()
+}

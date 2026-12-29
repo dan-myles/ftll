@@ -91,7 +91,7 @@ priv fn collect(mut calls: Vec<Call>, client: u64, mut frames: Vec<ftll.link.Fra
     calls.retain { call => call.client != client || (now < call.expires && (call.result.is_none() || pending.contains(call.id))) }
 }
 
-priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id: u64, timeout: u32, caller: Caller, bytes: Vec<u8>, mut frames: Vec<ftll.link.Frame>) -> bool needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
+priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id: u64, timeout: u32, caller: Caller, bytes: Vec<u8>, mut frames: Vec<ftll.link.Frame>, listener: Option<view Listener> = .None) -> bool needs { ftll.store.Sqlite, std.sys.Random, std.sys.Clock } fails { ftll.store.Error, Rejected } {
     let text = std.text.from_utf8(bytes) catch { _ => fail bad_request() }
     let raw = std.json.Value.parse(text) catch { _ => fail bad_request() }
     let .Some(body) = raw.get_view("request") else { fail bad_request() }
@@ -111,7 +111,7 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
         return true
     }
     let command = original.clone()
-    let .Some(machine) = destination_with_home(db, dir, mut command, state.home)? else { return false }
+    let .Some(machine) = destination_with_home(db, dir, mut command, state.home,listener)? else { return false }
     let key = request.id.value
     if outbox_state(db, key)? is .Some(known) {
         frames.push(.Reply(id, std.bytes.of_str(answer(known)?)))

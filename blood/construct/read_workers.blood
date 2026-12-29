@@ -1,11 +1,12 @@
 namespace ftll.construct
 
 @derive(Copy, Eq)
-priv enum Worker { Subject, Read, Backup, Transfer }
+priv enum Worker { Subject, Read, Backup, Transfer, Placement }
 
 priv fn worker_for(tag: str) -> Worker {
     match tag {
         "thread.move" => .Transfer
+        "placement.thread_create" | "thread.create" | "thread.import" => .Placement
         "thread.search" | "settings.usage" | "project.list" | "settings.get" | "machine.list"
         | "artifact.read" | "artifact.history" | "artifact.list"
         | "dream.list" | "memory.history" | "memory.diff" | "memory.read" => .Read

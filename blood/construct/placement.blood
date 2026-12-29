@@ -1,6 +1,6 @@
 namespace ftll.construct
 
-priv fn checkout_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, wanted: Option<ftll.protocol.MachineId>, creating: bool, members: Vec<ftll.protocol.Repository>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn checkout_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.ProjectId, wanted: Option<ftll.protocol.MachineId>, creating: bool, members: Vec<ftll.protocol.Repository>, listener: Option<view Listener> = .None) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let values = settings(db)?
     let best: Option<str> = .None
     let earliest = std.i64.MAX
@@ -31,6 +31,7 @@ priv fn checkout_machine(db: ftll.store.Db, dir: str, project: ftll.protocol.Pro
         let roles = ftll.protocol.fleet.roles(values, m.id)
         if roles.cordon == .Some(true) || !roles.threads { continue }
         let running = m.load ?? ftll.protocol.machine.Load { running_runs: 0 }
+        if listener is .Some(host) && host.reports.get_view(m.id.value) is .Some(report) { running = report.load }
         if roles.full(running.running_threads) && wanted.is_none() { full = true; continue }
         let cost = if m.status == .Online { running.running_runs.to_u64() } else { std.u64.MAX }
         if best.is_none() || cost < load { best = .Some(m.id.value.clone()); load = cost }
@@ -77,14 +78,14 @@ priv fn move_owner(db: ftll.store.Db, dir: str, thread: str, source: Option<ftll
     owner.machine.clone()
 }
 
-priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, project: ftll.protocol.ProjectId, model: Option<str>, wanted: Option<ftll.protocol.MachineId>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn create_on(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, project: ftll.protocol.ProjectId, model: Option<str>, wanted: Option<ftll.protocol.MachineId>, listener: Option<view Listener>) -> str needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     let values = settings(db)?
     let members: Vec<ftll.protocol.Repository> = []
     if values.get(ftll.protocol.settings.REPOSITORIES, .Project { project: project.clone() }) is .Some(value) {
         members = ftll.protocol.settings.repositories(value) catch { _ => fail bad_request() }
         ftll.protocol.check_layout(project, members) catch { e => fail Rejected { code: "bad_request", message: e.message.clone() } }
     }
-    let id = checkout_machine(db, dir, project, wanted, true, members)?
+    let id = checkout_machine(db, dir, project, wanted, true, members, listener)?
     let chosen = pinned_model(values, id, project, model, false)?
     match command {
         .Core(.ThreadCreate { title, workspace, .. }) => {
@@ -113,7 +114,7 @@ pub fn destination(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Comma
     destination_with_home(db,dir,mut command,.None)?
 }
 
-priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, home: Option<str>) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.protocol.Command, home: Option<str>, listener: Option<view Listener> = .None) -> Option<str> needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
     if command is .Machine(.Diagnose { machine }) {
         let target = if machine is .Some(m) { m.value.clone() } else { home_machine(machines(db)?, home)? }
         command = .Machine(.Diagnose { machine: .Some(ftll.protocol.MachineId { value: target.clone() }) })
@@ -131,10 +132,10 @@ priv fn destination_with_home(db: ftll.store.Db, dir: str, mut command: ftll.pro
     if original is .Placement(.ThreadCreate { project, title, model, workspace, on_ }) {
         let wanted: Option<ftll.protocol.MachineId> = match on_ { .Auto => .None, .Machine { machine } => .Some(machine.clone()) }
         command = .Core(.ThreadCreate { project: project.clone(), title: title.clone(), model: model.clone(), workspace: workspace.clone() })
-        return .Some(create_on(db, dir, mut command, project, model, wanted)?)
+        return .Some(create_on(db, dir, mut command, project, model, wanted, listener)?)
     }
     if original is .Core(.ThreadCreate { project, model, .. } | .ThreadImport { project, model, .. }) {
-        return .Some(create_on(db, dir, mut command, project, model, .None)?)
+        return .Some(create_on(db, dir, mut command, project, model, .None, listener)?)
     }
     if command is .Core(.GitWorktrees { machine: .Some(m), project, thread }) {
         if thread.is_some() { fail bad_request() }
@@ -181,19 +182,9 @@ priv fn decorate(db: ftll.store.Db, dir: str, event: ftll.protocol.Event, source
             .Core(.ThreadCreated { thread: move value })
         }
         .Core(.ProjectAdded { project } | .ProjectUpdated { project }) => {
-            let merged: Vec<ftll.protocol.Project> = []
-            for row in db.query("SELECT log,machine FROM mirrors ORDER BY log", [])? {
-                let log = row[0].text()?
-                let mirror = ftll.store.open_mirror(mirror_path(dir, log)?, log, false)?
-                defer ftll.store.close(move mirror)
-                if mirror.project(project.id.value)? is .Some(json) {
-                    let copy = std.json.decode<ftll.protocol.Project>(json) catch { _ => fail .Invalid }
-                    merge_project(mut merged, move copy, ftll.protocol.MachineId { value: row[1].text()? })
-                }
-            }
-            if merged.is_empty() { return event.clone() }
-            if event is .Core(.ProjectAdded { .. }) { return .Core(.ProjectAdded { project: merged[0].clone() }) }
-            .Core(.ProjectUpdated { project: merged[0].clone() })
+            let .Some(merged) = mirrored_project(db,dir,project.id)? else { return event.clone() }
+            if event is .Core(.ProjectAdded { .. }) { return .Core(.ProjectAdded { project: move merged }) }
+            .Core(.ProjectUpdated { project: move merged })
         }
         _ => event.clone()
     }

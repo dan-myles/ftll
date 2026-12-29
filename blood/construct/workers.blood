@@ -23,6 +23,7 @@ priv struct Task {
     stamp: u64
     subject: str
     work: Work
+    loads: Map<str,ftll.protocol.machine.Load> = Map.new()
     search: Option<WindowSearch> = .None
     batch: Option<EventBatch> = .None
     worker: Worker = .Subject
@@ -36,6 +37,7 @@ priv struct Done {
     stamp: u64
     frame: ftll.link.Frame
     notice: bool
+    placing: bool = false
     refresh: bool = true
     blob: Option<ftll.protocol.BlobId>
 }
@@ -48,12 +50,13 @@ priv fn handler(dir: str, owner: LiveOwner, jobs: std.sync.Channel<Task>, result
         defer release_live(move live)
         let frame = try {
             let text = if task.worker == .Transfer { transfer_work(dir,live,task.work,owner)? }
+                else if task.worker == .Placement { prepare_placement(dir,live,task.work,task.loads)? }
                 else if task.batch is .Some(batch) { deliver_events(dir,task.subject,batch,live)? }
                 else { Handlers.handle(task.subject, task.work, .Some(live))? }
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
-        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, refresh: task.worker == .Transfer || !(task.work is .Job { .. }), blob: task.blob.clone(), frame }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, placing: task.worker == .Placement, refresh: task.worker == .Transfer || !(task.work is .Job { .. }), blob: task.blob.clone(), frame }
         if results.send(move done) is .Err(_) { return }
         wake.wake()
     }
@@ -77,13 +80,21 @@ priv fn task_for(listener: Listener, session: Session, id: u64, stamp: u64, byte
         return .None
     }
     let device: Option<str> = match session.caller { .Owner => .None, .Device { id: name, .. } => .Some(name.clone()) }
-    let work = Work.Command { request: field(envelope, "id")?, device, json: request.encode() }
+    let json = if worker == .Placement { std.text.from_utf8(bytes) catch { _ => fail bad_request() } } else { request.encode() }
+    let work = Work.Command { request: field(envelope, "id")?, device, json }
     let search: Option<WindowSearch> = .None
     if tag == "thread.search" {
         let .Ok(.ThreadSearch { query,limit,channel }) = try std.json.decode<ftll.protocol.CoreCommand>(request.encode()) else { fail bad_request() }
         search = .Some(WindowSearch { query,limit: std.num.clamp(limit,1,100),channel })
     }
-    .Some(Task { slot: session.slot, id, stamp, subject, work, worker, search })
+    let task = Task { slot: session.slot, id, stamp, subject, work, worker, search }
+    if worker == .Placement {
+        // Capture all reported loads together, without a round trip per host.
+        for name in listener.reports.keys_view() {
+            if listener.reports.get_view(name) is .Some(report) { task.loads.insert(name.clone(),report.load) }
+        }
+    }
+    .Some(move task)
 }
 
 priv fn disconnect_peer(mut host: ftll.link.Host, mut transport: Transport, slot: u64) {
@@ -241,6 +252,10 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                     } catch {
                         Rejected { code, message } => { send_peer(mut host, mut transport, slot, error_frame(id, code, message)); continue }
                     }
+                    if task is .Some(job) && job.worker == .Placement && (state.calls.any { call => call.client == slot && call.id == id }) {
+                        disconnect_peer(mut host,mut transport,slot)
+                        continue
+                    }
                     if task.is_some() {
                         let .Some(job) = move task else { continue }
                         let account = account_of(session)
@@ -257,7 +272,7 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                                 accepted
                             }
                             .Backup => submit(backups, mut charges, move account, move job)
-                            .Subject | .Transfer => submit(jobs, mut charges, move account, move job)
+                            .Subject | .Transfer | .Placement => submit(jobs, mut charges, move account, move job)
                         }
                         if submitted {
                             Diagnostics.begin(stamp)
@@ -365,6 +380,23 @@ priv fn drive(searches: view std.sync.Mutex<Searches>, pages: std.sync.Channel<f
                 continue
             }
             if session.feed is .Some(feed) && state.feeds.links.lookup(feed.machine) != .Some(feed.cursor.generation) { continue }
+            // A completed checkout is not a thread reply. Re-enter ordinary
+            // placement with the original request only while its caller and
+            // deadline are still live. This also rechecks the mirrored layout.
+            if done.placing && done.frame is .Reply(_, bytes) {
+                let caller = session.caller.clone()
+                let left = std.u64.saturating_sub(expires,std.sys.Clock.now())/1000000
+                if left == 0 { continue }
+                let frames: Vec<ftll.link.Frame> = []
+                let routed = forward(mut state,db,listener.dir,done.slot,done.id,left.to_u32(),caller,bytes,mut frames,.Some(listener)) catch {
+                    Rejected { code,message } => { frames.push(error_frame(done.id,code,message)); true }
+                    ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog =>
+                        { frames.push(error_frame(done.id,"internal","Could not place the thread.")); true }
+                }
+                if !routed { frames.push(error_frame(done.id,"bad_request","Invalid thread placement.")) }
+                for frame in frames { send_peer(mut host,mut transport,done.slot,frame) }
+                continue
+            }
             if done.blob is .Some(blob) && done.frame is .Reply(_, path) {
                 let .Some(target) = state.sessions.remove(done.slot) else { continue }
                 let frame = offer_config(mut target, listener.dir, done.id, blob, path)
