@@ -1,37 +1,7 @@
 namespace ftll.ui
 
 priv fn settings_word(t: ftll.design.Theme, english: str) -> str {
-    if t.language != .Spanish { return english.clone() }
-    match english {
-        "Settings" => "Ajustes"
-        "Threads" => "Hilos"
-        "Accounts" => "Cuentas"
-        "Secrets" => "Secretos"
-        "Usage" => "Uso"
-        "Providers and models" => "Proveedores y modelos"
-        "Tools" => "Herramientas"
-        "Source control" => "Control de versiones"
-        "Diffs" => "Cambios"
-        "Start new threads" => "Iniciar hilos nuevos"
-        "In the folder" => "En la carpeta"
-        "In a worktree" => "En un árbol de trabajo"
-        "Worktrees" => "Árboles de trabajo"
-        "Machines" => "Equipos"
-        "Worker tools" => "Herramientas de agentes"
-        "This Mac" => "Este Mac"
-        "Swarms" => "Enjambres"
-        "Backups" => "Copias de seguridad"
-        "Updates" => "Actualizaciones"
-        "Diagnostics" => "Diagnóstico"
-        "Notifications" => "Notificaciones"
-        "Keybindings" => "Atajos de teclado"
-        "Appearance" => "Apariencia"
-        "Language" => "Idioma"
-        "Open files in" => "Abrir archivos con"
-        "Last used" => "Último usado"
-        "Use this editor when it’s available." => "Usa este editor cuando esté disponible."
-        _ => t.word(english)
-    }
+    t.word(english)
 }
 
 priv fn general_view(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
