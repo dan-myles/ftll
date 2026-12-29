@@ -60,6 +60,19 @@ pub fn State.restore_send(mut s: State, session: ftll.backend.SessionId, run: ft
     message: ftll.backend.MessageRef, prompt: ftll.backend.Prompt) fails { ftll.backend.BackendError } {
     if !is_segment(message.value) { fail .Other("Invalid message ID") }
     let body = prompt_body(message.value, prompt) catch { e => fail backend_error(e) }
+    s.restore_delivery(session,run,message,.Some(move body))?
+}
+
+// Track the ID so history can still acknowledge the user message. If it
+// remains in the inbox, take it back before anyone can wake the session.
+pub fn State.hold_send(mut s: State, session: ftll.backend.SessionId, run: ftll.protocol.RunId,
+    message: ftll.backend.MessageRef) fails { ftll.backend.BackendError } {
+    if !is_segment(message.value) { fail .Other("Invalid message ID") }
+    s.restore_delivery(session,run,message,.None)?
+}
+
+priv fn State.restore_delivery(mut s: State, session: ftll.backend.SessionId, run: ftll.protocol.RunId,
+    message: ftll.backend.MessageRef, move body: Option<str>) fails { ftll.backend.BackendError } {
     let .Some(t) = s.tracked.remove(session.value) else { fail .UnknownSession(session.clone()) }
     if t.dispatching || (t.run is .Some(previous) && previous != run) {
         s.tracked.insert(session.value.clone(), move t)
@@ -71,8 +84,12 @@ pub fn State.restore_send(mut s: State, session: ftll.backend.SessionId, run: ft
     } else if t.prompt != .Some(message.value.clone()) {
         let _ = t.steers.insert(message.value.clone())
     }
-    t.queued.insert(message.value.clone(), move body)
-    t.restart_pending = true
+    if body is .Some(payload) {
+        t.queued.insert(message.value.clone(), payload.clone())
+        t.restart_pending = true
+    } else {
+        let _ = t.withdrawing.insert(message.value.clone())
+    }
     t.generation += 1
     s.tracked.insert(session.value.clone(), move t)
 }
@@ -413,10 +430,19 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn prepare_session(session: ftll.backend.SessionId) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
-        invalidate_context(shared, session)
-        set_rules(r.api, r.id, fixed_rules()) catch {
+        let info = call(r.api,.Get,"session/${r.id}","") catch {
             Error.Http(404) => fail .UnknownSession(session.clone()),
             e => fail backend_error(e),
+        }
+        let data = field(info,"data")
+        let limited = field(data,"permissions") == (raw(std.json.encode(hub_rules())) ?? std.json.Value.Null)
+        let lost = std.sync.Shared.with_mutex(shared) { mut state =>
+            if state.tracked.get_view(session.value) is .Some(t) { return t.context_limited && !limited }
+            false
+        }
+        if lost || string(data,"id") != r.id || !guarded_session(data) {
+            invalidate_context(shared,session)
+            fail .Refused("Could not confirm FTLL permissions for this session")
         }
     }
 
@@ -542,7 +568,10 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
         if ticket == 0 { return }
         std.sync.Shared.with_mutex(shared) { mut state =>
             if state.tracked.remove(session.value) is .Some(t) {
-                if t.context_revision == ticket { t.context = wanted.clone() }
+                if t.context_revision == ticket {
+                    t.context = wanted.clone()
+                    t.context_limited = limited_context(context)
+                }
                 else { t.context = "" }
                 state.tracked.insert(session.value.clone(), move t)
             }

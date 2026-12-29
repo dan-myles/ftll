@@ -2,6 +2,7 @@ namespace ftll.satellite
 
 pub struct RestoredSend {
     pub unconfirmed: bool = false
+    priv wake: bool = false
     pub run: ftll.protocol.RunId
     pub message: ftll.backend.MessageRef
     pub prompt: ftll.backend.Prompt
@@ -21,16 +22,30 @@ pub fn outstanding(db: ftll.store.Db, binding: Binding) -> Vec<RestoredSend> nee
         // Inline bytes are already frozen in the outbox. Never reopen a
         // path from a previous process to rebuild the first delivery.
         let frozen = for attachment in send.attachments {
-            if !(attachment is .Inline { .. }) { break false }
+            if attachment is .Path { .. } { break false }
         } else { true }
         let size: Option<u64> = try ftll.files.check_message(send.text,send.attachments)
-        let unconfirmed = restored.is_empty() && send.login.is_none() && frozen &&
-            size.is_some() &&
+        let wake = send.login.is_none() && frozen && size.is_some()
+        let unconfirmed = restored.is_empty() && wake &&
             db.integer("SELECT count(*) FROM items WHERE run=?1",[.Text(run.value.clone())])? == 1 &&
             db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND sent=0",[.Text(send.item.value.clone())])? == 1
-        restored.push(RestoredSend { unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })
+        restored.push(RestoredSend { wake, unconfirmed, run: move run, message: move message, prompt: send.prompt(intent,true) })
     }
     move restored
+}
+
+// The startup pump cannot bind a private login before credential sync.
+// Already accepted messages can still reconcile through session history.
+priv fn may_wake(db: ftll.store.Db, id: ftll.protocol.ThreadId, limit: Option<ftll.protocol.RuntimeMode>)
+    -> bool needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error } {
+    let thread = thread_record(db,id) catch { ftll.protocol.RpcError { .. } => return false, e => fail e }
+    if selected_login(thread).is_some() || thread.sidebar.shelf == .Archived || thread.backend != "opencode" { return false }
+    if thread.model is .Some(model) && model.trim().starts_with("ftll-pin-") { return false }
+    let project = project_record(db,thread.project) catch { ftll.protocol.RpcError { .. } => return false, e => fail e }
+    let allowed: Option<()> = try check_prompt(project,thread,limit)
+    if allowed.is_none() { return false }
+    if !pr_marks(db,id,"candidate/")?.is_empty() { return false }
+    db.integer("SELECT count(*) FROM transfer_out WHERE thread=?1",[.Text(id.value.clone())])? == 0
 }
 
 pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit: Option<ftll.protocol.RuntimeMode>)
@@ -42,17 +57,16 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
         if sends.is_empty() {
             let active = db.optional("SELECT id FROM runs WHERE thread=?1 AND status='running' ORDER BY rowid LIMIT 1",[.Text(binding.thread.value.clone())])?
             if active is .Some(id) { state.restore_run(session,ftll.protocol.RunId { value: id.clone() })? }
+            continue
         }
+        let allowed = may_wake(db,binding.thread,limit)?
         for send in sends {
+            if !allowed || !send.wake {
+                state.hold_send(session,send.run,send.message)?
+                continue
+            }
             state.restore_send(session,send.run,send.message,send.prompt)?
-            if !send.unconfirmed { continue }
-            let thread = thread_record(db,binding.thread) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
-            if (thread.login is .Some(login) && login.pin.is_some()) || thread.sidebar.shelf == .Archived { continue }
-            let project = project_record(db,thread.project) catch { ftll.protocol.RpcError { .. } => continue, e => fail e }
-            let allowed: Option<()> = try check_prompt(project,thread,limit)
-            if allowed.is_none() { continue }
-            if db.integer("SELECT count(*) FROM transfer_out WHERE thread=?1",[.Text(binding.thread.value.clone())])? != 0 { continue }
-            state.unconfirmed(session,send.message)
+            if send.unconfirmed { state.unconfirmed(session,send.message) }
         }
     }
 }

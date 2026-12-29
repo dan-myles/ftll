@@ -75,7 +75,7 @@ priv enum Completion {
     WorkerError(ftll.protocol.RpcError)
 }
 
-priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
+priv fn perform(mut leases: Vec<ftll.files.EditorLease>, rpc: view Option<ConstructRpc>, data: str, work: Work, limit: Option<ftll.protocol.RuntimeMode>) -> Option<Completion>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, std.os.Libc, ftll.backend.Backend, MachineServices } {
     match work {
         .Upkeep(plan) => .Some(.Upkeep(plan.clone(),try read_upkeep(plan,std.sys.Clock.wall().ns/1000000)))
@@ -112,7 +112,7 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
             .Some(.Prepared(request.clone(),move value))
         }
         .Deliver(job) => {
-            let result = try deliver(job)
+            let result = try deliver(job,rpc)
             .Some(.Delivered(job.clone(),move result))
         }
         .Automatic(reply) => {
@@ -378,8 +378,7 @@ priv fn work_loop(worker: Worker)
             }
             continue
         }
-        if job is .Deliver(send) && worker.rpc is .Some(rpc) { hub_context(rpc,send) }
-        if perform(mut leases,worker.data,job,worker.limit) is .Some(done) {
+        if perform(mut leases,worker.rpc,worker.data,job,worker.limit) is .Some(done) {
             if job is .Prepare(_,.Files(_,.Open { scope,.. })) && !leases.is_empty_linear() { retain_editor(worker,scope,mut leases) }
             if worker.sender.send(.Done(move done)) is .Err(_) { return }
         }

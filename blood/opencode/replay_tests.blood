@@ -233,3 +233,19 @@ test "only an idle, interrupted period for the exact prompt can restore a shown 
     snap.history[0] = raw(r#"{"type":"idle","id":"end"}"#)?
     assert !lost_prompt(snap,"mine")
 }
+
+test "a restart preserves hub restrictions and cannot wake an unauthorized prompt" {
+    assert guarded_session(raw(one("permissions",raw(std.json.encode(fixed_rules()))?))?)
+    assert guarded_session(raw(one("permissions",raw(std.json.encode(hub_rules()))?))?)
+    assert !guarded_session(raw(one("permissions",raw(std.json.encode(candidate_rules()))?))?)
+    assert !guarded_session(raw(r#"{"permissions":[{"action":"*","effect":"allow","resource":"*"}]}"#)?)
+    assert !guarded_session(.Null)
+    let state = State.new()
+    let session = ftll.backend.SessionId { value: "root" }
+    let message = ftll.backend.MessageRef { value: "pending" }
+    state.know(session,.None)
+    state.hold_send(session,ftll.protocol.RunId { value: "run" },message)?
+    let t = state.tracked.get("root")?
+    assert t.prompt == .Some("pending") && t.withdrawing.contains("pending")
+    assert !t.restart_pending && t.queued.is_empty() && t.unconfirmed.is_none()
+}

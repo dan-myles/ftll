@@ -1,10 +1,10 @@
 namespace ftll.satellite
 
-// The construct owns hub instructions. A missing link or an unhealthy
-// backend leaves the existing context in place and never blocks a turn.
-priv fn hub_context(rpc: ConstructRpc, job: DeliveryJob) needs { ftll.backend.Backend, std.sys.Clock } {
+// Keep the verified profile when the construct is unavailable. Once it
+// supplies a profile, require the backend to confirm the change.
+priv fn hub_context(rpc: ConstructRpc, job: DeliveryJob) needs { ftll.backend.Backend, std.sys.Clock } fails { ftll.backend.BackendError } {
     if !ftll.backend.Backend.capabilities().session_context { return }
     let request = ftll.protocol.machine.Uplink.Request(.HubContext { thread: job.thread.clone() })
     let .Ok(.Core(.HubContext { context })) = try rpc.call(request,2000) else { return }
-    if (try ftll.backend.Backend.set_context(job.session,context)).is_err() { return }
+    ftll.backend.Backend.set_context(job.session,context)?
 }

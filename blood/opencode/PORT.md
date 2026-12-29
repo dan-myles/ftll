@@ -122,6 +122,6 @@ The check uses the HTTP client and the Backend service. Satellite integration is
 A disposable OpenCode 2.4.6 session accepted a dream instruction. Repeating
 the same role and text succeeded with the API unreachable. Removing it failed
 while offline and succeeded after reconnection. The instruction list then
-omitted ftll-project. After prepare_session reset the rules, applying the
-same dream again restored both shell and edit denials. The tracker forgets
+omitted ftll-project. Session preparation now checks the profile without resetting shell and
+edit denials. A weakened cached profile blocks the turn. The tracker forgets
 confirmed context on server replacement and worktree changes too.

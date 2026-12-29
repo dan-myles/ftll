@@ -32,6 +32,7 @@ priv struct Tool {
 
 pub struct Tracker {
     priv context: str = "",
+    priv context_limited: bool = false,
     priv context_revision: u64 = 0,
     pub root: str,
     pub restricted: bool,

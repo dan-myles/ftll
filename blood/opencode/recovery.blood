@@ -6,6 +6,7 @@ pub struct Snapshot {
     pub parent: Option<str>,
     pub title: str,
     pub active: bool,
+    priv guarded: bool = false,
     pub history: Vec<std.json.Value>,
     pub inbox: Vec<std.json.Value>,
     pub permissions: Vec<std.json.Value>,
@@ -89,7 +90,7 @@ priv fn snapshot(c: Client, id: str, cursor: Option<str>) -> Snapshot needs { Ne
         if !active.is_object() { fail .Invalid }
         let snap = Snapshot {
             id: id.clone(), seq: before, parent: field(info, "parentID").as_str(), title: string(info, "title"),
-            active: active.get_view(id) is .Some(_),
+            guarded: guarded_session(info), active: active.get_view(id) is .Some(_),
             history: history(c, id, cursor)?,
             inbox: list(c, "$path/inbox")?,
             permissions: list(c, "$path/permission")?,

@@ -285,8 +285,18 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
             err => { missed = .Some(err); continue },
         }
         let cleanup: Option<(Set<str>,bool)> = std.sync.Shared.with_mutex(shared) { mut s =>
-            if s.tracked.get_view(key) is .Some(t) && t.generation == generation && !t.dispatching && !t.withdrawing.is_empty() {
-                return .Some((t.withdrawing.clone(),t.stopping))
+            if s.tracked.remove(key) is .Some(t) {
+                let current = t.generation == generation && !t.dispatching
+                if current && t.restart_pending && !batch[0].guarded {
+                    for id in t.queued.keys_view() { let _ = t.withdrawing.insert(id.clone()) }
+                    t.queued.clear()
+                    t.restart_pending = false
+                    t.unconfirmed = .None
+                }
+                let pending = current && !t.withdrawing.is_empty()
+                let cleanup = (t.withdrawing.clone(),t.stopping)
+                s.tracked.insert(key.clone(),move t)
+                if pending { return .Some(move cleanup) }
             }
             .None
         }

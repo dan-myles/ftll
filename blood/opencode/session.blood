@@ -41,16 +41,36 @@ pub fn instruction(c: Client, session: str, key: str, value: Option<str>)
     }
 }
 
+priv fn hub_rules() -> Vec<Rule> {
+    let rules = fixed_rules()
+    for action in ["shell", "edit"] { rules.push(Rule { action: action.clone(), effect: "deny" }) }
+    move rules
+}
+
+// Ordinary dispatch must never relax the extra restrictions of a project
+// manager, a Captain or a Dream session when the construct is unreachable.
+priv fn guarded_session(info: std.json.Value) -> bool {
+    let actual = field(info,"permissions")
+    if !actual.is_array() { return false }
+    let ordinary = raw(std.json.encode(fixed_rules())) ?? std.json.Value.Null
+    if actual == ordinary { return true }
+    let limited = raw(std.json.encode(hub_rules())) ?? std.json.Value.Null
+    actual == limited
+}
+
+priv fn limited_context(context: Option<ftll.protocol.hub.project.Context>) -> bool {
+    let .Some(ctx) = context else { return false }
+    ctx.role is .Pm || ctx.role is .Dream || ctx.role is .Captain
+}
+
 pub fn set_context(c: Client, session: str, context: Option<ftll.protocol.hub.project.Context>)
     needs { Network } fails { Error } {
     let rules = fixed_rules()
     let value: Option<str> = .None
     if context is .Some(ctx) {
         value = .Some(ctx.text.clone())
-        if ctx.role is .Pm || ctx.role is .Dream || ctx.role is .Captain {
-            for action in ["shell", "edit"] {
-                rules.push(Rule { action: action.clone(), effect: "deny" })
-            }
+        if limited_context(context) {
+            rules = hub_rules()
         }
     }
     set_rules(c, session, rules)?

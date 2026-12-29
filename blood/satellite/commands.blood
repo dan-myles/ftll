@@ -56,7 +56,9 @@ priv fn prepare_command(job: AgentCommand, limit: Option<ftll.protocol.RuntimeMo
 
 // Commands have no backend message ID. The durable run is reattached on
 // restart, but an interrupted POST must never be repeated speculatively.
-priv fn deliver(job: DeliveryJob) needs { ftll.backend.Backend, MachineServices } fails { ftll.backend.BackendError } {
+priv fn deliver(job: DeliveryJob, rpc: view Option<ConstructRpc>) needs { ftll.backend.Backend, MachineServices, std.sys.Clock } fails { ftll.backend.BackendError } {
+    ftll.backend.Backend.prepare_session(job.session)?
+    if rpc is .Some(link) { hub_context(link,job)? }
     if selected_login(job.owner) is .Some(pin) {
         let config = login_config(job.owner,pin) catch { _ => fail ftll.backend.BackendError.Refused("The selected login is no longer available") }
         let replay = job.body is .Prompt(_,prompt) && (prompt.replay || prompt.intent == .Steer)
@@ -65,7 +67,6 @@ priv fn deliver(job: DeliveryJob) needs { ftll.backend.Backend, MachineServices 
         }
     }
     if job.body is .Command(operation) {
-        ftll.backend.Backend.prepare_session(job.session)?
         match operation {
             .Compact => ftll.backend.Backend.compact(job.session,job.run)?
             .Slash { name, arguments } => ftll.backend.Backend.run_command(job.session,job.run,name,arguments)?
