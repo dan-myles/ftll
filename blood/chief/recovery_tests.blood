@@ -201,3 +201,29 @@ priv layer CheckApproval: Approved {
         }
     }
 }
+
+test "a notice answer follows the Construct across sessions exactly once" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(ftll.captain.subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO chief(id,project,created,updated) VALUES(1,'p',1,1); INSERT INTO captain_sessions(thread,captain,machine,reason,at) VALUES('lead','chief','m','start',1)")?
+        let thread = ftll.protocol.ThreadId { value: "lead" }
+        let project = ftll.protocol.ProjectId { value: "p" }
+        let machine = ftll.protocol.MachineId { value: "m" }
+        let ask = ftll.protocol.hub.outbox.Ask { title: "Review" }
+        for _ in 0..2 {
+            assert ftll.construct.notify(db, "one", thread, machine, project, ask.clone(), 10)? is .New("n:one")
+        }
+        db.batch("UPDATE chief SET paused=1")?
+        assert (try { let _ = ftll.construct.notify(db, "two", thread, machine, project, ask.clone(), 11)?; false } catch { ftll.construct.Rejected { code: "conflict", .. } => true, _ => ? })
+        db.batch("DELETE FROM captain_sessions")?
+        ftll.construct.answer_notice(db, "notice:n:one", .Dismiss, 12)?
+        ftll.construct.answer_notice(db, "notice:n:one", .Dismiss, 13)?
+        assert db.integer("SELECT count(*) FROM chief_audit WHERE action='notify_user'", [])? == 1
+        assert db.integer("SELECT count(*) FROM captain_inbox WHERE captain='chief' AND kind='outbox_answered'", [])? == 1
+        assert db.integer("SELECT count(*) FROM hub_inbox", [])? == 0
+    }
+}

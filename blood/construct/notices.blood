@@ -9,12 +9,18 @@ pub fn notify(db: ftll.store.Db, request: str, thread: ftll.protocol.ThreadId, m
     let id = "n:$request"
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
-    if db.optional("SELECT project FROM hub_sessions WHERE thread=?1 AND machine=?2", [.Text(thread.value.clone()), .Text(machine.value.clone())])? != .Some(project.value.clone()) {
+    let chief = db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief_notices'", [])? != 0 &&
+        db.integer("SELECT EXISTS(SELECT 1 FROM captain_sessions s JOIN chief c ON c.project=?3 WHERE s.captain='chief' AND s.thread=?1 AND s.machine=?2)",
+            [.Text(thread.value.clone()), .Text(machine.value.clone()), .Text(project.value.clone())])? != 0
+    if !chief && db.optional("SELECT project FROM hub_sessions WHERE thread=?1 AND machine=?2", [.Text(thread.value.clone()), .Text(machine.value.clone())])? != .Some(project.value.clone()) {
         fail Rejected { code: "forbidden", message: "Only a swarm's lead thread can notify the user here" }
     }
     if db.optional("SELECT id FROM queue_notices WHERE id=?1", [.Text(id.clone())])?.is_some() {
         db.commit()?
         return .New(move id)
+    }
+    if chief && db.integer("SELECT count(*) FROM chief WHERE paused=1", [])? != 0 {
+        fail Rejected { code: "conflict", message: "Construct is paused." }
     }
     let ask = ftll.protocol.hub.outbox.Ask.check(move input) catch {
         ftll.protocol.hub.outbox.Invalid { message } => fail Rejected { code: "bad_request", message: message.clone() }
@@ -47,6 +53,12 @@ pub fn notify(db: ftll.store.Db, request: str, thread: ftll.protocol.ThreadId, m
     }
     let _ = db.execute("INSERT INTO queue_notices(id,project,thread,level,dedupe,at,answered,json) VALUES(?1,?2,?3,?4,?5,?6,0,?7)",
         [.Text(id.clone()), .Text(project.value.clone()), .Text(thread.value.clone()), .Text(level.name()), .Text(dedupe), .Integer(now), .Text(std.json.encode(notice))])?
+    if chief {
+        let _ = db.execute("INSERT INTO chief_notices(entry,at) VALUES(?1,?2)", [.Text(id.clone()), .Integer(now)])?
+        let _ = db.execute("INSERT INTO chief_audit(action,target,summary,reason,outcome,request,at) VALUES('notify_user',?1,'notify_user','(no reason given)',?2,?3,?4)",
+            [.Text(notice.title.clone()), .Text(level.name()), .Text(request.clone()), .Integer(now)])?
+        let _ = db.execute("DELETE FROM chief_audit WHERE at<?1", [.Integer(now - 7776000000)])?
+    }
     append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Notice { notice }))?
     db.commit()?
     .New(move id)
@@ -75,15 +87,16 @@ pub fn answer_notice(db: ftll.store.Db, key: str, answer: ftll.protocol.QueueAns
         db.commit()?
         return
     }
-    if db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief_notices'", [])? > 0 {
-        if db.integer("SELECT count(*) FROM chief_notices WHERE entry=?1", [.Text(id.clone())])? > 0 { fail unsupported() }
-    }
+    let chief = db.integer("SELECT count(*) FROM sqlite_master WHERE name='chief_notices'", [])? > 0 &&
+        db.integer("SELECT count(*) FROM chief_notices WHERE entry=?1", [.Text(id.clone())])? > 0
     notice.answer = .Some(words.clone())
     notice.answered_at = .Some(now)
     let summary = if answer is .Dismiss { "The user dismissed \"${notice.title}\"" } else { "The user answered \"${notice.title}\": $words" }
     let _ = db.execute("UPDATE queue_notices SET answered=1,json=?2 WHERE id=?1", [.Text(id.clone()), .Text(std.json.encode(notice))])?
-    let _ = db.execute("INSERT OR IGNORE INTO hub_inbox(project,kind,thread,machine,summary,detail,origin,at) VALUES(?1,'outbox_answered',?2,?3,?4,?5,?6,?7)",
-        [.Text(notice.project.value.clone()), .Text(notice.thread.value.clone()), .Text(notice.machine.value.clone()), .Text(summary), .Text("notice $id"), .Text(key.clone()), .Integer(now)])?
+    let inbox = if chief { "captain_inbox(captain" } else { "hub_inbox(project" }
+    let owner = if chief { "chief" } else { notice.project.value.clone() }
+    let _ = db.execute("INSERT OR IGNORE INTO $inbox,kind,thread,machine,summary,detail,origin,at) VALUES(?1,'outbox_answered',?2,?3,?4,?5,?6,?7)",
+        [.Text(owner), .Text(notice.thread.value.clone()), .Text(notice.machine.value.clone()), .Text(summary), .Text("notice $id"), .Text(key.clone()), .Integer(now)])?
     let _ = db.execute("INSERT INTO queue_answers(entry,title,answer,attempt,state,at,done_at) VALUES(?1,?2,?3,0,'done',?4,?4)",
         [.Text(key.clone()), .Text(notice.title.clone()), .Text(std.json.encode(choice)), .Integer(now)])?
     append_event(db, now, std.json.encode(ftll.protocol.QueueEvent.Answered { entry: key.clone(), answer: choice }))?
