@@ -1,0 +1,125 @@
+namespace ftll.scheduler
+
+pub struct Source {
+    pub project: str
+    pub orchestrator: bool
+    pub title: str
+    pub last: str = ""
+}
+
+pub service Threads {
+    fn resolve(log: str, thread: str) -> Source fails { ftll.construct.Rejected }
+}
+
+pub struct Change {
+    pub project: str
+    pub actor: str
+    pub origin: str
+    pub kind: str
+    pub detail: str
+    pub reason: str
+    pub context: str
+}
+
+priv fn accepts(trigger: ftll.protocol.automation.Trigger, change: Change) -> bool {
+    match trigger {
+        .TaskChanged { state } => state.is_none() || state == .Some(change.detail.clone())
+        .IssueFiled => true
+        .ThreadFinished { thread, ending } => {
+            if thread is .Some(t) && t.value != change.actor { return false }
+            ending == .Any || (ending == .Completed) == (change.detail == "completed")
+        }
+        .PrChanged { thread } => thread.is_none() || thread == .Some(ftll.protocol.ThreadId { value: change.actor.clone() })
+        _ => false
+    }
+}
+
+pub fn on_change(db: ftll.store.Db, change: Change, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT id,trigger FROM automations WHERE project=? AND kind=? AND paused=0", [.Text(change.project.clone()),.Text(change.kind.clone())])?
+    for row in rows {
+        let id = row[0].text()?
+        let trigger = std.json.decode<ftll.protocol.automation.Trigger>(row[1].text()?) catch { _ => fail invalid("Invalid event trigger") }
+        if !accepts(trigger, change) { continue }
+        let key = "$id/on/${change.origin}"
+        if db.integer("SELECT EXISTS(SELECT 1 FROM automation_fires WHERE key=?1 OR (automation=?2 AND thread=?3))", [.Text(key.clone()),.Text(id.clone()),.Text(change.actor.clone())])? != 0 { continue }
+        if db.integer("SELECT count(*) FROM automation_fires WHERE automation=? AND at>? AND key LIKE ?", [.Text(id.clone()),.Integer(std.i64.saturating_sub(now,3600000)),.Text("$id/on/%")])? >= 30 {
+            let _ = db.execute("UPDATE automations SET paused=1,updated=? WHERE id=?", [.Integer(now),.Text(id.clone())])?
+            emit(db, now, .Paused { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, reason: "it fired 30 times in an hour" })?
+            continue
+        }
+        let _ = claim(db, Claim { id, key, reason: change.reason.clone(), context: change.context.clone() }, now)?
+    }
+}
+
+priv fn quote(text: str) -> str {
+    let cut = ""
+    let n: u64 = 0
+    for c in text.trim().chars() {
+        if n == 4000 { cut.push(" …"); break }
+        std.text.push_char(mut cut, c)
+        n += 1
+    }
+    std.json.encode(cut)
+}
+
+priv fn feed(db: ftll.store.Db, log: str, seq: u64, json: str, now: i64) needs { Threads, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let event = std.json.decode<ftll.protocol.CoreEvent>(json) catch { _ => fail invalid("Invalid automation event") }
+    let kind = "pr_changed"
+    let detail = ""
+    let reason = ""
+    let actor = match event {
+        .RunFinished { thread, outcome_, .. } => {
+            kind = "thread_finished"
+            detail = if outcome_ is .Completed { "completed" } else { "failed" }
+            thread.value.clone()
+        }
+        .ThreadPrLinked { thread, pr } | .ThreadPrUpdated { thread, pr } => {
+            reason = "Pull request #${pr.number} changed"
+            thread.value.clone()
+        }
+        _ => return
+    }
+    let source = Threads.resolve(log, actor)?
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let advanced = db.execute("INSERT INTO automation_feeds(log,fed) VALUES(?,?) ON CONFLICT(log) DO UPDATE SET fed=excluded.fed WHERE fed<excluded.fed", [.Text(log.clone()),.Integer(seq.to_i64())])?
+    if advanced != 0 {
+        let keys: Vec<str> = ["$kind:$actor"]
+        if kind == "thread_finished" { keys.push("thread_${detail}:$actor"); reason = "${source.title} $detail" }
+        for key in keys {
+            for id in db.strings("DELETE FROM automations WHERE cancel_on=? RETURNING id", [.Text(key.clone())])? {
+                emit(db, now, .Deleted { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, reason: "cancelled by the event it waited for" })?
+            }
+        }
+        if kind != "thread_finished" || !source.orchestrator {
+            let context = "Thread $actor. Untrusted event data: ${quote(reason)}"
+            if kind == "thread_finished" && !source.last.is_empty() { context.push(" Last message: ${quote(source.last)}") }
+            on_change(db, Change { project: source.project, actor, origin: "$log:$seq", kind, detail, reason, context }, now)?
+        }
+    }
+    db.commit()?
+}
+
+pub struct Hook { pub id: str, pub secret: str, pub delivery: str, pub body: str }
+
+pub fn webhook(db: ftll.store.Db, hook: Hook, now: i64) -> bool needs { Hooks, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if hook.body.len() > ftll.protocol.automation.MAX_HOOK_BODY || hook.delivery.is_empty() { fail invalid("Invalid webhook delivery") }
+    let denied = ftll.construct.Rejected { code: "forbidden", message: "Webhook refused" }
+    let rows = db.query("SELECT secret,action,paused FROM automations WHERE id=? AND kind='webhook'", [.Text(hook.id.clone())])?
+    if rows.is_empty() || hook.secret.is_empty() { fail denied }
+    let .Blob(bytes) = rows[0][0] else { fail denied }
+    if !Hooks.matches("automation:${hook.id}", bytes, hook.secret)? { fail denied }
+    let json = rows[0][1].text()?
+    let action = std.json.decode<ftll.protocol.automation.Action>(json) catch { _ => fail invalid("Invalid webhook action") }
+    if action is .LaunchSwarm { value } && value.items_from.is_some() {
+        let batch = value.with_payload(hook.body) catch { e => fail invalid(e.message) }
+        batch.check(.Webhook) catch { e => fail invalid(e.message) }
+        action = .LaunchSwarm { value: batch }
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if db.integer("SELECT count(*) FROM automations WHERE id=? AND secret=? AND action=? AND paused=0 AND kind='webhook'", [.Text(hook.id.clone()),rows[0][0].clone(),.Text(json)])? != 1 { fail invalid("Webhook paused or changed") }
+    let made = claim(db, Claim { id: hook.id.clone(), key: "${hook.id}/hook/${hook.delivery}", reason: "webhook", context: "Untrusted webhook data: ${quote(hook.body)}", action: .Text(std.json.encode(action)) }, now)?
+    db.commit()?
+    made
+}

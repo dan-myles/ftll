@@ -1,0 +1,135 @@
+namespace ftll.scheduler
+
+priv fn emit(db: ftll.store.Db, now: i64, event: ftll.protocol.automation.Event) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let _ = db.execute("INSERT INTO events(at,thread,shell,json) VALUES(?,NULL,0,?)", [.Integer(now), .Text(std.json.encode(event))])?
+}
+
+priv fn nullable(n: Option<i64>) -> ftll.store.Value {
+    match n { .Some(value) => .Integer(value), .None => .Null }
+}
+
+priv struct Claim {
+    id: str
+    key: str
+    reason: str
+    context: str = ""
+    action: ftll.store.Value = .Null
+}
+
+priv fn claim(db: ftll.store.Db, fire: Claim, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let added = db.execute("INSERT OR IGNORE INTO automation_fires(key,automation,project,at,reason,context,action,state) SELECT ?,id,project,?,?,?,coalesce(?,action),'pending' FROM automations WHERE id=?",
+        [.Text(fire.key.clone()), .Integer(now), .Text(fire.reason.clone()), .Text(fire.context.clone()), fire.action.clone(), .Text(fire.id.clone())])?
+    if added == 0 { return false }
+    emit(db, now, .Fired { automation: ftll.protocol.automation.AutomationId { value: fire.id.clone() }, key: fire.key.clone(), reason: fire.reason.clone() })?
+    true
+}
+
+pub fn claim_due(db: ftll.store.Db, now: i64) -> u64 needs { ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let rows = db.query("SELECT id,trigger,next_at FROM automations WHERE paused=0 AND next_at<=? ORDER BY next_at,id LIMIT 128", [.Integer(now)])?
+    let count: u64 = 0
+    for row in rows {
+        let id = row[0].text()?
+        let json = row[1].text()?
+        let slot = row[2].integer()?
+        let trigger = std.json.decode<ftll.protocol.automation.Trigger>(json) catch { _ => fail invalid("Invalid stored trigger") }
+        let .Schedule { schedule } = trigger else { fail invalid("Missing schedule") }
+        let next = next_after(schedule, slot, now)?
+        let reason = if slot < std.i64.saturating_sub(now, 60000) { "missed while the construct was down, so it fired once now" } else { "on schedule" }
+        db.batch("BEGIN IMMEDIATE")?
+        errdefer db.rollback()
+        if db.execute("UPDATE automations SET next_at=? WHERE id=? AND trigger=? AND next_at=? AND paused=0",
+            [nullable(next), .Text(id.clone()), .Text(json), .Integer(slot)])? == 1 {
+            if claim(db, Claim { id: id.clone(), key: "$id/at/$slot", reason }, now)? { count += 1 }
+        }
+        db.commit()?
+    }
+    count
+}
+
+pub struct Delivery {
+    pub request: str
+    pub project: str
+    pub action: ftll.protocol.automation.Action
+    pub machine: Option<str>
+    pub thread: Option<str>
+    pub context: str
+}
+
+pub enum Result {
+    Created(str)
+    Done(str)
+    Failed(str)
+    Retry
+    Unknown
+}
+
+pub service Runtime {
+    fn path() -> str
+    fn local_zone() -> str
+    fn validate(project: str, draft: ftll.protocol.automation.Draft) fails { ftll.construct.Rejected }
+    fn place(project: str, template: ftll.protocol.automation.Template) -> Option<str> fails { ftll.construct.Rejected }
+    fn deliver(step: Delivery) -> Result fails { ftll.construct.Rejected }
+}
+
+priv fn optional(v: ftll.store.Value) -> Option<str> {
+    if v is .Text(s) { return .Some(s.clone()) }
+    .None
+}
+
+priv fn deliver_pending(db: ftll.store.Db, row: Vec<ftll.store.Value>, now: i64) needs { Runtime, ftll.store.Sqlite } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let key = row[0].text()?
+    let project = row[1].text()?
+    let action = std.json.decode<ftll.protocol.automation.Action>(row[2].text()?) catch { _ => fail invalid("Invalid stored action") }
+    let thread = optional(row[3])
+    let machine = optional(row[4])
+    let attempt = row[5].integer()?
+    let sent = row[6].integer()?
+    let result: Result = .Unknown
+    if sent == 0 && thread.is_none() && row[7].integer()? < std.i64.saturating_sub(now, 86400000) {
+        result = .Failed("The machine was unavailable for a day")
+    } else {
+        let request = "auto/$key/send/$attempt"
+        if action is .StartThread { template } {
+            if thread.is_none() {
+                request = "auto/$key/create"
+                if machine.is_none() {
+                    machine = Runtime.place(project, template)?
+                    if machine.is_none() { return }
+                }
+            } else { request = "auto/$key/brief/$attempt" }
+        }
+        let pinned: ftll.store.Value = match machine { .Some(m) => .Text(m.clone()), .None => .Null }
+        if db.execute("UPDATE automation_fires SET sent=1,machine=?1 WHERE key=?2 AND state='pending' AND attempt=?3 AND thread IS ?4 AND (machine IS NULL OR machine=?1)",
+            [pinned, .Text(key.clone()), .Integer(attempt), row[3].clone()])? != 1 { return }
+        result = Runtime.deliver(Delivery { request, project, action, machine, thread: thread.clone(), context: row[8].text()? })?
+    }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let args: Vec<ftll.store.Value> = [.Text(key.clone()), .Integer(attempt), row[3].clone()]
+    let ok = result is .Done(_)
+    match result {
+        .Unknown => ()
+        .Retry => {
+            let _ = db.execute("UPDATE automation_fires SET attempt=attempt+1,sent=0 WHERE key=?1 AND attempt=?2 AND thread IS ?3 AND state='pending'", args)?
+        }
+        .Created(id) => {
+            args.push(.Text(id.clone()))
+            let _ = db.execute("UPDATE automation_fires SET thread=?4,sent=0 WHERE key=?1 AND attempt=?2 AND thread IS ?3 AND state='pending'", args)?
+        }
+        .Done(message) | .Failed(message) => {
+            args.push(.Text(if ok { "done" } else { "failed" }))
+            args.push(.Text(message.clone()))
+            args.push(.Integer(now))
+            if db.execute("UPDATE automation_fires SET state=?4,message=?5,done_at=?6 WHERE key=?1 AND attempt=?2 AND thread IS ?3 AND state='pending'", args)? == 1 {
+                emit(db, now, .Settled { key, state: if ok { .Done } else { .Failed } })?
+            }
+        }
+    }
+    db.commit()?
+}
+
+pub fn tick(db: ftll.store.Db, now: i64) needs { Runtime, ftll.store.Sqlite, std.sys.Fs } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let _ = claim_due(db, now)?
+    let pending = db.query("SELECT key,project,action,thread,machine,attempt,sent,at,context FROM automation_fires WHERE state='pending' ORDER BY at,key", [])?
+    for row in pending { deliver_pending(db, row, now)? }
+}

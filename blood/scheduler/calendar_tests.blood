@@ -1,0 +1,35 @@
+namespace ftll.scheduler
+
+test "the missing hour shifts forward and a repeated hour has only one slot" {
+    provide { std.sys.Host } {
+        let spring: ftll.protocol.automation.Schedule = .FixedTime { time: "02:30", timezone: "America/Chicago" }
+        let fall: ftll.protocol.automation.Schedule = .FixedTime { time: "01:30", timezone: "America/Chicago" }
+        let gap = std.time.parse_rfc3339("2026-03-08T08:30:00Z")?.ns / 1000000
+        let fold = std.time.parse_rfc3339("2026-11-01T06:30:00Z")?.ns / 1000000
+        assert next_after(spring, 0, gap - 1)? == .Some(gap)
+        assert next_after(fall, 0, fold - 1)? == .Some(fold)
+        assert next_after(fall, 0, fold)? == .Some(fold + 25 * 3600000)
+        assert preview(spring, gap - 1, "UTC")?.next[0] == "Sun 8 Mar, 03:30 CDT"
+    }
+}
+
+test "a crash cannot separate the fire from advancing its clock" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        let db = ftll.construct.open(":memory:", subjects)?
+        defer ftll.store.close(move db)
+        db.batch(r#"INSERT INTO automations(id,project,name,kind,trigger,action,next_at,created,updated)
+            VALUES('job','p','n','schedule','{"kind":"schedule","schedule":{"kind":"interval","every_ms":60000}}','{"kind":"wake_swarm"}',60001,1,1);
+            CREATE TRIGGER interrupt BEFORE INSERT ON automation_fires BEGIN SELECT RAISE(ABORT,'interrupted'); END;"#)?
+        let interrupted: Option<u64> = try claim_due(db, 604800002)
+        assert interrupted.is_none()
+        assert db.integer("SELECT next_at FROM automations", [])? == 60001
+        db.batch("DROP TRIGGER interrupt")?
+        assert claim_due(db, 604800002)? == 1
+        assert claim_due(db, 604800002)? == 0
+        assert claim_due(db, 60001)? == 0
+        assert db.integer("SELECT next_at FROM automations", [])? == 604860001
+        assert db.strings("SELECT key FROM automation_fires", [])? == ["job/at/60001"]
+    }
+}

@@ -1,0 +1,147 @@
+namespace ftll.scheduler
+
+pub struct WebhookSecret { pub clear: str, pub sealed: Vec<u8> }
+
+pub service Hooks {
+    fn create(name: str) -> WebhookSecret fails { ftll.construct.Rejected }
+    fn open(name: str, sealed: [u8]) -> str fails { ftll.construct.Rejected }
+    fn matches(name: str, sealed: [u8], given: str) -> bool fails { ftll.construct.Rejected }
+}
+
+pub fn id_for(request: str) -> str needs { ftll.link.OpenSsl } fails { ftll.construct.Rejected } {
+    let digest = ftll.link.sha256(std.bytes.of_str(request)) catch { _ => fail invalid("Cannot identify request") }
+    "a-${ftll.blobs.hex(digest[0..8])}"
+}
+
+priv fn kind(trigger: ftll.protocol.automation.Trigger) -> str {
+    match trigger {
+        .Schedule { .. } => "schedule"
+        .ThreadFinished { .. } => "thread_finished"
+        .PrChanged { .. } => "pr_changed"
+        .Webhook => "webhook"
+        .TaskChanged { .. } => "task_changed"
+        .IssueFiled => "issue_filed"
+    }
+}
+
+priv fn created(id: str, secret: Option<str>) -> str {
+    std.json.encode(ftll.protocol.automation.Reply.Created { automation: ftll.protocol.automation.AutomationId { value: id.clone() }, secret: secret.clone() })
+}
+
+priv fn accepted() -> str { std.json.encode(ftll.protocol.CoreReply.Accepted) }
+
+priv fn save(db: ftll.store.Db, id: str, project: str, draft: ftll.protocol.automation.Draft, new: bool, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Fs, Runtime, Hooks } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let held = db.query("SELECT trigger,secret,next_at FROM automations WHERE id=?", [.Text(id.clone())])?
+    if new && !held.is_empty() {
+        if held[0][1] is .Blob(bytes) { return created(id, .Some(Hooks.open("automation:$id", bytes)?)) }
+        return created(id, .None)
+    }
+    if new && db.integer("SELECT count(*) FROM automations WHERE project=?", [.Text(project.clone())])? >= 200 { fail invalid("A project holds at most 200 automations") }
+    draft.check() catch { e => fail invalid(e.message) }
+    Runtime.validate(project, draft)?
+    let trigger = std.json.encode(draft.trigger)
+    let next: ftll.store.Value = .Null
+    if draft.trigger is .Schedule { schedule } {
+        next = if !new && held[0][0].text()? == trigger { held[0][2].clone() } else { nullable(next_after(schedule, now, now)?) }
+    }
+    let secret: Option<str> = .None
+    let sealed: ftll.store.Value = .Null
+    if draft.trigger is .Webhook {
+        if !new && held[0][1] is .Blob(_) { sealed = held[0][1].clone() }
+        else {
+            let pair = Hooks.create("automation:$id")?
+            sealed = .Blob(pair.sealed)
+            secret = .Some(pair.clear)
+        }
+    }
+    let name = draft.name.trim()
+    let automation = ftll.protocol.automation.AutomationId { value: id.clone() }
+    let _ = db.execute("INSERT INTO automations(id,project,name,kind,trigger,action,next_at,secret,created,updated) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?9) ON CONFLICT(id) DO UPDATE SET name=?3,kind=?4,trigger=?5,action=?6,next_at=?7,secret=?8,updated=?9",
+        [.Text(id.clone()),.Text(project.clone()),.Text(name.clone()),.Text(kind(draft.trigger)),.Text(trigger),.Text(std.json.encode(draft.action)),next,sealed,.Integer(now)])?
+    if new { emit(db, now, .Created { automation, project: ftll.protocol.ProjectId { value: project.clone() }, name })? }
+    else { emit(db, now, .Updated { automation })? }
+    if new || secret.is_some() { created(id, secret) } else { accepted() }
+}
+
+priv fn apply(db: ftll.store.Db, request: str, cmd: ftll.protocol.automation.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Fs, ftll.link.OpenSsl, Runtime, Hooks } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let automation = match cmd {
+        .Create { project, draft } => return save(db, id_for(request)?, project.value, draft, true, now)?
+        .Preview { schedule } => return std.json.encode(ftll.protocol.automation.Reply.Preview { preview: preview(schedule, now, Runtime.local_zone())? })
+        .Update { automation: a, .. } | .Pause { automation: a } | .Resume { automation: a } | .Delete { automation: a } | .Run { automation: a } | .RotateSecret { automation: a } => a.clone()
+    }
+    let id = automation.value.clone()
+    let held = db.query("SELECT project,paused,trigger,next_at,kind FROM automations WHERE id=?", [.Text(id.clone())])?
+    if held.is_empty() {
+        if cmd is .Delete { .. } { return accepted() }
+        fail ftll.construct.Rejected { code: "not_found", message: "No automation $id" }
+    }
+    let paused = held[0][1].integer()? == 1
+    match cmd {
+        .Update { draft, .. } => return save(db, id, held[0][0].text()?, draft, false, now)?
+        .Pause { .. } if !paused => {
+            let _ = db.execute("UPDATE automations SET paused=1,updated=? WHERE id=?", [.Integer(now),.Text(id)])?
+            emit(db, now, .Paused { automation })?
+        }
+        .Resume { .. } if paused => {
+            let next = held[0][3].clone()
+            if held[0][3] is .Integer(slot) && slot <= now {
+                let trigger = std.json.decode<ftll.protocol.automation.Trigger>(held[0][2].text()?) catch { _ => fail invalid("Invalid trigger") }
+                if trigger is .Schedule { schedule } { next = nullable(next_after(schedule, slot, now)?) }
+            }
+            let _ = db.execute("UPDATE automations SET paused=0,next_at=?,updated=? WHERE id=?", [next,.Integer(now),.Text(id)])?
+            emit(db, now, .Resumed { automation })?
+        }
+        .Delete { .. } => {
+            let _ = db.execute("DELETE FROM automations WHERE id=?", [.Text(id)])?
+            emit(db, now, .Deleted { automation })?
+        }
+        .Run { .. } => { let _ = claim(db, Claim { id: id.clone(), key: "$id/run/$request", reason: "run by hand" }, now)? }
+        .RotateSecret { .. } => {
+            if held[0][4].text()? != "webhook" { fail invalid("Only a webhook has a secret") }
+            let pair = Hooks.create("automation:$id")?
+            let _ = db.execute("UPDATE automations SET secret=?,updated=? WHERE id=?", [.Blob(pair.sealed),.Integer(now),.Text(id.clone())])?
+            return created(id, .Some(pair.clear))
+        }
+        _ => ()
+    }
+    accepted()
+}
+
+pub fn command(db: ftll.store.Db, request: str, cmd: ftll.protocol.automation.Command, now: i64) -> str needs { ftll.store.Sqlite, std.sys.Fs, ftll.link.OpenSsl, Runtime, Hooks } fails { ftll.store.Error, ftll.construct.Rejected } {
+    if cmd is .Preview { .. } { return apply(db, request, cmd, now)? }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let key = "automation/$request"
+    let prior = db.optional("SELECT reply FROM receipts WHERE request=?", [.Text(key.clone())])?
+    if prior is .Some(reply) {
+        db.commit()?
+        return reply.clone()
+    }
+    let reply = apply(db, request, cmd, now)?
+    if reply == accepted() { db.save_receipt(key, reply)? }
+    db.commit()?
+    reply
+}
+
+priv fn process(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, ftll.link.OpenSsl, Runtime, Hooks, Threads } fails { ftll.store.Error, ftll.construct.Rejected } {
+    let db = ftll.store.connect(Runtime.path(), false)?
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000)?
+    let now = std.time.wall_ns() / 1000000
+    match work {
+        .Command { request, json, .. } => {
+            let cmd = std.json.decode<ftll.protocol.automation.Command>(json) catch { _ => fail invalid("Invalid automation command") }
+            command(db, request, cmd, now)?
+        }
+        .Event { log, seq, json } => { feed(db, log, seq, json, now)?; "" }
+        .Job { name } if name == "automations" => { tick(db, now)?; "" }
+        _ => fail invalid("Unknown automation work")
+    }
+}
+
+pub fn handle(work: ftll.construct.Work) -> str needs { ftll.store.Sqlite, std.sys.Fs, std.sys.Clock, ftll.link.OpenSsl, Runtime, Hooks, Threads } fails { ftll.construct.Rejected } {
+    process(work) catch {
+        ftll.store.Error.Sql(_) | ftll.store.Error.Invalid | ftll.store.Error.Newer | ftll.store.Error.WrongLog => fail ftll.construct.Rejected { code: "internal", message: "Automation storage failed" }
+        _ => ?
+    }
+}

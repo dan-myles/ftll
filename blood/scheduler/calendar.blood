@@ -1,0 +1,133 @@
+namespace ftll.scheduler
+
+priv fn invalid(message: str) -> ftll.construct.Rejected {
+    ftll.construct.Rejected { code: "bad_request", message: message.clone() }
+}
+
+priv fn zone(name: str) -> time.TimeZone needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    if name.trim() == "UTC" { return time.TimeZone.utc() }
+    time.load_system(name.trim()) catch { _ => fail invalid("Unknown time zone $name") }
+}
+
+priv fn offset(tz: time.TimeZone, wall: i64) -> i64 {
+    match tz.resolve_local(wall) {
+        .Unique(info) => info.offset_secs.to_i64()
+        .Ambiguous { earlier, .. } => earlier.offset_secs.to_i64()
+        .Gap { before, .. } => before.offset_secs.to_i64()
+    }
+}
+
+priv fn seconds(clock: str) -> i64 fails { ftll.construct.Rejected } {
+    let .Some(t) = ftll.protocol.automation.parse_time(clock) else { fail invalid("Invalid time") }
+    t.first.to_i64() * 3600 + t.second.to_i64() * 60 + t.third.to_i64()
+}
+
+priv fn local_day(tz: time.TimeZone, ms: i64) -> i64 {
+    let s = ms / 1000 - (if ms % 1000 < 0 { 1 } else { 0 })
+    let local = s + tz.offset_at(s).offset_secs.to_i64()
+    local / 86400 - (if local % 86400 < 0 { 1 } else { 0 })
+}
+
+pub fn next_after(schedule: ftll.protocol.automation.Schedule, anchor: i64, after: i64) -> Option<i64> needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    schedule.check() catch { e => fail invalid(e.message) }
+    match schedule {
+        .Interval { every_ms } => {
+            if anchor > after { return .Some(anchor) }
+            let beat = every_ms.to_i64()
+            let phase = ((after % beat - anchor % beat) + beat) % beat
+            let delta = beat - phase
+            if after > 9223372036854775807 - delta { return .None }
+            .Some(after + delta)
+        }
+        .Once { date, time: clock, timezone } => {
+            let tz = zone(timezone)?
+            let d = std.time.parse_date(date.trim()) catch { _ => fail invalid("Invalid calendar date") }
+            let wall = std.time.days_from_civil(d) * 86400 + seconds(clock)?
+            let ms = (wall - offset(tz, wall)) * 1000
+            if ms > after { .Some(ms) } else { .None }
+        }
+        .FixedTime { time: clock, weekdays, timezone } => {
+            let tz = zone(timezone)?
+            let start = local_day(tz, after)
+            let t = seconds(clock)?
+            for i in 0..9 {
+                let day = start + i.to_i64()
+                let weekday = ((day % 7 + 10) % 7).to_u64()
+                if !weekdays.is_empty() && !weekdays.contains(ftll.protocol.automation.Weekday.all()[weekday]) { continue }
+                let wall = day * 86400 + t
+                let instant = wall - offset(tz, wall)
+                if instant > 9223372036854775 { return .None }
+                if instant >= -9223372036854775 && instant * 1000 > after { return .Some(instant * 1000) }
+            }
+            .None
+        }
+    }
+}
+
+priv fn days(set: Vec<ftll.protocol.automation.Weekday>) -> str {
+    let names: Vec<str> = []
+    for d in ftll.protocol.automation.Weekday.all() { if set.contains(d) { names.push(d.short()) } }
+    if names.is_empty() || names.len() == 7 { return "Every day" }
+    if names == ["Mon","Tue","Wed","Thu","Fri"] { return "Every weekday" }
+    if names == ["Sat","Sun"] { return "Every weekend day" }
+    if names.len() == 1 {
+        let long = ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]
+        return "Every ${long[set[0].index()]}"
+    }
+    let last = names.pop() ?? ""
+    "${std.text.join(names, ", ")} and $last"
+}
+
+priv fn every(n: u64, unit: str) -> str {
+    if n == 1 { "Every $unit" } else { "Every $n ${unit}s" }
+}
+
+priv fn hhmm(clock: str) -> str {
+    let text = clock.trim()
+    if text.len() == 8 && text.ends_with(":00") { return text[0..5].clone() }
+    text
+}
+
+priv fn label(day: std.time.Date) -> str {
+    "${std.time.weekday_short(std.time.weekday(day))} ${day.day.to_u64()} ${std.time.month_short(day.month)}"
+}
+
+pub fn words(schedule: ftll.protocol.automation.Schedule) -> str {
+    match schedule {
+        .Interval { every_ms: n } => {
+            if n % 86400000 == 0 { return every(n / 86400000, "day") }
+            if n % 3600000 == 0 { return every(n / 3600000, "hour") }
+            if n % 60000 == 0 { return every(n / 60000, "minute") }
+            every(n / 1000 + (if n % 1000 == 0 { 0 } else { 1 }), "second")
+        }
+        .Once { date, time: clock, timezone } => {
+            let day = date.clone()
+            if (try std.time.parse_date(date.trim())) is .Ok(d) { day = "${label(d)} ${d.year}" }
+            "Once, $day at ${hhmm(clock)}, $timezone"
+        }
+        .FixedTime { weekdays, time: clock, timezone } => "${days(weekdays)} at ${hhmm(clock)}, $timezone"
+    }
+}
+
+pub fn when(schedule: ftll.protocol.automation.Schedule, ms: i64, local: str) -> str needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let tz = match schedule {
+        .Interval { .. } => zone(local)?
+        .Once { timezone, .. } | .FixedTime { timezone, .. } => zone(timezone)?
+    }
+    let info = tz.offset_at(ms / 1000)
+    let day = std.time.civil_from_days(local_day(tz, ms))
+    let rest = ((ms % 86400000 + info.offset_secs.to_i64() * 1000) % 86400000 + 86400000) % 86400000
+    let dt = std.time.utc(std.time.Timestamp { ns: rest * 1000000 })
+    "${label(day)}, ${std.time.format_civil(dt, "%H:%M")} ${info.abbrev}"
+}
+
+pub fn preview(schedule: ftll.protocol.automation.Schedule, now: i64, local: str) -> ftll.protocol.automation.Preview needs { std.sys.Fs } fails { ftll.construct.Rejected } {
+    let result: Vec<str> = []
+    let after = now
+    while result.len() < 3 {
+        let .Some(ms) = next_after(schedule, now, after)? else { break }
+        result.push(when(schedule, ms, local)?)
+        after = ms
+    }
+    ftll.protocol.automation.Preview { words: words(schedule), next: move result }
+}
