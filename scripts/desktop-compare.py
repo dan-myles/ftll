@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render the reference inventory with the Blood desktop and rank both themes."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import os
 from pathlib import Path
@@ -15,19 +16,21 @@ LIMIT = 10
 # Match whole stems, most specific first. Motion names follow the surface being driven.
 AREAS = {
     "D1 design": "hill",
-    "U6 files and approvals": "approval files inbox question requests secret review-comments queue-changes references fleet-issues-decision code-approval",
-    "U3 Git": "git github pulls state-pulls code-changes code-pr",
-    "U7 machines": "machines fleet boat move-dialog move-failed move-moved move-moving state-machines state-no-machines baku builds ssh issues state-issues",
-    "U1 settings": "ob conn client-upgrade settings keybindings offline es-settings accounts backup diagnostics first-run onboarding local-setup pairing-retry setup-usage tour updates upgrade usage connection state-accounts state-provider state-settings state-sign-in-required state-unauthorized",
-    "U5 Construct": "canvas commander construct swarms swarm named batch autopilot compare drive-history",
-    "U2 hub": "home connected-home hub empty board dream dreaming automation automations memory-compare artifacts-retry recent",
-    "U4 sidebar": "sidebar projects project-identity project-details project-edit group-dialog groups snooze rename-thread archive-thread restore-thread restore-confirm thread-copy-menu new-project publish published clone import move-project relocate working search-hits search-message search-pull state-searching state-no-matches",
+    "U6 files and approvals": "approval files inbox question requests secret review-comments queue-changes references fleet-issues-decision code-approval es-approval clone-dialog clone-github restore-confirm scripts script-running repo-folder repo-preparing",
+    "U3 Git": "git github pulls state-pulls code-changes code-pr workspace",
+    "U7 machines": "machines fleet boat move-dialog move-failed move-moved move-moving state-machines state-no-machines baku builds ssh issues state-issues state-commander-only move",
+    "U1 settings": "ob conn client-upgrade settings keybindings offline es-settings accounts backup diagnostics first-run onboarding local-setup pairing-retry setup-usage tour updates upgrade usage connection state-accounts state-provider state-settings state-sign-in-required state-unauthorized worker-tools state-connecting state-unavailable state-disconnected state-error-details",
+    "U5 Construct": "canvas commander construct swarms swarm named batch autopilot compare drive-history visual",
+    "U2 hub": "home connected-home hub empty board dream dreaming automation automations memory-compare artifacts-retry recent studio",
+    "U4 sidebar": "sidebar projects project-identity project-details project-edit group-dialog groups snooze rename-thread archive-thread restore-thread restore-confirm thread-copy-menu new-project publish published clone import move-project relocate working search-hits search-message search-pull state-searching state-no-matches state-no-threads repo-menu search",
     "U6 queue": "state-inbox state-files",
 }
 
 
 def owner(name):
     stem = name.removeprefix("motion-")
+    if stem in ("move-project", "search-palette"):
+        return "U4 sidebar" if stem == "move-project" else "U0 shell"
     for area, prefixes in AREAS.items():
         for prefix in prefixes.split():
             if stem == prefix or stem.startswith(prefix + "-"):
@@ -49,9 +52,11 @@ def render(binary, name, theme, dest):
         args = [binary, "--scene", name, "--snap", dest, "--" + theme]
         try:
             proc = subprocess.run(args, env=env, cwd=ROOT, timeout=60,
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         except subprocess.TimeoutExpired:
             return "timeout"
+        if proc.returncode == 2 and b"Unknown desktop scene" in proc.stderr:
+            return "missing"
         if proc.returncode:
             return f"exit {proc.returncode}"
         return "ok" if dest.is_file() else "no PNG"
@@ -75,7 +80,7 @@ def inventory(folder, theme):
     return {p.name[:-len(suffix)] for p in folder.glob("*" + suffix)}
 
 
-def report(ref, output, binary, revision):
+def report(ref, output, binary, revision, workers):
     dark, light = [inventory(ref, t) for t in THEMES]
     if not dark or dark != light:
         raise SystemExit("Expected matching nonempty dark and light reference inventories")
@@ -91,9 +96,10 @@ def report(ref, output, binary, revision):
         else:
             fingerprints[digest] = name
         values, status = [], []
-        for theme, file in zip(THEMES, files):
+        jobs = [workers.submit(render, binary, name, t, output / f) for t, f in zip(THEMES, files)]
+        for job, file in zip(jobs, files):
             path = output / file
-            result = render(binary, name, theme, path)
+            result = job.result()
             score = None
             if result == "ok":
                 try:
@@ -123,15 +129,15 @@ def report(ref, output, binary, revision):
              "Run `python3 scripts/desktop-compare.py REF_DIRECTORY` with Pillow and Blood installed.",
              "Each scene runs in a fresh temporary home per theme. The reference name supplies the scene.",
              "A drawn scene produced two readable pictures. Close requires matching dimensions and",
-             f"both block errors at most {LIMIT} before rounding. It is a screening threshold, not a visual sign-off.",
+             f"both block errors at most {LIMIT} before rounding. Check content and layout separately.",
              "Errors are mean absolute RGB differences from 0 to 255, per pixel and after averaging",
              "8 × 8 blocks. Resized references are scored at Blood dimensions and excluded from close.",
              "The largest mean block errors come first. A failed pair shows dark / light status.",
-             "Exit 2 can mean an unknown name or a setup failure. A dash means no measurement.",
+             "Missing means the app rejected the name. Exit 2 alone is ambiguous. A dash means no measurement.",
              "Equal signs mark byte-identical reference pairs. Keep these names for distinct actions.",
              "Motion samples compare one instant only. Hill design studies exercise alternative layouts",
              "and materials. They count in the inventory but do not each require a shipping screen.",
-             "U2 and U4 identify the original owners. D1 now maintains these scenes.", "",
+             "The area names identify the team responsible for each surface. D1 also covers U2 and U4 comparisons.", "",
              "| Scene | Area | Reference | Result | Dark pixels | Dark blocks | Light pixels | Light blocks |",
              "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |"]
     lines.extend(row for _, _, row in sorted(rows))
@@ -154,7 +160,8 @@ def main():
         binary = Path(tmp) / "desktop"
         subprocess.run(["blood", "build", "--dev", "ftll.desktop.main", "-o", binary],
                        check=True, cwd=ROOT, env=dict(os.environ, BLOOD_JOBS="3"))
-        report(args.references.resolve(), output, binary, revision)
+        with ThreadPoolExecutor(max_workers=len(THEMES)) as workers:
+            report(args.references.resolve(), output, binary, revision, workers)
 
 
 if __name__ == "__main__":
