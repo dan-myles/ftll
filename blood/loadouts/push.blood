@@ -69,15 +69,15 @@ pub fn deliver(db: ftll.store.Db, dir: str, live: ftll.construct.Live, machine: 
         }
         let bytes = payload(db,dir,machine,planned,force)?
         errdefer bytes.zeroize()
+        // A connection can drop after applying a bundle. The old receipt
+        // cannot be trusted again until the machine confirms its current hash.
+        let _ = db.execute("INSERT INTO config_machines(machine,error,error_hash,error_at) VALUES(?1,'Loadout delivery unconfirmed',?2,?3)
+            ON CONFLICT(machine) DO UPDATE SET error=excluded.error,error_hash=?2,error_at=?3",
+            [.Text(machine.value.clone()),.Text(hash.clone()),.Integer(std.sys.Clock.wall().ns/1000000)])?
         db.commit()?
         (move hash,planned.bundle.rev,move bytes)
     }
-    let raw = live.request(machine.value,move bytes,120000) catch { _ => {
-        let _ = db.execute("INSERT INTO config_machines(machine,error,error_hash,error_at) VALUES(?1,'Loadout delivery failed',?2,?3)
-            ON CONFLICT(machine) DO UPDATE SET error=excluded.error,error_hash=?2,error_at=?3",
-            [.Text(machine.value.clone()),.Text(hash.clone()),.Integer(std.sys.Clock.wall().ns/1000000)])?
-        fail failed()
-    } }
+    let raw = live.request(machine.value,move bytes,120000) catch { _ => fail failed() }
     defer raw.zeroize()
     let reply = std.json.decode_bytes<ftll.protocol.config.Reply>(raw) catch { _ => fail failed() }
     let .Applied { rev: received,hash: digest,took, .. } = reply else { fail failed() }

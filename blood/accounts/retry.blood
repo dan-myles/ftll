@@ -1,0 +1,48 @@
+namespace ftll.accounts
+
+@derive(Copy)
+priv struct Retry { next: u64, delay: u64 }
+
+// Never hold login material for a retry. Build the next snapshot from the
+// current rows and scope after the broker confirms the machine is online.
+priv fn update_machine(state: view std.sync.Shared<std.sync.Mutex<Session>>, db: ftll.store.Db, dir: str,
+    live: ftll.construct.Live, machine: str, first: bool) needs { Host } fails { ftll.construct.Rejected } {
+    let result = try deliver(db,dir,live,machine,first)
+    let now = std.sys.Clock.now()
+    std.sync.Shared.with_mutex(state) { mut session =>
+        let previous = session.retry.remove(machine)
+        if result.is_err() {
+            let delay: u64 = if previous is .Some(old) { std.num.min(old.delay*2,60000000000) } else { 2000000000 }
+            session.retry.insert(machine.clone(),Retry { next: now+delay,delay })
+        }
+    }
+    result?
+}
+
+priv fn retry_delivery(state: view std.sync.Shared<std.sync.Mutex<Session>>, dir: str, live: ftll.construct.Live)
+    needs { Host } fails { ftll.construct.Rejected } {
+    let now = std.sys.Clock.now()
+    let due = std.sync.Shared.with_mutex(state) { mut session =>
+        let machines: Vec<str> = []
+        for name in session.retry.keys_view() {
+            if session.retry.get_view(name) is .Some(item) && item.next <= now { machines.push(name.clone()) }
+        }
+        move machines
+    }
+    if due.is_empty() { return }
+    let online = live.online()?
+    let db = ftll.store.connect("$dir/commander.sqlite",false) catch { _ => fail refused() }
+    defer ftll.store.close(move db)
+    let incomplete = false
+    for machine in due {
+        if online.contains(machine) {
+            if (try update_machine(state,db,dir,live,machine,true)).is_err() { incomplete = true }
+        } else {
+            // Reconnection sends a fresh snapshot even with no accounts.
+            std.sync.Shared.with_mutex(state) { mut session =>
+                if session.retry.lookup(machine) is .Some(item) && item.next <= now { let _ = session.retry.remove(machine) }
+            }
+        }
+    }
+    if incomplete { fail unavailable() }
+}

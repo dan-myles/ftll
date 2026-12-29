@@ -12,6 +12,7 @@ priv struct Attempt {
 
 pub struct Session {
     priv pending: Vec<Attempt>
+    priv retry: Map<str,Retry> = Map.new()
 }
 
 pub fn session() -> std.sync.Shared<std.sync.Mutex<Session>> { std.sync.Shared.new_mutex(Session { pending: [] }) }
