@@ -14,7 +14,7 @@ pub struct ToolForm {
 pub enum ToolEdit { Machine(ftll.protocol.MachineId), Edit, Add, Cancel, Name(str), Target(str), Manage(str), Save, Remove }
 
 priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
-    p.error = ""
+    p.error = .None
     match move action {
         .Machine(id) => {
             if p.services.form.machines.contains(id) { p.services.form.machines.retain { m => m != id } }
@@ -54,7 +54,7 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
                 let entry = for item in p.services.servers {
                     if item.server.name == server.name && item.revision == revision { break item.clone() }
                 } else {
-                    p.error = "This server changed. Open it again."
+                    p.error = .Local("This server changed. Open it again.")
                     return
                 }
                 expect = .At { revision }
@@ -66,14 +66,14 @@ priv fn tool_edit(mut p: Preferences, move action: ToolEdit) needs { Client } {
                         command: if target == std.text.join(command, " ") { command.clone() } else { std.text.split_whitespace(target) },
                         cwd: cwd.clone(), env: env.clone()
                     }
-                    _ => { p.error = "Create a new server to change transport."; return }
+                    _ => { p.error = .Local("Create a new server to change transport."); return }
                 }
             }
-            server.validate() catch { ftll.protocol.config.Invalid { message } => { p.error = move message; return } }
+            server.validate() catch { ftll.protocol.config.Invalid { message } => { p.error = .Local(move message); return } }
             let selected = p.services.form.machines.clone()
             let name = server.name.clone()
             if p.remote.live {
-                if p.remote.server_pending { p.error = "Wait for the current server change."; return }
+                if p.remote.server_pending { p.error = .Local("Wait for the current server change."); return }
                 p.remote.server_pending = true
                 p.remote.queue(.Config(.McpPut { server, expect }), .SaveServer(name, selected))
                 return

@@ -34,7 +34,7 @@ priv fn load_preferences(mut desk: Desktop, text: Option<str>) {
     let value = std.json.Value.parse(text ?? "{}") ?? .Null
     desk.remembered.valid = value.is_object()
     if !desk.remembered.valid {
-        for i in 0..desk.pages.len() { desk.pages[i].state.preferences.error = "Could not read preferences on this Mac." }
+        for i in 0..desk.pages.len() { desk.pages[i].state.preferences.error = .Local("Could not read preferences on this Mac.") }
         return
     }
     desk.remembered.root = move value
@@ -87,7 +87,7 @@ priv fn window_written(mut desk: Desktop, saved: bool) {
             ftll.ui.restore_window(mut desk.pages[i].state,desk.window.root)
             ftll.ui.load_studio_prefs(mut desk.pages[i].state,desk.window.root)
         } else {
-            desk.pages[i].state.preferences.error = "Could not save window preferences on this Mac."
+            desk.pages[i].state.preferences.error = .Local("Could not save window preferences on this Mac.")
             if desk.window.appearance == .Some(id) { ftll.ui.appearance_prefs_failed(mut desk.pages[i].state) }
         }
         if desk.window.studio == .Some(id) { ftll.ui.studio_prefs_result(mut desk.pages[i].state,saved) }
@@ -134,7 +134,7 @@ priv fn window_turn(mut desk: Desktop, saves: std.sync.Channel<ftll.client.Save>
             desk.pages[j].state.shortcuts.recording = ""
             if desk.pages[j].state.shortcuts.pending.is_some() {
                 desk.pages[j].state.shortcuts.pending = .None
-                desk.pages[j].state.preferences.error = "Another window is saving shortcuts. Try your change again."
+                desk.pages[j].state.preferences.error = .Local("Another window is saving shortcuts. Try your change again.")
             }
         }
         if saves.try_send(ftll.client.Save { file: .Keybindings, contents: move text, ticket: .Some(3) }).is_err() {
@@ -170,6 +170,6 @@ priv fn shortcuts_written(mut desk: Desktop, saved: bool) {
     for i in 0..desk.pages.len() {
         desk.pages[i].state.shortcuts.saving = false
         if saved { desk.pages[i].state.keymap = ftll.ui.keymap(text) }
-        else { desk.pages[i].state.preferences.error = "Could not save keybindings.json. Your previous shortcuts are still active." }
+        else { desk.pages[i].state.preferences.error = .Local("Could not save keybindings.json. Your previous shortcuts are still active.") }
     }
 }

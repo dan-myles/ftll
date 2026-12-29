@@ -117,7 +117,7 @@ pub fn connection_ready(mut p: Preferences, move name: str, route: ftll.protocol
 }
 
 priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut cmds: ui.Cmds<Msg>) needs { Client } {
-    p.error = ""
+    p.error = .None
     match move action {
         .DismissHost => { if p.connection.phase is .Upgrade { host: true, .. } { p.connection.visible = false } }
         .Card => {
@@ -146,7 +146,7 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         }
         .Confirm => {
             if p.local || !p.connection.card || !p.connection.confirming || p.connection.busy || p.construct.is_empty() { return }
-            if !p.host.active { p.error = "Disconnect requires a live connection."; return }
+            if !p.host.active { p.error = .Local("Disconnect requires a live connection."); return }
             p.connection.busy = true
             p.connection.forgetting = true
             p.host.ask(.ForgetConstruct(p.construct.clone()), .ForgetConstruct(p.construct.clone(), p.connection.generation))
@@ -173,8 +173,8 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         }
         .Retry => {
             if p.host.active { p.host.ask(.Reconnect, .Reconnect); return }
-            let reply = Client.preferences(.Reconnect, p) catch { Unavailable { reason } => { p.error = move reason; return } }
-            let .Connected(name) = reply else { p.error = "Could not reconnect."; return }
+            let reply = Client.preferences(.Reconnect, p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
+            let .Connected(name) = reply else { p.error = .Local("Could not reconnect."); return }
             let route = p.connection.route
             let rtt = p.connection.round_trip
             connection_ready(mut p, move name, route, rtt, mut cmds)
@@ -189,9 +189,9 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
         }
         .Upgrade => {
             let .Upgrade { version, host: false, installing: false } = p.connection.phase else { return }
-            let reply = Client.preferences(.Upgrade(version.clone()), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let reply = Client.preferences(.Upgrade(version.clone()), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
             if reply is .Completed { p.connection.phase = .Upgrade { version: version.clone(), host: false, installing: true } }
-            else { p.error = "The update was not confirmed." }
+            else { p.error = .Local("The update was not confirmed.") }
         }
         .SendLater => {
             let .Some(unsent) = p.connection.unsent else { return }
@@ -206,11 +206,11 @@ priv fn connection_update(mut p: Preferences, move action: ConnectionAction, mut
                 p.connection.receipt = ""
                 return
             }
-            let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
             if reply is .Queued(id) && id == unsent.request {
                 p.connection.receipt = "1 message queued for ${unsent.machine}."
                 p.connection.unsent = .None
-            } else { p.error = "The message was not confirmed." }
+            } else { p.error = .Local("The message was not confirmed.") }
         }
     }
 }
@@ -249,7 +249,7 @@ priv fn connection_banner(app: App, mut v: ui.View<Msg>) {
             _ => ()
         }
     }
-    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "connection-error", p.error, t.failure) }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "connection-error", p.error.text(t), t.failure) }
 }
 
 priv fn offline_message(app: App, mut v: ui.View<Msg>) {
@@ -313,7 +313,7 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
                                 ftll.design.button(mut v, t, "updates", t.word("Updates"), link_msg(.Settings(.Updates)))
                             }
                         }
-                        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
                         if c.confirming {
                             ftll.design.paragraph(mut v, t, "forget", if t.language == .Spanish { "¿Olvidar la conexión con ${p.construct} en este Mac?" } else { "Forget the connection to ${p.construct} on this Mac?" }, t.ink)
                             if !c.busy {

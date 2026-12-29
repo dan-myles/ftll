@@ -56,7 +56,7 @@ pub fn setup_resume(mut app: App) {
 pub fn setup_local_ready(mut app: App, move name: str) {
     if !app.preferences.setup.open || !app.preferences.setup.here || name.is_empty() || !app.preferences.setup.busy.is_empty() { return }
     if app.preferences.setup.step != .Welcome && app.preferences.setup.step != .Commander { return }
-    app.preferences.error = ""
+    app.preferences.error = .None
     app.preferences.construct = move name
     app.preferences.local = true
     app.preferences.remote.live = true
@@ -164,7 +164,7 @@ priv fn advance_setup(mut p: Preferences, skip: bool) {
                 save_setup(mut p, move text)
                 return
             }
-            let .Some(url) = ftll.protocol.github_url(p.setup.repo) else { p.error = "Enter a repository URL or owner/name."; return }
+            let .Some(url) = ftll.protocol.github_url(p.setup.repo) else { p.error = .Local("Enter a repository URL or owner/name."); return }
             ask_setup(mut p, .Placement(.RepoAdd { url }), .Project, "Adding project")
         }
         .Machines => {
@@ -230,7 +230,7 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
             p.setup.fixed = network.reach_fixed.clone() ?? ""
             p.setup.lan = network.reach == .Some(.Lan)
             if network.reach.is_none() { p.setup.fixed = "Network access is unavailable." }
-            if wait is .Lan(on) && p.setup.lan != on { p.error = "The Construct did not confirm the network change." }
+            if wait is .Lan(on) && p.setup.lan != on { p.error = .Local("The Construct did not confirm the network change.") }
         }
         .Core(.Machines { machines }) if wait is .BeforeInvite && p.setup.lan && p.setup.step == .Machines => {
             p.setup.known = [m.id.clone() for m in machines]
@@ -243,6 +243,6 @@ priv fn setup_result(mut p: Preferences, wait: SetupWait, reply: ftll.protocol.R
             p.setup.waiting = true
             p.setup.joined = ""
         }
-        _ => p.error = "The Construct did not confirm this step. Try again."
+        _ => p.error = .Local("The Construct did not confirm this step. Try again.")
     }
 }

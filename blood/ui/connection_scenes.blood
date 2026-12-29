@@ -21,7 +21,7 @@ priv fn connection_scene(name: str, dark: bool) -> Option<App> {
         "client-upgrade-thread" | "client-upgrade" | "client-upgrade-staged" | "client-upgrade-host" | "client-upgrade-installing" | "client-upgrade-failed" => {
             c.phase = .Upgrade { version: if name == "client-upgrade-staged" { "0.3.2" } else { "0.2.0" }, host: name == "client-upgrade-host", installing: name == "client-upgrade-installing" }
             if name == "client-upgrade" { app.transcript = Transcript {} }
-            if name == "client-upgrade-failed" { app.preferences.error = "The signature didn’t verify." }
+            if name == "client-upgrade-failed" { app.preferences.error = .Local("The signature didn’t verify.") }
         }
         _ => return .None
     }

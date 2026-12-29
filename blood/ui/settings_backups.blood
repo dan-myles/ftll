@@ -40,8 +40,8 @@ priv fn backup_action(mut p: Preferences, move action: BackupAction) {
         .Save(blob) => {
             let .Some(archive) = p.services.archive else { return }
             if !p.fleet.loaded || !p.fleet.admin || p.services.copies.saving || archive.blob != blob { return }
-            if !p.host.active || !p.remote.live { p.error = "Reconnect to save this backup."; return }
-            p.error = ""
+            if !p.host.active || !p.remote.live { p.error = .Local("Reconnect to save this backup."); return }
+            p.error = .None
             p.services.copies.saving = true
             p.services.copies.saved = false
             p.host.ask(.SaveBackup(archive.clone()), .SaveBackup(archive.clone()))

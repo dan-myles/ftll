@@ -94,12 +94,12 @@ priv fn edit_price(mut p: Preferences, name: str) {
 
 priv fn save_price(mut p: Preferences, reset: bool) needs { Client } {
     if p.catalog.key != "usage.prices" || p.catalog.rows.is_empty() || p.remote.saving { return }
-    if p.synced.rev != p.catalog.revision { p.error = "Settings changed. Reopen Custom prices to review the latest rates."; return }
+    if p.synced.rev != p.catalog.revision { p.error = .Local("Settings changed. Reopen Custom prices to review the latest rates."); return }
     let row = p.catalog.rows[0]
     let prices: Vec<ftll.protocol.UsagePrice> = []
     if p.synced.get("usage.prices", .Global) is .Some(data) {
         prices = std.json.decode<Vec<ftll.protocol.UsagePrice>>(data.encode()) catch {
-            std.json.Bad { .. } => { p.error = "Could not read existing prices."; return }
+            std.json.Bad { .. } => { p.error = .Local("Could not read existing prices."); return }
         }
     }
     prices.retain { price => price.model != row[0] }
@@ -107,12 +107,12 @@ priv fn save_price(mut p: Preferences, reset: bool) needs { Client } {
         let rates: Vec<f64> = []
         for i in 1..5 { rates.push(std.num.parse_f64(row[i].trim()) ?? -1.0) }
         let price = ftll.protocol.UsagePrice { model: row[0].clone(), input: rates[0], output: rates[1], cache_read: rates[2], cache_write: rates[3] }
-        if !price.valid() { p.error = "Enter all four rates in dollars per million tokens. Use 0 for a free rate."; return }
+        if !price.valid() { p.error = .Local("Enter all four rates in dollars per million tokens. Use 0 for a free rate."); return }
         prices.push(move price)
     }
     let value: Option<std.json.Value> = .None
     if !prices.is_empty() {
-        let data = std.json.Value.parse(std.json.encode(prices)) catch { std.json.Bad { .. } => { p.error = "Invalid prices."; return } }
+        let data = std.json.Value.parse(std.json.encode(prices)) catch { std.json.Bad { .. } => { p.error = .Local("Invalid prices."); return } }
         value = .Some(move data)
     }
     p.submit("usage.prices", value)

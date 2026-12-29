@@ -33,7 +33,7 @@ pub enum LoginAction {
 priv fn login_msg(move action: LoginAction) -> Msg { .Preferences(.LoginFlow(move action)) }
 
 priv fn sign_in_result(mut p: Preferences, move result: PreferenceReply) needs { Client } {
-    let .Provider(.SignInState { state }) = result else { p.error = "No sign-in status received."; return }
+    let .Provider(.SignInState { state }) = result else { p.error = .Local("No sign-in status received."); return }
     if state is .Pending { return }
     clear_vault(mut p.vault)
     p.login.wait = .None
@@ -45,14 +45,14 @@ priv fn sign_in_result(mut p: Preferences, move result: PreferenceReply) needs {
     }
     p.login.done = state is .Complete
     if p.login.done {
-        let reply = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+        let reply = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
         if reply is .Accounts(accounts) { received_accounts(mut p, accounts.clone()) }
-        else { p.error = "Could not refresh accounts." }
+        else { p.error = .Local("Could not refresh accounts.") }
     }
 }
 
 priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Client } {
-    p.error = ""
+    p.error = .None
     match move action {
         .List => {
             if p.login.listing { return }
@@ -62,11 +62,11 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
                 p.remote.queue(.Provider(.List { machine: .None }), .Providers)
                 return
             }
-            let response = Client.preferences(.Provider(.List { machine: .None }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let response = Client.preferences(.Provider(.List { machine: .None }), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
             if response is .Provider(.Catalog { catalog }) {
                 p.providers = catalog.providers.clone()
                 p.login = LoginForm { listing: true }
-            } else { p.error = "Provider list unavailable." }
+            } else { p.error = .Local("Provider list unavailable.") }
         }
         .Renew(id) => {
             if p.login.listing || p.vault.open || !(p.open || p.setup.open) || !editing_account(p) { return }
@@ -81,7 +81,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
                         }
                     }
                 }
-                let .Some(key) = method else { p.error = "No sign-in method is available for this account."; return }
+                let .Some(key) = method else { p.error = .Local("No sign-in method is available for this account."); return }
                 p.login = LoginForm { listing: true, provider: a.integration.clone(), method: key,
                     renewal: .Some(ftll.protocol.credential.Pin { account: id.clone(), version: a.version }) }
                 login_update(mut p, .Start)
@@ -97,7 +97,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
                         break item.methods.any { m => m.id == .Some(method.clone()) && m.kind == .Oauth && m.startable != .Some(false) && m.questions.len() <= ftll.protocol.credential.MAX_ANSWERS }
                     }
                 } else { false }
-                if !available { p.error = "This sign-in method is no longer available."; return }
+                if !available { p.error = .Local("This sign-in method is no longer available."); return }
             }
             clear_answers(mut p.login)
             clear_vault(mut p.vault)
@@ -123,12 +123,12 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
                 for a in p.accounts {
                     if a.kind == .Oauth && a.integration == p.login.provider && a.id == pin.account && a.version == pin.version { account = .Some(a.id.clone()); break }
                 }
-                if account.is_none() { p.error = "This account changed. Close sign-in and review it again."; return }
+                if account.is_none() { p.error = .Local("This account changed. Close sign-in and review it again."); return }
             }
             let command: ftll.protocol.credential.Command = .SignIn { integration: p.login.provider.clone(), method: p.login.method.clone(),
                 answers: std.mem.replace(mut p.login.answers, Map.new()),
                 account, label: if p.login.renewal.is_some() || p.vault.label.trim().is_empty() { .None } else { .Some(p.vault.label.trim()) } }
-            command.validate() catch { ftll.protocol.credential.Invalid { message } => { wipe_submission(.Account(move command)); begin_questions(mut p); p.error = move message; return } }
+            command.validate() catch { ftll.protocol.credential.Invalid { message } => { wipe_submission(.Account(move command)); begin_questions(mut p); p.error = .Local(move message); return } }
             if p.remote.live {
                 p.login_generation += 1
                 let generation = p.login_generation
@@ -139,15 +139,15 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             let request: PreferenceRequest = .Account(move command)
             let result = try Client.preferences(request, p)
             if move request is .Account(sent) { wipe_submission(.Account(move sent)) }
-            let .Ok(response) = move result else { begin_questions(mut p); p.error = "Could not start sign-in."; return }
-            let .Provider(.SignIn { sign_in }) = response else { begin_questions(mut p); p.error = "Could not start sign-in."; return }
+            let .Ok(response) = move result else { begin_questions(mut p); p.error = .Local("Could not start sign-in."); return }
+            let .Provider(.SignIn { sign_in }) = response else { begin_questions(mut p); p.error = .Local("Could not start sign-in."); return }
             defer {
                 sign_in.url.zeroize()
                 sign_in.instructions.zeroize()
                 let code = std.mem.replace(mut sign_in.code, .None)
                 if move code is .Some(text) { text.zeroize() }
             }
-            if sign_in.provider != p.login.provider || sign_in.attempt.is_empty() { begin_questions(mut p); p.error = "Unexpected sign-in request."; return }
+            if sign_in.provider != p.login.provider || sign_in.attempt.is_empty() { begin_questions(mut p); p.error = .Local("Unexpected sign-in request."); return }
             p.login.result = ""
             // The client owns browser handoff. Retain only routing metadata.
             p.login.wait = .Some(ftll.protocol.provider.SignIn {
@@ -160,7 +160,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             if p.remote.live { wait_login(mut p); return }
             let .Some(flow) = p.login.wait else { return }
             let cmd: ftll.protocol.provider.Command = .SignInWait { machine: .Some(flow.machine.clone()), provider: flow.provider.clone(), attempt: flow.attempt.clone() }
-            let result = Client.preferences(.Provider(move cmd), p) catch { Unavailable { .. } => { p.error = "Could not check sign-in."; return } }
+            let result = Client.preferences(.Provider(move cmd), p) catch { Unavailable { .. } => { p.error = .Local("Could not check sign-in."); return } }
             sign_in_result(mut p, move result)
         }
         .Cancel => {
@@ -170,7 +170,7 @@ priv fn login_update(mut p: Preferences, move action: LoginAction) needs { Clien
             if p.login.wait is .Some(flow) {
                 let cmd: ftll.protocol.provider.Command = .SignInCancel { machine: .Some(flow.machine.clone()), provider: flow.provider.clone(), attempt: flow.attempt.clone() }
                 let reply = try Client.preferences(.Provider(move cmd), p)
-                if !(reply is .Ok(.Completed)) { p.error = "The machine did not confirm cancellation." }
+                if !(reply is .Ok(.Completed)) { p.error = .Local("The machine did not confirm cancellation.") }
             }
             p.login = LoginForm {}
         }

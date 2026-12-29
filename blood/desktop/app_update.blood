@@ -29,7 +29,7 @@ priv fn app_offer(local: Option<str>, connection: ftll.ui.Connection) -> Option<
 priv fn update_failed(mut desk: Desktop, move reason: str) {
     desk.updater.pending = .Idle
     for i in 0..desk.pages.len() {
-        desk.pages[i].state.preferences.error = reason.clone()
+        desk.pages[i].state.preferences.error = .Raw(reason.clone())
         desk.pages[i].state.problem = .Raw(reason.clone())
         desk.pages[i].state.preferences.connection.offer = .None
         desk.pages[i].state.preferences.connection.updating = false

@@ -83,7 +83,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             ftll.design.rule(mut v, t, "tabs-rule")
             let sheet = preference_sheet(p)
             if p.remember.pending.is_some() || p.remote.saving || p.host.saving || (!p.login.listing && (p.host.sensitive_id != 0 || p.host.submission.is_some())) { ftll.design.label(mut v, t, "saving", t.word("Saving changes…"), ftll.design.TEXT_UI, t.ink2) }
-            if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+            if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
                 let enter = !app.headless && !t.reduced_motion
                 let page = v.style(ui.Style { transition: t.transition(ftll.design.ENTER), fade_enter: enter })
@@ -264,7 +264,7 @@ priv fn settings_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>
                 v.key(.Escape, ui.Mods {}, .Preferences(.Close))
                 v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
                 v.col("form", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X6), gap: if p.rent.is_some() { ftll.design.SPACE_X5 } else if p.catalog.key == "usage.prices" { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X3 } }) { mut v =>
-                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
                     if p.rent is .Some(rent) { boat_key(p, rent.provider.connected, t, mut v) }
                     else if p.catalog.key == "usage.prices" {
                         prices_view(p, t, mut v)

@@ -16,17 +16,17 @@ priv fn boat_request(mut p: Preferences, move command: ftll.protocol.provision.C
     let reply = try Client.preferences(request, p)
     match move request { .Provision(.Connect { key, .. }) => key.zeroize(), _ => () }
     clear_vault(mut p.vault)
-    p.error = ""
+    p.error = .None
     p.disconnecting = false
-    let .Ok(.Rent(rent)) = reply else { p.error = "Could not confirm the Boat account. Check the connection and try again."; return }
-    if rent.provider.name != "boat" { p.error = "Unexpected provider."; return }
+    let .Ok(.Rent(rent)) = reply else { p.error = .Local("Could not confirm the Boat account. Check the connection and try again."); return }
+    if rent.provider.name != "boat" { p.error = .Local("Unexpected provider."); return }
     p.rent = .Some(move rent)
 }
 
 priv fn boat_update(mut p: Preferences, move action: BoatAction) needs { Client } {
     if !(action is .Close || action is .Cancel) {
         if !p.open || p.page != .Machines || p.searching || p.directory { return }
-        if p.remote.live && !p.fleet.admin { p.error = "Only an administrator can manage Boat."; return }
+        if p.remote.live && !p.fleet.admin { p.error = .Local("Only an administrator can manage Boat."); return }
         if p.host.sensitive_id != 0 || p.host.submission.is_some() { return }
         if p.remote.latest.lookup("boat") is .Some(id) && p.remote.pending.contains(id) { return }
         for call in p.remote.outbox { if call.expect is .Boat { return } }
@@ -43,7 +43,7 @@ priv fn boat_update(mut p: Preferences, move action: BoatAction) needs { Client 
             boat_request(mut p, .Disconnect { provider: "boat" })
             p.disconnecting = false
         }
-        .Close => { let _ = p.remote.latest.remove("boat"); clear_vault(mut p.vault); p.rent = .None; p.menu = ""; p.disconnecting = false; p.error = "" }
+        .Close => { let _ = p.remote.latest.remove("boat"); clear_vault(mut p.vault); p.rent = .None; p.menu = ""; p.disconnecting = false; p.error = .None }
     }
 }
 

@@ -27,7 +27,7 @@ priv fn directory_result(mut p: Preferences, list: ftll.protocol.settings.SlackL
 priv fn read_directory(mut p: Preferences, list: ftll.protocol.settings.SlackList, move cursor: str) needs { Client } {
     close_directory(mut p)
     p.slack = .Some(DirectoryPage { list, loading: true })
-    p.error = ""
+    p.error = .None
     if p.remote.live { p.remote.queue(.Settings(.SlackList { list, cursor }), .Slack(list)); return }
     let result = Client.preferences(.Settings(.SlackList { list, cursor }), p) catch { Unavailable { reason } => { p.slack = .Some(DirectoryPage { list, error: move reason }); return } }
     if result is .Settings(.SlackList { choices, next }) {

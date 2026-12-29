@@ -8,11 +8,11 @@ pub struct Access {
 }
 
 priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client } {
-    if !ftll.protocol.config.is_secret_name(name) { p.error = "Enter a valid secret name."; return }
+    if !ftll.protocol.config.is_secret_name(name) { p.error = .Local("Enter a valid secret name."); return }
     let request: ftll.protocol.secret.Command = if save {
         let .Some(expect) = p.vault.access.revision else { return }
         let scope = p.vault.access.scope.clone()
-        scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = move message; return } }
+        scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = .Local(move message); return } }
         .SetScope { name: name.clone(), scope, expect }
     } else { .Policy { name: name.clone() } }
     if p.remote.live {
@@ -20,13 +20,13 @@ priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client 
         p.remote.queue(.Secret(move request), .Policy(name.clone(), previous))
         return
     }
-    let result = Client.preferences(.Policy(move request), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let result = Client.preferences(.Policy(move request), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
     if !save && result is .Policy(.Policy { name: id, revision: .None, scope: .None, recent }) && id == name {
         show_history(mut p, id, recent)
         return
     }
     let .Policy(.Policy { name: id, revision: .Some(rev), scope: .Some(scope), recent }) = result else {
-        p.error = "Access policy unavailable."
+        p.error = .Local("Access policy unavailable.")
         return
     }
     policy_result(mut p, name, save, id, rev, scope, recent)
@@ -34,16 +34,16 @@ priv fn access_policy(mut p: Preferences, name: str, save: bool) needs { Client 
 
 priv fn show_history(mut p: Preferences, id: str, recent: Vec<ftll.protocol.secret.Use>) {
     clear_vault(mut p.vault)
-    p.error = ""
+    p.error = .None
     p.vault.open = true
     p.vault.name = id.clone()
     p.vault.access = Access { history: true, recent: recent.clone() }
 }
 
 priv fn policy_result(mut p: Preferences, name: str, save: bool, id: str, rev: u64, scope: ftll.protocol.secret.Scope, recent: Vec<ftll.protocol.secret.Use>) {
-    if id != name || (save && rev <= (p.vault.access.revision ?? 0)) { p.error = "The policy changed. Open it again."; return }
+    if id != name || (save && rev <= (p.vault.access.revision ?? 0)) { p.error = .Local("The policy changed. Open it again."); return }
     clear_vault(mut p.vault)
-    p.error = ""
+    p.error = .None
     if save {
         p.policies.insert(id.clone(), scope.clone())
         for info in mut p.secrets { if info.name == id { info.revision = .Some(rev) } }

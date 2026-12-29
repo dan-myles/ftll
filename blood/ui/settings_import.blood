@@ -3,7 +3,7 @@ namespace ftll.ui
 // The machine returns descriptions and opaque IDs. It keeps all key material.
 priv fn inspect_local(mut p: Preferences, move machine: ftll.protocol.MachineId) needs { Client } {
     if !editing_account(p) || !p.vault.importing { return }
-    p.error = ""
+    p.error = .None
     p.vault.source = .Some(machine.clone())
     p.vault.candidates.clear()
     p.vault.picked.clear()
@@ -12,10 +12,10 @@ priv fn inspect_local(mut p: Preferences, move machine: ftll.protocol.MachineId)
         return
     }
     let reply = Client.preferences(.Account(.Local { machine: machine.clone() }), p) catch {
-        Unavailable { reason } => { p.error = move reason; return }
+        Unavailable { reason } => { p.error = .Raw(move reason); return }
     }
     if reply is .Local(id, credentials) && machine == id { local_result(mut p, id, credentials) }
-    else { p.error = "No account list for this machine." }
+    else { p.error = .Local("No account list for this machine.") }
 }
 
 priv fn local_result(mut p: Preferences, machine: ftll.protocol.MachineId, credentials: Vec<ftll.protocol.credential.Local>) {
@@ -23,7 +23,7 @@ priv fn local_result(mut p: Preferences, machine: ftll.protocol.MachineId, crede
     p.vault.candidates = credentials.clone()
     p.vault.picked.clear()
     for item in credentials { if item.unsupported.is_none() { p.vault.picked.push(item.id.clone()) } }
-    if credentials.is_empty() { p.error = "No accounts found on this machine." }
+    if credentials.is_empty() { p.error = .Local("No accounts found on this machine.") }
 }
 
 priv fn local_accounts(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {

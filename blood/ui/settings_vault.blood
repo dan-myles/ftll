@@ -81,17 +81,17 @@ priv fn clear_vault(mut editor: VaultEditor) {
 priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs { Client } {
     if p.remote.live {
         if request is .Account(command) && (command is .Rename || command is .SetMachines || command is .Activate || command is .Remove) {
-            if p.remote.changing_account { p.error = "Wait for the previous account change."; return }
+            if p.remote.changing_account { p.error = .Local("Wait for the previous account change."); return }
             p.remote.changing_account = true
             p.remote.queue(.Account(command.clone()), .ChangeAccount)
             clear_vault(mut p.vault)
-            p.error = ""
+            p.error = .None
             return
         }
         if request is .Policy(.Remove { name, expect }) {
             p.remote.queue(.Secret(.Remove { name: name.clone(), expect }), .ChangeSecret)
             clear_vault(mut p.vault)
-            p.error = ""
+            p.error = .None
             return
         }
         if request is .Account(.Import) || request is .Account(.AddKey) || request is .Account(.AddEndpoint) {
@@ -113,11 +113,11 @@ priv fn vault_reply(mut p: Preferences, move request: PreferenceRequest) needs {
         p.policies.insert(p.vault.name.clone(), p.vault.access.scope.clone())
     }
     clear_vault(mut p.vault)
-    p.error = ""
+    p.error = .None
     match move reply {
         .Ok(.Accounts(accounts)) if editing_account(p) => received_accounts(mut p, move accounts)
         .Ok(.Secrets(secrets)) if p.page == .Secrets => p.secrets = move secrets
-        _ => p.error = "Could not save the change. Check the name and try again."
+        _ => p.error = .Local("Could not save the change. Check the name and try again.")
     }
 }
 
@@ -132,7 +132,7 @@ priv fn reviewed_secret(p: Preferences, name: str) -> bool {
 
 priv fn stale_secret(mut p: Preferences) {
     clear_vault(mut p.vault)
-    p.error = "This secret changed. Review it again."
+    p.error = .Local("This secret changed. Review it again.")
     if p.remote.live { p.remote.queue(.Secret(.Overview), .Secrets) }
 }
 
@@ -141,7 +141,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         let .Some(id) = p.vault.managing else { return }
         if !editing_account(p) || !(p.accounts.any { a => a.id == id && p.vault.version == .Some(a.version) }) {
             clear_vault(mut p.vault)
-            p.error = "This account changed. Review it again."
+            p.error = .Local("This account changed. Review it again.")
             return
         }
     }
@@ -149,7 +149,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .AddAccount => {
             if !p.open || p.page != .Accounts || p.setup.open { return }
             clear_vault(mut p.vault)
-            p.error = ""
+            p.error = .None
             p.vault.open = true
             p.vault.choosing = .Some(.Subscription)
         }
@@ -212,7 +212,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Rename => {
             let .Some(id) = p.vault.managing.clone() else { return }
             let label = p.vault.label.trim()
-            if label.is_empty() || label.len() > ftll.protocol.credential.MAX_LABEL { p.error = "Enter an account name."; return }
+            if label.is_empty() || label.len() > ftll.protocol.credential.MAX_LABEL { p.error = .Local("Enter an account name."); return }
             vault_reply(mut p, .Account(.Rename { id, label }))
         }
         .ApplyScope => {
@@ -223,19 +223,19 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
         .Access(name) => access_policy(mut p, name.trim(), false)
         .Scope(group, id) => {
             if !p.vault.open || p.vault.access.history || p.page != .Secrets { return }
-            p.error = match group {
+            p.error = .Local(match group {
                 "Machines" => toggle_scope(mut p.vault.access.scope.machines, id)
                 "Projects" => toggle_scope(mut p.vault.access.scope.projects, id)
                 "Agents" => toggle_scope(mut p.vault.access.scope.kinds, id)
                 _ => return
-            }
+            })
         }
         .SaveAccess => { let name = p.vault.name.clone(); access_policy(mut p, name, true) }
         .Allowance => {
             if p.remote.live { p.remote.queue(.Account(.Usage), .Allowance); return }
-            let reply = Client.preferences(.Account(.Usage), p) catch { Unavailable { reason } => { p.error = move reason; return } }
-            if reply is .Allowance(reports) { p.allowance = reports.clone(); p.error = "" }
-            else { p.error = "Account usage is unavailable." }
+            let reply = Client.preferences(.Account(.Usage), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
+            if reply is .Allowance(reports) { p.allowance = reports.clone(); p.error = .None }
+            else { p.error = .Local("Account usage is unavailable.") }
         }
         .Add => {
             if p.page == .Secrets && !p.setup.open && p.rent.is_none() && p.external_store {
@@ -244,11 +244,11 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 return
             }
             open_masked(mut p.vault)
-            p.error = ""
+            p.error = .None
         }
         .Replace(name, version) => {
             clear_vault(mut p.vault)
-            p.error = ""
+            p.error = .None
             p.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.config.MAX_SECRET)
             p.vault.open = true
             for info in p.secrets {
@@ -271,7 +271,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 p.vault.bytes.zeroize()
                 p.vault.ends.clear()
                 p.vault.bytes = std.bytes.Bytes.with_capacity(max)
-                p.error = "Enter a single value within the size limit."
+                p.error = .Local("Enter a single value within the size limit.")
                 return
             }
             let start = p.vault.bytes.len()
@@ -286,7 +286,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             // A pairing link must never fall through to account or provider storage.
             if p.setup.pairing && !p.setup.open {
                 clear_vault(mut p.vault)
-                p.error = "Change this Mac’s role before connecting to another Construct."
+                p.error = .Local("Change this Mac’s role before connecting to another Construct.")
                 return
             }
             if p.login.listing && p.login.index < p.login.questions.len() {
@@ -296,7 +296,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             }
             if !p.vault.open || p.vault.choosing.is_some() || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
             if p.rent.is_some() && p.page == .Machines && !p.setup.open {
-                if p.vault.bytes.is_empty() { p.error = "Enter a Boat API key."; return }
+                if p.vault.bytes.is_empty() { p.error = .Local("Enter a Boat API key."); return }
                 let value = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 p.vault.bytes.zeroize()
                 boat_request(mut p, .Connect { provider: "boat", key: ftll.protocol.credential.Secret.new(move value) })
@@ -305,7 +305,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             if p.setup.open && p.setup.pairing {
                 let link = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 clear_vault(mut p.vault)
-                if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); open_masked(mut p.vault); p.error = "Enter a pairing link."; return }
+                if !link.starts_with("ftll://") || link.len() <= 7 { link.zeroize(); open_masked(mut p.vault); p.error = .Local("Enter a pairing link."); return }
                 if p.host.active {
                     p.setup.linking = true
                     p.setup.busy = "Connecting"
@@ -320,12 +320,12 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                     p.local = false
                     p.setup.pairing = false
                     p.setup.step = .Done
-                    p.error = ""
-                } else { p.error = "Could not join. Ask for a new link." }
+                    p.error = .None
+                } else { p.error = .Local("Could not join. Ask for a new link.") }
                 return
             }
             if p.login.wait is .Some(flow) {
-                if flow.paste != .Some(true) || p.vault.bytes.is_empty() { p.error = "Enter the sign-in code."; return }
+                if flow.paste != .Some(true) || p.vault.bytes.is_empty() { p.error = .Local("Enter the sign-in code."); return }
                 let code = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); return } }
                 p.vault.bytes.zeroize()
                 p.vault.ends.clear()
@@ -338,18 +338,18 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                 let result = try Client.preferences(request, p)
                 match move request { .Provider(.SignInCode { code, .. }) => code.zeroize(), _ => () }
                 if result is .Ok(reply) { sign_in_result(mut p, reply.clone()) }
-                else { p.error = "Could not submit the sign-in code." }
+                else { p.error = .Local("Could not submit the sign-in code.") }
                 return
             }
             if !editing_account(p) {
-                p.vault.access.scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = move message; return } }
+                p.vault.access.scope.validate() catch { ftll.protocol.secret.Invalid { message } => { p.error = .Local(move message); return } }
             }
             let valid = if editing_account(p) { ftll.protocol.credential.is_provider_id(p.vault.name) && !p.vault.label.trim().is_empty() }
                 else { p.page == .Secrets && (p.vault.version.is_some() || ftll.protocol.config.is_secret_name(p.vault.name)) }
-            if !valid || p.vault.bytes.is_empty() { p.error = "Complete the name and value."; return }
+            if !valid || p.vault.bytes.is_empty() { p.error = .Local("Complete the name and value."); return }
             if !editing_account(p) && p.vault.version.is_some() && !reviewed_secret(p, p.vault.name) { stale_secret(mut p); return }
             let value = p.vault.bytes.to_str() catch {
-                std.Malformed {} => { clear_vault(mut p.vault); p.error = "Invalid text."; return }
+                std.Malformed {} => { clear_vault(mut p.vault); p.error = .Local("Invalid text."); return }
             }
             p.vault.bytes.zeroize()
             let name = p.vault.name.clone()
@@ -362,7 +362,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
                     endpoint.validate() catch { ftll.protocol.credential.Invalid { message } => {
                         secret.zeroize()
                         p.vault.ends.clear()
-                        p.error = move message
+                        p.error = .Local(move message)
                         return
                     } }
                     .Account(.AddEndpoint { endpoint, key: move secret })
@@ -372,7 +372,7 @@ priv fn vault_update(mut p: Preferences, move event: VaultAction) needs { Client
             } else { .Policy(.Create { name, value: move secret, scope: p.vault.access.scope.clone() }) }
             vault_reply(mut p, move request)
         }
-        .Cancel => { clear_vault(mut p.vault); p.error = "" }
+        .Cancel => { clear_vault(mut p.vault); p.error = .None }
         .Activate(id) => vault_reply(mut p, .Account(.Activate { id }))
         .Remove(name) => {
             if name.is_empty() { return }
@@ -578,21 +578,21 @@ priv fn masked_limit(p: Preferences) -> u64 {
 // contains no text, and the app never puts the paste in a field's undo log.
 priv fn paste_masked(mut p: Preferences, host: u64) needs { Client, ui.WindowHost } {
     if !p.vault.open || p.vault.choosing.is_some() || p.vault.importing || p.vault.managing.is_some() || p.vault.access.history || p.vault.access.revision.is_some() { return }
-    if host == 0 { p.error = "Clipboard unavailable."; return }
+    if host == 0 { p.error = .Local("Clipboard unavailable."); return }
     let raw = std.bytes.Bytes.new()
     defer raw.zeroize()
     let n = {
         let probe = raw.slice_mut(0, 0)
         ui.WindowHost.clipboard_read(host, mut probe)
     }
-    if n == 0 || n > masked_limit(p) - p.vault.bytes.len() { p.error = "Paste a single value within the size limit."; return }
+    if n == 0 || n > masked_limit(p) - p.vault.bytes.len() { p.error = .Local("Paste a single value within the size limit."); return }
     raw.resize(n, 0)
     let copied = {
         let out = raw.slice_mut(0, n)
         ui.WindowHost.clipboard_read(host, mut out)
     }
-    if copied != n { p.error = "The clipboard changed. Paste again."; return }
-    let value = raw.to_str() catch { std.Malformed {} => { p.error = "Paste text only."; return } }
-    p.error = ""
+    if copied != n { p.error = .Local("The clipboard changed. Paste again."); return }
+    let value = raw.to_str() catch { std.Malformed {} => { p.error = .Local("Paste text only."); return } }
+    p.error = .None
     vault_update(mut p, .Input(move value))
 }

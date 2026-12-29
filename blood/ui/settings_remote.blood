@@ -159,7 +159,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
             if id == app.preferences.remote.fleet { app.preferences.remote.fleet = 0; app.preferences.fleet.loaded = false; app.preferences.fleet.admin = false }
             else if id == app.preferences.remote.queue_id { app.preferences.remote.queue_id = 0 }
             else { return }
-            app.preferences.error = reason.clone()
+            app.preferences.error = .Raw(reason.clone())
             return
         }
         _ => ()
@@ -192,7 +192,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
                 app.preferences.vault.open = true
                 app.preferences.vault.bytes = std.bytes.Bytes.with_capacity(ftll.protocol.provider.MAX_CODE)
             }
-            app.preferences.error = "Could not confirm sign-in. Try again."
+            app.preferences.error = .Local("Could not confirm sign-in. Try again.")
             return
         }
         if input is .Reply(_, result) { login_answer(mut app.preferences, result); send_settings(mut app) }
@@ -207,11 +207,11 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
         app.preferences.browser.loading = false
         if input is .Reply(_, .Provider(.Catalog { catalog })) {
             if machine is .Some(id) && catalog.machine != id {
-                app.preferences.error = "The model list came from another machine."
+                app.preferences.error = .Local("The model list came from another machine.")
                 return
             }
             app.preferences.browser.catalog = .Some(catalog.clone())
-        } else { app.preferences.error = "Could not load providers. Refresh to try again." }
+        } else { app.preferences.error = .Local("Could not load providers. Refresh to try again.") }
         return
     }
     if asked is .Limits(project) {
@@ -242,7 +242,7 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
             app.preferences.setup.installing_tools = false
             app.preferences.setup.fixing = .None
         }
-        app.preferences.error = if sensitive { "Could not confirm the change. Check the connection and try again." } else { reason.clone() }
+        app.preferences.error = if sensitive { .Local("Could not confirm the change. Check the connection and try again.") } else { .Raw(reason.clone()) }
         if asked is .Write { app.preferences.remote.queue(.Settings(.Get), .Read) }
         if app.preferences.open && app.preferences.page == .Secrets && (asked is .ChangeSecret || asked is .Policy(_, .Some(_))) {
             app.preferences.remote.queue(.Secret(.Overview), .Secrets)
@@ -305,12 +305,12 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                 p.fleet.boat = p.rent.clone()
                 return
             }
-            p.error = "Boat is unavailable."
+            p.error = .Local("Boat is unavailable.")
         }
         .Settings(.Values { values }) => {
             if asked is .Write(key, level, value, before) {
                 if values.rev <= before || values.rev < p.synced.rev || values.get(key, level) != value {
-                    p.error = "The change was not confirmed. Try again."
+                    p.error = .Local("The change was not confirmed. Try again.")
                     p.remote.queue(.Settings(.Get), .Read)
                     return
                 }
@@ -320,7 +320,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                     if p.catalog.key == key && p.catalog.revision == before { p.catalog = CatalogEdit {} }
                     if p.page == .Usage { load_remote_page(mut p) }
                 }
-            } else if !(asked is .Read) { p.error = "Unexpected settings reply."; return }
+            } else if !(asked is .Read) { p.error = .Local("Unexpected settings reply."); return }
             if values.rev >= p.synced.rev { p.synced = values.clone(); p.remote.loaded = true }
         }
         .Core(.Machines { machines }) if asked is .CheckInvitation => check_invitation(mut p, machines)
@@ -338,11 +338,11 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
         }
         .Core(.Network { network }) => {
             if asked is .Network(reach) && (reach.is_none() || network.reach == reach) { p.fleet.network = .Some(network.clone()) }
-            else { p.error = "Network access was not confirmed." }
+            else { p.error = .Local("Network access was not confirmed.") }
         }
         .Account(.Local { machine, credentials }) => {
             if asked is .Local(id) && id == machine { local_result(mut p, machine, credentials) }
-            else { p.error = "No account list for this machine." }
+            else { p.error = .Local("No account list for this machine.") }
         }
         .Account(_) | .Core(.Accepted) if asked is .ChangeAccount => p.remote.queue(.Account(.List), .Accounts)
         .Core(.Accepted) | .Secret(.Overview { .. }) | .Config(.Changed { .. }) if asked is .ChangeSecret => p.remote.queue(.Secret(.Overview), .Secrets)
@@ -371,7 +371,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                 p.services.days = days
                 p.services.daily = daily.clone()
                 p.services.models = models.clone()
-            } else { p.error = "Unexpected usage period." }
+            } else { p.error = .Local("Unexpected usage period.") }
         }
         .Backup(.Status { status }) if asked is .Backup(name) && name.is_empty() => p.services.backup = .Some(status.clone())
         .Backup(.Exported { archive }) if asked is .Backup(name) && !name.is_empty() && name == archive.name && p.fleet.loaded && p.fleet.admin => p.services.archive = .Some(archive.clone())
@@ -400,6 +400,6 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             p.services.assignments = assignments.clone()
             p.remote.queue(.Config(.McpList), .Servers)
         }
-        _ => p.error = "Unexpected reply. Reload this page."
+        _ => p.error = .Local("Unexpected reply. Reload this page.")
     }
 }

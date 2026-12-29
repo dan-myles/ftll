@@ -126,7 +126,7 @@ priv fn stop_import(mut p: Preferences) {
     let _ = p.remote.latest.remove("setup")
     p.setup.copying = false
     p.setup.busy = ""
-    p.error = "Stopped waiting. Whatever the construct already copied stays in the loadout."
+    p.error = .Local("Stopped waiting. Whatever the construct already copied stays in the loadout.")
 }
 
 priv fn import_count(t: ftll.design.Theme, count: u64) -> str {

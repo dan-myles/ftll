@@ -129,7 +129,7 @@ test "live credential submission is consumed once and never enters the replay qu
             wipe_submission(move effect.command)
             settings_receive(mut app, .Failed(effect.serial, "unused"))
         }
-        assert !app.preferences.error.contains("unused") && !app.preferences.error.is_empty()
+        assert !app.preferences.error.text(app.theme).contains("unused") && !app.preferences.error.is_empty()
         assert app.area_ops.is_empty() && take_sensitive(mut app).is_empty()
         vault_update(mut app.preferences, .Add)
         vault_update(mut app.preferences, .Name("EXAMPLE"))

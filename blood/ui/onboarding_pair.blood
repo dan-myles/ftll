@@ -83,6 +83,6 @@ priv fn setup_pairing(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>,
             ftll.design.button(mut v, t, "paste", if es { "Pegar" } else { "Paste" }, setup_msg(.PasteLink), ftll.design.Button { tone: .Primary, hint: "⌘V" })
         }
     }
-    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
     ftll.design.button(mut v, t, "back", t.word("Back"), if p.vault.open { vault_msg(.Cancel) } else { setup_msg(.Back) }, quiet)
 }

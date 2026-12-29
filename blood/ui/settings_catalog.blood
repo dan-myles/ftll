@@ -51,7 +51,7 @@ priv fn add_entry(mut form: CatalogEdit) {
 }
 
 priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { Client } {
-    p.error = ""
+    p.error = .None
     match move action {
         .Filter(text) => {
             if p.page == .Providers && p.open && !p.searching { p.browser.filter = move text }
@@ -95,15 +95,15 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
             let machine: Option<ftll.protocol.MachineId> = if p.level is .Machine { machine: id } { .Some(id.clone()) } else { .None }
             p.providers.clear()
             if p.remote.live { p.remote.queue(.Provider(.List { machine }), .Providers); return }
-            let result = Client.preferences(.Provider(.List { machine }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let result = Client.preferences(.Provider(.List { machine }), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
             if result is .Provider(.Catalog { catalog }) { p.providers = catalog.providers.clone() }
-            else { p.error = "Provider list unavailable." }
+            else { p.error = .Local("Provider list unavailable.") }
         }
         .Open(key) => {
             if key == "usage.prices" {
                 let names = price_models(p)
                 if !names.is_empty() { edit_price(mut p, names[0]) }
-                else { p.error = "No models available." }
+                else { p.error = .Local("No models available.") }
                 return
             }
             if columns(key).is_empty() { return }
@@ -124,7 +124,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
         .Save => {
             if p.catalog.key == "usage.prices" { save_price(mut p, false); return }
             if p.catalog.key.is_empty() { return }
-            if p.catalog.revision != p.synced.rev { p.error = "Settings changed. Reopen the editor."; return }
+            if p.catalog.revision != p.synced.rev { p.error = .Local("Settings changed. Reopen the editor."); return }
             let key = p.catalog.key.clone()
             let fields = columns(key)
             let rows: Vec<std.json.Value> = []
@@ -142,7 +142,7 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
                 if p.error.is_empty() { p.catalog = CatalogEdit {} }
                 return
             }
-            let value = std.json.Value.parse(std.json.encode(rows)) catch { std.json.Bad { .. } => { p.error = "Invalid list."; return } }
+            let value = std.json.Value.parse(std.json.encode(rows)) catch { std.json.Bad { .. } => { p.error = .Local("Invalid list."); return } }
             p.submit(key, .Some(move value))
             if p.error.is_empty() {
                 p.catalog = CatalogEdit {}

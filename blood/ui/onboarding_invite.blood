@@ -34,7 +34,7 @@ priv fn invitation_turn(mut app: App) -> bool {
     if !ob.open || ob.step != .Machines || !app.preferences.local || app.now_ms >= invite.expires {
         let visible = ob.open && ob.step == .Machines
         clear_invitation(mut app.preferences.setup)
-        if visible { app.preferences.error = "This link expired. Create a new link." }
+        if visible { app.preferences.error = .Local("This link expired. Create a new link.") }
         return true
     }
     let now = std.perf.now_ns()

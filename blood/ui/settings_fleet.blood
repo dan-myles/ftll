@@ -16,15 +16,15 @@ pub struct FleetPreferences {
 
 priv fn change_swarm(mut p: Preferences, move command: ftll.protocol.hub.Command) needs { Client } {
     if p.remote.live { p.remote.queue(.Hub(move command), .Swarm); return }
-    let reply = Client.preferences(.Hub(move command), p) catch { Unavailable { reason } => { p.error = move reason; return } }
-    p.error = ""
+    let reply = Client.preferences(.Hub(move command), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
+    p.error = .None
     match reply {
         .Hub(.Enabled { project }) => p.fleet.running.insert(project.value.clone(), true)
         .Hub(.Disabled { project }) => p.fleet.running.insert(project.value.clone(), false)
         .Hub(.Configured { project, settings }) => {
             if settings.accept_messages is .Some(allow) { p.fleet.messages.insert(project.value.clone(), allow) }
         }
-        _ => p.error = "The project did not confirm the change."
+        _ => p.error = .Local("The project did not confirm the change.")
     }
 }
 
@@ -90,9 +90,9 @@ priv fn load_network(mut p: Preferences, reach: Option<ftll.protocol.machine.Rea
     }
     let cmd: ftll.protocol.machine.Command = if reach is .Some(r) { .Reach { reach: r } } else { .Network }
     if p.remote.live { p.remote.queue(.Machine(move cmd), .Network(reach)); return }
-    let reply = Client.preferences(.Machine(move cmd), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let reply = Client.preferences(.Machine(move cmd), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
     if reply is .Network(net) && (reach.is_none() || net.reach == reach) {
         p.fleet.network = .Some(net.clone())
-        p.error = ""
-    } else { p.error = "Network access was not confirmed." }
+        p.error = .None
+    } else { p.error = .Local("Network access was not confirmed.") }
 }

@@ -109,7 +109,7 @@ priv fn review_command(mut p: Preferences, move cmd: ftll.protocol.UpdateCommand
             let valid = for row in fleet.participants {
                 if row.target == target && row.attempt == attempt && row.progress is .Failed { break true }
             } else { false }
-            if !valid { p.error = "That update has already changed."; return }
+            if !valid { p.error = .Local("That update has already changed."); return }
         }
         .Logs { version, target } => {
             let .Some(fleet) = status.fleet else { return }
@@ -247,7 +247,7 @@ priv fn update_sheet(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
                     v.col("participants", ui.Box {}) { mut v =>
                         review_table(p, status, fleet, actions, t, mut v)
                     }
-                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+                    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
                     if apply {
                         ftll.design.row(mut v, t, "order", t.word("Each machine waits for running threads and builds to finish"),
                             ftll.design.Row { detail: if t.language == .Spanish { "Primero se actualiza ${p.construct} y luego los satélites inactivos. Los otros Mac preguntan antes de reiniciar la aplicación." } else { "${p.construct} updates first, then idle satellites. Other Macs ask before restarting the app." } })

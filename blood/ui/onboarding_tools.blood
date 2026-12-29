@@ -24,24 +24,24 @@ priv fn executor_status(mut p: Preferences, wait: SetupWait, status: ftll.protoc
     p.setup.executor = .Some(setup_executor(status))
     // Reading status when the page opens must never start installation.
     if wait is .InspectExecutor || !p.setup.managed {
-        if status.state == .Unreachable || status.state == .Starting { p.error = status.detail.clone() ?? "Executor is not ready. Check again." }
+        if status.state == .Unreachable || status.state == .Starting { p.error = if status.detail is .Some(detail) { .Raw(detail.clone()) } else { .Local("Executor is not ready. Check again.") } }
         return
     }
     if executor_running(p.setup) {
         ask_setup(mut p, .Config(.Assign { assignment: ftll.protocol.config.Assignment { loadout: "executor", scope: .Global } }), .Assign, "Assigning Executor")
     } else if status.state == .Unreachable {
-        p.error = status.detail.clone() ?? "Executor is installed but is not responding."
+        p.error = if status.detail is .Some(detail) { .Raw(detail.clone()) } else { .Local("Executor is installed but is not responding.") }
     } else if !known || previously_running {
-        p.error = "Review the current Executor status before installing."
+        p.error = .Local("Review the current Executor status before installing.")
     } else if wait is .CheckExecutor && status.mode is .Off {
         ask_setup(mut p, .Executor(.Configure { mode: .Managed }), .Configure, "Configuring Executor")
     } else if !(status.mode is .Managed) {
-        p.error = "The configured Executor is not running. Check the service and try again."
+        p.error = .Local("The configured Executor is not running. Check the service and try again.")
     } else if status.state == .NotInstalled && (wait is .CheckExecutor || wait is .Configure) {
         ask_setup(mut p, .Executor(.Install), .Install, "Installing Executor")
     } else if status.state == .Starting {
-        p.error = "Executor is starting. Check again when it is ready."
-    } else { p.error = "Executor did not confirm startup. Try again." }
+        p.error = .Local("Executor is starting. Check again when it is ready.")
+    } else { p.error = .Local("Executor did not confirm startup. Try again.") }
 }
 
 priv fn setup_tools(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, width: f32) -> str {

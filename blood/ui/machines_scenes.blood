@@ -61,7 +61,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
                 vault_update(mut app.preferences,.Add)
                 if name == "machines-connect" {
                     vault_update(mut app.preferences,.Input("invalid-example"))
-                    app.preferences.error = "That link has no pairing code. On the construct, open Machines, choose Pair a machine, then Client, and copy that link."
+                    app.preferences.error = .Local("That link has no pairing code. On the construct, open Machines, choose Pair a machine, then Client, and copy that link.")
                 }
             }
         }

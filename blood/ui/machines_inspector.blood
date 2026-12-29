@@ -97,7 +97,7 @@ priv fn machine_connect(app: App, mut v: ui.View<Msg>) {
             }
             ftll.design.label(mut v,t,"link",if nearby { t.word("Or use a pairing link") } else { t.word("Pairing link") },ftll.design.TEXT_UI_STRONG,t.ink)
             masked_field(p.vault,t,mut v,t.word("Paste a pairing link from your construct"))
-            if !p.error.is_empty() { ftll.design.paragraph(mut v,t,"error",p.error,t.failure) }
+            if !p.error.is_empty() { ftll.design.paragraph(mut v,t,"error",p.error.text(t),t.failure) }
             else if !nearby { ftll.design.paragraph(mut v,t,"help",t.word("On the machine running your construct, open Machines and choose Pair a machine, then Client."),t.ink2) }
         }
         ftll.design.rule(mut v,t,"line")

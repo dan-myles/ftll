@@ -95,13 +95,13 @@ priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
 priv fn pause_notifications(mut p: Preferences, now: i64, minutes: i64) needs { Client } {
     let until: Option<i64> = if minutes == 0 { .None } else { .Some(now + minutes * 60000) }
     if p.remote.live {
-        if now <= 0 { p.error = "Time is unavailable."; return }
+        if now <= 0 { p.error = .Local("Time is unavailable."); return }
         p.remote.queue(.Queue(.Pause { until }), .Pause)
         return
     }
-    let reply = Client.preferences(.Pause(until), p) catch { Unavailable { reason } => { p.error = move reason; return } }
-    if reply is .Paused(value) && value == until { p.paused = value; p.error = "" }
-    else { p.error = "The pause was not confirmed." }
+    let reply = Client.preferences(.Pause(until), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
+    if reply is .Paused(value) && value == until { p.paused = value; p.error = .None }
+    else { p.error = .Local("The pause was not confirmed.") }
 }
 
 priv fn notification_pause(p: Preferences, now: i64, t: ftll.design.Theme, mut v: ui.View<Msg>) {

@@ -30,13 +30,13 @@ priv fn submit_sensitive(mut p: Preferences, move command: ftll.protocol.Command
     if !p.host.active || p.host.submission.is_some() || p.host.sensitive_id != 0 || (expect is .ChangeAccount && p.remote.changing_account) {
         wipe_submission(move command)
         if !(expect is .Login) { clear_vault(mut p.vault) }
-        p.error = "Could not submit. Check the connection and try again."
+        p.error = .Local("Could not submit. Check the connection and try again.")
         return
     }
     clear_vault(mut p.vault)
     if expect is .Login { p.login.busy = true }
     if expect is .ChangeAccount { p.remote.changing_account = true }
-    p.error = ""
+    p.error = .None
     p.host.submission = .Some(SettingsCall { command, expect })
 }
 

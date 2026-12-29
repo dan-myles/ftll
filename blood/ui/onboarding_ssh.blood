@@ -5,7 +5,7 @@ namespace ftll.ui
 priv fn setup_ssh(mut app: App, mut p: Preferences, open: bool, mut cmds: ui.Cmds<Msg>) {
     if open == p.setup.ssh { return }
     if open {
-        if app.machines.active { p.error = "Close Machines before adding another machine."; return }
+        if app.machines.active { p.error = .Local("Close Machines before adding another machine."); return }
         if app.machines.fixture && !p.remote.live {
             let .Some(scene) = machines_area_scene("machines-ssh", app.theme.dark) else { return }
             app.machines = scene.machines.clone()
@@ -17,7 +17,7 @@ priv fn setup_ssh(mut app: App, mut p: Preferences, open: bool, mut cmds: ui.Cmd
         machines_area_update(mut app, .Close(.Page), mut cmds)
         app.machines.fixture = fixture
     }
-    p.error = ""
+    p.error = .None
     p.setup.ssh = open
 }
 

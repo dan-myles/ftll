@@ -45,15 +45,15 @@ priv fn mac_request(mut p: Preferences, task: MacTask) needs { Client } {
         .Remove => .RemoveMac(serial)
         .Role(local) => .ChangeRole(serial, local)
     }
-    p.error = ""
+    p.error = .None
     if p.host.active {
         p.mac.busy = .Some(task)
         p.host.ask(move request, .Mac(task))
         return
     }
-    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
     if reply is .Survey(survey) && task == .Survey { p.mac = MacReview { serial: serial + 1, survey: .Some(survey.clone()) } }
-    else { p.error = "This action needs a connected desktop." }
+    else { p.error = .Local("This action needs a connected desktop.") }
 }
 
 priv fn mac_result(mut p: Preferences, serial: u64, task: MacTask, move reply: PreferenceReply) {
@@ -65,7 +65,7 @@ priv fn mac_result(mut p: Preferences, serial: u64, task: MacTask, move reply: P
         if local && p.remote.live && !p.services.copies.taking { p.remote.queue(.Backup(.List), .Backup("")) }
         return
     }
-    if !(reply is .Completed) || task == .Survey { p.error = "This Mac did not confirm the change."; return }
+    if !(reply is .Completed) || task == .Survey { p.error = .Local("This Mac did not confirm the change."); return }
     match task {
         .Remove => p.mac = MacReview { removed: true }
         .Role(local) => {
@@ -91,7 +91,7 @@ priv fn mac_action(mut p: Preferences, move action: MacAction) needs { Client } 
     match move action {
         .Refresh => ()
         .Reveal => mac_request(mut p, .Reveal)
-        .Cancel => { p.mac.review = .None; p.mac.typed = ""; p.error = "" }
+        .Cancel => { p.mac.review = .None; p.mac.typed = ""; p.error = .None }
         .Change => { p.mac.review = .Some(.Role(survey.local != .Some(true))); p.mac.typed = "" }
         .Remove => { p.mac.review = .Some(.Remove); p.mac.typed = "" }
         .Type(value) => { if p.mac.review == .Some(.Remove) { p.mac.typed = move value } }

@@ -104,7 +104,7 @@ priv fn setup_step(mut p: Preferences, step: ftll.protocol.setup.Step) needs { C
         if (try setup_request(p, .Provider(.List { machine: .None }))) is .Ok(.Provider(.Catalog { catalog })) { p.providers = catalog.providers.clone() }
         let result = try setup_request(p, .Account(.List))
         if result is .Ok(.Accounts(accounts)) { received_accounts(mut p, accounts.clone()) }
-        else { p.accounts_loaded = false; p.error = "Could not read accounts." }
+        else { p.accounts_loaded = false; p.error = .Local("Could not read accounts.") }
     }
     if step == .Import {
         let .Setup(.Scan { scan }) = setup_request(p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }))? else {
@@ -338,7 +338,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             p.setup.strand = .None
         }
     }
-    p.error = ""
+    p.error = .None
     if p.setup.scanning && action is .Skip {
         let _ = p.remote.latest.remove("setup")
         p.setup.scanning = false
@@ -361,7 +361,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Rescan => {
             if p.setup.step != .Import || !p.setup.here || !p.local { return }
             if p.remote.live { ask_setup(mut p, .Setup(.ImportScan { sources: ftll.protocol.setup.Source.all() }), .Scan, "Looking for agent setups") }
-            else { setup_step(mut p, .Import) catch { Unavailable { reason } => p.error = move reason } }
+            else { setup_step(mut p, .Import) catch { Unavailable { reason } => p.error = .Raw(move reason) } }
         }
         .Leave => {
             if !p.setup.open || !p.local || (!p.setup.here && p.setup.step != .Commander) || p.setup.step == .Welcome || p.setup.step == .Done || p.host.saving { return }
@@ -374,7 +374,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             let progress = ftll.protocol.setup.Progress { step: p.setup.step, finished: true, facts: p.setup.facts.clone() }
             let result = try setup_request(p, .Setup(.Save { progress }))
             if result is .Ok(.Setup(.Progress { progress: saved })) && saved.finished { p.setup.open = false }
-            else { p.error = "Setup was not saved." }
+            else { p.error = .Local("Setup was not saved.") }
         }
         .MoreAccounts => {
             if p.setup.step == .Accounts && !p.accounts.is_empty() && !p.vault.open && !p.login.listing { p.setup.more_accounts = true }
@@ -402,7 +402,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             if !p.setup.open || !p.setup.pairing || !p.setup.phrase.is_empty() || p.setup.nearby.get_cloned(i) != .Some(name.clone()) { return }
             clear_vault(mut p.vault)
             p.setup.selected = i
-            setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+            setup_next(mut p, false) catch { Unavailable { reason } => p.error = .Raw(move reason) }
         }
         .Link | .PasteLink => {
             if !p.setup.open || !p.setup.pairing { return }
@@ -415,7 +415,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             let reach: ftll.protocol.machine.Reach = if on { .Lan } else { .ThisMachine }
             if p.remote.live && p.local { ask_setup(mut p, .Machine(.Reach { reach }), .Lan(on), "Changing local network access"); return }
             let result = try setup_request(p, .Machine(.Reach { reach }))
-            if result is .Ok(.Completed) { p.setup.lan = on } else { p.error = "Could not change local network access." }
+            if result is .Ok(.Completed) { p.setup.lan = on } else { p.error = .Local("Could not change local network access.") }
         }
         .AddMachine => {
             if p.setup.step != .Machines || !p.setup.here || p.setup.waiting { return }
@@ -426,13 +426,13 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
             }
             if !p.setup.lan {
                 let result = try setup_request(p, .Machine(.Reach { reach: .Lan }))
-                if !(result is .Ok(.Completed)) { p.error = "Could not enable local network access."; return }
+                if !(result is .Ok(.Completed)) { p.error = .Local("Could not enable local network access."); return }
                 p.setup.lan = true
                 return
             }
             let pair = try setup_request(p, .Machine(.DevicePair { role: .Satellite }))
             if pair is .Ok(.Joining) { p.setup.waiting = true; p.setup.online = 1; p.setup.joined = "" }
-            else { p.error = "Could not create a pairing link." }
+            else { p.error = .Local("Could not create a pairing link.") }
         }
         .Manage(on) => p.setup.managed = on
         .Repo(text) => p.setup.repo = move text
@@ -447,7 +447,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Tour => {
             if p.setup.step == .Machines && (p.setup.waiting || !p.setup.joined.is_empty()) {
                 p.setup.tour_after_login = true
-                setup_next(mut p, true) catch { Unavailable { reason } => p.error = move reason }
+                setup_next(mut p, true) catch { Unavailable { reason } => p.error = .Raw(move reason) }
             } else if p.setup.step == .Done && !p.setup.login { p.setup.tour = .Some(0) }
         }
         .Back => {
@@ -486,7 +486,7 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
                 p.setup.phrase.zeroize()
                 if p.setup.nearby.get_cloned(p.setup.selected) is .Some(name) {
                     if p.host.active { p.host.ask(.CancelPair(move name), .Cancel); return }
-                    let _ = setup_request(p, .CancelPair(move name)) catch { Unavailable { reason } => { p.error = move reason; return } }
+                    let _ = setup_request(p, .CancelPair(move name)) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
                 }
             }
             else if p.setup.pairing { p.setup.pairing = false }
@@ -498,8 +498,8 @@ priv fn onboarding_update(mut p: Preferences, move action: SetupAction) needs { 
         .Next => {
             if p.setup.step == .Agent { p.setup.show_checks = false }
             if p.setup.step == .Machines { p.setup.tour_after_login = false }
-            setup_next(mut p, false) catch { Unavailable { reason } => p.error = move reason }
+            setup_next(mut p, false) catch { Unavailable { reason } => p.error = .Raw(move reason) }
         }
-        .Skip => setup_next(mut p, true) catch { Unavailable { reason } => p.error = move reason }
+        .Skip => setup_next(mut p, true) catch { Unavailable { reason } => p.error = .Raw(move reason) }
     }
 }

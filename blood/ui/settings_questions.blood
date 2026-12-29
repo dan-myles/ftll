@@ -45,16 +45,16 @@ priv fn answer_question(mut p: Preferences, index: u64, option: Option<u64>) {
         q.options[i].value.clone()
     } else {
         if !q.options.is_empty() || !p.vault.open { return }
-        let raw = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); p.error = "Invalid answer."; return } }
+        let raw = p.vault.bytes.to_str() catch { std.Malformed {} => { clear_vault(mut p.vault); p.error = .Local("Invalid answer."); return } }
         let trimmed = raw.trim()
         raw.zeroize()
         move trimmed
     }
-    if value.is_empty() && q.required == .Some(true) { p.error = "An answer is required."; return }
+    if value.is_empty() && q.required == .Some(true) { p.error = .Local("An answer is required."); return }
     if !value.is_empty() { p.login.answers.insert(q.key.clone(), move value) }
     clear_vault(mut p.vault)
     p.login.index += 1
-    p.error = ""
+    p.error = .None
     prepare_question(mut p)
 }
 

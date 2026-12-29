@@ -23,10 +23,10 @@ priv fn refresh_providers(mut p: Preferences) needs { Client } {
     if p.page != .Providers || !p.open || p.searching { return }
     if p.remote.live { queue_providers(mut p); return }
     let machine = provider_machine(p)
-    let reply = Client.preferences(.Provider(.List { machine: machine.clone() }), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+    let reply = Client.preferences(.Provider(.List { machine: machine.clone() }), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
     if move reply is .Provider(.Catalog { catalog }) && (machine.is_none() || machine == .Some(catalog.machine.clone())) {
         p.browser.catalog = .Some(move catalog)
-    } else { p.error = "Provider list unavailable." }
+    } else { p.error = .Local("Provider list unavailable.") }
 }
 
 priv fn disabled_providers(p: Preferences) -> Vec<str> {
@@ -36,14 +36,14 @@ priv fn disabled_providers(p: Preferences) -> Vec<str> {
 
 priv fn toggle_provider(mut p: Preferences, id: str, enabled: bool, revision: u64) needs { Client } {
     if p.page != .Providers || !p.open || p.searching { return }
-    if revision != p.synced.rev { p.error = "Settings changed. Review the provider again."; return }
+    if revision != p.synced.rev { p.error = .Local("Settings changed. Review the provider again."); return }
     let .Some(catalog) = p.browser.catalog else { return }
     let known = for entry in catalog.providers { if entry.id == id { break true } } else { false }
     if !known { return }
     let off = disabled_providers(p)
     off.retain { item => item != id }
     if !enabled { off.push(id.clone()); off.sort_by(|a: str, b: str| -> std.Ordering { a.cmp(b) }) }
-    let value = std.json.Value.parse(std.json.encode(off)) catch { std.json.Bad { .. } => { p.error = "Could not save providers."; return } }
+    let value = std.json.Value.parse(std.json.encode(off)) catch { std.json.Bad { .. } => { p.error = .Local("Could not save providers."); return } }
     p.submit("providers.disabled", .Some(move value))
 }
 

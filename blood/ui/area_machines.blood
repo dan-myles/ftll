@@ -274,7 +274,7 @@ pub fn machines_area_update(mut app: App, move msg: MachinesMsg, mut cmds: ui.Cm
                 clear_vault(mut app.preferences.vault)
                 app.preferences.setup.phrase.zeroize()
                 app.preferences.setup.pairing = false
-                app.preferences.error = ""
+                app.preferences.error = .None
             }
             app.machines.change = .None
             if machine_form(app.machines.page) {

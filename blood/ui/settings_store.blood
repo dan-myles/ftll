@@ -8,7 +8,7 @@ impl Show for StoreAction {
 
 priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client } {
     if !p.open || p.page != .Secrets || p.setup.open || p.vault.open { return }
-    p.error = ""
+    p.error = .None
     let external = event is .External
     match move event {
         .History(text) => p.vault.history = move text
@@ -35,7 +35,7 @@ priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client
             else {
                 let result = try Client.preferences(.Policy(.Overview), p)
                 if result is .Ok(.Policy(.Overview { value })) { store_overview(mut p, value) }
-                else { p.error = "Could not check the vault." }
+                else { p.error = .Local("Could not check the vault.") }
             }
         }
         .External | .BuiltIn => {
@@ -44,7 +44,7 @@ priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client
                 let argv = std.text.split_whitespace(p.vault.helper)
                 .Helper { argv }
             } else { .Vault }
-            store.validate() catch { ftll.protocol.secret.Invalid { .. } => { p.error = "Enter a valid helper command without tokens."; return } }
+            store.validate() catch { ftll.protocol.secret.Invalid { .. } => { p.error = .Local("Enter a valid helper command without tokens."); return } }
             if p.remote.live {
                 submit_sensitive(mut p, .Secret(.UseStore { store }), .ChangeSecret)
                 return
@@ -52,7 +52,7 @@ priv fn store_action(mut p: Preferences, move event: StoreAction) needs { Client
             let result = try Client.preferences(.Policy(.UseStore { store }), p)
             clear_vault(mut p.vault)
             if result is .Ok(.Policy(.Overview { value })) { store_overview(mut p, value) }
-            else { p.error = "The Construct did not confirm the vault change." }
+            else { p.error = .Local("The Construct did not confirm the vault change.") }
         }
     }
 }

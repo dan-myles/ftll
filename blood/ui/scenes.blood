@@ -111,7 +111,7 @@ priv fn sample_language(name: str, dark: bool) -> Option<App> {
     if name == "es-approval" { app.theme.language = .Spanish }
     if name == "state-accounts-failed" {
         app.preferences.accounts_loaded = false
-        app.preferences.error = "The construct didn’t answer in time."
+        app.preferences.error = .Local("The construct didn’t answer in time.")
     }
     if name.starts_with("state-disconnected") {
         app.preferences.connection.reason = "Could not connect to Iris: connection refused"

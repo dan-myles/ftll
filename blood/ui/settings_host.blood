@@ -122,7 +122,7 @@ pub fn preference_failed(mut app: App, serial: u64, move reason: str) {
     }
     if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
     if wait is .Cancel { return }
-    app.preferences.error = if wait is .Join || wait is .Phrase { "Could not join. Ask for a new pairing request." } else { move reason }
+    app.preferences.error = if wait is .Join || wait is .Phrase { .Local("Could not join. Ask for a new pairing request.") } else { .Raw(move reason) }
 }
 
 pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply) {
@@ -138,7 +138,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
     if wait is .SaveBackup(archive) {
         if reply is .Cancelled { return }
         if reply is .Completed && same_archive(app.preferences, archive) { app.preferences.services.copies.saved = true }
-        else { app.preferences.error = "Could not confirm that this backup was saved." }
+        else { app.preferences.error = .Local("Could not confirm that this backup was saved.") }
         return
     }
     if wait is .Mac(task) {
@@ -149,7 +149,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
     if reply is .Device(values) && (wait is .Read || wait is .Write) {
         if wait is .Write(key, value, expected) {
             if values.rev <= expected || values.rev < app.preferences.device.rev || values.get(key, .Global) != value {
-                app.preferences.error = "This device did not confirm the change."
+                app.preferences.error = .Local("This device did not confirm the change.")
                 app.preferences.host.ask(.LoadDevice, .Read)
                 return
             }
@@ -193,7 +193,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
             } else {
                 words.zeroize()
                 if wait is .Phrase(name) { app.preferences.host.ask(.CancelPair(name.clone()), .Cancel) }
-                app.preferences.error = "Ask for a new pairing request."
+                app.preferences.error = .Local("Ask for a new pairing request.")
             }
         }
         .Connected(name) if wait is .Join(expected) && !name.is_empty() && (expected.is_empty() || expected == name) => {
@@ -226,7 +226,7 @@ pub fn preference_result(mut app: App, serial: u64, move reply: PreferenceReply)
         }
         _ => {
             if wait is .Write { app.preferences.host.ask(.LoadDevice, .Read) }
-            app.preferences.error = "The device did not confirm the change. Try again."
+            app.preferences.error = .Local("The device did not confirm the change. Try again.")
         }
     }
 }

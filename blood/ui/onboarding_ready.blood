@@ -83,8 +83,8 @@ priv fn setup_ready(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
             }
         }
     }
-    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
-    if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2); return }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
+    if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", t.word(ob.busy), ftll.design.TEXT_UI, t.ink2); return }
     let open = if ob.here && ob.map_after_setup { if es { "Abrir mapa de la flota" } else { "Open fleet map" } }
         else if ob.here && ob.project_id.is_some() && !ob.project.is_empty() { if es { "Abrir ${ob.project}" } else { "Open ${ob.project}" } }
         else { t.word("Open FTLL") }

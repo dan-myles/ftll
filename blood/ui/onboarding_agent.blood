@@ -126,8 +126,8 @@ priv fn setup_agent(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, w
         agent_construct(p, t, mut v)
         primary = if es { "Reintentar" } else { "Try again" }
     }
-    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
-    if !ob.busy.is_empty() && !ob.checking { ftll.design.paragraph(mut v, t, "busy", ob.busy, t.ink2); return }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
+    if !ob.busy.is_empty() && !ob.checking { ftll.design.paragraph(mut v, t, "busy", t.word(ob.busy), t.ink2); return }
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
         ftll.design.button(mut v, t, "next", primary, setup_msg(if ob.checking { .Leave } else { .Next }), ftll.design.Button { tone: .Primary, large: true, hint: "↵" })
         if later { ftll.design.button(mut v, t, "later", if es { "Más tarde" } else { "Later" }, setup_msg(.Leave), ftll.design.Button { tone: .Quiet }) }

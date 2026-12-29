@@ -68,7 +68,7 @@ pub fn load_appearance_prefs(mut app: App, root: std.json.Value) {
 pub fn appearance_prefs_failed(mut app: App) {
     app.preferences.remember.pending = .None
     app.preferences.remember.sent = false
-    app.preferences.error = "Could not save preferences on this Mac."
+    app.preferences.error = .Local("Could not save preferences on this Mac.")
 }
 
 // The desktop owns the complete document, including shortcuts and window
@@ -93,10 +93,10 @@ pub fn take_appearance_prefs(mut app: App, mut root: std.json.Value) -> bool {
 priv fn remember_appearance(mut p: Preferences, mut t: ftll.design.Theme, change: AppearanceChange) needs { Client } {
     if p.remember.pending.is_some() { return }
     p.menu = ""
-    p.error = ""
+    p.error = .None
     if p.host.active { p.remember.pending = .Some(change); return }
     let result = try Client.preferences(.Remember(change), p)
-    if !(result is .Ok(.Completed)) { p.error = "Could not save preferences on this Mac."; return }
+    if !(result is .Ok(.Completed)) { p.error = .Local("Could not save preferences on this Mac."); return }
     match change {
         .Activity(on) => p.remember.activity = on
         .Language(language) => t.language = language

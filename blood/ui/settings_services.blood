@@ -32,9 +32,9 @@ priv fn load_service(mut p: Preferences) needs { Client } {
     if p.remote.live { load_remote_page(mut p); return }
     match p.page {
         .Accounts => {
-            let response = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = move reason; return } }
+            let response = Client.preferences(.Account(.List), p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
             if response is .Accounts(accounts) { received_accounts(mut p, accounts.clone()) }
-            else { p.error = "Could not read accounts." }
+            else { p.error = .Local("Could not read accounts.") }
         }
         .Providers => refresh_providers(mut p)
         .Machines => load_network(mut p, .None)
@@ -60,13 +60,13 @@ priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs
         p.services.copies.taking = p.remote.live
     }
     if command is .Backup(.Export) {
-        if !can_export(p, export) { p.error = "This backup is unavailable for export."; return }
+        if !can_export(p, export) { p.error = .Local("This backup is unavailable for export."); return }
         p.services.archive = .None
         p.services.copies.saved = false
         if p.remote.live { p.services.copies.exporting = export.clone() }
     }
     if p.remote.live {
-        p.error = ""
+        p.error = .None
         match move command {
             .Backup(cmd) => p.remote.queue(.Backup(cmd.clone()), .Backup(move export))
             .Update(.Logs { version, target }) => p.remote.queue(.Update(.Logs { version: version.clone(), target: target.clone() }), .UpdateLogs(move version, move target))
@@ -80,9 +80,9 @@ priv fn service_request(mut p: Preferences, move command: SettingsRequest) needs
         return
     }
     let reply = Client.preferences(.Service(move command), p) catch {
-        Unavailable { reason } => { p.error = move reason; return }
+        Unavailable { reason } => { p.error = .Raw(move reason); return }
     }
-    p.error = ""
+    p.error = .None
     service_result(mut p, move reply, export)
 }
 
@@ -101,7 +101,7 @@ priv fn service_result(mut p: Preferences, move reply: PreferenceReply, export: 
             p.services.daily = move daily
             p.services.models = move models
         }
-        _ => p.error = "Unexpected reply. Reload this page."
+        _ => p.error = .Local("Unexpected reply. Reload this page.")
     }
 }
 

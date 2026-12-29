@@ -43,7 +43,7 @@ pub struct Preferences {
     menu: str = ""
     editing: str = ""
     draft: str = ""
-    error: str = ""
+    error: AppProblem = .None
     device: ftll.protocol.settings.Values = ftll.protocol.settings.Values { rev: 0 }
     synced: ftll.protocol.settings.Values = ftll.protocol.settings.Values { rev: 0 }
     targets: Vec<ftll.protocol.settings.Level> = [.Global]
@@ -186,7 +186,7 @@ pub fn Preferences.refresh_rows(mut p: Preferences) {
     p.menu = ""
     p.editing = ""
     p.draft = ""
-    p.error = ""
+    p.error = .None
     p.rows = if p.searching && !p.query.trim().is_empty() { ftll.protocol.settings.search(p.query) }
         else { ftll.protocol.settings.on_page(p.page) }
 }
@@ -211,40 +211,40 @@ fn Preferences.submit(mut p: Preferences, key: str, value: Option<std.json.Value
     p.menu = ""
     p.editing = ""
     p.draft = ""
-    let .Some(d) = ftll.protocol.settings.def(key) else { p.error = "Unknown setting"; return }
+    let .Some(d) = ftll.protocol.settings.def(key) else { p.error = .Local("Unknown setting"); return }
     let request: PreferenceRequest = if d.scope == .Device {
         if value is .Some(v) {
-            d.check(v) catch { ftll.protocol.settings.Invalid { message } => { p.error = move message; return } }
+            d.check(v) catch { ftll.protocol.settings.Invalid { message } => { p.error = .Local(move message); return } }
         }
         .Device { key: key.clone(), value: value.clone() }
     } else {
         let _ = ftll.protocol.settings.check_set(key, p.level, value) catch {
-            ftll.protocol.settings.Invalid { message } => { p.error = move message; return }
+            ftll.protocol.settings.Invalid { message } => { p.error = .Local(move message); return }
         }
         .Settings(.Set { key: key.clone(), level: p.level.clone(), value: value.clone(), expect: .Some(p.synced.rev) })
     }
     if p.host.active && d.scope == .Device {
-        if !p.host.loaded { p.host.ask(.LoadDevice, .Read); p.error = "Wait for this device to load."; return }
-        if p.host.saving { p.error = "Wait for the previous change."; return }
+        if !p.host.loaded { p.host.ask(.LoadDevice, .Read); p.error = .Local("Wait for this device to load."); return }
+        if p.host.saving { p.error = .Local("Wait for the previous change."); return }
         p.host.saving = true
-        p.error = ""
+        p.error = .None
         p.host.ask(move request, .Write(key.clone(), value.clone(), p.device.rev))
         return
     }
     if p.remote.live && request is .Settings(command) {
-        if !p.remote.loaded { p.error = "Wait for settings to load."; return }
-        if p.remote.saving { p.error = "Wait for the previous change."; return }
+        if !p.remote.loaded { p.error = .Local("Wait for settings to load."); return }
+        if p.remote.saving { p.error = .Local("Wait for the previous change."); return }
         p.remote.saving = true
-        p.error = ""
+        p.error = .None
         p.remote.queue(.Settings(command.clone()), .Write(key.clone(), p.level.clone(), value.clone(), p.synced.rev))
         return
     }
-    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = move reason; return } }
-    p.error = ""
+    let reply = Client.preferences(request, p) catch { Unavailable { reason } => { p.error = .Raw(move reason); return } }
+    p.error = .None
     match move reply {
         .Settings(.Values { values }) if d.scope == .Commander && values.rev >= p.synced.rev && values.get(key, p.level) == value => p.synced = move values
         .Device(values) if d.scope == .Device && values.rev >= p.device.rev && values.get(key, .Global) == value => p.device = move values
-        _ => p.error = "The change was not confirmed. Try again."
+        _ => p.error = .Local("The change was not confirmed. Try again.")
     }
     if key == "models.default" && p.error.is_empty() { p.first_model = "" }
 }
@@ -255,7 +255,7 @@ priv fn Preferences.save(mut p: Preferences, key: str) needs { Client } {
     let value: std.json.Value = match d.control {
         .Number { .. } | .Providers | .Models | .Repositories | .Prices =>
             std.json.decode<std.json.Value>(p.draft.trim()) catch {
-                std.json.Bad { .. } => { p.error = "Check the value and try again."; return }
+                std.json.Bad { .. } => { p.error = .Local("Check the value and try again."); return }
             }
         _ => .Str { value: p.draft.trim() }
     }
@@ -291,7 +291,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
     }
     if action is .BrowserLogin { open_login_page(mut app); return }
     if action is .InstallCli && (app.preferences.setup.open || app.preferences.mac.removed || app.preferences.mac.review.is_some()) {
-        app.preferences.error = "Finish setup or review the pending change first."
+        app.preferences.error = .Local("Finish setup or review the pending change first.")
         return
     }
     let p = std.mem.replace(mut app.preferences, Preferences {})
@@ -331,8 +331,8 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             if p.login.listing { login_update(mut p, .Cancel) }
             p.open = true
             p.select(.ThisMac)
-            if !p.host.active { p.error = "Installing the ftll command requires a connected desktop." }
-            else if p.mac.busy.is_some() { p.error = "Wait for this Mac to finish, then try installing the command again." }
+            if !p.host.active { p.error = .Local("Installing the ftll command requires a connected desktop.") }
+            else if p.mac.busy.is_some() { p.error = .Local("Wait for this Mac to finish, then try installing the command again.") }
             else if !p.host.installing {
                 p.host.installed = false
                 p.host.installing = true
@@ -376,7 +376,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Remember(change) => remember_appearance(mut p, mut app.theme, change)
         .ReviewUpdates => {
             if p.page == .Updates && p.services.update is .Some(status) {
-                p.error = ""
+                p.error = .None
                 p.services.review = .Some(UpdateReview { version: update_version(status) })
                 cmds.focus(ui.key("page").child("update-layer").child("review").child("center").child("scroll").child("review").child("title").child("close"))
             }
@@ -430,16 +430,16 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             if p.remote.live { reload_settings(mut p) } }
         .Close => {
             if p.mac.review.is_some() { p.mac.review = .None; p.mac.typed = "" }
-            else if p.services.review.is_some() { p.services.review = .None; p.error = "" }
+            else if p.services.review.is_some() { p.services.review = .None; p.error = .None }
             else if p.slack.is_some() { close_directory(mut p) }
             else if p.login.listing { login_update(mut p, .Cancel) }
-            else if !p.catalog.key.is_empty() { p.catalog = CatalogEdit {}; p.error = "" }
+            else if !p.catalog.key.is_empty() { p.catalog = CatalogEdit {}; p.error = .None }
             else if p.services.form.open || !p.services.form.manage.is_empty() { p.services.form = ToolForm {} }
-            else if p.vault.open || p.vault.options || p.vault.recovery || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = "" }
+            else if p.vault.open || p.vault.options || p.vault.recovery || !p.vault.removing.is_empty() { clear_vault(mut p.vault); p.error = .None }
             else if p.disconnecting { boat_update(mut p, .Cancel) }
             else if p.rent.is_some() { boat_update(mut p, .Close) }
             else if !p.menu.is_empty() { p.menu = "" }
-            else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
+            else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = .None }
             else if p.configure_slack && !p.searching { p.configure_slack = false; p.refresh_rows() }
             else if p.directory || p.searching { let page = p.page; p.select(page); refresh_providers(mut p) }
             else { p.open = false }
@@ -498,7 +498,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             }
             p.menu = if opening { move key } else { "" }
         }
-        .Edit(key, text) => { close_directory(mut p); p.editing = move key; p.draft = move text; p.error = "" }
+        .Edit(key, text) => { close_directory(mut p); p.editing = move key; p.draft = move text; p.error = .None }
         .Save(key) => p.save(key)
         .Set(key, value) => {
             let adjusting = p.menu == key && key == "worktrees.cleanup_archived_days" && value.is_some()

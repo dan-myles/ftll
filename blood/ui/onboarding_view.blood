@@ -205,7 +205,8 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         let pages = tour_pages()
         let page = pages[i]
         if page.art == .Sharing { ftll.design.label(mut v, t, "soon", t.word("Coming soon"), ftll.design.TEXT_CODE, t.live) }
-        setup_copy(t, mut v, form_width, page.title, page.body, true)
+        let title = if t.language == .Spanish && page.art == .Routing { "Un constructo\npara cada proyecto." } else { t.word(page.title) }
+        setup_copy(t, mut v, form_width, title, t.word(page.body), true)
         primary = if i + 1 < pages.len() { t.word("Next") } else { t.word("Open FTLL") }
     } else if ob.step == .Welcome && ob.here && !ob.busy.is_empty() && !ob.pairing {
         setup_starting(p, t, mut v, form_width)
@@ -214,7 +215,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
         setup_copy(t, mut v, form_width, t.word("Update this app to connect."), if t.language == .Spanish { "Este constructo necesita FTLL $version." } else { "This construct needs FTLL $version." })
         if installing { ftll.design.paragraph(mut v, t, "install", t.word("Installing FTLL"), t.ink2) }
         else { ftll.design.button(mut v, t, "upgrade", t.word("Update this app"), link_msg(.Upgrade)) }
-        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+        if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
         ftll.design.button(mut v, t, "back", t.word("Back"), setup_msg(.Back))
         return
     } else if ob.pairing {
@@ -305,7 +306,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             }
         }
     }
-    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
+    if !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error.text(t), t.failure) }
     if p.vault.open || p.login.listing { return }
     v.row("actions", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         let es = (ob.step == .Import || ob.step == .Accounts || ob.step == .Tools || ob.login) && t.language == .Spanish
@@ -315,7 +316,7 @@ priv fn setup_form(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, fo
             ftll.design.button(mut v, t, "stop", if es { "Dejar de esperar" } else { "Stop waiting" }, setup_msg(.StopWaiting), ftll.design.Button { tone: .Quiet, hint: "Esc" })
             return
         }
-        if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", ob.busy, ftll.design.TEXT_UI, t.ink2) }
+        if !ob.busy.is_empty() { ftll.design.label(mut v, t, "busy", t.word(ob.busy), ftll.design.TEXT_UI, t.ink2) }
         else {
             ftll.design.button(mut v, t, "next", primary, setup_msg(.Next), ftll.design.Button { tone: .Primary, large: true, hint: if ob.tour.is_some() || (ob.step == .Accounts && p.accounts.is_empty()) { "" } else { "↵" } })
             if ob.step == .Accounts {
