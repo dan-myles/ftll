@@ -24,7 +24,11 @@ priv fn artifact_request(mut app: App, move cmd: ftll.protocol.hub.artifact.Comm
 }
 
 priv fn artifact_reply(mut app: App, serial: u64, reply: ftll.protocol.hub.artifact.Reply) {
-    if reply is .Kv { studio_reply(mut app.hub.studio, serial, reply); return }
+    if reply is .Kv {
+        studio_reply(mut app.hub.studio, serial, reply)
+        if app.hub.studio.refresh { studio_refresh(mut app) }
+        return
+    }
     if serial != app.hub.reader.request { return }
     app.hub.reader.request = 0
     match reply {
@@ -73,11 +77,9 @@ priv fn studio_open(mut app: App) {
     let page = StudioPage {
         project: app.hub.project.clone(), slug: reader.slug.clone(), html: reader.text.clone(), topics: studio_topics(reader.text)
     }
-    if page.topics.contains("store") {
-        let cmd = ftll.protocol.hub.artifact.Command.Kv { project: page.project.clone(), slug: page.slug.clone() }
-        page.read = area_request(mut app, .Hub, .Artifact(move cmd))
-    }
     app.hub.studio = move page
+    app.hub.studio.refresh = true
+    studio_refresh(mut app)
 }
 
 priv fn artifact_view(app: App, mut v: ui.View<Msg>) {

@@ -12,6 +12,8 @@ priv struct StudioPage {
     height: f32 = 420.0
     revision: u64 = 0
     read: u64 = 0
+    seen: Option<u64> = .None
+    refresh: bool = false
     store: str = ""
     calls: Map<u64, u64> = Map.new()
     posts: Vec<str> = []
@@ -222,9 +224,24 @@ priv fn studio_reply(mut page: StudioPage, serial: u64, reply: ftll.protocol.hub
     if page.project != project || page.slug != slug { return }
     if page.calls.remove(serial) is .Some(id) {
         page.posts.push("{\"v\":1,\"re\":$id,\"value\":true}")
-    } else if page.read != serial { return }
+    } else if page.read != serial { return } else { page.read = 0 }
     if revision < page.revision { return }
     page.revision = revision
     page.store = std.json.encode(entries)
     page.dirty = true
+}
+
+priv fn studio_refresh(mut app: App) {
+    let page = app.hub.studio
+    if page.slug.is_empty() || !page.topics.contains("store") { return }
+    let seen: Option<u64> = for hub in app.hub.snapshot.hubs {
+        if hub.project == page.project { break .Some(hub.artifacts.kv) }
+    } else { .None }
+    if seen == page.seen && !page.refresh { return }
+    if page.read != 0 { app.hub.studio.refresh = true; return }
+    let cmd = ftll.protocol.hub.artifact.Command.Kv { project: page.project.clone(), slug: page.slug.clone() }
+    let serial = area_request(mut app, .Hub, .Artifact(move cmd))
+    app.hub.studio.read = serial
+    app.hub.studio.refresh = false
+    app.hub.studio.seen = seen
 }

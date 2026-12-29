@@ -127,7 +127,12 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
                 board_follow(mut app)
             }
             app.hub.problem = ""
-            if route.path == "artifacts" {
+            if route.path.starts_with("artifacts/") {
+                let slug = route.path[10..].clone()
+                app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
+                reader_reset(mut app.hub)
+                cmds.send(.Hub(.Artifact(move slug)))
+            } else if route.path == "artifacts" {
                 reader_reset(mut app.hub)
                 let cmd = ftll.protocol.hub.artifact.Command.List { project: app.hub.project.clone() }
                 artifact_request(mut app, move cmd)
@@ -197,7 +202,11 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             app.hub.home_dirty = true
             app.hub.studio.dirty = true
         }
-        .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed { app.hub.snapshot = value.clone(); app.hub.studio.dirty = true }
+        .Feed(id, .Plain(.Hub { value })) => if id == app.hub.feed {
+            app.hub.snapshot = value.clone()
+            app.hub.studio.dirty = true
+            studio_refresh(mut app)
+        }
         .Feed(id, .Plain(.Board { value })) => if id == app.hub.board.feed && value.view.project == app.hub.project {
             app.hub.board.page = .Some(value.clone())
         }
@@ -238,6 +247,7 @@ priv fn hub_area_receive(mut app: App, input: AreaInput) {
             if app.hub.board.pending == serial { app.hub.board.pending = 0 }
             if app.hub.reader.preview == serial { app.hub.reader.preview = 0 }
             if app.hub.reader.request == serial { app.hub.reader.request = 0 }
+            if app.hub.studio.read == serial { app.hub.studio.read = 0 }
             if app.hub.studio.calls.remove(serial) is .Some(id) { studio_error(mut app.hub.studio, id, reason) }
             else { app.hub.problem = reason.clone() }
         }

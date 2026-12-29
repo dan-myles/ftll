@@ -9,7 +9,7 @@ priv struct ProjectBoard {
     compose: bool = false
     title: str = ""
     body: str = ""
-    answer: Option<u64> = .None
+    answer: Option<ftll.protocol.hub.board.Post> = .None
     pending: u64 = 0
     target: Option<ftll.protocol.hub.board.TaskStatus> = .None
 }
@@ -68,7 +68,18 @@ priv fn board_update(mut app: App, move action: BoardAction) {
     match move action {
         .Title(text) => { app.hub.board.title = move text; return }
         .Body(text) => { app.hub.board.body = move text; return }
-        .Compose(answer) => { app.hub.board.compose = true; app.hub.board.answer = answer; return }
+        .Compose(answer) => {
+            if app.hub.board.pending != 0 { return }
+            board_cancel(mut app.hub.board)
+            if answer is .Some(id) {
+                let .Some(page) = app.hub.board.page else { return }
+                let found: Option<ftll.protocol.hub.board.Post> = for post in page.posts { if post.id == id { break .Some(post.clone()) } } else { .None }
+                if found.is_none() { return }
+                app.hub.board.answer = move found
+            }
+            app.hub.board.compose = true
+            return
+        }
         .Cancel => { board_cancel(mut app.hub.board); return }
         .Send => {
             let board = app.hub.board
@@ -77,7 +88,11 @@ priv fn board_update(mut app: App, move action: BoardAction) {
                 .TaskCreate { project: move project, title: board.title.clone(), body: board.body.clone(), labels: board.query.labels.clone() }
             } else {
                 if board.body.trim().is_empty() { app.hub.problem = "Enter a message"; return }
-                .Post { project: move project, channel: board.query.channel.clone(), kind: .Note, body: board.body.clone(), task: board.query.open, answers: board.answer }
+                if board.answer is .Some(post) {
+                    .Post { project: move project, channel: .Some(post.channel.clone()), kind: .Note, body: board.body.clone(), task: post.task, answers: .Some(post.id) }
+                } else {
+                    .Post { project: move project, channel: board.query.channel.clone(), kind: .Note, body: board.body.clone(), task: board.query.open }
+                }
             }
             board_change(mut app, move command)
             return
@@ -202,6 +217,10 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
     if b.query.tab == .Tasks && b.query.open.is_none() {
         ftll.design.field(mut v, t, "title", "Task title", b.title, |move text| .Hub(.Board(.Title(move text))))
     }
+    if b.answer is .Some(post) {
+        ftll.design.heading(mut v, t, "reply", "Reply to ${post.author}", post.channel)
+        ftll.design.paragraph(mut v, t, "question", post.body, t.ink2)
+    }
     ftll.design.field(mut v, t, "body", "Details", b.body, |move text| .Hub(.Board(.Body(move text))))
     v.on_key(.Enter, ui.Mods { cmd: true }, .Hub(.Board(.Send)))
     v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
@@ -226,6 +245,18 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
             ftll.design.heading(mut v, t, "task", task.title, "#${task.seq}")
             ftll.design.paragraph(mut v, t, "body", detail.body, t.ink)
             if detail.result is .Some(result) { ftll.design.paragraph(mut v, t, "result", result, t.ink2) }
+            for link in detail.depends_on {
+                ftll.design.row(mut v, t, "depends-${link.seq}", link.title, ftll.design.Row { detail: "Depends on #${link.seq}", meta: link.status.words() })
+                v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
+            }
+            for link in detail.dependents {
+                ftll.design.row(mut v, t, "dependent-${link.seq}", link.title, ftll.design.Row { detail: "Needed by #${link.seq}", meta: link.status.words() })
+                v.on_click(.Hub(.Board(.Open(.Some(link.seq)))))
+            }
+            for art in detail.artifacts {
+                ftll.design.row(mut v, t, "artifact-${art.slug}", art.title.clone() ?? art.slug.clone(), ftll.design.Row { detail: "Linked artifact" })
+                v.on_click(.Navigate(Route { area: .Hub, path: "artifacts/${art.slug}" }))
+            }
             v.row("move", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 for status in [ftll.protocol.hub.board.TaskStatus.Todo, .Done, .Cancelled] {
                     if status != task.status { ftll.design.button(mut v, t, status.name(), status.words(), .Hub(.Board(.Move(task.seq, status)))) }
