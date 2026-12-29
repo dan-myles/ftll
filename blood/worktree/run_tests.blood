@@ -96,8 +96,9 @@ test "worktree retries reuse only their own branch and removal protects dirty wo
         let _ = read(dir, ["init", "-b", "main"])?
         let _ = read(dir, ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-m", "initial"])?
         let id = ftll.protocol.RequestId { value: "request" }
-        let first = create_worktree(dir, root, "Project", "Topic", "ftll/", .None, id)?
-        assert first == create_worktree(dir, root, "Project", "Topic", "ftll/", .None, id)?
+        let options = WorktreeRequest { project_name: "Project", title: "Topic", branch_prefix: "ftll/", request: id }
+        let first = create_worktree(dir, root, options)?
+        assert first == create_worktree(dir, root, options)?
         std.sys.write_text("${first.path}/untracked", "keep")?
         let failed: Option<bool> = try { remove_worktree(dir, first.path, false)?; true }
         assert failed.is_none()

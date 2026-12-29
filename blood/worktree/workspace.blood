@@ -33,18 +33,26 @@ priv fn listed(project: str, path: str) -> ftll.protocol.WorktreeInfo
     fail .Invalid
 }
 
+pub struct WorktreeRequest {
+    pub project_name: str,
+    pub title: str,
+    pub branch_prefix: str,
+    pub base: Option<str> = .None,
+    pub request: ftll.protocol.RequestId,
+}
+
 // The parent belongs to the satellite. The caller has checked setup trust and holds the repository lock.
-pub fn create_worktree(project: str, parent: str, project_name: str, title: str, branch_prefix: str,
-    base: Option<str>, request: ftll.protocol.RequestId) -> ftll.protocol.Workspace
+pub fn create_worktree(project: str, parent: str, options: WorktreeRequest) -> ftll.protocol.Workspace
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.os.Libc } fails { Error, std.sys.IoError, std.os.Errno } {
+    let request = options.request.clone()
     if request.value.is_empty() || request.value.contains("\0") || request.value.trim() != request.value { fail .Invalid }
-    let source = base ?? "HEAD"
+    let source = options.base ?? "HEAD"
     if source.starts_with("-") { fail .Invalid }
     let tip = revision(project, "$source^{commit}")?
     check_oid(tip)?
-    let name = slug(project_name)
+    let name = slug(options.project_name)
     if name.is_empty() { name = "project" }
-    let stem = slug(title)
+    let stem = slug(options.title)
     if stem.is_empty() { stem = "thread-${tag(request)}" }
     let root = std.os.DirFd.open_dir_nofollow(parent)?
     defer root.close_quiet()
@@ -56,7 +64,7 @@ pub fn create_worktree(project: str, parent: str, project_name: str, title: str,
     let dir = std.sys.Fs.resolve(parent)?
     for n in 1..101u64 {
         let leaf = if n == 1 { stem.clone() } else { "$stem-$n" }
-        let branch = "$branch_prefix$leaf"
+        let branch = "${options.branch_prefix}$leaf"
         check_branch(project, branch)?
         let key = "branch.$branch.ftllrequest"
         let mine = execute(project, ["config", "--get", key.clone()], 20, [], 1048576, true)?.trim() == request.value
