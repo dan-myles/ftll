@@ -1,0 +1,100 @@
+namespace ftll.construct
+
+// File IO and digest checks run in the requesting worker. The broker only
+// holds a window of chunks and owns all lane and wire identifiers.
+priv fn time_left(deadline: u64) -> u32 needs { std.sys.Clock } fails { Rejected } {
+    let now = std.sys.Clock.now()
+    if deadline <= now { fail offline() }
+    ((deadline-now+999999)/1000000).to_u32()
+}
+
+priv fn blob_request(move command: ftll.protocol.PlainRequest) -> Vec<u8> needs { std.sys.Random } fails { Rejected } {
+    let uuid = std.Uuid.v4() catch { _ => fail offline() }
+    let request = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: uuid.text() },.Plain(move command))
+    std.bytes.of_str(std.json.encode(request))
+}
+
+priv fn fetch_file(live: Live, store: ftll.blobs.Blobs, source: str, blob: ftll.protocol.BlobId, size: u64) needs { ftll.link.OpenSsl, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Rejected, std.sys.IoError } {
+    let stage = store.staged_file(blob.as_str()) catch { _ => fail offline() }
+    let fd = std.sys.Fs.open(stage,.ReadWriteCreateNew)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { std.sys.Fs.remove(stage) ?? () }
+    let pin = pin_feed(live,source)?
+    let deadline = file_deadline(size,std.sys.Clock.now()/1000000)? * 1000000
+    let request = blob_request(.BlobGet { blob: blob.clone() })?
+    let bytes = exchange(live,.None,.Rpc,.Some(pin.generation),.Some(source.clone()),move request,time_left(deadline)?)?
+    let reply = std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail bad_request() }
+    let .Blob { ticket, size: declared } = reply else { fail bad_request() }
+    if declared != size || ticket.kind != .Blob || (ticket.size is .Some(n) && n != size) { fail bad_request() }
+    let reader = open_port(live,.Accept(pin,ticket))?
+    errdefer { let _ = try port_call(live,.Close(reader),[],5000) }
+    let received: u64 = 0
+    loop {
+        let .Some(chunk) = read_port(live,reader,true,time_left(deadline)?)? else { break }
+        if chunk.len() > size-received { fail bad_request() }
+        std.sys.Fs.write_all(fd,chunk)?
+        received += chunk.len()
+    }
+    if received != size { fail bad_request() }
+    std.sys.Fs.sync(fd,.Stable)?
+    if (ftll.link.file_digest(stage) ?? "") != blob.as_str() { fail bad_request() }
+    std.sys.Fs.rename(stage,store.path(blob))?
+}
+
+priv fn push_chunks(live: Live, writer: PortKey, fd: std.os.Fd, size: u64, deadline: u64) needs { std.sys.Fs, std.sys.Clock } fails { Rejected, std.sys.IoError } {
+    let offset: u64 = 0
+    while offset < size {
+        let buffer = std.bytes.Bytes.with_capacity(ftll.protocol.DATA_CHUNK)
+        let n = std.sys.Fs.read_at(fd,offset,std.num.min(ftll.protocol.DATA_CHUNK,size-offset),mut buffer)?
+        if n == 0 { fail bad_request() }
+        let _ = port_call(live,.Send(writer),std.bytes.Bytes.into_vec(move buffer),time_left(deadline)?)?
+        offset += n
+    }
+    let _ = port_call(live,.End(writer),[],time_left(deadline)?)?
+}
+
+priv fn push_file(live: Live, path: str, target: str, blob: ftll.protocol.BlobId, size: u64) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Rejected, std.sys.IoError } {
+    let fd = std.sys.Fs.open(path,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    if std.sys.Fs.stat_fd(fd)?.len != size { fail bad_request() }
+    let pin = pin_feed(live,target)?
+    let writer = open_port(live,.Offer(pin,size))?
+    defer { let _ = try port_call(live,.Close(writer),[],5000) }
+    let ticket = ftll.protocol.LaneTicket { lane: ftll.protocol.LaneId { value: writer.lane }, kind: .Blob, size: .Some(size) }
+    let request = blob_request(.BlobPut { blob: blob.clone(), size, ticket })?
+    let answers = std.sync.Channel.new<Result<Vec<u8>, Rejected>>(1)
+    defer std.sync.Channel.close_drain(move answers) { move reply =>
+        match move reply { .Ok(bytes) => bytes.zeroize(), _ => () }
+    }
+    let deadline = file_deadline(size,std.sys.Clock.now()/1000000)? * 1000000
+    submit_live(live,.None,.Rpc,.Some(pin.generation),.Some(target.clone()),move request,deadline,answers)?
+    // A host that already has the blob resets its lane and replies Accepted.
+    // Only that RPC reply can confirm a successful put.
+    let sent: Option<()> = try push_chunks(live,writer,fd,size,deadline)
+    let timeout = time_left(deadline)?
+    let bytes = receive_live(answers,(if sent.is_none() { std.num.min(timeout,5000) } else { timeout }).to_u64()*1000000)?
+    let reply = std.json.decode_bytes<ftll.protocol.CoreReply>(bytes) catch { _ => fail bad_request() }
+    if !(reply is .Accepted) { fail bad_request() }
+}
+
+pub fn Live.receive_blob(live: Live, dir: str, source: str, blob: ftll.protocol.BlobId, size: u64) needs { ftll.link.OpenSsl, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Rejected } {
+    if size > ftll.protocol.MAX_BLOB { fail bad_request() }
+    let store = blobs(dir)
+    let path = store.path(blob)
+    if !store.has(blob) || (ftll.link.file_digest(path) ?? "") != blob.as_str() {
+        fetch_file(live,store,source,blob,size) catch { std.sys.IoError { .. } => fail offline(), _ => ? }
+    }
+    if (std.sys.Fs.lstat(path) catch { _ => fail offline() }).len != size { fail bad_request() }
+}
+
+pub fn Live.send_blob(live: Live, dir: str, target: str, blob: ftll.protocol.BlobId, size: u64) needs { ftll.link.OpenSsl, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Rejected } {
+    let store = blobs(dir)
+    let path = store.path(blob)
+    if size > ftll.protocol.MAX_BLOB || !store.has(blob) || (ftll.link.file_digest(path) ?? "") != blob.as_str() { fail bad_request() }
+    push_file(live,path,target,blob,size) catch { std.sys.IoError { .. } => fail offline(), _ => ? }
+}
+
+pub fn Live.carry(live: Live, dir: str, source: str, target: str, blob: ftll.protocol.BlobId, size: u64) needs { ftll.link.OpenSsl, std.sys.Clock, std.sys.Fs, std.sys.Random } fails { Rejected } {
+    live.receive_blob(dir,source,blob,size)?
+    push_file(live,blobs(dir).path(blob),target,blob,size) catch { std.sys.IoError { .. } => fail offline(), _ => ? }
+}

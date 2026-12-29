@@ -1,0 +1,178 @@
+namespace ftll.construct
+
+// A ticket number is only meaningful on its issuing connection. The serial
+// also distinguishes separate uses of the same number on one connection.
+@derive(Copy)
+pub struct Reader { priv key: PortKey }
+
+@derive(Copy,std.Json)
+priv struct PortKey {
+    priv slot: u64
+    priv generation: u64
+    priv serial: u64
+    priv lane: u64
+}
+
+@derive(Copy)
+priv enum LaneOp {
+    Rpc
+    Pin
+    Accept(PortKey,ftll.protocol.LaneTicket)
+    Offer(PortKey,u64)
+    Read(PortKey,bool)
+    Send(PortKey)
+    End(PortKey)
+    Close(PortKey)
+}
+
+priv struct Port {
+    serial: u64
+    lane: u64
+    upload: bool
+    expires: u64
+    ready: bool = false
+    incoming: Direction = Direction {}
+    outgoing: Direction = Direction {}
+}
+
+priv fn pin_feed(live: Live, machine: str) -> PortKey needs { std.sys.Clock } fails { Rejected } {
+    let bytes = exchange(live,.None,.Pin,.None,.Some(machine.clone()),[],5000)?
+    std.json.decode_bytes<PortKey>(bytes) catch { _ => fail offline() }
+}
+
+priv fn port_call(live: Live, op: LaneOp, move data: Vec<u8>, timeout: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
+    exchange(live,.None,op,.None,.None,move data,timeout)?
+}
+
+priv fn open_port(live: Live, op: LaneOp) -> PortKey needs { std.sys.Clock } fails { Rejected } {
+    let bytes = port_call(live,op,[],5000)?
+    std.json.decode_bytes<PortKey>(bytes) catch { _ => fail offline() }
+}
+
+pub fn Live.watch_tail(live: Live, machine: str, move payload: Vec<u8>, timeout_ms: u32) -> Reader needs { std.sys.Clock } fails { Rejected } {
+    let pin = pin_feed(live,machine)?
+    let bytes = exchange(live,.None,.Rpc,.Some(pin.generation),.Some(machine.clone()),move payload,timeout_ms)?
+    let reply = std.json.decode_bytes<ftll.protocol.BuildReply>(bytes) catch { _ => fail bad_request() }
+    let .Watching { ticket } = reply else { fail bad_request() }
+    if ticket.kind != .Tail { fail bad_request() }
+    Reader { key: open_port(live,.Accept(pin,ticket))? }
+}
+
+priv fn read_port(live: Live, reader: PortKey, wait: bool, timeout: u32) -> Option<Vec<u8>> needs { std.sys.Clock } fails { Rejected } {
+    let bytes = port_call(live,.Read(reader,wait),[],timeout)?
+    if bytes.is_empty() { return .None }
+    if bytes.len() == 1 { return .Some([]) }
+    .Some(bytes.slice(1,bytes.len()))
+}
+
+// Poll once. Empty data means idle and None means the final bytes were read.
+pub fn Live.read_tail(live: Live, reader: Reader) -> Option<Vec<u8>> needs { std.sys.Clock } fails { Rejected } {
+    read_port(live,reader.key,false,5000)?
+}
+
+pub fn Live.close_tail(live: Live, reader: Reader) needs { std.sys.Clock } fails { Rejected } {
+    let _ = port_call(live,.Close(reader.key),[],5000)?
+}
+
+priv fn port_input(mut session: Session, input: Input, mut frames: Vec<ftll.link.Frame>) needs { std.sys.Clock } fails { ftll.link.LinkError } {
+    let now = std.sys.Clock.now()/1000000
+    let i = session.ports.len()
+    while i > 0 {
+        i -= 1
+        let lane = session.ports[i].lane
+        let stale = now >= session.ports[i].expires
+        let ok = !stale && relay_side(mut session.lanes,lane,mut session.ports[i].incoming,mut session.ports[i].outgoing,input,mut frames,now,!session.ports[i].upload,mut session.ports[i].ready)?
+        if !ok {
+            if stale { frames.push(.LaneReset(lane,"Transfer expired")) }
+            session.lanes.reset(lane)
+            let _ = session.ports.try_remove(i)
+        }
+    }
+}
+
+priv fn port_step(mut session: Session, target: PortKey, op: LaneOp, data: Vec<u8>, now: u64, mut frames: Vec<ftll.link.Frame>) -> Option<Vec<u8>> fails { ftll.link.LinkError } {
+    if op is .Accept(_,_) | .Offer(_,_) {
+        if session.ports.len() >= 16 { fail .LaneReset("Too many streams") }
+        let upload = op is .Offer(_,_)
+        let lane = match op {
+            .Accept(_,ticket) => { frames.push(session.lanes.accept(ticket,now)?); ticket.lane.value }
+            .Offer(_,size) => session.lanes.offer(.Blob,.Some(size),now).lane.value
+            _ => fail .LaneReset("Invalid stream")
+        }
+        session.serial += 1
+        let port = Port { serial: session.serial, lane, upload, expires: now + ftll.protocol.TICKET_TTL_MS }
+        port.outgoing.end = !upload
+        session.ports.push(move port)
+        return .Some(std.bytes.of_str(std.json.encode(PortKey { slot: target.slot, generation: target.generation, serial: session.serial, lane })))
+    }
+    let lane = target.lane
+    for i in 0..session.ports.len() {
+        if session.ports[i].serial != target.serial || session.ports[i].lane != lane { continue }
+        session.ports[i].expires = now + 60000
+        match op {
+            .Read(_,wait) => {
+                if session.ports[i].incoming.chunks.pop_front() is .Some(chunk) {
+                    if session.lanes.consume(lane,chunk.len())? is .Some(frame) { frames.push(frame.clone()) }
+                    let bytes: Vec<u8> = [1]
+                    bytes.push_bytes(chunk)
+                    return .Some(move bytes)
+                }
+                if !session.ports[i].incoming.end { return if wait { .None } else { .Some([0]) } }
+            }
+            .Send(_) => {
+                if !session.ports[i].ready { return .None }
+                let .Some(frame) = session.lanes.send(lane,data)? else { return .None }
+                frames.push(move frame)
+                return .Some([])
+            }
+            .End(_) => {
+                if !session.ports[i].ready { return .None }
+                if session.lanes.end(lane,false)? is .Some(frame) { frames.push(frame.clone()) }
+                session.ports[i].outgoing.finished = true
+                return .Some([])
+            }
+            .Close(_) => {
+                if !session.ports[i].outgoing.finished || !session.ports[i].incoming.end { frames.push(.LaneReset(lane,"Stream closed")) }
+            }
+            _ => fail .LaneReset("Invalid operation")
+        }
+        session.lanes.reset(lane)
+        let _ = session.ports.try_remove(i)
+        return .Some([])
+    }
+    if op is .Close(_) { return .Some([]) }
+    fail .LaneReset("Stream closed")
+}
+
+priv fn dispatch_ports(db: ftll.store.Db, mut calls: Vec<LiveCall>, mut state: Broker, mut host: ftll.link.Host, mut transport: Transport) needs { ftll.store.Sqlite, std.sys.Poll, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let i = calls.len()
+    while i > 0 {
+        i -= 1
+        let op = calls[i].io
+        let target = match op {
+            .Accept(r,_) | .Offer(r,_) | .Read(r,_) | .Send(r) | .End(r) | .Close(r) => r
+            _ => continue
+        }
+        let slot = target.slot
+        let result: Result<Vec<u8>, Rejected> = .Err(offline())
+        if now < calls[i].deadline && still_active(db,state,slot) && state.sessions.get_view(slot) is .Some(s) && s.feed is .Some(f) && f.cursor.generation == target.generation && state.feeds.links.lookup(f.machine) == .Some(target.generation) {
+            if slot >= ftll.link.BRIDGE_FIRST {
+                if transport.paused.contains(slot) || transport.output.len() >= 1024 { continue }
+            } else if host.pause(slot) { continue }
+            let .Some(session) = state.sessions.remove(slot) else { continue }
+            let frames: Vec<ftll.link.Frame> = []
+            let outcome = try port_step(mut session,target,op,calls[i].payload,now/1000000,mut frames)
+            state.sessions.insert(slot,move session)
+            if outcome is .Ok(value) {
+                let .Some(bytes) = value else { continue }
+                for frame in frames { send_peer(mut host,mut transport,slot,frame) }
+                result = .Ok(bytes.clone())
+            }
+        }
+        let .Some(call) = calls.try_remove(i) else { continue }
+        let LiveCall { answer, payload, .. } = move call
+        payload.zeroize()
+        finish_live(move answer,move result)
+    }
+}

@@ -30,6 +30,7 @@ priv fn release_live(move live: Live) {
 }
 
 priv linear struct LiveCall {
+    io: LaneOp = .Rpc
     tail: Option<(TailRequest,TailOp)> = .None
     generation: Option<u64> = .None
     machine: Option<str>
@@ -72,18 +73,30 @@ priv fn shutdown_live(move live: LiveOwner) {
 }
 
 priv fn invoke(live: Live, tail: Option<(TailRequest,TailOp)>, move machine: Option<str>, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
+    exchange(live,tail,.Rpc,.None,move machine,move payload,timeout_ms)?
+}
+
+priv fn exchange(live: Live, tail: Option<(TailRequest,TailOp)>, io: LaneOp, pin: Option<u64>, move machine: Option<str>, move payload: Vec<u8>, timeout_ms: u32) -> Vec<u8> needs { std.sys.Clock } fails { Rejected } {
     let answers = std.sync.Channel.new<Result<Vec<u8>, Rejected>>(1)
     defer std.sync.Channel.close_drain(move answers) { move reply =>
         match move reply { .Ok(bytes) => bytes.zeroize(), _ => () }
     }
     let timeout = timeout_ms.to_u64() * 1000000
-    let generation: Option<u64> = .None
-    if live.origin is .Some((source, serial)) && machine is .Some(target) && source == target { generation = .Some(serial) }
-    let call = LiveCall { tail, generation, machine, payload, deadline: std.sys.Clock.now() + timeout, answer: answers.sink() }
+    submit_live(live,tail,io,pin,move machine,move payload,std.sys.Clock.now()+timeout,answers)?
+    receive_live(answers,timeout)?
+}
+
+priv fn submit_live(live: Live, tail: Option<(TailRequest,TailOp)>, io: LaneOp, pin: Option<u64>, move machine: Option<str>, move payload: Vec<u8>, deadline: u64, answers: std.sync.Channel<Result<Vec<u8>, Rejected>>) fails { Rejected } {
+    let generation: Option<u64> = pin
+    if live.origin is .Some((source, serial)) && machine is .Some(target) && source == target { if pin is .Some(g) && g != serial { payload.zeroize(); fail offline() }; generation = .Some(serial) }
+    let call = LiveCall { io, tail, generation, machine, payload, deadline, answer: answers.sink() }
     match live.calls.try_send(move call) {
         .Err(.Closed { item } | .Full { item }) => { refuse_live(move item); fail offline() }
         .Ok(_) => live.wake.wake()
     }
+}
+
+priv fn receive_live(answers: std.sync.Channel<Result<Vec<u8>, Rejected>>, timeout: u64) -> Vec<u8> fails { Rejected } {
     match answers.recv_timeout(timeout) {
         .Ok(.Ok(bytes)) => bytes
         .Ok(.Err(error)) => fail error
@@ -142,6 +155,7 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
     for _ in 0..128 {
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
+        if !(call.io is .Rpc | .Pin) { tails.push(move call); continue }
         let .Some(machine) = call.machine else {
             let machines: Vec<str> = []
             let labels: Map<str,Vec<ftll.protocol.fleet.Label>> = Map.new()
@@ -165,6 +179,11 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
         let .Some(slot) = current_link(state, generation) else { refuse_live(move call); continue }
         if !still_active(db, state, slot) || waiting.len() >= 128 || now >= call.deadline || (if slot >= ftll.link.BRIDGE_FIRST { transport.paused.contains(slot) } else { host.pause(slot) }) {
             refuse_live(move call)
+            continue
+        }
+        if call.io is .Pin {
+            let LiveCall { answer, .. } = move call
+            finish_live(move answer,.Ok(std.bytes.of_str(std.json.encode(PortKey { slot,generation,serial: 0,lane: 0 }))))
             continue
         }
         let .Some(session) = state.sessions.remove(slot) else { refuse_live(move call); continue }

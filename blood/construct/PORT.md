@@ -14,7 +14,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `backup/archive.rs` | [archive.blood](archive.blood), [backup_tests.blood](backup_tests.blood) | Streamed export and verified restore. |
 | `backup/bundle.rs` | [archive.blood](archive.blood) | Shared manifest, path, size and checksum checks. Sealed move bundles remain. |
 | `backup/snapshot.rs` | [backup.blood](backup.blood), [backup_tests.blood](backup_tests.blood) | SQLite copies and restartable restore. Bundle verification remains. |
-| `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. |
+| `blobs.rs` | [blobs.blood](blobs.blood) | Shared ftll.blobs store rooted in the construct folder. [Worker transfers](carry.blood) check size and SHA-256 and wait for acknowledgement. |
 | `config.rs` | [config.blood](config.blood) | TCP flags and paths. Full relay URL validation remains. |
 | `core.rs` | [core.blood](core.blood), [mirror.blood](mirror.blood), [registry.blood](registry.blood), [subjects.blood](subjects.blood) | Database open, event writes and mirror recovery. Live fanout through [broker.blood](broker.blood). |
 | `devices.rs` | [schema.blood](schema.blood) | Device lease schema only. |
@@ -24,10 +24,10 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `hub/artifact/kv.rs` | [hub_read.blood](hub_read.blood) | Project revision and [per-artifact reads, limits and atomic changes](artifact_kv.blood). |
 | `hub/artifact/page.rs` |  | Missing |
 | `hub/artifact/share.rs` |  | Missing |
-| `hub/artifact/tool.rs` | [artifact_tool.blood](artifact_tool.blood), [server.blood](server.blood) | Agent actions and client commands. Host tool dispatch, preview, open and sharing remain. |
-| `hub/board/mod.rs` | [board_write.blood](board_write.blood), [board_tasks.blood](board_tasks.blood), [board_driver.blood](board_driver.blood) | Client commands, receipts, expiry, notices and inbox. Agent operations, scheduler hooks and feedback integration remain. |
+| `hub/artifact/tool.rs` | [artifact_tool.blood](artifact_tool.blood), [server.blood](server.blood) | Agent actions and client commands. Tool dispatch in ftll.tools. Preview, open and sharing remain. |
+| `hub/board/mod.rs` | [board_write.blood](board_write.blood), [board_tasks.blood](board_tasks.blood), [board_driver.blood](board_driver.blood) | Client commands, receipts, expiry, notices and inbox. Scheduler hooks and feedback integration remain. |
 | `hub/board/queue.rs` | [board_queue.blood](board_queue.blood), [board_write.blood](board_write.blood) | Review grants and post decisions, atomic queue answers, receipt recovery, inbox and pending notices. Notice delivery uses the hub driver and the outbox. |
-| `hub/board/tool.rs` |  | Missing |
+| `hub/board/tool.rs` | [board.blood](../tools/board.blood) | Agent commands in ftll.tools. |
 | `hub/board/view.rs` | [board_view.blood](board_view.blood), [subscriptions.blood](subscriptions.blood) | Task and post subscriptions, counts, label facets, paging, detail and dependencies. Query optimization remains. |
 | `hub/bootstrap.rs` |  | Missing |
 | `hub/breaker.rs` | [hub.blood](hub.blood), [hub_tests.blood](hub_tests.blood) | Churn and failure alerts. |
@@ -71,7 +71,7 @@ L1 owns network, relay, reach, wake, push and remaining listener work.
 | `server/fleet.rs` | [subscriptions.blood](subscriptions.blood) | Fleet snapshots with admin visibility, software, activity, leases, busy counts and recent moves. Rent, SSH jobs, device capacity, scene counts and loadout state remain. |
 | `server/mod.rs` | [listen.blood](listen.blood), [server.blood](server.blood), [config.blood](config.blood) | Concurrent TCP handshake and dispatch in [workers.blood](workers.blood) and [broker.blood](broker.blood). Readiness-driven [connection host](../link/host.blood) and concurrent extension handlers. [Worker connections](read_workers.blood) handle search, usage, project and machine lists, settings reads, context, dream history and memory reads. A separate worker serializes backups. Subscriptions still run on the owner. |
 | `server/router.rs` | [server.blood](server.blood), [satellite.blood](satellite.blood) | [forward.blood](forward.blood) forwards core and file commands by thread, project and home. Includes online replies and offline delivery. [Multi-machine reorder](reorder.blood) and project moves with ownership checks. Repo integration and mirror waits remain. |
-| `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription, outbox delivery and generation-bound [live worker calls](live.blood). [Authenticated uplinks](uplinks.blood), machine.ready, config.applied and authorized config.blob lanes. Build offers, remaining notices and relays remain. |
+| `server/satellites.rs` | [satellite.blood](satellite.blood), [mirror.blood](mirror.blood) | Registration, log subscription, outbox delivery and generation-bound [live worker calls](live.blood). [Authenticated uplinks](uplinks.blood), machine.ready, config.applied and authorized config.blob lanes. Generation-bound [MCP replies](tail.blood), [build log reads](reader.blood) and registration labels. Build offers and remaining notices remain. |
 | `server/satellites/tests.rs` | [auth_tests.blood](auth_tests.blood), [mirror_tests.blood](mirror_tests.blood) | Machine binding and feed supersession. Notice and relay routing remain. |
 | `server/screens.rs` | [relay_lanes.blood](relay_lanes.blood) | Screen and scene tickets, credit, input scopes and closure. |
 | `server/subscriptions.rs` | [subscriptions.blood](subscriptions.blood) | Shell and thread snapshots and replay. Live fanout, [event decoration](placement.blood) and [live Git relay](streams.blood). |

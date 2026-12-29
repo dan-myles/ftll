@@ -110,7 +110,7 @@ Provide a layer of `ftll.construct.Contributions` around `run`. The default
 The listener calls `recover` after local recovery and before serving clients.
 `fleet` enriches a hub subscription, and `entries` adds decisions before
 the queue applies policy and pagination. `answer` owns its transaction for
-`chief:` and `idea:` decisions. `on_return` runs inside the transaction
+`chief:`, `choice:`, `ask:` and `idea:` decisions, including history. `on_return` runs inside the transaction
 that stores a new return brief. These operations borrow the owner's
 connection and must finish without waiting on a network call.
 
@@ -127,3 +127,19 @@ handler then returns an empty string. Writes wait for peer credit and split
 at the protocol chunk limit. The broker resets an unfinished stream when
 the handler exits, including on error. A replacement link cannot take over
 a stream. All three methods need `std.sys.Clock` and can fail with `Rejected`.
+
+## Build logs and blob transfers
+
+Pass the encoded build watch request to
+`live.watch_tail(machine, move payload, timeout_ms)?`. Keep the returned
+`Reader` across job ticks. `live.read_tail(reader)?` returns a chunk, an
+empty chunk when idle, or `.None` at EOF. Call `live.close_tail(reader)?`
+to abandon it. A reset or a change of connection fails the read. Reopen
+from the last consumed offset. These calls need `std.sys.Clock`.
+
+Use `live.receive_blob(dir, source, blob, size)?` to fetch into the construct
+store, `live.send_blob(dir, target, blob, size)?` to upload from it, and
+`live.carry(dir, source, target, blob, size)?` for both. Pass the construct
+data directory and machine IDs. These methods also need `std.sys.Fs`,
+`std.sys.Random` and `ftll.link.OpenSsl`. They verify size and SHA-256
+before publication and require the target to acknowledge the upload.

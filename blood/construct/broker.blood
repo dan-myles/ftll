@@ -7,6 +7,8 @@ priv struct Session {
     name: str
     satellite: bool
     lanes: ftll.link.Lanes
+    ports: Vec<Port> = []
+    serial: u64 = 0
     tails: Vec<Tail> = []
     files: Vec<FileLane> = []
     subscriptions: Vec<Subscription> = []
@@ -79,6 +81,7 @@ priv fn Session.step(mut session: Session, mut state: Broker, input: Input, db: 
         state.fleet = .None
     }
     if input is .Frame(.LaneData(_, _) | .LaneAccept(_, _) | .LaneReset(_, _) | .LaneEnd(_) | .LaneCredit(_, _)) { state.pump = true }
+    if !session.ports.is_empty() { port_input(mut session,input,mut frames) catch { _ => fail bad_request() } }
     if !session.tails.is_empty() { tail_input(mut session, input, mut frames) catch { _ => fail bad_request() } }
     bridge_step(mut session, mut state.bridges, input, mut frames) catch { _ => fail bad_request() }
     file_step(mut session, listener.dir, input, mut frames) catch {

@@ -291,6 +291,7 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
             sample = now + ftll.protocol.flows.SAMPLE_MS * 1000000
         }
         dispatch_live(db, listener, live, mut tails, mut waiting, mut state, mut host, mut transport)
+        dispatch_ports(db, mut tails, mut state, mut host, mut transport)
         dispatch_tails(db, mut tails, mut pending, mut state, mut host, mut transport)
         flush_bridge(mut transport, bridge)
     }

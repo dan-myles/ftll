@@ -186,7 +186,7 @@ priv fn queue_request(db: ftll.store.Db, dir: str, command: ftll.protocol.QueueC
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
     if entry.len() > 512 { fail bad_request() }
-    if entry.starts_with("chief:") || entry.starts_with("idea:") || entry.starts_with("choice:") {
+    if entry.starts_with("chief:") || entry.starts_with("idea:") || entry.starts_with("choice:") || entry.starts_with("ask:") {
         Contributions.answer(db, entry, answer, now)?
         return std.json.encode(ftll.protocol.CoreReply.Accepted)
     }
