@@ -1,0 +1,132 @@
+namespace ftll.opencode
+
+@derive(std.Json)
+priv struct Record {
+    pub pid: u32,
+    pub port: u16,
+    pub started: str,
+}
+
+@derive(std.Json)
+priv struct Handoff {
+    pub version: u32,
+    pub server: Record,
+    pub password: str,
+    pub watchdog: u16,
+    pub token: str,
+    pub base: str,
+    pub full: str,
+}
+
+priv fn process_info(pid: u32, field: str) -> str needs { std.sys.Process } fails { Error } {
+    if pid <= 1 { fail .Invalid }
+    let cmd = std.sys.command("/bin/ps")
+    cmd.args = ["-p", "$pid", "-o", "$field="]
+    let output = std.sys.Process.run(cmd) catch { _ => fail .Startup }
+    let value = output.stdout.trim()
+    if value.is_empty() { fail .Startup }
+    value.clone()
+}
+
+priv fn digest_part(mut hash: std.crypto.Sha256, input: str) {
+    let size = std.bytes.Bytes.new()
+    size.push_u64_le(input.len())
+    hash.update(size.view_of())
+    hash.update(input)
+}
+
+priv fn digest(config: ServerConfig, secrets: bool) -> str needs { std.sys.Env, std.sys.Fs } {
+    let hash = std.crypto.Sha256.new()
+    digest_part(mut hash, config.program)
+    let binary: Option<std.sys.Stat> = try std.sys.Fs.stat(config.program)
+    let meta = if binary is .Some(st) { "Some((${st.len}, ${st.modified.ns}))" } else { "None" }
+    digest_part(mut hash, "$meta Some(${config.port}) []")
+    digest_part(mut hash, config.home)
+    digest_part(mut hash, if config.project_config { "normal" } else { "restricted" })
+    let keys = config.env.keys()
+    keys.sort()
+    for name in keys {
+        if !secrets && name.starts_with(SECRET_PREFIX) { continue }
+        digest_part(mut hash, name)
+        digest_part(mut hash, config.env.lookup(name) ?? "")
+    }
+    for name in runtime_env() {
+        digest_part(mut hash, name)
+        digest_part(mut hash, std.sys.Env.var(name) ?? "")
+    }
+    std.enc.hex_str(hash.finish())
+}
+
+priv fn write_private(path: str, data: str) needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let stage = "$path.${std.enc.hex_str(std.sys.Random.bytes(12)?)}"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(stage), .ReadWriteCreateNew, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    errdefer { std.sys.Fs.remove(stage) ?? () }
+    std.sys.Fs.write_all(fd, data)?
+    std.sys.Fs.sync(fd, .Stable)?
+    std.sys.Fs.rename(stage, path)?
+}
+
+priv fn take_handoff(path: str) -> Handoff needs { std.sys.Fs } fails { Error } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { _ => fail .Startup }
+    defer std.sys.Fs.close_quiet(move fd)
+    let info = std.sys.Fs.stat_fd(fd) catch { _ => fail .Startup }
+    if info.mode & 0o777 != 0o600 || info.len > 8192 { fail .Invalid }
+    let bytes = std.bytes.Bytes.new()
+    defer bytes.zeroize()
+    let n = std.sys.Fs.read_at(fd, 0, 8192, mut bytes) catch { _ => fail .Startup }
+    if n != info.len { fail .Invalid }
+    std.sys.Fs.remove(path) catch { _ => fail .Startup }
+    std.json.decode_bytes<Handoff>(bytes.view_of()) catch { _ => fail .Invalid }
+}
+
+pub fn hold_server(move server: Server, config: ServerConfig, pidfile: str)
+    needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Random, std.sys.Clock } fails { Error } {
+    let record = Record { pid: server.pid, port: server.api.port, started: process_info(server.pid, "lstart") catch {
+        e => { stop(move server); fail e },
+    } }
+    let hold = server.hold() catch { e => { stop(move server); fail e } }
+    let entry = Handoff {
+        version: 1, server: record, password: server.password.clone(), watchdog: hold.port, token: hold.token.clone(),
+        base: digest(config, false), full: digest(config, true),
+    }
+    write_private("$pidfile.handoff", std.json.encode(entry)) catch {
+        _ => {
+            server.unhold() ?? ()
+            stop(move server)
+            fail .Startup
+        },
+    }
+    let Server { process, .. } = move server
+    let detached = std.sys.IoChild.detach(move process)
+    match move detached {
+        .Ok(_) => return,
+        .Err(problem) => { let std.sys.IoDetachError { child, error: _ } = move problem; close_process(move child); fail .Startup },
+    }
+}
+
+pub linear struct Adopted {
+    pub api: Client,
+    pub pid: u32,
+    priv link: std.os.Fd,
+}
+
+pub fn Adopted.close(move adopted: Adopted) needs { std.sys.Net } {
+    let Adopted { link, .. } = move adopted
+    std.sys.Net.close_quiet(move link)
+}
+
+pub fn take_server(config: ServerConfig, pidfile: str) -> Adopted
+    needs { Network, std.sys.Process, std.sys.Env, std.sys.Fs } fails { Error } {
+    let entry = take_handoff("$pidfile.handoff")?
+    let record = entry.server
+    if entry.version != 1 || record.port != config.port || entry.base != digest(config, false) ||
+        entry.full != digest(config, true) || process_info(record.pid, "lstart")? != record.started { fail .Invalid }
+    let args = process_info(record.pid, "args")?
+    if !args.contains(" serve ") || !args.ends_with("--port ${record.port}") { fail .Invalid }
+    let link = reconnect(Hold { port: entry.watchdog, token: entry.token.clone() })?
+    errdefer std.sys.Net.close_quiet(move link)
+    let api = client(record.port, entry.password)
+    let _ = version(api)?
+    Adopted { api, pid: record.pid, link: move link }
+}

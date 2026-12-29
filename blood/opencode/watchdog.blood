@@ -1,0 +1,196 @@
+namespace ftll.opencode
+
+pub const WATCHDOG_ENV: str = "FTLL_OPENCODE_WATCHDOG"
+pub const PID_LINE: str = "ftll-watchdog-pid "
+
+@derive(std.Json)
+pub struct WatchSpec {
+    pub program: str,
+    pub args: Vec<str>,
+    pub grace_ms: u64 = 3000,
+}
+
+priv fn readable(fd: i32, wait: u64) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poll = std.sys.Poll.open()?
+    defer { let _ = try std.sys.Poll.close(mut poll) }
+    std.sys.Poll.register(mut poll, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let events: Vec<std.sys.PollEvent> = []
+    std.sys.Poll.wait(mut poll, mut events, .Some(wait))? > 0
+}
+
+priv fn presented(fd: std.os.Fd, token: str) -> bool needs { Network } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    let began = std.sys.Clock.now()
+    while bytes.len() <= token.len() {
+        let elapsed = std.sys.Clock.now() - began
+        if elapsed >= 2000000000 || !readable(fd.borrow().raw_fd(), 2000000000 - elapsed)? { return false }
+        if std.sys.Net.recv_upto(fd, mut bytes, 1)? == 0 { return false }
+        if bytes.view_of()[bytes.len() - 1] == 10 { break }
+    }
+    if (bytes.to_str() ?? "") != "$token\n" { return false }
+    std.sys.Net.send(fd, "ok\n")?
+    true
+}
+
+priv fn adopt(listener: std.os.Fd, token: str, seconds: u64) -> Option<std.os.Fd>
+    needs { Network } fails { std.sys.IoError } {
+    let began = std.sys.Clock.now()
+    let wait = std.num.min(seconds, 60) * 1000000000
+    loop {
+        let elapsed = std.sys.Clock.now() - began
+        if elapsed >= wait || !readable(listener.borrow().raw_fd(), wait - elapsed)? { return .None }
+        let fd = std.sys.Net.accept(listener)?
+        if presented(fd, token) ?? false { return .Some(move fd) }
+        std.sys.Net.close_quiet(move fd)
+    }
+}
+
+priv fn close_link(move link: Option<std.os.Fd>) needs { std.sys.Net } {
+    if move link is .Some(fd) { std.sys.Net.close_quiet(move fd) }
+}
+
+priv fn follow(mut child: std.sys.IoChild, link: Option<std.os.Fd>)
+    -> Option<std.os.Fd> needs { Network, std.sys.Stdio } fails { std.sys.IoError } {
+    let held: Option<std.os.Fd> = .None
+    defer close_link(move held)
+    let token = ""
+    let seconds: u64 = 0
+    let line = std.bytes.Bytes.new()
+    let raw_fd = if link is .Some(fd) { fd.borrow().raw_fd() } else { 0i32 }
+    while child.try_wait()? is .None {
+        if !readable(raw_fd, 100000000)? { continue }
+        let block = std.bytes.Bytes.new()
+        let n = if link is .Some(fd) { std.sys.Net.recv_upto(fd, mut block, 4096)? }
+            else { std.sys.Stdio.read_in(mut block)? }
+        if n == 0 {
+            if held is .Some(listener) { return adopt(listener, token, seconds)? }
+            return .None
+        }
+        for byte in block.view_of() {
+            if line.len() > 4096 { return .None }
+            if byte != 10 { line.push_byte(byte); continue }
+            let words = std.text.split_whitespace(line.to_str() ?? "")
+            line.clear()
+            if words.len() == 1 && words[0] == "unhold" {
+                close_link(move held)
+                held = .None
+            } else if words.len() == 3 && words[0] == "hold" {
+                seconds = std.num.parse_u64(words[1]) ?? 0
+                if seconds == 0 || words[2].len() != 64 { continue }
+                token = words[2].clone()
+                let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+                let port = std.sys.Net.local_port(listener) catch { e => { std.sys.Net.close_quiet(move listener); fail e } }
+                close_link(move held)
+                held = .Some(move listener)
+                let answer = "held $port\n"
+                if link is .Some(fd) { std.sys.Net.send(fd, answer)? }
+                else { std.sys.Stdio.write_out(answer)? }
+            }
+        }
+    }
+    .None
+}
+
+priv fn signal_group(pid: u32, signal: str) -> bool needs { std.sys.Process } {
+    if pid < 2 { return false }
+    let cmd = std.sys.command("/bin/kill")
+    cmd.args = [signal.clone(), "--", "-$pid"]
+    cmd.env = .Some([])
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    result is .Some(_)
+}
+
+priv fn stop_group(move child: std.sys.IoChild, grace: u64) needs { std.sys.Process, std.sys.Clock } {
+    let pid = child.pid()
+    let _ = signal_group(pid, "-TERM")
+    let began = std.sys.Clock.now()
+    while signal_group(pid, "-0") {
+        let _ = child.try_wait() ?? .None
+        if std.sys.Clock.now() - began >= std.num.min(grace, 30000) * 1000000 {
+            let _ = signal_group(pid, "-KILL")
+        }
+        std.sys.Clock.sleep(std.time.millis(50))
+    }
+    std.sys.IoChild.abort(move child)
+}
+
+pub fn watchdog() -> u8 needs { Network, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    let spec = std.json.decode<WatchSpec>(std.sys.Env.var(WATCHDOG_ENV) ?? "") catch { std.json.Bad { .. } => return 2 }
+    let cmd = std.sys.command(spec.program)
+    cmd.args = spec.args.clone()
+    let env: Vec<str> = []
+    for pair in std.sys.Env.vars_bytes() {
+        let key = pair.key.to_str() ?? ""
+        if key.is_empty() || key == WATCHDOG_ENV { continue }
+        let value = pair.value.to_str() ?? ""
+        env.push("$key=$value")
+    }
+    cmd.env = .Some(move env)
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
+    }) catch { std.sys.IoError { .. } => return 127 }
+    defer stop_group(move child, spec.grace_ms)
+    if (try std.sys.Stdio.write_out("$PID_LINE${child.pid()}\n")) is .Err(_) { return 1 }
+    let link: Option<std.os.Fd> = .None
+    loop {
+        let next = follow(mut child, link) ?? Option<std.os.Fd>.None
+        close_link(move link)
+        if next is .None { close_link(move next); return 0 }
+        link = move next
+    }
+}
+
+priv fn response(mut process: std.sys.IoChild, prefix: str) -> u32 needs { std.sys.Clock } fails { Error } {
+    let data = std.bytes.Bytes.new()
+    let started = std.sys.Clock.now()
+    while data.len() < 4096 && std.sys.Clock.now() - started < 5000000000 {
+        let n = process.read_stdout_within(mut data, 5000000000) catch { _ => fail .Startup }
+        if n == 0 { fail .Startup }
+        let text = data.to_str() catch { _ => fail .Startup }
+        if !text.ends_with("\n") { continue }
+        for row in text.lines() {
+            if row.starts_with(prefix) {
+                let value = std.num.parse_u64(row[prefix.len()..row.len()].trim()) ?? 0
+                if value > 1 && value <= 2147483647 { return value.to_u32() }
+            }
+        }
+    }
+    fail .Startup
+}
+
+priv fn close_process(move process: std.sys.IoChild) needs { std.sys.Process } {
+    process.close_stdin()
+    let _ = process.wait_within(8000000000) ?? .None
+    std.sys.IoChild.abort(move process)
+}
+
+pub struct Hold {
+    pub port: u16,
+    priv token: str,
+}
+
+pub fn Server.hold(mut server: Server) -> Hold needs { std.sys.Clock, std.sys.Random } fails { Error } {
+    let token = std.enc.hex_str(std.sys.Random.bytes(32) catch { _ => fail .Entropy })
+    server.process.write_all("hold 60 $token\n") catch { _ => fail .Transport }
+    let port = response(mut server.process, "held ")?
+    if port > 65535 { fail .Invalid }
+    Hold { port: port.to_u16(), token }
+}
+
+pub fn Server.unhold(mut server: Server) fails { Error } {
+    server.process.write_all("unhold\n") catch { _ => fail .Transport }
+}
+
+pub fn reconnect(hold: Hold) -> std.os.Fd needs { Network } fails { Error } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(hold.port),
+        .Some(std.os.Timespec { sec: 2, nsec: 0 })) catch { _ => fail .Transport }
+    errdefer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "${hold.token}\n") catch { _ => fail .Transport }
+    let data = std.bytes.Bytes.new()
+    while data.len() < 3 {
+        if !(readable(fd.borrow().raw_fd(), 2000000000) ?? false) { fail .Transport }
+        if (std.sys.Net.recv_upto(fd, mut data, 3 - data.len()) ?? 0) == 0 { fail .Transport }
+    }
+    if (data.to_str() ?? "") != "ok\n" { fail .Invalid }
+    move fd
+}

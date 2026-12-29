@@ -1,0 +1,32 @@
+namespace ftll.opencode
+
+test "a held server goes only to the connection with the token" {
+    provide { std.sys.Host, http.DnsLookup } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), .{})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let addr = std.sys.SocketAddr.localhost(port)
+        let token = "ab".repeat(32)
+        let limit = std.os.Timespec { sec: 60, nsec: 0 }
+        let wrong = std.sys.Net.connect(addr, .Some(limit))?
+        defer std.sys.Net.close_quiet(move wrong)
+        std.sys.Net.send(wrong, "${"cd".repeat(32)}\n")?
+        let right = std.sys.Net.connect(addr, .Some(limit))?
+        defer std.sys.Net.close_quiet(move right)
+        std.sys.Net.send(right, "$token\n")?
+        let .Some(link) = adopt(listener, token, 60)? else { fail Error.Gap }
+        defer std.sys.Net.close_quiet(move link)
+        let answer = std.bytes.Bytes.new()
+        assert readable(wrong.borrow().raw_fd(), 60000000000)?
+        assert std.sys.Net.recv_upto(wrong, mut answer, 3)? == 0
+        while answer.len() < 3 {
+            assert readable(right.borrow().raw_fd(), 60000000000)?
+            assert std.sys.Net.recv_upto(right, mut answer, 3)? > 0
+        }
+        assert answer.to_str()? == "ok\n"
+        assert !readable(link.borrow().raw_fd(), 0)?
+        std.sys.Net.shutdown_write(right)?
+        assert readable(link.borrow().raw_fd(), 60000000000)?
+        assert std.sys.Net.recv_upto(link, mut answer, 1)? == 0
+    }
+}

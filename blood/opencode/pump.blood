@@ -247,7 +247,7 @@ pub fn supervise(shared: view std.sync.Shared<std.sync.Mutex<State>>, config: Se
         delay = std.num.min(delay * 2, 30000)
         if std.tasks.scope_cancelled() { return }
         let replacement = start(config) catch {
-            Error.Version => fail .Version,
+            Error.Version => continue,
             Error.Invalid => fail .Invalid,
             Error.Startup | Error.Transport | Error.Http(_) => continue,
             e => fail e,

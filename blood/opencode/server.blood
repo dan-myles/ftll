@@ -10,12 +10,14 @@ pub struct ServerConfig {
 
 pub linear struct Server {
     pub api: Client,
+    pub pid: u32,
+    priv password: str,
     priv process: std.sys.IoChild,
 }
 
 pub fn stop(move server: Server) needs { std.sys.Process } {
-    let Server { api: _, process } = move server
-    std.sys.IoChild.abort(move process)
+    let Server { api: _, pid: _, password: _, process } = move server
+    close_process(move process)
 }
 
 pub fn start(config: ServerConfig) -> Server
@@ -31,7 +33,7 @@ pub fn start(config: ServerConfig) -> Server
         "XDG_CONFIG_HOME=$home/config", "XDG_CACHE_HOME=$home/cache",
         "OPENCODE_PASSWORD=$password",
     ]
-    for key in ["PATH", "TMPDIR", "LANG", "USER", "SHELL"] {
+    for key in runtime_env() {
         if std.sys.Env.var(key) is .Some(value) { env.push("$key=$value") }
     }
     for key in config.env.keys_view() {
@@ -46,11 +48,18 @@ pub fn start(config: ServerConfig) -> Server
         env.push("OPENCODE_CONFIG_PROJECT_DISABLE=1")
         env.push("OPENCODE_DB=$home/opencode-without-project-config.db")
     }
-    cmd.env = .Some(move env)
-    let process = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
-        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true,
+    let spec = WatchSpec { program: config.program.clone(), args: cmd.args.clone() }
+    env.push("$WATCHDOG_ENV=${std.json.encode(spec)}")
+    let exe = std.sys.Process.self_path() catch { _ => fail .Startup }
+    let launch = std.sys.command(exe)
+    launch.args = ["--watchdog"]
+    launch.cwd = home.clone()
+    launch.env = .Some(move env)
+    let process = std.sys.spawn_io(launch, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true,
     }) catch { _ => fail .Startup }
-    errdefer std.sys.IoChild.abort(move process)
+    errdefer close_process(move process)
+    let pid = response(mut process, PID_LINE)?
     let api = client(config.port, password)
     let began = std.sys.Clock.now()
     loop {
@@ -64,6 +73,14 @@ pub fn start(config: ServerConfig) -> Server
             },
             e => fail e,
         }
-        return Server { api, process: move process }
+        return Server { api, pid, password, process: move process }
     }
+}
+
+
+priv fn runtime_env() -> Vec<str> {
+    ["PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "TEMP", "TMP", "TZ", "LANG", "LANGUAGE",
+        "LC_ALL", "LC_CTYPE", "LC_COLLATE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME",
+        "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY",
+        "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy"]
 }

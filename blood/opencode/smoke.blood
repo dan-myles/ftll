@@ -77,19 +77,24 @@ priv fn before_restart(config: ServerConfig, mut ids: Ids) -> (str, str)
     run_until(c, mut stream, session, ids.next("msg")?, "List the first 1000 integers in words.", .Interrupt)?
     let last = ids.next("msg")?
     run_until(c, mut stream, session, last, "Write 100 paragraphs about mountains.", .Kill)?
+    if !signal_group(server.pid, "-KILL") { fail Error.Startup }
     (session, last)
 }
 
 priv fn exercise(config: ServerConfig)
-    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs }
+    needs { Network, http.Tls, std.sys.Stdio, std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Fs, std.sys.TlsRoots }
     fails { Error, std.sys.IoError } {
     std.sys.write_text("${config.home}/sample.txt", "ORCHID")?
     let ids = Ids {}
     let (session, last) = before_restart(config, mut ids)?
     std.sys.Stdio.write_out("killed server mid-run\n")?
     let replacement = start(config)?
-    defer stop(move replacement)
-    let c = replacement.api.clone()
+    let pidfile = "${config.home}/opencode.pid"
+    hold_server(move replacement, config, pidfile)?
+    let adopted = take_server(config, pidfile)?
+    defer Adopted.close(move adopted)
+    std.sys.Stdio.write_out("adopted replacement through watchdog handoff\n")?
+    let c = adopted.api.clone()
     let stream = connected(c)?
     defer http.HttpStream.close(move stream)
     let state = State { normal: c.clone(), restricted: .Some(c.clone()) }
@@ -104,10 +109,58 @@ priv fn exercise(config: ServerConfig)
     }
     if !found || root.active || !root.permissions.is_empty() || !root.forms.is_empty() { fail Error.Gap }
     std.sys.Stdio.write_out("recovered session and interrupted prompt, no pending requests\n")?
-    run_until(c, mut stream, session, ids.next("msg")?, "Reply with only READY. Do not use tools.", .Reply)?
+    let shared = std.sync.Shared.new_mutex(move state)
+    defer std.sync.Shared.release_mutex(move shared)
+    let events = std.sync.Channel.new<ftll.backend.BackendEvent>(0)
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    let handle = shared.share()
+    let home = config.home.clone()
+    provide { ftll.backend.Events(move sink), OpenCode(move home, move handle) } {
+        let previous = ftll.protocol.RunId { value: "killed" }
+        begin(shared, key, previous, .Some(last.clone())) catch { _ => fail Error.Invalid }
+        dispatched(shared, key)
+        reconcile_all(shared, c, true)?
+        let ended = false
+        while events.try_recv() is .Ok(event) {
+            if event.run == .Some(previous.clone()) && event.kind is .RunFinished { outcome } {
+                if outcome is .Completed || ended { fail Error.Invalid }
+                ended = true
+            }
+        }
+        if !ended { fail Error.Gap }
+        std.sys.Stdio.write_out("backend settled interrupted run once\n")?
+        let next = ftll.protocol.RunId { value: "after" }
+        let id = ftll.backend.Backend.new_message_ref()
+        let prompt = ftll.backend.prompt("Reply with only READY. Do not use tools.")
+        ftll.backend.Backend.send(key, next, id, prompt) catch { _ => fail Error.Invalid }
+        let parser = Decoder {}
+        let answer = ""
+        let began = std.sys.Clock.now()
+        while std.sys.Clock.now() - began < 90000000000 {
+            let event = next_event(mut stream, mut parser)?
+            std.sync.Shared.with_mutex(shared) { mut s =>
+                if s.tracked.remove(key.value) is .Some(t) {
+                    t.apply(event)
+                    s.tracked.insert(key.value.clone(), move t)
+                }
+            }
+            while events.try_recv() is .Ok(item) {
+                if item.run != .Some(next.clone()) { continue }
+                if item.kind is .TextDelta { text, .. } { answer.push(text) }
+                if item.kind is .RunFinished { outcome } {
+                    if !(outcome is .Completed) || !answer.contains("READY") { fail Error.Invalid }
+                    std.sys.Stdio.write_out("backend streamed READY after restart\n")?
+                    return
+                }
+            }
+        }
+        fail Error.Gap
+    }
 }
 pub fn main() -> u8 {
     provide { std.sys.Host, http.DnsLookup, http.TlsNone } {
+        if std.sys.Env.arg(0) == .Some("--watchdog") { return watchdog() }
         let home = std.sys.Env.var("FTLL_SMOKE_HOME") ?? ""
         if !home.contains("/ftll-o1-") || std.sys.Env.var("HOME") != .Some(home.clone()) { return 2 }
         let port = std.num.parse_u64(std.sys.Env.var("FTLL_SMOKE_PORT") ?? "") ?? 0
