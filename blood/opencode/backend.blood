@@ -421,7 +421,7 @@ pub layer OpenCode(move home: str, move handle: std.sync.Shared<std.sync.Mutex<S
 
     fn withdraw(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) fails { ftll.backend.BackendError } {
         let r = route(shared, session)?
-        ftll.opencode.withdraw(r.api, r.id, message) catch { e => fail backend_error(e) }
+        cancel_pending(r.api,r.id,message.value) catch { e => fail backend_error(e) }
     }
 
     fn rewind(session: ftll.backend.SessionId, message: ftll.backend.MessageRef) fails { ftll.backend.BackendError } {

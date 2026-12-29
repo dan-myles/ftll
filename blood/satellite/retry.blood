@@ -57,8 +57,10 @@ priv fn prepare_retry(job: Retry, limit: Option<ftll.protocol.RuntimeMode>, now:
             message: ftll.backend.Backend.new_message_ref().value, resolved: move resolved, raw: [], queued: move queued,
             source: job.source.clone(), text: move text, run: move run, steer: ftll.backend.Backend.capabilities().steer }
     }
+    let reorder = job.source.is_some() && !job.replay
+    let message = if reorder { ftll.backend.Backend.new_message_ref().value } else { job.message.clone() }
     PreparedMessage { project: job.project.clone(), thread: job.thread.clone(), item: job.item.clone(), session: job.session.clone(),
-        message: job.message.clone(), resolved: ftll.files.Resolved { files: job.files.clone() }, raw: [], queued: move queued,
+        previous_message: if reorder { .Some(job.message.clone()) } else { .None }, message: move message, resolved: ftll.files.Resolved { files: job.files.clone() }, raw: [], queued: move queued,
         source: job.source.clone(), text: move text, run: move run, steer: false, retry: .Some(job.replay), stored_text: job.prompt.clone() }
 }
 
@@ -68,8 +70,9 @@ priv fn retry_message(db: ftll.store.Db, prepared: PreparedMessage, replay: bool
     let id = prepared.item
     let stale = move_conflict("This delivery changed while preparing to retry")
     let queued: ftll.store.Value = if prepared.source is .Some(entry) { .Text(entry.id.value.clone()) } else { .Null }
+    let prior = prepared.previous_message.clone() ?? prepared.message.clone()
     if db.integer("SELECT count(*) FROM outbox WHERE item=?1 AND thread=?2 AND message=?3 AND session=?4 AND discarded=0 AND queued IS ?5 AND (?5 IS NOT NULL OR failed IS NOT NULL)",
-        [.Text(id.value.clone()),.Text(thread.value.clone()),.Text(prepared.message.clone()),.Text(prepared.session.clone()),move queued])? != 1 { fail stale }
+        [.Text(id.value.clone()),.Text(thread.value.clone()),.Text(prior.clone()),.Text(prepared.session.clone()),move queued])? != 1 { fail stale }
     let .Some(raw) = db.item(id.value)? else { fail stale }
     let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail ftll.store.Error.Invalid }
     let .UserMessage { text, attachments } = item.body else { fail stale }
@@ -106,7 +109,10 @@ priv fn retry_message(db: ftll.store.Db, prepared: PreparedMessage, replay: bool
     item.run = .Some(prepared.run.id.clone())
     let _ = append_event(db,.ItemUpserted(move item),now)?
     let _ = db.execute("UPDATE items SET run=?2 WHERE id=?1",[.Text(id.value.clone()),.Text(prepared.run.id.value.clone())])?
-    let _ = db.execute("UPDATE outbox SET queued=NULL,sent=0 WHERE item=?1",[.Text(id.value.clone())])?
+    let _ = db.execute("UPDATE outbox SET queued=NULL,sent=0,message=?2 WHERE item=?1",[.Text(id.value.clone()),.Text(prepared.message.clone())])?
+    if prepared.previous_message.is_some() {
+        let _ = db.execute("UPDATE message_refs SET backend=?2 WHERE item=?1",[.Text(id.value.clone()),.Text(prepared.message.clone())])?
+    }
     let _ = append_event(db,.DeliveryRetrying { thread: thread.clone(), item: id.clone() },now)?
     if prepared.source.is_some() { return .Core(.MessageSent { run: prepared.run.id.clone(), item: id.clone() }) }
     .Core(.Accepted)

@@ -1,0 +1,70 @@
+namespace ftll.satellite
+
+// A Busy response means this attempt never entered the inbox. A prior
+// attempt may have, so retain its original identity and doubt flag.
+priv fn return_busy(db: ftll.store.Db, job: DeliveryJob, replay: bool, now: i64)
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
+    let .Some(raw) = db.item(job.item.value)? else { fail .Invalid }
+    let item = std.json.decode<ftll.protocol.TurnItem>(raw) catch { _ => fail .Invalid }
+    if item.thread != job.thread || item.run != .Some(job.run.clone()) { fail .Invalid }
+    let .UserMessage { text, attachments } = item.body else { fail .Invalid }
+    let id = new_queue_id() catch { _ => fail .Invalid }
+    let entry = ftll.protocol.QueuedMessage { id: move id, item: .Some(job.item.clone()), text: text.clone(),
+        attachments: attachments.clone(), returned: .Some(true), maybe_received: .Some(replay) }
+    let _ = append_event(db,.QueueReturned { thread: job.thread.clone(), message: move entry },now)?
+}
+
+priv struct StandIn {
+    run: ftll.protocol.RunId
+    until: u64
+}
+
+priv struct StandIns {
+    active: Map<ftll.protocol.ThreadId,StandIn> = Map.new()
+    wake: u64 = std.u64.MAX
+}
+
+priv fn stand_in(mut pending: StandIns, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId, now: u64) {
+    let until = now+30000000000
+    pending.active.insert(thread.clone(),StandIn { run: run.clone(), until })
+    pending.wake = std.num.min(until,pending.wake)
+}
+
+// A backend period can overtake the unsent run before or after Busy
+// reaches the worker. Never close that other period, or a busy steer.
+priv fn overtaken(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.integer("SELECT EXISTS(SELECT 1 FROM runs WHERE thread=?1 AND rowid>(SELECT rowid FROM runs WHERE id=?2))",
+        [.Text(thread.value.clone()),.Text(run.value.clone())])? != 0
+}
+
+priv fn release_stand_in(db: ftll.store.Db, thread: ftll.protocol.ThreadId, run: ftll.protocol.RunId, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    finish_run(db,thread,run,.Interrupted { reason: STOOD_IN },at)?
+    db.commit()?
+}
+
+priv fn expire_stand_ins(mut pending: StandIns, db: ftll.store.Db, now: u64, at: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    pending.wake = std.u64.MAX
+    for thread in pending.active.keys() {
+        let .Some(entry) = pending.active.remove(thread) else { continue }
+        if now >= entry.until {
+            release_stand_in(db,thread,entry.run,at)?
+        } else {
+            pending.wake = std.num.min(pending.wake,entry.until)
+            pending.active.insert(thread.clone(),move entry)
+        }
+    }
+}
+
+// The queued starter and the still-running placeholder were committed
+// together. A restart must not attach that placeholder to a real period.
+priv fn recover_stand_ins(db: ftll.store.Db, at: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT r.thread,r.id FROM runs r JOIN items i ON i.run=r.id AND i.thread=r.thread JOIN outbox o ON o.item=i.id AND o.thread=i.thread WHERE r.status='running' AND o.queued IS NOT NULL AND i.rowid=(SELECT rowid FROM items WHERE run=r.id ORDER BY rowid LIMIT 1)",[])?
+    for row in rows {
+        release_stand_in(db,ftll.protocol.ThreadId { value: row[0].text()? },ftll.protocol.RunId { value: row[1].text()? },at)?
+    }
+}

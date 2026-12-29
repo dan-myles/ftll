@@ -27,6 +27,7 @@ priv enum Work {
     Prepare(ftll.protocol.RequestId, Preparation)
     Deliver(DeliveryJob)
     Automatic(AutomaticReply)
+    TakeBack(ftll.protocol.ThreadId,Withdrawal)
     Withdraw(Withdrawal)
     Forget(ftll.backend.SessionId)
     Cleanup(ftll.backend.SessionId)
@@ -45,6 +46,7 @@ priv enum Completion {
     Prepared(ftll.protocol.RequestId, Result<Prepared,ftll.protocol.RpcError>)
     Delivered(DeliveryJob, Result<(),ftll.backend.BackendError>)
     Unanswered(AutomaticReply)
+    TakenBack(ftll.protocol.ThreadId)
     WorkerError(ftll.protocol.RpcError)
 }
 
@@ -72,6 +74,13 @@ priv fn perform(mut leases: Vec<ftll.files.EditorLease>, data: str, work: Work, 
         .Automatic(reply) => {
             if (try reply.send()).is_err() { return .Some(.Unanswered(reply.clone())) }
             .None
+        }
+        .TakeBack(thread,job) => {
+            job.send() catch {
+                ftll.backend.BackendError.Unsupported { .. } => return .Some(.TakenBack(thread.clone()))
+                e => return .Some(.WorkerError(backend_error(e)))
+            }
+            .Some(.TakenBack(thread.clone()))
         }
         .Withdraw(job) => {
             job.send() catch {

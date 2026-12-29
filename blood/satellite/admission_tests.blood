@@ -335,3 +335,47 @@ test "a queued command keeps its operation and restarts under the admitted run w
         assert db.running_runs()?.is_empty()
     }
 }
+
+test "a busy starter stays queued across a crash and cannot replace a later backend run" {
+    provide { std.sys.Host, ftll.store.Sqlite, WithoutAgent } {
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        seed_thread(db)?
+        let thread = ftll.protocol.ThreadId { value: "t1" }
+        let _ = append_event(db,.ThreadSessionBound { thread: thread.clone(), session: "s1", backend: "opencode", fresh: true },1)?
+        let send = prepared(db)?
+        let request = ftll.protocol.RequestId { value: "a" }
+        let first = commit_message(db,request,send,.Queue,2,.None)?
+        let scheduler = Scheduler { state: Orchestrator {} }
+        let queue = std.sync.Channel.new<Work>(1)
+        defer std.sync.Channel.release(move queue)
+        dispatch_send(mut scheduler,db,send,queue)?
+        let .Ok(.Deliver(job)) = queue.try_recv() else { fail ftll.store.Error.Invalid }
+        delivery_done(db,job,.Err(.Busy),3)?
+        delivery_done(db,job,.Err(.Busy),3)?
+        assert first == commit_message(db,request,send,.Queue,3,.None)?
+        assert db.integer("SELECT count(*) FROM queue",[])? == 1
+        assert outbox(db,thread,false)?.is_empty()
+        let pending = StandIns {}
+        stand_in(mut pending,thread,job.run,100)
+        expire_stand_ins(mut pending,db,30000000099,4)?
+        assert db.running_runs()?.len() == 1
+        let other = new_run(thread,5)?
+        let _ = append_event(db,.RunStarted(other.clone()),5)?
+        assert overtaken(db,thread,job.run)?
+        recover_stand_ins(db,6)?
+        expire_stand_ins(mut pending,db,30000000100,7)?
+        assert db.running_runs()?.len() == 1 && due_message(db,thread)?.is_none()
+        finish_run(db,thread,other.id,.Completed,8)?
+        let .Some(id) = due_message(db,thread)? else { fail ftll.store.Error.Invalid }
+        let entry = read_queue(db,thread,id)?
+        assert entry.item == .Some(send.item.clone()) && entry.maybe_received != .Some(true)
+        let .Retry(plan) = retry_plan(db,thread,send.item,.Some(entry.clone()))? else { fail ftll.store.Error.Invalid }
+        let ready = prepare_retry(plan,.None,9)?
+        ready.message = "msg2"
+        assert ready.previous_message == .Some(send.message.clone())
+        assert take_due(db,ready,id,.None,9)?
+        assert db.optional("SELECT backend FROM message_refs WHERE item=?1",[.Text(send.item.value.clone())])? == .Some("msg2")
+        assert outbox(db,thread,false)?[0].message == "msg2"
+    }
+}

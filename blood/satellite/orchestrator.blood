@@ -124,6 +124,7 @@ pub struct PreparedMessage {
     priv operation: Option<ftll.protocol.QueuedCommand> = .None
     priv retry: Option<bool> = .None
     priv stored_text: str = ""
+    priv previous_message: Option<str> = .None
     priv thread: ftll.protocol.Thread
     priv project: ftll.protocol.Project
     priv resolved: ftll.files.Resolved

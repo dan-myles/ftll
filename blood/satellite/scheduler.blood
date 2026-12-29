@@ -7,6 +7,7 @@ priv struct WaitingCall {
 }
 
 priv struct Scheduler {
+    busy: StandIns = StandIns {}
     activity: Activity = Activity {}
     captures: std.VecDeque<GitCapture> = std.VecDeque.new()
     capturing: Set<ftll.protocol.ThreadId> = Set.new()
@@ -161,7 +162,7 @@ priv fn dispatch_send(mut scheduler: Scheduler, db: ftll.store.Db, message: Prep
 }
 
 priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftll.backend.BackendError>, now: i64)
-    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
     let .Prompt(message,prompt) = job.body else {
@@ -177,6 +178,11 @@ priv fn delivery_done(db: ftll.store.Db, job: DeliveryJob, result: Result<(),ftl
         let _ = db.execute("UPDATE outbox SET sent=1 WHERE $eligible",args)?
         let _ = db.execute("DELETE FROM outbox WHERE item=?1 AND sent=1 AND NOT EXISTS(SELECT 1 FROM runs WHERE id=?2 AND status='running')",[.Text(job.item.value.clone()),.Text(job.run.value.clone())])?
     } else if result is .Err(e) && !e.backend_ends_run() && db.integer("SELECT count(*) FROM outbox WHERE $eligible",args)? != 0 {
+        if e is .Busy {
+            return_busy(db,job,prompt.replay,now)?
+            db.commit()?
+            return
+        }
         let err = backend_error(e)
         let _ = append_event(db,.DeliveryFailed { thread: job.thread.clone(), item: job.item.clone(), error: err.message.clone(), refused: !prompt.replay && e is .Refused(_) },now)?
         if prompt.intent == .Start { finish_run(db,job.thread,job.run,.Failed { message: err.message.clone() },now)? }
@@ -259,8 +265,21 @@ priv fn finished(mut run: Scheduler, db: ftll.store.Db, listener: Listener, queu
             }
             complete(mut run,listener,request,outcome)?
         }
+        .TakenBack(thread) => { let _ = run.delivering.remove(thread) }
         .Delivered(job,result) => {
             delivery_done(db,job,result,now)?
+            if result is .Err(.Busy) && job.body is .Prompt(message,prompt) &&
+                db.integer("SELECT EXISTS(SELECT 1 FROM outbox WHERE item=?1 AND queued IS NOT NULL)",[.Text(job.item.value.clone())])? != 0 {
+                if prompt.intent == .Start {
+                    if overtaken(db,job.thread,job.run)? { release_stand_in(db,job.thread,job.run,now)? }
+                    else { stand_in(mut run.busy,job.thread,job.run,std.sys.Clock.now()) }
+                }
+                if prompt.replay {
+                    let withdrawal = Withdrawal { session: job.session.clone(), message: message.clone() }
+                    if queue.try_send(.TakeBack(job.thread.clone(),move withdrawal)) is .Err(_) { fail ftll.link.LinkError.Closed }
+                    return
+                }
+            }
             let _ = run.delivering.remove(job.thread)
         }
         .Unanswered(reply) => run.state.failed_reply(db,reply,now)?
