@@ -1,7 +1,7 @@
 namespace ftll.desktop
 
-priv fn construct_art(root: str) -> Option<image.Image> needs { std.sys.Fs } {
-    let .Ok(bytes) = try std.sys.Fs.read("$root/brand/construct-48.png") else { return .None }
+priv fn brand_art(root: str, name: str) -> Option<image.Image> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read("$root/brand/$name.png") else { return .None }
     try image.decode(bytes, image.Caps {})
 }
 

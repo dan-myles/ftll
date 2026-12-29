@@ -83,7 +83,8 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
     app.headless = snap
     if live { app.nav.page = ftll.ui.hub_start() }
     let root = std.sys.Env.var("FTLL_DESIGN_ASSETS") ?? "blood/design/assets"
-    let mark = construct_art(root)
+    let mark = brand_art(root, "construct-64")
+    let wordmark = brand_art(root, "wordmark-small")
     let calendar_minute: i64 = -1
     let tomorrow: Option<i64> = .None
     let began = std.sys.Clock.now()
@@ -179,9 +180,10 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, live: bool, ops
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
             let _ = r.with_window(id) { mut w =>
-                if mark is .Some(pixels) && desk.pages[i].state.construct_mark.is_none() && !desk.pages[i].art_loaded {
+                if !desk.pages[i].art_loaded {
                     desk.pages[i].art_loaded = true
-                    desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels)
+                    if mark is .Some(pixels) { desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels) }
+                    if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
                 }
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }

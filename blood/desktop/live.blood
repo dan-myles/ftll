@@ -122,7 +122,7 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.preferences.connection.phase = .Upgrade { version: version.clone(), host: false, installing: false }
         }
         .Connected(reset) => {
-            if reset { app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
+            if reset { app = ftll.ui.App { nav: ftll.ui.Navigation { page: ftll.ui.hub_start() }, construct_mark: app.construct_mark, wordmark: app.wordmark, window_id: app.window_id, serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "Connected" } }
             app.connection = "Connected"
             app.problem = ""
         }
