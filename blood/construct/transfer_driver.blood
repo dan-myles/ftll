@@ -1,0 +1,114 @@
+namespace ftll.construct
+
+// One job per thread, including moves that were interrupted by a restart.
+// The per-step id is also the satellite receipt key.
+priv fn schedule_transfers(db: ftll.store.Db, jobs: std.sync.Channel<Task>, mut running: Map<(str,str),u64>, mut charges: Map<u64,str>, mut stamp: u64) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for thread in db.strings("SELECT thread FROM transfer_moves WHERE json->>'$.step' NOT IN ('done','failed') ORDER BY json->>'$.started_at'",[])? {
+        let key = ("",thread.clone())
+        if running.contains(key) { continue }
+        stamp += 1
+        let task = Task { slot: 0, id: 0, stamp, subject: "", worker: .Transfer, work: .Job { name: thread.clone() }, notice: true }
+        if submit(jobs,mut charges,"transfer",move task) { running.insert(move key,stamp) }
+    }
+}
+
+priv fn transfer_call(live: Live, current: ftll.protocol.TransferMove, machine: str, step: str, move command: ftll.protocol.TransferCommand) -> ftll.protocol.Reply needs { std.sys.Clock } fails { Rejected } {
+    let id = ftll.protocol.RequestId { value: "${current.id}/$step" }
+    let request = ftll.protocol.ClientRequest.new(move id,.Command(.Transfer(move command)))
+    let bytes = live.request(machine,std.bytes.of_str(std.json.encode(request)),120000)?
+    std.json.decode_bytes<ftll.protocol.Reply>(bytes) catch { _ => fail bad_request() }
+}
+
+priv fn move_step(live: Live, dir: str, row: MoveRow, mut next: ftll.protocol.TransferMove) -> Option<ftll.protocol.TransferReply> needs { ftll.link.OpenSsl, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Rejected } {
+    let current = row.current
+    let source = current.from_.value
+    let target = current.to.value
+    match current.step {
+        .Freezing => {
+            let _ = transfer_call(live,current,source,"freeze",.Freeze { transfer: current.id.clone(), thread: current.thread.clone(), to: current.to.clone(), interrupt: row.interrupt })?
+            next.step = .Exporting
+        }
+        .Exporting => {
+            let reply = transfer_call(live,current,source,"export",.Export { transfer: current.id.clone(), thread: current.thread.clone() })?
+            let .Transfer(exported) = reply else { fail bad_request() }
+            if !(exported is .Exported { .. }) { fail bad_request() }
+            next.step = .Carrying
+            return .Some(exported.clone())
+        }
+        .Carrying | .Importing => {
+            let .Some(.Exported { manifest, manifest_size, bundle, bundle_size }) = row.exported else { fail bad_request() }
+            if current.step == .Carrying {
+                live.carry(dir,source,target,manifest,manifest_size)?
+                if bundle is .Some(blob) { live.carry(dir,source,target,blob,bundle_size)? }
+                next.step = .Importing
+            } else {
+                let command = ftll.protocol.TransferCommand.Import { transfer: current.id.clone(), from_: current.from_.clone(), manifest: manifest.clone(), bundle: bundle.clone() }
+                let reply = transfer_call(live,current,target,"import",move command)?
+                let .Transfer(.Imported { carried,note }) = reply else { fail bad_request() }
+                next.step = .Switching
+                next.carried = .Some(carried)
+                next.note = note.clone()
+            }
+        }
+        .Switching => next.step = .CleaningUp
+        .CleaningUp => next.step = .Done
+        .Done | .Failed => fail bad_request()
+    }
+    .None
+}
+
+priv fn drive_transfer(db: ftll.store.Db, dir: str, live: Live, thread: str, owner: LiveOwner) needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let deadline = std.sys.Clock.now() + 120000000000
+    let switch_by: u64 = 0
+    loop {
+        if owner.calls.is_closed() { return }
+        let .Some(row) = move_row(db,thread)? else { return }
+        if row.current.step.is_over() { return }
+        let next = row.current.clone()
+        let exported = move_step(live,dir,row,mut next) catch {
+            Rejected { code,message } => {
+                if code == "unreachable" && std.sys.Clock.now() < deadline {
+                    std.sys.Clock.sleep(std.time.millis(500))
+                    continue
+                }
+                next.step = .Failed
+                next.error = .Some(message.clone())
+                .None
+            }
+        }
+        next.updated_at = now_ms()
+        if row.current.step == .Switching {
+            if switch_by == 0 { switch_by = std.sys.Clock.now()+60000000000 }
+            if std.sys.Clock.now() >= switch_by {
+                next.step = .Failed
+                next.error = .Some("${next.to.value} imported the thread, but it never reached the construct")
+            }
+        }
+        let ended = next.step.is_over()
+        if !save_move(db,dir,row,move next,exported)? {
+            if row.current.step != .Switching { return }
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
+        }
+        if ended { return }
+        deadline = std.sys.Clock.now()+120000000000
+    }
+}
+
+priv fn transfer_work(dir: str, live: Live, work: Work, owner: LiveOwner) -> str needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Rejected } {
+    try {
+        let db = ftll.store.connect("$dir/commander.sqlite",false)?
+        defer ftll.store.close(move db)
+        if work is .Job { name } {
+            drive_transfer(db,dir,live,name,owner)?
+            return ""
+        }
+        let .Command { request,json,.. } = work else { fail bad_request() }
+        let command = std.json.decode<ftll.protocol.TransferCommand>(json) catch { _ => fail bad_request() }
+        let transfer = begin_transfer(db,dir,request,command,live.online()?,now_ms())?
+        std.json.encode(ftll.protocol.TransferReply.Moving { transfer })
+    } catch {
+        Rejected { code, message } => fail Rejected { code: code.clone(), message: message.clone() }
+        _ => fail Rejected { code: "internal", message: "Could not record thread transfer" }
+    }
+}

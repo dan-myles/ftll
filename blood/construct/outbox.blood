@@ -62,8 +62,13 @@ priv fn placement_event(change: Transition, request: str, machine: str, extra: s
 pub fn enqueue(db: ftll.store.Db, request: str, machine: str, command: std.json.Value, thread: Option<str>, ttl: i64, now: i64) -> State needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     db.batch("BEGIN IMMEDIATE")?
     errdefer db.rollback()
+    let state = enqueue_in_transaction(db,request,machine,command,thread,ttl,now)?
+    db.commit()?
+    move state
+}
+
+priv fn enqueue_in_transaction(db: ftll.store.Db, request: str, machine: str, command: std.json.Value, thread: Option<str>, ttl: i64, now: i64) -> State needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
     if outbox_state(db, request)? is .Some(state) {
-        db.commit()?
         return state
     }
     if ttl < 1 || ttl > MAX_TTL {
@@ -78,7 +83,6 @@ pub fn enqueue(db: ftll.store.Db, request: str, machine: str, command: std.json.
     append_event(db, now, placement_event(.Queued, request, machine, extra))?
     let _ = db.execute("INSERT INTO outbox(request,machine,command,queued_at,expires_at) VALUES (?1,?2,?3,?4,?5)",
         [.Text(request.clone()), .Text(machine.clone()), .Text(command.encode()), .Integer(now), .Integer(expires_at)])?
-    db.commit()?
     .Queued { machine: machine.clone(), expires_at }
 }
 

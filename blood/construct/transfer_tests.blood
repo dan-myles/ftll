@@ -1,0 +1,50 @@
+namespace ftll.construct
+
+test "a move pins its source until the mirrored switch and queues cleanup once across restart" {
+    provide { std.sys.Host, ftll.store.Sqlite } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        std.sys.Fs.make_dir_all("$dir/mirrors")?
+        let path = "$dir/commander.sqlite"
+        let db = open(path,Subjects.new())?
+        defer ftll.store.close(move db)
+        let thread = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" }, project: ftll.protocol.ProjectId { value: "p" }, title: "", backend: "", status: .Idle, created_at: 0, updated_at: 0 }
+        for id in ["a","b"] {
+            let mirror = ftll.store.open_mirror(mirror_path(dir,id)?,id,true)?
+            defer ftll.store.close(move mirror)
+            let _ = db.execute("INSERT INTO mirrors(log,machine) VALUES(?1,?1)",[.Text(id.clone())])?
+            let _ = db.execute("INSERT INTO machines(id,json) VALUES(?1,json_object('log',?1))",[.Text(id.clone())])?
+            mirror.batch("INSERT INTO projects VALUES('p','/work','{}')")?
+            if id == "a" { let _ = mirror.execute("INSERT INTO threads VALUES('t','p',0,?1)",[.Text(std.json.encode(thread))])? }
+        }
+        let command = ftll.protocol.TransferCommand.Move { thread: thread.id.clone(), to: ftll.protocol.MachineId { value: "b" } }
+        let first = begin_transfer(db,dir,"request",command,["a","b"],1)?
+        assert begin_transfer(db,dir,"request",command,[],2)? == first
+        assert begin_transfer(db,dir,"same-target",command,["a","b"],3)? == first
+        let .Some(row) = move_row(db,"t")? else { fail ftll.store.Error.Invalid }
+        let switching = first.clone()
+        switching.step = .Switching
+        assert save_move(db,dir,row,switching.clone(),.None)?
+        let .Some(ready) = move_row(db,"t")? else { fail ftll.store.Error.Invalid }
+        let cleaning = switching.clone()
+        cleaning.step = .CleaningUp
+        assert !save_move(db,dir,ready,cleaning.clone(),.None)?
+        let mirror = ftll.store.open_mirror(mirror_path(dir,"b")?,"b",false)?
+        defer ftll.store.close(move mirror)
+        let _ = mirror.execute("INSERT INTO threads VALUES('t','p',0,?1)",[.Text(std.json.encode(thread))])?
+        let .Some(before) = holder(db,dir,"t")? else { fail ftll.store.Error.Invalid }
+        assert before.machine == "a"
+        assert save_move(db,dir,ready,cleaning.clone(),.None)?
+        let reopened = ftll.store.connect(path,false)?
+        defer ftll.store.close(move reopened)
+        let .Some(after) = holder(reopened,dir,"t")? else { fail ftll.store.Error.Invalid }
+        assert after.machine == "b"
+        let .Some(last) = move_row(reopened,"t")? else { fail ftll.store.Error.Invalid }
+        cleaning.step = .Done
+        assert save_move(reopened,dir,last,cleaning.clone(),.None)?
+        assert !save_move(db,dir,last,move cleaning,.None)?
+        assert outbox_waiting(db,"a")? == 1
+        assert outbox_waiting(db,"b")? == 0
+    }
+}

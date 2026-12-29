@@ -37,18 +37,19 @@ priv struct Done {
     blob: Option<ftll.protocol.BlobId>
 }
 
-priv fn handler(owner: LiveOwner, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers } {
+priv fn handler(dir: str, owner: LiveOwner, jobs: std.sync.Channel<Task>, results: std.sync.Channel<Done>, wake: std.sys.Waker) needs { Handlers, ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     loop {
         let task = jobs.recv() catch { std.sync.ChannelClosed {} => return }
         defer erase_task(move task)
         let live = scoped_live(owner,task)
         defer release_live(move live)
         let frame = try {
-            let text = Handlers.handle(task.subject, task.work, .Some(live))?
+            let text = if task.worker == .Transfer { transfer_work(dir,live,task.work,owner)? }
+                else { Handlers.handle(task.subject, task.work, .Some(live))? }
             defer std.text.zeroize(mut text)
             ftll.link.Frame.Reply(task.id, std.bytes.of_str(text))
         } catch { Rejected { code, message } => error_frame(task.id, code, message) }
-        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, refresh: !(task.work is .Job { .. }), blob: task.blob.clone(), frame }
+        let done = Done { slot: task.slot, id: task.id, stamp: task.stamp, notice: task.notice, refresh: task.worker == .Transfer || !(task.work is .Job { .. }), blob: task.blob.clone(), frame }
         if results.send(move done) is .Err(_) { return }
         wake.wake()
     }
@@ -181,7 +182,7 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
                         let submitted = match job.worker {
                             .Read => submit(reads, mut charges, move account, move job)
                             .Backup => submit(backups, mut charges, move account, move job)
-                            .Subject => submit(jobs, mut charges, move account, move job)
+                            .Subject | .Transfer => submit(jobs, mut charges, move account, move job)
                         }
                         if submitted {
                             pending.insert((slot, id), (stamp, std.sys.Clock.now() + timeout.to_u64() * 1000000))
@@ -267,6 +268,7 @@ priv fn drive(live: LiveOwner, mut host: ftll.link.Host, mut socket: std.os.Fd, 
         }
         if now >= refresh {
             state.fleet = .None
+            schedule_transfers(db,jobs,mut running,mut charges,mut stamp)?
             schedule_jobs(listener.subjects, jobs, mut running, mut charges, mut stamp)
             reload_listener(mut host, mut socket, mut listener, bridge)
             let expired: Vec<(u64, u64)> = []
@@ -334,7 +336,7 @@ pub fn Listener.listen(listener: Listener, db: ftll.store.Db, mut socket: std.os
         let network = fork { run_network(listener, welcome, bridge, stop) }
         defer std.tasks.Task.cancel(move network)
         let task = fork {
-            std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(live, jobs, results, wake) }
+            std.tasks.for_n_bounded(HANDLER_LIMIT, HANDLER_LIMIT) { _ => handler(dir, live, jobs, results, wake) }
         }
         defer std.tasks.Task.cancel(move task)
         defer {

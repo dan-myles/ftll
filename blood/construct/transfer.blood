@@ -1,0 +1,119 @@
+namespace ftll.construct
+
+priv struct MoveRow {
+    current: ftll.protocol.TransferMove
+    request: str
+    interrupt: bool
+    exported: Option<ftll.protocol.TransferReply> = .None
+}
+
+priv fn move_row(db: ftll.store.Db, thread: str) -> Option<MoveRow> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    for row in db.query("SELECT json,request,interrupt,exported FROM transfer_moves WHERE thread=?1",[.Text(thread.clone())])? {
+        let current = std.json.decode<ftll.protocol.TransferMove>(row[0].text()?) catch { _ => fail .Invalid }
+        if current.thread.value != thread { fail .Invalid }
+        let found = MoveRow { current, request: row[1].text()?, interrupt: row[2].integer()? != 0 }
+        if row[3] is .Text(text) {
+            found.exported = .Some(std.json.decode<ftll.protocol.TransferReply>(text) catch { _ => fail .Invalid })
+        }
+        return .Some(move found)
+    }
+    .None
+}
+
+priv fn progress(db: ftll.store.Db, current: ftll.protocol.TransferMove) needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    append_event(db,current.updated_at,std.json.encode(ftll.protocol.TransferEvent.Progress { transfer: current.clone() }))?
+}
+
+priv fn destination_log(db: ftll.store.Db, to: ftll.protocol.MachineId) -> Option<str> needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    db.optional("SELECT log FROM mirrors JOIN machines ON machines.id=mirrors.machine AND log=machines.json->>'$.log' WHERE machines.id=?1",[.Text(to.value.clone())])?
+}
+
+priv fn check_move(db: ftll.store.Db, dir: str, thread: str, to: ftll.protocol.MachineId) -> Holder needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Some(source) = holder(db,dir,thread)? else { fail Rejected { code: "not_found", message: "No such thread $thread" } }
+    if source.machine == to.value { fail Rejected { code: "bad_request", message: "This thread is on ${to.value} already." } }
+    let from = ftll.store.open_mirror(mirror_path(dir,source.log)?,source.log,false)?
+    defer ftll.store.close(move from)
+    let .Some(text) = from.thread(thread)? else { fail .Invalid }
+    let found = std.json.decode<ftll.protocol.Thread>(text) catch { _ => fail .Invalid }
+    let .Some(log) = destination_log(db,to)? else { fail Rejected { code: "not_found", message: "No machine ${to.value} has joined this construct" } }
+    let dest = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
+    defer ftll.store.close(move dest)
+    let projects: Vec<str> = [found.project.value.clone()]
+    if found.workspace is .Some(workspace) {
+        for member in workspace.repositories { projects.push(member.project.value.clone()) }
+    }
+    for project in projects {
+        if dest.project(project)?.is_none() {
+            fail Rejected { code: "bad_request", message: "${to.value} has no checkout of $project. Add one there first." }
+        }
+    }
+    move source
+}
+
+priv fn begin_transfer(db: ftll.store.Db, dir: str, request: str, command: ftll.protocol.TransferCommand, online: Vec<str>, now: i64) -> ftll.protocol.TransferMove needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    let .Move { thread,to,interrupt } = command else { fail bad_request() }
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    if move_row(db,thread.value)? is .Some(row) {
+        if row.request == request || (!row.current.step.is_over() && row.current.to == to) {
+            db.commit()?
+            return row.current.clone()
+        }
+        if !row.current.step.is_over() { fail Rejected { code: "conflict", message: "This thread is already moving to ${row.current.to.value}." } }
+    }
+    let source = check_move(db,dir,thread.value,to)?
+    for machine in [source.machine.clone(),to.value.clone()] {
+        if !online.contains(machine) { fail Rejected { code: "unreachable", message: "$machine is offline, so the thread can't move now." } }
+    }
+    let uuid = std.Uuid.v4() catch { _ => fail .Invalid }
+    let current = ftll.protocol.TransferMove { id: "mv_${uuid.text().replace("-","")}", thread: thread.clone(), from_: ftll.protocol.MachineId { value: source.machine.clone() }, to: to.clone(), step: .Freezing, started_at: now, updated_at: now }
+    let _ = db.execute("INSERT OR REPLACE INTO transfer_moves(thread,id,request,holder,interrupt,exported,json) VALUES(?1,?2,?3,?4,?5,NULL,?6)",
+        [.Text(thread.value.clone()),.Text(current.id.clone()),.Text(request.clone()),.Text(source.log.clone()),.Integer(if interrupt { 1 } else { 0 }),.Text(std.json.encode(current))])?
+    progress(db,current)?
+    db.commit()?
+    move current
+}
+
+priv fn queue_cleanup(db: ftll.store.Db, current: ftll.protocol.TransferMove, step: str, machine: str, move command: ftll.protocol.TransferCommand) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    let body = std.json.Value.parse(std.json.encode(command)) catch { _ => fail .Invalid }
+    let _ = enqueue_in_transaction(db,"${current.id}/$step",machine,body,.Some(current.thread.value.clone()),MAX_TTL,current.updated_at)?
+}
+
+// Compare the persisted step before committing a remote result. No network
+// operation runs in this transaction. The final pin and sidebar event, or
+// the rollback and its durable cleanup requests, commit together.
+priv fn save_move(db: ftll.store.Db, dir: str, row: MoveRow, move next: ftll.protocol.TransferMove, exported: Option<ftll.protocol.TransferReply>) -> bool needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, Rejected } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let thread = next.thread.value
+    let .Some(old) = move_row(db,thread)? else { fail .Invalid }
+    if old.current.id != next.id || old.current.step != row.current.step || old.current.step.is_over() { db.rollback(); return false }
+    if next.step == .CleaningUp {
+        let .Some(log) = destination_log(db,next.to)? else { db.rollback(); return false }
+        let mirror = ftll.store.open_mirror(mirror_path(dir,log)?,log,false)?
+        defer ftll.store.close(move mirror)
+        let .Some(text) = mirror.thread(thread)? else { db.rollback(); return false }
+        let arrived = std.json.decode<ftll.protocol.Thread>(text) catch { _ => fail .Invalid }
+        if arrived.id != next.thread { fail .Invalid }
+        arrived.machine = .Some(next.to.clone())
+        let _ = db.execute("UPDATE transfer_moves SET holder=?2 WHERE thread=?1",[.Text(thread.clone()),.Text(log.clone())])?
+        let event = ftll.protocol.CoreEvent.ThreadCreated { thread: move arrived }
+        let _ = db.relay(ftll.store.LogRow { seq: 0, at: next.updated_at, thread: .Some(thread.clone()), shell: true, json: std.json.encode(event) })?
+    } else if next.step == .Failed {
+        if old.current.step.switched() { fail .Invalid }
+        if old.current.step is .Importing | .Switching {
+            queue_cleanup(db,next,"abandon",next.to.value,.Abandon { transfer: next.id.clone(), thread: next.thread.clone() })?
+        }
+        queue_cleanup(db,next,"thaw",next.from_.value,.Thaw { transfer: next.id.clone(), thread: next.thread.clone() })?
+    } else if next.step == .Done {
+        if old.current.step != .CleaningUp { fail .Invalid }
+        queue_cleanup(db,next,"release",next.from_.value,.Release { transfer: next.id.clone(), thread: next.thread.clone() })?
+    }
+    if exported is .Some(reply) {
+        let _ = db.execute("UPDATE transfer_moves SET exported=?2 WHERE thread=?1",[.Text(thread.clone()),.Text(std.json.encode(reply))])?
+    }
+    let _ = db.execute("UPDATE transfer_moves SET json=?2 WHERE thread=?1",[.Text(thread.clone()),.Text(std.json.encode(next))])?
+    progress(db,next)?
+    db.commit()?
+    true
+}
