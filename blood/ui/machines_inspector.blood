@@ -5,7 +5,25 @@ priv fn machine_thread_controls(app: App, mut v: ui.View<Msg>) {
     if app.thread.value.is_empty() { return }
     let t = app.theme
     if f.admin && f.machines.len() > 1 && app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.machine is .Some(host) {
-        ftll.design.button(mut v,t,"move",side_machine_name(app,.Some(host.clone())),.Machines(.MoveMenu),ftll.design.Button { glyph: ftll.design.GLYPH_SERVER, tone: .Quiet, look: if move_source_online(app) { .Rest } else { .Disabled } })
+        let label = side_machine_name(app,.Some(host.clone()))
+        let online = move_source_online(app)
+        let local = for entry in f.machines { if entry.machine.id == host { break entry.machine.route is .Some(.Local) } } else { false }
+        let font = t.font(ftll.design.TEXT_UI_STRONG)
+        let width = v.width() - navigation_width(app,v.width())
+        let cap: f32 = if width < 760.0 { 0.0 } else { 104.0 }
+        let style = t.interactive(ui.Color.clear(), if online { .Rest } else { .Disabled })
+        v.row("move",ui.Box { w: .Hug, min_h: ftll.design.SIZE_ROW, gap: 6.0, align: .Center, style: v.style(style) }) { mut v =>
+            ftll.design.icon(mut v,"host",if local { ftll.design.GLYPH_LAPTOP } else { ftll.design.GLYPH_SERVER },if online { t.ok } else { t.ink3 })
+            if cap > 0.0 {
+                v.text_box("name",label,.Fixed(std.num.min(cap,v.measure_text(label,font)+1.0)),.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink) }))
+                ftll.design.icon(mut v,"arrow",ftll.design.GLYPH_CHEVRON_DOWN,t.ink3)
+            }
+        }
+        if online {
+            v.on_click(.Machines(.MoveMenu))
+            v.describe_click_label(label)
+        } else { v.describe(ui.DISABLED,label) }
+        ftll.design.tooltip(mut v,t,"move-tip",label,v.hovered() == v.scope_id().child("move"))
     }
     let .Some(a) = f.activity else { return }
     for b in a.builds {

@@ -117,6 +117,7 @@ pub struct PatchReader {
     scroll: f32 = 0.0
     horizontal: f32 = 0.0
     listing: bool = false
+    layout_menu: bool = false
     folded: Set<u64> = Set.new()
     layouts: Map<u64, bool> = Map.new()
     anchor: Option<u64> = .None
@@ -151,6 +152,7 @@ fn PatchReader.select_file(mut r: PatchReader, i: u64) {
     r.dragging = false
     r.scroll = 0.0
     r.horizontal = 0.0
+    r.layout_menu = false
     r.listing = false
     r.note = ""
 }

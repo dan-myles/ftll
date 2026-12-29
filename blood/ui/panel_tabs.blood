@@ -5,7 +5,7 @@ namespace ftll.ui
 priv fn panel_tabs(app: App) -> Vec<str> {
     let tabs: Vec<str> = ["files", "diff"]
     let w = app.git.workspace
-    if w.linked.is_some() || !(w.forge is .Unknown) || app.git.screen == .Linked ||
+    if (w.status is .Some(status) && status.repo) || w.linked.is_some() || !(w.forge is .Unknown) || app.git.screen == .Linked ||
         (app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.pr.is_some()) {
         tabs.push("pr")
     }

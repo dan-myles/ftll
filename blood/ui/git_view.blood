@@ -10,6 +10,7 @@ pub enum PatchMsg {
     Query(str)
     Split
     Layout(bool)
+    LayoutMenu(bool)
     Scroll(f32, f32, f32)
     Files(f32)
     Review
@@ -95,7 +96,9 @@ priv fn patch_switch_layout(mut r: PatchReader, pitch: f32) {
 }
 
 priv fn patch_move(mut r: PatchReader, move msg: PatchMsg, pitch: f32) {
+    r.layout_menu = false
     match move msg {
+        .LayoutMenu(open) => r.layout_menu = open
         .Review => {
             r.listing = false
             if r.anchor.is_some() {
@@ -272,6 +275,17 @@ fn patch_view(app: App, mut v: ui.View<Msg>) {
     else { patch_content(app, mut v, app.git.comments) }
 }
 
+// Keep the list scan bounded independently of patch size and file count.
+priv fn patch_folder(files: [ftll.protocol.DiffFile]) -> str {
+    if files.is_empty() || files.len() > 12 { return "" }
+    let .Ok(first) = try std.text.rsplit_once(files[0].path, "/") else { return "" }
+    for i in 1..files.len() {
+        let .Ok(part) = try std.text.rsplit_once(files[i].path, "/") else { return "" }
+        if part.before != first.before { return "" }
+    }
+    first.before.clone()
+}
+
 priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) {
     let r = app.git.reader
     let t = app.theme
@@ -313,6 +327,14 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
         return
     }
     if !review {
+        let folder = patch_folder(r.files)
+        if !folder.is_empty() {
+            v.row("folder",ui.Box { h: .Fixed(28.0), align: .Center, gap: 9.0, pad: ui.Insets.xy(18.0,0.0) }) { mut v =>
+                ftll.design.icon(mut v,"icon",ftll.design.GLYPH_FOLDER,t.ink3)
+                let font = t.font(ftll.design.FONT_META)
+                v.text_box("path",folder,.Fill,.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink3) }))
+            }
+        }
         let start = std.num.min(r.first_file, count - std.num.min(count, 4))
         v.col("file-index", ui.Box { h: .Fixed(std.num.min(count, 4).to_f32() * ftll.design.SPACE_X8) }) { mut v =>
             for i in start..std.num.min(count, start + 4) {
@@ -320,7 +342,8 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
                 let style = v.style(t.interactive(if r.file == i { t.select } else { ui.Color.clear() }, .Rest))
                 v.row("path-$i", ui.Box { style, h: .Fixed(ftll.design.SPACE_X8), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
                     ftll.design.icon(mut v, "file", ftll.design.GLYPH_FILE_TEXT, t.palette.copper)
-                    v.text_box("path", f.path, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
+                    let path = if folder.is_empty() { f.path.clone() } else { f.path[folder.len()+1..f.path.len()].clone() }
+                    v.text_box("path", path, .Fill, .Fixed(ftll.design.TEXT_UI.line_height), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink) }))
                     ftll.design.label(mut v, t, "added", "+${f.additions}", ftll.design.TEXT_UI, t.ok)
                     ftll.design.label(mut v, t, "deleted", "−${f.deletions}", ftll.design.TEXT_UI, t.failure)
                     let status = match f.change { .Added => "A", .Deleted => "D", .Renamed => "R", .Copied => "C", _ => "M" }
@@ -359,12 +382,38 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
             ftll.design.label(mut v,t,"added","+${file.additions}",ftll.design.TEXT_CODE,t.ok)
             ftll.design.label(mut v,t,"removed","−${file.deletions}",ftll.design.TEXT_CODE,t.failure)
         } else {
-            git_button(mut v, t, "mode", if r.split { t.word("Split") } else { t.word("Unified") }, .Read(.Split))
+            let mode = if r.split { t.word("Split") } else { t.word("Unified") }
+            v.row("mode",ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center, style: v.style(t.interactive(ui.Color.clear(),.Rest)) }) { mut v =>
+                ftll.design.label(mut v,t,"label",mode,ftll.design.TEXT_UI,t.ink2)
+                ftll.design.icon(mut v,"arrow",if r.layout_menu { ftll.design.GLYPH_RAIL_UP } else { ftll.design.GLYPH_CHEVRON_DOWN },t.ink3)
+            }
+            v.on_click(.Git(.Read(.LayoutMenu(!r.layout_menu))))
+            v.describe_click_label(mode)
         }
         icon_button(mut v, t, "prev", ftll.design.GLYPH_RAIL_UP, t.word("Previous change"), .Git(.Read(.Step(true))))
         icon_button(mut v, t, "next", ftll.design.GLYPH_CHEVRON_DOWN, t.word("Next change"), .Git(.Read(.Step(false))))
     }
     ftll.design.rule(mut v, t, "file-bottom")
+    if !review && r.layout_menu {
+        v.stack("layout",ui.Box { h: .Fill }) { mut v =>
+            v.col("content",ui.Box { h: .Fill }) { mut v => patch_body(app,mut v,comments,language) }
+            v.key(.Escape,ui.Mods {},.Git(.Read(.LayoutMenu(false))))
+            v.rect("outside",ui.Box.fill())
+            v.on_click(.Git(.Read(.LayoutMenu(false))))
+            v.col("menu",ui.Box { align: .End, pad: ui.Insets { right: 64.0 } }) { mut v =>
+                let entries: Vec<ui.kit.MenuEntry> = [.Action { id: "unified", label: t.word("Unified") }, .Action { id: "split", label: t.word("Split") }]
+                ftll.design.menu_panel(mut v,t,"choices",ui.kit.MenuState { open: true, highlighted: .Some(if r.split { 1 } else { 0 }) },entries,false) { i =>
+                    .Git(.Read(.Layout(i == 1)))
+                }
+            }
+        }
+    } else { patch_body(app,mut v,comments,language) }
+}
+
+priv fn patch_body(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>, language: str) {
+    let r = app.git.reader
+    let file = r.files[r.file]
+    let t = app.theme
     if r.folded.contains(r.file) { v.spacer("folded", .Fill, .Fill); return }
     let pitch = ftll.design.code_font(t, .Plain).line_height
     if r.count() == 0 {

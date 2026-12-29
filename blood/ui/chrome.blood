@@ -118,9 +118,11 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if linked { pilot_header(app, mut v, width) }
         if show_branch {
-            v.row("branch", ui.Box { w: .Fixed(if compact { 96.0 } else if linked { 138.0 } else { 202.0 }), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+            let font = t.font(ftll.design.FONT_META)
+            let cap: f32 = if compact { 96.0 } else if linked { 138.0 } else { 202.0 }
+            let space = v.measure_text(branch,font) + 2.0 * (ftll.design.ICON_SIZE + ftll.design.SPACE_X2) + 1.0
+            v.row("branch", ui.Box { w: .Fixed(std.num.min(cap,space)), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.icon(mut v, "git", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
-                let font = t.font(ftll.design.FONT_META)
                 v.text_box("name", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
                 ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_CHEVRON_DOWN, t.ink3)
             }
