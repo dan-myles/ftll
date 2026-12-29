@@ -1,0 +1,51 @@
+namespace ftll.chief
+
+// Only execute_approved supplies this layer with a command. Its exact JSON
+// was approved and verified against the stored digest before dispatch.
+priv layer Authorized(db: ftll.store.Db, dir: str, subjects: ftll.construct.Subjects, live: ftll.construct.Live): Approved
+    needs { ftll.store.Sqlite, ftll.construct.Handlers, std.sys.Random, std.sys.Clock } {
+    fn execute(request: str, command: ftll.protocol.Command) fails { ftll.construct.Rejected } {
+        route_approved(db, dir, subjects, live, request, command) catch {
+            ftll.construct.Rejected { code, message } => fail ftll.captain.reject(code, message)
+            _ => fail ftll.captain.reject("internal", "Failed to route the approved command")
+        }
+    }
+}
+
+priv fn route_approved(db: ftll.store.Db, dir: str, subjects: ftll.construct.Subjects, live: ftll.construct.Live, request: str, command: ftll.protocol.Command)
+    needs { ftll.store.Sqlite, ftll.construct.Handlers, std.sys.Random, std.sys.Clock }
+    fails { ftll.store.Error, ftll.construct.Rejected } {
+    let routed = command.clone()
+    let destination = ftll.construct.destination(db, dir, mut routed)?
+    let envelope = ftll.protocol.ClientRequest.new(ftll.protocol.RequestId { value: request.clone() }, .Command(move routed))
+    if destination is .Some(machine) {
+        let reply = live.request(machine, std.bytes.of_str(std.json.encode(envelope)), 60000)?
+        defer reply.zeroize()
+        let _ = std.json.decode_bytes<ftll.protocol.Reply>(reply) catch { _ => fail ftll.captain.reject("internal", "Invalid satellite reply") }
+        return
+    }
+    if command is .Settings(settings) {
+        let _ = ftll.construct.settings_request(db, dir, request, settings, std.time.wall_ns()/1000000)?
+        return
+    }
+    let value = std.json.Value.parse(std.json.encode(envelope.request)) catch { _ => fail .Invalid }
+    let _ = subjects.dispatch(.Owner, request, value)?
+}
+
+pub fn serve_work(dir: str, subjects: ftll.construct.Subjects, work: ftll.construct.Work, live: ftll.construct.Live) -> str
+    needs { ftll.store.Sqlite, ftll.link.OpenSsl, std.sys.Random, std.sys.Clock, ftll.construct.Handlers }
+    fails { ftll.construct.Rejected } {
+    let db = ftll.store.connect("$dir/commander.sqlite", false) catch { _ => fail ftll.captain.reject("internal", "Cannot open the construct database") }
+    defer ftll.store.close(move db)
+    db.busy_timeout(5000) catch { _ => fail ftll.captain.reject("internal", "Cannot configure the construct connection") }
+    let now = std.time.wall_ns()/1000000
+    if work is .Job { name: "chief" } {
+        provide { Authorized(db, dir, subjects, live) } {
+            execute_approved(db, now) catch { _ => fail ftll.captain.reject("internal", "Could not record the approved command") }
+        }
+    }
+    run(db, dir, work, now) catch {
+        ftll.construct.Rejected { code, message } => fail ftll.captain.reject(code, message)
+        _ => fail ftll.captain.reject("internal", "Construct storage failed")
+    }
+}

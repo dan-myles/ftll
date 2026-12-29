@@ -67,6 +67,14 @@ test "approval binds exact command and an interrupted claim never runs again" {
         recover(db, 10)?
         assert db.integer("SELECT count(*) FROM chief_decisions WHERE state='failed'", [])? == 1
         assert db.integer("SELECT count(*) FROM captain_inbox", [])? == 2
+        assert ask(db, "c", "lead", cmd, card, "done", 11)? == 3
+        answer(db, "chief:3", approve, 12)?
+        provide { CheckApproval } {
+            execute_approved(db, 13)?
+            execute_approved(db, 14)?
+        }
+        assert db.integer("SELECT count(*) FROM chief_decisions WHERE state='ran'", [])? == 1
+        assert db.integer("SELECT count(*) FROM captain_inbox", [])? == 3
     }
 }
 
@@ -165,5 +173,13 @@ test "a lost errand receipt settles once from the mirror while paused" {
         assert db.integer("SELECT count(*) FROM captain_inbox WHERE origin='errand:e'", [])? == 1
         assert tokens(db, 11)?.held == 0
         assert ftll.construct.outbox_waiting(db, "m")? == 0
+    }
+}
+
+priv layer CheckApproval: Approved {
+    fn execute(request: str, command: ftll.protocol.Command) fails { ftll.construct.Rejected } {
+        if request != "queue/chief:3/0" || !(command is .Core(.ThreadDelete { thread: ftll.protocol.ThreadId { value: "t" } })) {
+            fail ftll.captain.reject("forbidden", "Unexpected approved action")
+        }
     }
 }
