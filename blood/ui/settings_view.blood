@@ -81,7 +81,9 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
             if p.remember.pending.is_some() || p.remote.saving || p.host.saving || (!p.login.listing && (p.host.sensitive_id != 0 || p.host.submission.is_some())) { ftll.design.label(mut v, t, "saving", "Saving changes…", ftll.design.TEXT_UI, t.ink2) }
             if !sheet && !p.error.is_empty() { ftll.design.paragraph(mut v, t, "error", p.error, t.failure) }
             v.stack("body", ui.Box { h: .Fill }) { mut v =>
-                v.scroll(if p.searching { "results" } else { "page-${p.page.slug()}-${p.directory}" }, ui.Box { h: .Fill }) { mut v =>
+                let enter = !app.headless && !t.reduced_motion
+                let page = v.style(ui.Style { transition: t.transition(ftll.design.ENTER), fade_enter: enter })
+                v.scroll(if p.searching { "results" } else { "page-${p.page.slug()}-${p.directory}" }, ui.Box { h: .Fill, style: page }) { mut v =>
                     v.col("content", ui.Box { gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(0.0, ftll.design.SPACE_X10) }) { mut v =>
                         if p.searching { settings_results(p, t, mut v) }
                         else if p.page == .Keybindings {

@@ -40,7 +40,10 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
         return
     }
     v.key(.Enter, ui.Mods {}, setup_msg(.Next))
-    if ob.pairing {
+    if ob.tour.is_some() {
+        v.key(.Left, ui.Mods {}, setup_msg(.Back))
+        v.key(.Right, ui.Mods {}, setup_msg(.Next))
+    } else if ob.pairing {
         if ob.selected > 0 { v.key(.Up, ui.Mods {}, setup_msg(.Nearby(ob.selected - 1))) }
         if ob.selected + 1 < ob.nearby.len() { v.key(.Down, ui.Mods {}, setup_msg(.Nearby(ob.selected + 1))) }
     } else if ob.step == .Commander {
@@ -59,6 +62,30 @@ priv fn setup_keys(ob: Onboarding, mut v: ui.View<Msg>) {
     }
     if ob.step == .Import || ob.step == .Project || ob.step == .Tools || ob.step == .Machines || ob.waiting || ob.login || ob.tour.is_some() {
         v.key(.Char { ch: '.' }, ui.Mods { cmd: true }, setup_msg(.Skip))
+    }
+}
+
+// Change scroll identity at a page boundary. Typing, progress and discovery
+// updates stay in the same form so they keep focus and scroll position.
+priv fn setup_form_id(p: Preferences) -> str {
+    let ob = p.setup
+    if ob.tour is .Some(i) { return "tour-$i" }
+    if ob.pairing {
+        if p.vault.open { return "pair-link" }
+        if !ob.phrase.is_empty() { return "pair-approval" }
+        return "pair-nearby"
+    }
+    if ob.login { return "login" }
+    match ob.step {
+        .Welcome => "welcome"
+        .Commander => "commander"
+        .Agent => "agent"
+        .Accounts => if p.login.listing { "sign-in" } else if p.vault.open { "account-form" } else { "accounts" }
+        .Import => if ob.imported.is_some() { "receipt" } else if ob.copying { "copy" } else { "import" }
+        .Tools => "tools"
+        .Project => if ob.project.is_empty() || ob.previous_repo.is_some() { "repository" } else { "workspace" }
+        .Machines => if !ob.joined.is_empty() { "joined" } else if ob.waiting { "invitation" } else { "machines" }
+        .Done => "done"
     }
 }
 
@@ -139,7 +166,9 @@ priv fn onboarding_view(p: Preferences, theme: ftll.design.Theme, headless: bool
                     }
                 }
             }
-            v.scroll("form", ui.Box { max_w: column, h: .Fill }) { mut v =>
+            let enter = !headless && !t.reduced_motion
+            let page = v.style(ui.Style { transition: t.transition(ftll.design.ENTER), enter_dy: if enter { ftll.design.MOTION_RISE } else { 0.0 } })
+            v.scroll(setup_form_id(p), ui.Box { max_w: column, h: .Fill, style: page }) { mut v =>
                 v.col("step", ui.Box { min_h: std.num.max(0.0, height - ftll.design.SIZE_BAR * 2.0), justify: .Center, gap: if ob.tour.is_some() { ftll.design.SPACE_X6 } else { ftll.design.SPACE_X4 } }) { mut v =>
                     setup_form(p, t, mut v, std.num.min(column, width - margin * 2.0), headless)
                 }

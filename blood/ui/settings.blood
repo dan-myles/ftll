@@ -374,7 +374,15 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         }
         .Onboard(event) => {
             let was_open = p.setup.open
+            let before_form = setup_form_id(p)
             onboarding_update(mut p, move event)
+            if p.setup.open && !p.setup.ssh {
+                let form = setup_form_id(p)
+                if before_form != form && (form == "pair-link" || form == "repository") {
+                    let field = if form == "pair-link" { "masked" } else { "repo" }
+                    cmds.focus(ui.key("page").child("onboarding").child("body").child(form).child("step").child(field))
+                }
+            }
             if was_open && !p.setup.open && !p.remote.live && p.setup.map_after_setup {
                 p.setup.map_after_setup = false
                 if !scripted_join_map(mut app, p.setup.joined) { cmds.send(.Navigate(Route { area: .Machines, path: "map" })) }

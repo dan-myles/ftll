@@ -36,7 +36,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
-| onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Tour transitions and strand motion differ. |
+| onboarding/view.rs | onboarding_view, onboarding_tour | Keyboard, separate first-run and Construct review choices, two columns and tour copy. Desktop mounts the art and animates launch. Forms and tour slides use a fresh scroll position and rise on entry with reduced motion respected. Animated strands and artwork changes differ. |
 | onboarding/view/accounts.rs | onboarding_view, settings_vault | Free, key, default, machine import and subscription paths. Remote sign-in and browser launch need end-to-end checks. |
 | onboarding/view/agent.rs | onboarding, onboarding_view | Checks, install, restart and retry. Progress presentation differs. |
 | onboarding/view/imports.rs | onboarding, onboarding_import, onboarding_view | Scan again, grouped selection, secret hints, copying, stop waiting and grouped receipt. Conflict resolution and detailed review missing. |
@@ -66,6 +66,8 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
 A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
+
+After adding page transitions, a native runner repeated the masked pairing cancellation, nearby approval and local import receipt paths with the desktop scope. Right, Left, Return and Command-period advanced, reversed, advanced and closed the tour. The runner checked navigation, not motion timing.
 
 A scripted Worker tools exercise reset a machine override, refused an unavailable duty and a non-admin change, changed the fleet default, overrode one machine and saved a six-thread limit through that machine’s capacity link.
 
@@ -214,5 +216,5 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-updates-ready | 10.36 | 11.31 | Participant list, approval and progress layout |
 | settings-usage | 9.11 | 10.12 | Totals, plot geometry and model breakdown |
 | settings-usage-empty | 5.61 | 6.7 | Totals, plot geometry and model breakdown |
-| settings-worker-tools | 9.78 | 11.55 | Sidebar, tabs, type, controls and section spacing |
+| settings-worker-tools | 9.71 | 11.49 | Sidebar, tabs, type, controls and section spacing |
 | settings-worktrees | 9.22 | 10.34 | Sidebar, tabs, type, controls and section spacing |
