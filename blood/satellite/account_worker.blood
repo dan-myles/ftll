@@ -39,12 +39,23 @@ priv fn finish_login(worker: Worker, call: MachineCall) -> Prepared
         .SignInCancel { provider, attempt, .. } => (attempt.clone(),ftll.backend.SignInStep.Cancel { provider: provider.clone(), attempt: attempt.clone() })
         _ => fail unsupported_feature("Expected a sign-in attempt")
     }
+    let provider = match step {
+        .Wait { provider, .. } | .Code { provider, .. } | .Cancel { provider, .. } => provider.clone()
+        _ => fail account_error()
+    }
+    let known = std.sync.Shared.with_mutex(worker.equipment) { mut state =>
+        state.credentials.attempts.get_view(attempt) is .Some(start) && start.integration == provider
+    }
+    if !known { fail ftll.protocol.RpcError { code: .Expired, message: "This sign-in attempt is no longer available" } }
     let result = ftll.backend.Backend.sign_in(step) catch { _ => fail account_error() }
     if step is .Cancel { .. } {
         std.sync.Shared.with_mutex(worker.equipment) { mut state => state.credentials.captured(attempt) }
         return .Machine(MachineResult { reply: .Core(.Accepted) })
     }
     let .State(state) = result else { fail account_error() }
+    if state is .Expired || state is .Failed { .. } {
+        std.sync.Shared.with_mutex(worker.equipment) { mut equipment => equipment.credentials.captured(attempt) }
+    }
     let status: ftll.protocol.provider.SignInState = match state {
         .Complete => if send_captured(worker,attempt) { .Complete } else {
             .Failed { message: "Signed in here, but the login did not reach the construct. Import it from Accounts." }
