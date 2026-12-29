@@ -120,9 +120,9 @@ priv fn settings_page(p: Preferences, t: ftll.design.Theme, app: App, mut v: ui.
             v.col("label", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
                 ftll.design.label(mut v, t, "title", settings_word(t, "Usage"), ftll.design.BRAND_PAGE_TITLE, t.ink)
                 v.describe_heading()
-                ftll.design.paragraph(mut v, t, "detail", "Finished runs across all machines. Costs are estimates.", t.ink2)
+                ftll.design.paragraph(mut v, t, "detail", if t.language == .Spanish { "Ejecuciones finalizadas en todos los equipos. Los costes son estimaciones." } else { "Finished runs across all machines. Costs are estimates." }, t.ink2)
             }
-            if !price_models(p).is_empty() { ftll.design.button(mut v, t, "price", "Custom prices", .Preferences(.Catalog(.Open("usage.prices")))) }
+            if !price_models(p).is_empty() { ftll.design.button(mut v, t, "price", if t.language == .Spanish { "Precios personalizados" } else { "Custom prices" }, .Preferences(.Catalog(.Open("usage.prices")))) }
         }
         usage_view(p.services, t, mut v)
         inactive_prices(p, t, mut v)

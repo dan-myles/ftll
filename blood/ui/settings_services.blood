@@ -120,15 +120,17 @@ priv fn service_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) 
 }
 
 priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let es = t.language == .Spanish
     let periods: Vec<u8> = [1, 7, 30, 90]
     let choice: u64 = for i in 0..periods.len() { if periods[i] == s.days { break i } } else { 1 }
     v.row("actions", ui.Box { align: .Center, min_h: ftll.design.SIZE_SWARM_AGENT }) { mut v =>
-        ftll.design.segmented(mut v, t, "period", ["Today", "7 days", "30 days", "90 days"], choice, ftll.design.SIZE_MACHINE,
+        let labels = if es { ["Hoy", "7 días", "30 días", "90 días"] } else { ["Today", "7 days", "30 days", "90 days"] }
+        ftll.design.segmented(mut v, t, "period", labels, choice, ftll.design.SIZE_MACHINE,
             |i| .Preferences(.Service(.Usage(periods[i]))))
         v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "refresh", "Refresh", .Preferences(.Service(.Usage(s.days))), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "refresh", if es { "Actualizar" } else { "Refresh" }, .Preferences(.Service(.Usage(s.days))), ftll.design.Button { tone: .Quiet })
     }
-    if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No finished runs reported usage in this period.", t.ink2); return }
+    if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", if es { "Ninguna ejecución finalizada registró uso en este periodo." } else { "No finished runs reported usage in this period." }, t.ink2); return }
     usage_metrics(s.models, t, mut v)
     usage_chart(s, t, mut v)
     usage_by_provider(s.models, t, mut v)
@@ -140,10 +142,13 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
         v.row("model-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
             let name = model.model.clone() ?? "OpenCode default"
             let output = usage_total(model.usage.output, model.usage.reasoning)
-            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: "${usage_count(model.usage.input)} in · ${usage_count(output)} out · ${usage_count(model.usage.cache_read)} cache read · ${usage_count(model.usage.cache_write)} cache write", meta: usage_cost(model.cost) })
+            let detail = if es { "${usage_count(model.usage.input)} de entrada · ${usage_count(output)} de salida · ${usage_count(model.usage.cache_read)} leídos de caché · ${usage_count(model.usage.cache_write)} escritos en caché" }
+                else { "${usage_count(model.usage.input)} in · ${usage_count(output)} out · ${usage_count(model.usage.cache_read)} cache read · ${usage_count(model.usage.cache_write)} cache write" }
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail, meta: usage_cost(model.cost) })
             if ftll.protocol.settings.is_model(name) {
-                ftll.design.button(mut v, t, "price", if model.custom { "Edit price" } else { "Set price" }, .Preferences(.Catalog(.Price(name.clone()))))
-                v.describe_click_label("Set price for $name")
+                let label = if es { if model.custom { "Editar precio" } else { "Fijar precio" } } else if model.custom { "Edit price" } else { "Set price" }
+                ftll.design.button(mut v, t, "price", label, .Preferences(.Catalog(.Price(name.clone()))))
+                v.describe_click_label(if es { "$label para $name" } else { "$label for $name" })
             }
         }
     }

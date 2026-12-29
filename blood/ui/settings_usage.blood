@@ -33,7 +33,8 @@ priv fn usage_metrics(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme,
         runs = usage_total(runs, entry.runs)
         cost += entry.cost
     }
-    let labels = ["Runs", "Input tokens", "Output tokens", "Estimated API cost"]
+    let labels = if t.language == .Spanish { ["Ejecuciones", "Tokens de entrada", "Tokens de salida", "Coste estimado de la API"] }
+        else { ["Runs", "Input tokens", "Output tokens", "Estimated API cost"] }
     let values = ["$runs", usage_count(input), usage_count(output), usage_cost(cost)]
     ftll.design.rule(mut v, t, "start")
     let columns: u64 = if v.width() < ftll.design.SIZE_MEASURE { 2 } else { 4 }
@@ -41,7 +42,7 @@ priv fn usage_metrics(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme,
         v.row("metrics-$row", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X3) }) { mut v =>
             for i in row*columns..(row+1)*columns {
                 v.col("metric-$i", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
-                    ftll.design.label(mut v, t, "name", t.word(labels[i]), ftll.design.TEXT_UI, t.ink2)
+                    ftll.design.label(mut v, t, "name", labels[i], ftll.design.TEXT_UI, t.ink2)
                     ftll.design.label(mut v, t, "value", values[i], ftll.design.TEXT_RESULT_VALUE, t.ink)
                 }
             }
@@ -128,27 +129,28 @@ priv fn price_field(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>, i
 
 priv fn prices_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if p.catalog.rows.is_empty() { return }
+    let es = t.language == .Spanish
     let names = price_models(p)
     let current = p.catalog.rows[0][0]
     let selected: Option<u64> = .None
     for i in 0..names.len() { if names[i] == current { selected = .Some(i) } }
-    ftll.design.label(mut v, t, "price-title", "Custom prices", ftll.design.BRAND_PANEL_TITLE, t.ink)
+    ftll.design.label(mut v, t, "price-title", if es { "Precios personalizados" } else { "Custom prices" }, ftll.design.BRAND_PANEL_TITLE, t.ink)
     v.describe_heading()
-    ftll.design.label(mut v, t, "model", "Model", ftll.design.FONT_BODY_STRONG, t.ink)
-    ftll.design.select(mut v, t, "choose", "Model", names, selected, p.menu == "price-model", .Preferences(.Menu("price-model")),
+    ftll.design.label(mut v, t, "model", if es { "Modelo" } else { "Model" }, ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.select(mut v, t, "choose", if es { "Modelo" } else { "Model" }, names, selected, p.menu == "price-model", .Preferences(.Menu("price-model")),
         |i| .Preferences(.Catalog(.Price(names[i].clone()))))
-    price_field(p, t, mut v, 1, "Input per million tokens")
-    price_field(p, t, mut v, 2, "Output per million tokens")
+    price_field(p, t, mut v, 1, if es { "Entrada por millón de tokens" } else { "Input per million tokens" })
+    price_field(p, t, mut v, 2, if es { "Salida por millón de tokens" } else { "Output per million tokens" })
     v.row("cache", ui.Box { gap: ftll.design.SPACE_X4 }) { mut v =>
-        price_field(p, t, mut v, 3, "Cache read")
-        price_field(p, t, mut v, 4, "Cache write")
+        price_field(p, t, mut v, 3, if es { "Lectura de caché" } else { "Cache read" })
+        price_field(p, t, mut v, 4, if es { "Escritura en caché" } else { "Cache write" })
     }
-    ftll.design.paragraph(mut v, t, "note", "Estimates apply to completed runs. Prices are in US dollars per million tokens. Output includes reasoning.", t.ink2)
+    ftll.design.paragraph(mut v, t, "note", if es { "Las estimaciones se aplican a ejecuciones finalizadas. Los precios son en dólares estadounidenses por millón de tokens. La salida incluye el razonamiento." } else { "Estimates apply to completed runs. Prices are in US dollars per million tokens. Output includes reasoning." }, t.ink2)
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-        if p.catalog.custom { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Catalog(.ResetPrice))) }
+        if p.catalog.custom { ftll.design.button(mut v, t, "reset", if es { "Restablecer" } else { "Reset" }, .Preferences(.Catalog(.ResetPrice))) }
         v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "cancel", "Cancel", .Preferences(.Catalog(.Cancel)), ftll.design.Button { tone: .Quiet })
-        ftll.design.button(mut v, t, "save", "Save prices", .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
+        ftll.design.button(mut v, t, "cancel", t.word("Cancel"), .Preferences(.Catalog(.Cancel)), ftll.design.Button { tone: .Quiet })
+        ftll.design.button(mut v, t, "save", if es { "Guardar precios" } else { "Save prices" }, .Preferences(.Catalog(.Save)), ftll.design.Button { tone: .Primary })
     }
 }
 
@@ -186,7 +188,8 @@ priv fn usage_by_provider(models: Vec<ftll.protocol.Spending>, t: ftll.design.Th
     groups.sort_by(|a: ProviderUsage, b: ProviderUsage| -> std.Ordering { b.runs.cmp(a.runs).then(a.name.cmp(b.name)) })
     v.col("providers", ui.Box { pad: ui.Insets.xy(0.0, ftll.design.SPACE_X4) }) { mut v =>
         for i in 0..groups.len()+1 {
-            let cells = ["Provider", "Runs", "Input", "Output", "Estimate"]
+            let cells = if t.language == .Spanish { ["Proveedor", "Ejecuciones", "Entrada", "Salida", "Estimación"] }
+                else { ["Provider", "Runs", "Input", "Output", "Estimate"] }
             if i > 0 {
                 let row = groups[i-1]
                 cells = [row.name.clone(), usage_count(row.runs), usage_count(row.input), usage_count(row.output), usage_cost(row.cost)]
@@ -215,10 +218,10 @@ priv fn inactive_prices(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg
         if active.contains(name) || !ftll.protocol.settings.is_model(name) { continue }
         ftll.design.rule(mut v, t, "before-price-$i")
         v.row("price-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: "No usage in this period", height: ftll.design.SIZE_ROW_TWO })
-            ftll.design.button(mut v, t, "edit", "Edit price", .Preferences(.Catalog(.Price(name.clone()))),
+            ftll.design.row(mut v, t, "name", name, ftll.design.Row { detail: if t.language == .Spanish { "Sin uso en este periodo" } else { "No usage in this period" }, height: ftll.design.SIZE_ROW_TWO })
+            ftll.design.button(mut v, t, "edit", if t.language == .Spanish { "Editar precio" } else { "Edit price" }, .Preferences(.Catalog(.Price(name.clone()))),
                 ftll.design.Button { tone: .Quiet, look: if p.remote.saving { .Disabled } else { .Rest } })
-            v.describe_click_label("Edit price for $name")
+            v.describe_click_label(if t.language == .Spanish { "Editar precio para $name" } else { "Edit price for $name" })
         }
     }
 }
@@ -242,16 +245,43 @@ priv fn usage_summary(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme)
     "${usage_count(usage_total(prompt, output))} tokens · $hit"
 }
 
+priv fn usage_day(day: ftll.protocol.UsageDay, es: bool) -> str {
+    if es { "${day.date} · ${day.input} de entrada · ${day.output} de salida" }
+    else { "${day.date} · ${day.input} in · ${day.output} out" }
+}
+
+priv fn chart_key(t: ftll.design.Theme, mut v: ui.View<Msg>, title: str, color: ui.Color) {
+    v.row(title, ui.Box { w: .Hug, align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
+        let size = ftll.design.SPACE_X2 - 1.0
+        v.rect("swatch", ui.Box { w: .Fixed(size), h: .Fixed(size), style: v.style(ui.Style { bg: .Some(color) }) })
+        ftll.design.label(mut v, t, "name", title, ftll.design.FONT_META, t.ink2)
+    }
+}
+
 priv fn usage_chart(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     if s.daily.is_empty() { return }
     let es = t.language == .Spanish
     let peak: f32 = 1.0
-    for day in s.daily { peak = std.num.max(peak, usage_total(day.input, day.output).to_f32()) }
+    // An input route lets the view query hover without capturing clicks or wheel
+    // events. Moving within a bar leaves the scene idle.
+    let bars = v.scope_id().child("days")
+    let hovered = v.hovered()
+    let detail = ""
+    for day in s.daily {
+        peak = std.num.max(peak, usage_total(day.input, day.output).to_f32())
+        if hovered == bars.child(day.date) { detail = usage_day(day, es) }
+    }
+    let zone = if es { "Las ejecuciones cuentan el día que terminan en la zona horaria del constructo." }
+        else { "Runs count on the day they finish in your construct’s time zone." }
     v.row("legend", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.label(mut v, t, "tokens", if es { "Tokens por día" } else { "Tokens per day" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        let title = if es { "Tokens por día" } else { "Tokens per day" }
+        ftll.design.label(mut v, t, "tokens", if detail.is_empty() { title } else { detail }, ftll.design.FONT_BODY_STRONG, t.ink)
+        v.describe_label("$title. $zone")
+        v.on_input_masked(ui.InputMask.of(.Leave), |move _| .Pass)
+        ftll.design.tooltip(mut v, t, "zone", zone, hovered == v.scope_id().child("tokens"))
         v.spacer("space", .Fill, .Hug)
-        ftll.design.label(mut v, t, "input", if es { "Entrada" } else { "Input" }, ftll.design.TEXT_UI, t.palette.live)
-        ftll.design.label(mut v, t, "output", if es { "Salida" } else { "Output" }, ftll.design.TEXT_UI, t.palette.chart_3)
+        chart_key(t, mut v, if es { "Entrada" } else { "Input" }, t.palette.live)
+        chart_key(t, mut v, if es { "Salida" } else { "Output" }, t.palette.chart_3)
     }
     let gap = if s.daily.len() > 30 { 2.0 } else if s.daily.len() > 15 { 6.0 } else { 10.0 }
     let chart_height: f32 = 135.0
@@ -262,7 +292,8 @@ priv fn usage_chart(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Ms
                 if day.output > 0 { v.rect("out", ui.Box { w: .Fill, h: .Fixed(day.output.to_f32() * scale), style: v.style(ui.Style { radius: ftll.design.RADIUS_CHART, bg: .Some(t.palette.chart_3) }) }) }
                 if day.input > 0 { v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { radius: ftll.design.RADIUS_CHART, bg: .Some(t.palette.live) }) }) }
             }
-            v.describe_image(if es { "${day.date} · ${day.input} de entrada · ${day.output} de salida" } else { "${day.date} · ${day.input} in · ${day.output} out" })
+            v.describe_image(usage_day(day, es))
+            v.on_input_masked(ui.InputMask.of(.Leave), |move _| .Pass)
         }
     }
     if s.daily.len() > 1 {
@@ -278,6 +309,4 @@ priv fn usage_chart(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Ms
     } else {
         ftll.design.label(mut v, t, "date", usage_date(s.daily[0].date, t), ftll.design.FONT_META, t.ink2)
     }
-    ftll.design.paragraph(mut v, t, "zone", if es { "Las ejecuciones cuentan el día que terminan en la zona horaria del constructo." }
-        else { "Runs count on the day they finish in your construct’s time zone." }, t.ink2, ftll.design.TEXT_UI)
 }

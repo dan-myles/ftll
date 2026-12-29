@@ -32,7 +32,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Schema controls for release channel, automatic updates and install window. Host update unverified. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. Per-app restart missing. |
 | settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
-| settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover and localization incomplete. |
+| settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover puts exact counts in the chart heading. The heading tooltip explains the Construct time zone. Spanish labels cover the chart, periods, prices and project limits. Validation errors remain in English. |
 | settings/worker_tools.rs | settings_workers, settings_feeds | Fleet defaults, administrator-only overrides, resets, thread limits through Machines, build, device and 3D capacity, installed versions, failure and availability details. Machine artwork, cell transitions and tooltips differ. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
@@ -73,7 +73,7 @@ After adding page transitions, a native runner repeated the masked pairing cance
 
 A scripted Worker tools exercise reset a machine override, refused an unavailable duty and a non-admin change, changed the fleet default, overrode one machine and saved a six-thread limit through that machine’s capacity link.
 
-An isolated provider exercise discarded late and wrong-machine replies, refused a stale switch, waited for the matching write before changing the displayed value and refreshed the targeted catalog. It also saved and removed a custom model. A cache example checked input, output, cache writes and reads against 120 tokens and 50% hits. A simulated InstallCli request opened This Mac, suppressed duplicate requests, displayed a refusal and ignored the expired serial before accepting the retry and requesting a fresh survey. No installer ran.
+An isolated provider exercise discarded late and wrong-machine replies, refused a stale switch, waited for the matching write before changing the displayed value and refreshed the targeted catalog. It also saved and removed a custom model. A temporary Blood scene moved the pointer over the first, middle and last day, verified idle frames within each bar and checked cancellation and the time zone tooltip. A cache example checked input, output, cache writes and reads against 120 tokens and 50% hits. A simulated InstallCli request opened This Mac, suppressed duplicate requests, displayed a refusal and ignored the expired serial before accepting the retry and requesting a fresh survey. No installer ran.
 
 An isolated Diagnostics exercise refused stale versions, the wrong report time and non-admin actions. Two clicks produced one command. A failed repair queued a fresh check, a mismatched reply stayed out of the report, and an offline host was skipped. No installation was attempted.
 
@@ -185,7 +185,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
 | settings-notifications | 10.57 | 11.51 | Sidebar, tabs, type, controls and section spacing |
 | settings-notifications-hours | 10.63 | 12.0 | Sidebar, tabs, type, controls and section spacing |
-| settings-prices | 10.42 | 10.92 | Price sheet and underlying usage report |
+| settings-prices | 10.19 | 10.67 | Price sheet and underlying usage report |
 | settings-providers | 7.82 | 8.9 | Sidebar, tabs, type, controls and section spacing |
 | settings-providers-text | 8.02 | 9.33 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 8.69 | 9.76 | Sidebar, tabs, type, controls and section spacing |
@@ -216,7 +216,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-updates | 9.51 | 10.47 | Participant list, approval and progress layout |
 | settings-updates-no-clock | 9.57 | 10.52 | Participant list, approval and progress layout |
 | settings-updates-ready | 10.36 | 11.31 | Participant list, approval and progress layout |
-| settings-usage | 9.11 | 10.12 | Totals, plot geometry and model breakdown |
+| settings-usage | 8.77 | 9.8 | Totals, plot geometry and model breakdown |
 | settings-usage-empty | 5.61 | 6.7 | Totals, plot geometry and model breakdown |
 | settings-worker-tools | 9.71 | 11.49 | Sidebar, tabs, type, controls and section spacing |
 | settings-worktrees | 9.22 | 10.34 | Sidebar, tabs, type, controls and section spacing |

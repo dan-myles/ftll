@@ -18,10 +18,16 @@ priv fn request_project_limits(mut p: Preferences, projects: Vec<ftll.protocol.P
     if p.remote.live { p.remote.queue(.Core(.UsageLimits { project: project.clone() }), .Limits(move project)) }
 }
 
-priv fn usage_reset(at: Option<i64>, now: i64) -> str {
+priv fn usage_reset(at: Option<i64>, now: i64, es: bool) -> str {
     let .Some(time) = at else { return "" }
     if now < 0 || time <= now { return "" }
     let minutes = (time-now)/60000
+    if es {
+        if minutes >= 1440 { return "Se restablece en ${minutes/1440} d" }
+        if minutes >= 60 { return "Se restablece en ${minutes/60} h" }
+        if minutes > 0 { return "Se restablece en $minutes min" }
+        return "Se restablece en menos de un minuto"
+    }
     if minutes >= 1440 { "Resets in ${minutes/1440} d" }
     else if minutes >= 60 { "Resets in ${minutes/60} h" }
     else if minutes > 0 { "Resets in $minutes min" }
@@ -30,21 +36,22 @@ priv fn usage_reset(at: Option<i64>, now: i64) -> str {
 
 priv fn project_limits_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
+    let es = t.language == .Spanish
     let state = app.preferences.services.limits
     let projects = app.side.list.projects
     let .Some(id) = state.project else { return }
     let .Some(index) = app.side.list.project_index.lookup(id) else { return }
     if index >= projects.len() || projects[index].id != id { return }
-    ftll.design.label(mut v, t, "limits", "Account limits", ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.label(mut v, t, "limits", if es { "Límites de la cuenta" } else { "Account limits" }, ftll.design.FONT_BODY_STRONG, t.ink)
     ftll.design.rule(mut v, t, "before-project")
     v.row("project", ui.Box { gap: ftll.design.SPACE_X3, align: .Center }) { mut v =>
-        let detail = if state.waiting { "Waiting for the project’s machine." }
+        let detail = if state.waiting { if es { "Esperando al equipo del proyecto." } else { "Waiting for the project’s machine." } }
             else if state.report is .Some(report) && !report.meters.is_empty() { report.account.clone() }
-            else { "No account limits available. Refresh to check again." }
+            else { if es { "No hay límites de cuenta disponibles. Actualiza para volver a comprobarlo." } else { "No account limits available. Refresh to check again." } }
         ftll.design.row(mut v, t, "name", projects[index].name, ftll.design.Row { detail })
         if projects.len() > 1 {
             let next = projects[(index+1)%projects.len()]
-            ftll.design.button(mut v, t, "next", "Show limits for ${next.name}", .Preferences(.Limits(next.id.clone())), ftll.design.Button { tone: .Quiet })
+            ftll.design.button(mut v, t, "next", if es { "Mostrar límites de ${next.name}" } else { "Show limits for ${next.name}" }, .Preferences(.Limits(next.id.clone())), ftll.design.Button { tone: .Quiet })
         }
     }
     let .Some(report) = state.report else { return }
@@ -54,10 +61,11 @@ priv fn project_limits_view(app: App, mut v: ui.View<Msg>) {
         let percent = (value + 0.5).to_u64()
         ftll.design.rule(mut v, t, "before-limit-$i")
         v.row("limit-$i", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-            ftll.design.row(mut v, t, "kind", meter.label, ftll.design.Row { detail: usage_reset(meter.resets_at, app.now_ms) })
+            ftll.design.row(mut v, t, "kind", meter.label, ftll.design.Row { detail: usage_reset(meter.resets_at, app.now_ms, es) })
             ftll.design.progress(mut v, t, "meter", ftll.design.SIZE_METER * 3.0, value / 100.0)
-            v.describe_label("${meter.label} · $percent% used")
-            ftll.design.label(mut v, t, "used", "$percent% used", ftll.design.TEXT_UI, t.ink2)
+            let used = if es { "$percent% usado" } else { "$percent% used" }
+            v.describe_label("${meter.label} · $used")
+            ftll.design.label(mut v, t, "used", used, ftll.design.TEXT_UI, t.ink2)
         }
     }
 }
