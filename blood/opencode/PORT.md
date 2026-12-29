@@ -125,3 +125,11 @@ while offline and succeeded after reconnection. The instruction list then
 omitted ftll-project. Session preparation now checks the profile without resetting shell and
 edit denials. A weakened cached profile blocks the turn. The tracker forgets
 confirmed context on server replacement and worktree changes too.
+
+Restore tracks the durable run ID until a live or queued execution is found.
+An inactive restored run without a terminal marker ends as interrupted with
+reason "ftlld restarted". Newly observed independent executions retain their
+own outcomes. replay_tests.blood checks the interrupted case. A live gateway
+turn through the Rust construct kept 29 characters of partial text across a
+65-second satellite outage. Both original servers exited. The next message
+in the same thread completed with BACK. OpenCode stored two distinct user IDs.

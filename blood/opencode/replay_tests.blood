@@ -269,3 +269,28 @@ test "a restart preserves hub restrictions and cannot wake an unauthorized promp
     assert t.prompt == .Some("pending") && t.withdrawing.contains("pending")
     assert !t.restart_pending && t.queued.is_empty() && t.unconfirmed.is_none()
 }
+
+test "a restored run without a live execution or terminal marker was interrupted by restart" {
+    let state = State.new()
+    let id = ftll.backend.SessionId { value: "root" }
+    state.know(id,.Some(""))
+    state.hold_send(id,ftll.protocol.RunId { value: "user" },ftll.backend.MessageRef { value: "mine" })?
+    let tracker = state.tracked.get("root")?
+    let snap = Snapshot { id: "root", title: "", seq: .Some(3), parent: .None, active: false,
+        history: [raw(r#"{"type":"assistant","id":"partial","content":[{"type":"text","text":"one"}]}"#)?,
+            raw(r#"{"type":"user","id":"mine"}"#)?], inbox: [], forms: [], permissions: [] }
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } { reconcile(mut tracker,[snap]) }
+    assert tracker.run.is_none() && tracker.restored_run.is_none()
+    let count: u64 = 0
+    while events.try_recv() is .Ok(event) {
+        if event.kind is .RunFinished { outcome } {
+            assert outcome is .Interrupted { reason } && reason == "ftlld restarted"
+            count += 1
+        }
+        assert !(event.kind is .Item { body: .Error { .. },.. })
+    }
+    assert count == 1
+}

@@ -159,6 +159,12 @@ priv fn lost(mut t: Tracker, history: Vec<std.json.Value>, count: u64) needs { f
 priv fn dead_end(mut t: Tracker) needs { ftll.backend.EventSink } {
     let .Some(run) = t.run else { return }
     let root = t.root.clone()
+    // Only an unfinished run restored from disk belongs to the restart.
+    // An independent execution in this session keeps its own outcome.
+    if t.restored_run == t.run {
+        finish(mut t,.Interrupted { reason: "ftlld restarted" })
+        return
+    }
     let message = "OpenCode stopped before this run finished."
     item(mut t, root, "error:backend:${run.value}", .Failed, .Error { message: message.clone() })
     finish(mut t, .Failed { message })

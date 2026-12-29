@@ -51,6 +51,7 @@ pub fn State.restore_run(mut s: State, session: ftll.backend.SessionId, run: ftl
         fail .Busy
     }
     t.run = .Some(run.clone())
+    t.restored_run = .Some(run.clone())
     t.generation += 1
     s.tracked.insert(session.value.clone(), move t)
 }
@@ -79,6 +80,7 @@ priv fn State.restore_delivery(mut s: State, session: ftll.backend.SessionId, ru
         s.tracked.insert(session.value.clone(), move t)
         fail .Busy
     }
+    t.restored_run = .Some(run.clone())
     if t.prompt is .None {
         t.prompt = .Some(message.value.clone())
         t.run = .Some(run.clone())

@@ -46,6 +46,7 @@ pub struct Tracker {
     priv period: Option<Period> = .None,
     priv queued: Map<str, str> = Map.new(),
     priv restart_pending: bool = false,
+    priv restored_run: Option<ftll.protocol.RunId> = .None,
     priv withdrawing: Set<str> = Set.new(),
     priv stopping: bool = false,
     priv unconfirmed: Option<str> = .None,
@@ -82,6 +83,7 @@ priv fn emit(t: Tracker, move kind: ftll.backend.BackendEventKind) needs { ftll.
 priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { ftll.backend.EventSink } {
     if t.run is .None { return }
     emit(t, .RunFinished { outcome: move outcome })
+    if t.restored_run == t.run { t.restored_run = .None }
     t.run = .None
     if t.prompt is .Some(id) { let _ = t.queued.remove(id) }
     t.prompt = .None

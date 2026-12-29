@@ -195,7 +195,7 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
         if !pending.contains(key) { settle(mut t, key, .Null, .Failed) }
     }
     rename(mut t, root.title)
-    if queued || root.active { return }
+    if queued || root.active { t.restored_run = .None; return }
     if t.stopping && (missing || !idle) {
         finish(mut t,.Interrupted { reason: "user" })
     } else if missing && t.prompt is .Some(id) {
@@ -300,7 +300,8 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     }
                     let _ = s.logins.remove(key)
                     if s.tracked.remove(key) is .Some(t) {
-                        finish(mut t, .Failed { message: "OpenCode no longer has this session." })
+                        if t.run.is_some() && t.restored_run == t.run { dead_end(mut t) }
+                        else { finish(mut t, .Failed { message: "OpenCode no longer has this session." }) }
                     }
                     false
                 }
