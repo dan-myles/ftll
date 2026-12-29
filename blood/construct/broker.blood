@@ -21,6 +21,7 @@ priv struct Session {
 }
 
 priv struct Broker {
+    home: Option<str> = .None
     joins: u64 = 0
     client_wire: u64 = 1
     dream_check: i64 = 0

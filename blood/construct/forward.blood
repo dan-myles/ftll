@@ -105,7 +105,7 @@ priv fn forward(mut state: Broker, db: ftll.store.Db, dir: str, client: u64, id:
         return true
     }
     let command = original.clone()
-    let .Some(machine) = destination(db, dir, mut command)? else { return false }
+    let .Some(machine) = destination_with_home(db, dir, mut command, state.home)? else { return false }
     let key = request.id.value
     if outbox_state(db, key)? is .Some(known) {
         frames.push(.Reply(id, std.bytes.of_str(answer(known)?)))

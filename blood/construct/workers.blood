@@ -123,7 +123,7 @@ priv fn drive(pages: std.sync.Channel<ftll.link.HttpSocket>, live: LiveOwner, mu
     let transport = Transport {}
     let watchers: Vec<Watcher> = []
     let sample: u64 = 0
-    let state = Broker { sessions: Map.new(), feeds: Feeds.new() }
+    let state = Broker { sessions: Map.new(), feeds: Feeds.new(), home: listener.home.clone().map { move id => id.value } }
     let sweep = std.sys.Clock.now() + 30000000000
     let refresh = std.sys.Clock.now() + 1000000000
     let stamp: u64 = 0

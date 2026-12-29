@@ -57,6 +57,7 @@ priv fn move_task(db: ftll.store.Db, change: BoardChange, seq: u64, status: ftll
     let from = task.status
     let to = std.text.lower(status.words())
     if from == status { return BoardOutcome { task: .Some(task.clone()), note: .Some("#$seq is $to already") } }
+    if change.summary.is_some() && from != .InReview { fail board_conflict("#$seq isn't in review") }
     if !status.settled() && status != .Todo { fail board_conflict("#$seq can't go from ${std.text.lower(from.words())} to $to that way: claim, complete, land or reopen it") }
     let args: Vec<ftll.store.Value> = [.Text(project.clone()), .Integer(seq.to_i64())]
     let blockers = "SELECT count(*) FROM board_deps d JOIN board_tasks t ON t.project=d.project AND t.seq=d.on_seq WHERE d.project=?1 AND d.seq=?2 AND t.status NOT IN ('done','cancelled')"
@@ -68,12 +69,13 @@ priv fn move_task(db: ftll.store.Db, change: BoardChange, seq: u64, status: ftll
             if state != "todo" && state != "cancelled" { fail board_conflict("#${row[0].integer()?} builds on #$seq and has started; reopen it as a new task instead") }
         }
     }
-    let _ = db.execute("UPDATE board_tasks SET status=?3,lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,review_waiting=0,updated=?4 WHERE project=?1 AND seq=?2",
-        [.Text(project.clone()), .Integer(seq.to_i64()), .Text(status.name()), .Integer(change.now)])?
-    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: from, to: status, by: .User }))?
+    let _ = db.execute("UPDATE board_tasks SET status=?3,lease_thread=NULL,lease_machine=NULL,lease_title=NULL,lease_until=NULL,review_waiting=0,updated=?4,result=coalesce(?5,result) WHERE project=?1 AND seq=?2",
+        [.Text(project.clone()), .Integer(seq.to_i64()), .Text(status.name()), .Integer(change.now), if change.summary is .Some(text) { .Text(text.clone()) } else { .Null }])?
+    append_event(db, change.now, std.json.encode(ftll.protocol.hub.board.Event.TaskMoved { project: change.project.clone(), seq, from_: from, to: status, by: change.actor.clone() }))?
     let n: u64 = 0
     if status == .Done {
-        board_inbox(db, change, "task_completed", "#$seq ${task.title} is done", "task #$seq", "board:${change.request}:0")?
+        let detail = if change.summary is .Some(text) { "task #$seq; ${board_short(text)}" } else { "task #$seq" }
+        board_inbox(db, change, "task_completed", "#$seq ${task.title} is done", detail, "board:${change.request}:0")?
         n += 1
     }
     let outcome = BoardOutcome { task: board_task(db, project, seq)? }
@@ -109,4 +111,13 @@ priv fn review_changes(db: ftll.store.Db, change: BoardChange, command: ftll.pro
         let _ = db.execute("UPDATE board_tasks SET review_waiting=0,updated=?3 WHERE project=?1 AND seq=?2", [.Text(change.project.value.clone()), .Integer(seq.to_i64()), .Integer(updated.now)])?
     }
     outcome
+}
+
+// The cleanup worker owns the transaction that also closes the linked issue.
+pub fn land_issue(db: ftll.store.Db, project: str, seq: u64, request: str, summary: str, now: i64) needs { ftll.store.Sqlite } fails { ftll.store.Error, Rejected } {
+    if board_receipt(db,request)? { return }
+    let change = BoardChange { project: ftll.protocol.ProjectId { value: project.clone() }, request: request.clone(), now,
+        actor: .System, summary: .Some(summary.clone()) }
+    let outcome = move_task(db,change,seq,.Done)?
+    save_board(db,change,"{\"Ok\":${std.json.encode(outcome)}}")?
 }

@@ -23,6 +23,7 @@ priv enum LaneOp {
     JoiningSsh(u64)
     Collect(u64)
     Pin
+    Health
     Accept(PortKey,ftll.protocol.LaneTicket)
     Offer(PortKey,u64)
     Read(PortKey,bool)

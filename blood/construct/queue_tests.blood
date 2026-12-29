@@ -127,8 +127,12 @@ test "board writes replay refusals after dependencies change and release expired
             let blocked = try { apply_board(db, change, finish)?; false } catch { Rejected { code: "conflict", .. } => true, _ => ? }
             assert blocked
             if i == 0 {
-                let first = BoardChange { project: project.clone(), request: "user/done", now: 2 }
-                apply_board(db, first, .TaskSetStatus { project: project.clone(), seq: 1, status: .Done })?
+                db.batch("BEGIN IMMEDIATE; UPDATE board_tasks SET status='in_review' WHERE seq=1")?
+                land_issue(db,"p",1,"cleanup/land/1","Merged",2)?
+                land_issue(db,"p",1,"cleanup/land/1","Duplicate",3)?
+                db.commit()?
+                assert db.integer("SELECT count(*) FROM board_tasks WHERE status='done' AND result='Merged'", [])? == 1
+                assert db.integer("SELECT count(*) FROM events WHERE json->>'$.event'='board.task_unblocked'", [])? == 1
             }
         }
         assert db.integer("SELECT count(*) FROM board_labels", [])? == 1

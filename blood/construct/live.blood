@@ -119,6 +119,11 @@ pub fn Live.online(live: Live) -> Vec<str> needs { std.sys.Clock } fails { Rejec
     std.json.decode_bytes<Vec<str>>(bytes) catch { _ => fail offline() }
 }
 
+pub fn Live.health(live: Live, machine: str) -> Option<ftll.protocol.machine.BackendHealth> needs { std.sys.Clock } fails { Rejected } {
+    let bytes = exchange(live,.None,.Health,.None,.Some(machine.clone()),[],5000)?
+    std.json.decode_bytes<Option<ftll.protocol.machine.BackendHealth>>(bytes) catch { _ => fail offline() }
+}
+
 pub fn Live.labels(live: Live) -> Map<str,Vec<ftll.protocol.fleet.Label>> needs { std.sys.Clock } fails { Rejected } {
     let bytes = invoke(live, .None, .None, std.bytes.of_str("labels"), 5000)?
     std.json.decode_bytes<Map<str,Vec<ftll.protocol.fleet.Label>>>(bytes) catch { _ => fail offline() }
@@ -163,6 +168,18 @@ priv fn dispatch_live(db: ftll.store.Db, listener: Listener, live: LiveOwner, mu
         let .Ok(call) = live.calls.try_recv() else { break }
         if call.tail.is_some() { tails.push(move call); continue }
         if call.io is .Approved { dispatch_approval(db, listener, move call); continue }
+        if call.io is .Health {
+            let health: Option<ftll.protocol.machine.BackendHealth> = .None
+            if call.machine is .Some(name) && state.feeds.links.lookup(name) is .Some(generation)
+                && (call.generation.is_none() || call.generation == .Some(generation))
+                && current_link(state,generation) is .Some(slot) && still_active(db,state,slot)
+                && listener.reports.get_view(name) is .Some(report) {
+                health = report.backend.clone()
+            }
+            let LiveCall { answer, .. } = move call
+            finish_live(move answer,.Ok(std.bytes.of_str(std.json.encode(health))))
+            continue
+        }
         if !(call.io is .Rpc | .Pin | .Collect(_)) { tails.push(move call); continue }
         if call.machine.is_none() && call.generation.is_some() {
             offer_desktop(db,move call,mut waiting,mut state,mut host,mut transport,now)
