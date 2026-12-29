@@ -35,3 +35,15 @@ test "Studio scripts cannot grant network access or carry consent across documen
     studio_open(mut app)
     assert hub_document(app).cdns.is_empty()
 }
+
+test "Studio seed values remain JSON inside a document or fragment" {
+    let app = App { theme: ftll.design.theme(true) }
+    let data = r#"{"title":"</script><b>data</b>"}"#
+    for source in ["<p>fragment</p>", "<!doctype html><HTML><HEAD></HEAD><body></body></HTML>", "<html><body>text</body></html>"] {
+        app.hub.studio = StudioPage { html: source.clone(), topics: ["theme", "store"], store: data.clone() }
+        let doc = hub_document(app)
+        assert !doc.html.contains("</script><b>data")
+        assert doc.html.contains(r#"\u003c/script>\u003cb>data"#)
+        assert doc.html.ascii_lower_str().contains("</script></head>")
+    }
+}

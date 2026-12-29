@@ -205,6 +205,7 @@ priv fn hub_area_update(mut app: App, move msg: HubMsg, mut cmds: ui.Cmds<Msg>) 
             artifact_request(mut app, move cmd)
         }
         .Close(_) => {
+            if app.hub.dream.band is .Some(art) { app.hub.release.push(art.id) }
             app.hub.dream = DreamReview {}
             let feed = app.hub.rules.feed
             if feed != 0 { area_unfollow(mut app, feed) }
@@ -393,7 +394,10 @@ priv fn hub_area_prepare(mut app: App, _host: u64, width: f32, _height: f32) -> 
     }
     false
 }
-priv fn hub_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } { reader_image(mut app, mut window) }
+priv fn hub_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let changed = reader_image(mut app, mut window)
+    dream_band(mut app, mut window) || changed
+}
 
 priv fn hub_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     let .Some(route) = app.nav.page else { return }

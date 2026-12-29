@@ -107,7 +107,12 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         hub.metrics.wakes_day = 4
         hub.metrics.usage.push(ftll.protocol.hub.project.RoleUsage { role: .Some(.Worker), runs: 3, input: 12800, output: 6400, cost: 1.25 })
         hub.dream.runs.push(ftll.protocol.hub.dream.Run { id: 1, project: project.clone(), trigger: .Manual, state: .Running,
-            thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, summary: .Some("Reviewing recent project activity") })
+            thread: .Some(shell.threads[1].id.clone()), started: 5700000, cap_at: 6900000, inputs: 14, steps: [
+                ftll.protocol.hub.dream.Step { path: ftll.protocol.hub.dream.INPUTS, state: .Done },
+                ftll.protocol.hub.dream.Step { path: "facts/build.md", state: .Done, before: 3, after: 4, writes: 2 },
+                ftll.protocol.hub.dream.Step { path: "facts/opencode.md", state: .Done, before: 2, after: 3, writes: 1 },
+                ftll.protocol.hub.dream.Step { path: "topics/hub.md", state: .Reading }
+            ] })
     }
     app.hub.snapshot.hubs.push(move hub)
     let hubs = app.hub.snapshot.clone()

@@ -68,7 +68,8 @@ priv fn studio_topics(html: str) -> Vec<str> {
         if studio_attr(tag, "name").clone().ascii_lower_str() != "ftll-data" { continue }
         let content = studio_attr(tag, "content").clone()
         let words = content.replace(",", " ")
-        for word in words.split(" ") {
+        for raw in words.split(" ") {
+            let word = raw.trim()
             if (word == "store" || word == "threads" || word == "swarm") && !topics.contains(word) { topics.push(word.clone()) }
         }
     }
@@ -142,13 +143,25 @@ priv fn studio_packet(topic: str, data: str) -> str {
     "{\"v\":1,\"topic\":\"$topic\",\"data\":$data}"
 }
 
+priv fn studio_head(source: str, head: str) -> str {
+    let lower = source.ascii_lower_str()
+    for tag in ["<head", "<html"] {
+        let .Ok(start) = try lower.find(tag) else { continue }
+        let .Ok(end) = try lower[start..].find(">") else { continue }
+        let at = start + end + 1
+        if tag == "<head" { return "${source[..at]}$head${source[at..]}" }
+        return "${source[..at]}<head>$head</head>${source[at..]}"
+    }
+    "<!doctype html><html><head>$head</head><body>$source</body></html>"
+}
+
 pub fn hub_document(app: App) -> StudioDocument {
     let page = app.hub.studio
     let dark = ftll.design.css_tokens(ftll.design.theme(true)).replace(":root", ":root[data-theme=dark]")
     let light = ftll.design.css_tokens(ftll.design.theme(false)).replace(":root", ":root[data-theme=light]")
     let sheet = ftll.visual.SHEET
     let fonts = "@font-face {font-family:'Space Grotesk';src:url('ftll-studio://studio/font/sans');font-weight:300 700} @font-face {font-family:'JetBrains Mono';src:url('ftll-studio://studio/font/mono');font-weight:100 800}"
-    let html = "<meta charset=\"utf-8\"><style>$dark\n$light\n$fonts\n$sheet</style><script>"
+    let html = "<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style id=\"ftll-tokens\">$dark\n$light\n$fonts\n$sheet</style><script>"
     for topic in page.topics {
         let value = studio_data(app, page, topic)
         if value.is_empty() { continue }
@@ -156,8 +169,7 @@ pub fn hub_document(app: App) -> StudioDocument {
         html.push("window.__ftll.receive($packet);")
     }
     html.push("</script>")
-    html.push(page.html)
-    StudioDocument { html: move html, bridge: STUDIO_BRIDGE, cdns: page.cdns.clone() }
+    StudioDocument { html: studio_head(page.html, html), bridge: STUDIO_BRIDGE, cdns: page.cdns.clone() }
 }
 
 priv fn studio_error(mut page: StudioPage, id: u64, reason: str) {

@@ -1,6 +1,9 @@
 namespace ftll.ui
 
 priv struct DreamReview {
+    band: Option<ftll.design.Art> = .None
+    dark: bool = false
+    attempted: bool = false
     expanded: Option<u64> = .None
     confirm: bool = false
     request: u64 = 0
@@ -103,24 +106,80 @@ priv fn dream_settings(app: App, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn dream_band(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    let .Some(route) = app.nav.page else { return false }
+    if route.area != .Hub || route.path != "dreams" { return false }
+    if app.hub.dream.attempted && app.hub.dream.dark == app.theme.dark { return false }
+    if app.hub.dream.band is .Some(art) { window.release_image(art.id) }
+    app.hub.dream.band = .None
+    app.hub.dream.dark = app.theme.dark
+    app.hub.dream.attempted = true
+    let .Some(pixels) = ftll.design.landscape_print(app.theme, ftll.design.Landscape {
+        width: 768, height: 56, seed: 3.0, intensity: 0.8
+    }) else { return false }
+    app.hub.dream.band = ftll.design.upload(mut window, pixels)
+    true
+}
+
+priv fn dream_steps(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Run) {
+    let t = app.theme
+    if run.steps.is_empty() { return }
+    let done: u64 = 0
+    for step in run.steps { if step.state == .Done { done += 1 } }
+    ftll.design.label(mut v, t, "count", "$done of ${run.steps.len()} steps done", ftll.design.TEXT_UI, t.ink2)
+    v.row("progress", ui.Box { h: .Fixed(12.0), gap: 3.0 }) { mut v =>
+        for i in 0..run.steps.len() {
+            let ink = if run.steps[i].state == .Done { t.live } else { t.line_strong }
+            v.rect("segment-$i", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink), animate: !t.reduced_motion, transition: t.transition(ftll.design.SNAP) }) })
+        }
+    }
+    v.col("steps", ui.Box {}) { mut v =>
+        for i in 0..run.steps.len() {
+            let step = run.steps[i]
+            let name = if step.path == ftll.protocol.hub.dream.INPUTS { "Read ${run.inputs} inputs" } else { step.path.clone() }
+            let state = if step.state == .Reading { if run.state.live() { "In progress" } else { "Stopped" } }
+                else if step.writes == 0 { "Done" }
+                else if step.writes == 1 { "Done · revision ${step.after} · 1 edit" }
+                else { "Done · revision ${step.after} · ${step.writes} edits" }
+            ftll.design.rule(mut v, t, "rule-$i")
+            ftll.design.row(mut v, t, "step-$i", name, ftll.design.Row { meta: state, height: 47.0 })
+        }
+    }
+}
+
 priv fn dream_run(app: App, mut v: ui.View<Msg>, run: ftll.protocol.hub.dream.Run) {
     let t = app.theme
     let expanded = app.hub.dream.expanded == .Some(run.id)
     v.col("dream-${run.id}", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.row(mut v, t, "state", "Dream #${run.id}", ftll.design.Row {
-            detail: "${run.trigger.name()} · ${run.state.name()} · ${run.inputs} inputs", meta: hub_age(app.now_ms, run.started)
-        })
-        v.on_click(.Hub(.Dream(.Toggle(run.id))))
-        v.describe_click_label(if expanded { "Collapse dream ${run.id}" } else { "Review dream ${run.id}" })
+        if run.state.live() {
+            if t.texture != .Off {
+                let pad = if app.hub.width < 600.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+                let width = app.hub.width - pad * 2.0
+                v.row("art", ui.Box { h: .Fixed(width * ftll.design.DREAM_BAND / 768.0) }) { mut v =>
+                    if app.hub.dream.band is .Some(art) { ftll.design.artwork(mut v, "band", art, width) }
+                }
+            }
+            ftll.design.rule(mut v, t, "line")
+            v.row("live", ui.Box { align: .Center }) { mut v =>
+                v.col("copy", ui.Box { gap: ftll.design.SPACE_X1 }) { mut v =>
+                    ftll.design.label(mut v, t, "title", "Dreaming", ftll.design.TEXT_HOME_SECTION, t.ink)
+                    ftll.design.label(mut v, t, "activity", if run.inputs == 0 { "Reading recent activity…" } else { "Reviewing ${run.inputs} inputs from recent runs." }, ftll.design.TEXT_UI, t.ink2)
+                }
+                ftll.design.button(mut v, t, "stop", "Stop", .Hub(.Dream(.Stop(run.id))))
+            }
+        } else {
+            let state = if run.state == .Partial && run.ended is .Some(at) && at >= run.cap_at { "Time limit reached" } else { run.state.name() }
+            ftll.design.row(mut v, t, "state", "Dream #${run.id}", ftll.design.Row {
+                detail: "${run.trigger.name()} · $state · ${run.inputs} inputs", meta: hub_age(app.now_ms, run.started)
+            })
+            v.on_click(.Hub(.Dream(.Toggle(run.id))))
+            v.describe_click_label(if expanded { "Collapse dream ${run.id}" } else { "Review dream ${run.id}" })
+        }
         if run.summary is .Some(text) { ftll.design.paragraph(mut v, t, "summary", text, t.ink) }
         if run.message is .Some(text) { ftll.design.paragraph(mut v, t, "message", text, t.ink2) }
         if expanded || run.state.live() {
             if run.model is .Some(model) { ftll.design.label(mut v, t, "model", model, ftll.design.TEXT_UI, t.ink2) }
-            for i in 0..run.steps.len() {
-                let step = run.steps[i]
-                let state = if step.state == .Reading { "Reading" } else if step.writes == 0 { "Read" } else { "Revision ${step.before} → ${step.after}" }
-                ftll.design.row(mut v, t, "step-$i", step.path, ftll.design.Row { meta: state })
-            }
+            dream_steps(app, mut v, run)
             for task in run.tasks {
                 ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: "Proposed task #${task.seq}" })
                 v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
@@ -141,16 +200,16 @@ priv fn dream_view(app: App, mut v: ui.View<Msg>, dreams: ftll.protocol.hub.drea
     let t = app.theme
     memory_tabs(app, mut v, 4)
     let review = app.hub.dream
+    if !review.editing { for run in dreams.runs { if run.state.live() { dream_run(app, mut v, run) } } }
     v.row("title", ui.Box { align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
         ftll.design.heading(mut v, t, "heading", "Recent runs", "${dreams.waiting} waiting")
         ftll.design.button(mut v, t, "settings", if review.editing { "Cancel" } else { "Settings" }, .Hub(.Dream(.Edit)))
         if !review.editing {
-            if dreams.live() is .Some(run) { ftll.design.button(mut v, t, "stop", "Stop dream", .Hub(.Dream(.Stop(run.id)))) }
-            else { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.Start))) }
+            if dreams.live().is_none() { ftll.design.button(mut v, t, "start", "Start dream", .Hub(.Dream(.Start))) }
         }
     }
     if review.editing { dream_settings(app, mut v); return }
-    for run in dreams.runs { dream_run(app, mut v, run) }
+    for run in dreams.runs { if !run.state.live() { dream_run(app, mut v, run) } }
     for run in review.older {
         let duplicate = for live in dreams.runs { if live.id == run.id { break true } } else { false }
         if !duplicate { dream_run(app, mut v, run) }
