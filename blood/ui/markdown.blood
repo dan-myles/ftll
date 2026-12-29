@@ -9,7 +9,21 @@ priv fn append_span(mut line: Line, bytes: [u8], tone: syntax.Tone) {
 priv fn prose(source: str) -> Line {
     let line = Line { text: "" }
     if source.starts_with("> ") { line.kind = .Quote }
-    if source.starts_with("|") { line.kind = .Table }
+    if source.starts_with("|") && source.ends_with("|") && source.len() > 1 {
+        line.kind = .Table
+        let divider = true
+        let start: u64 = 1
+        for i in 1..source.len() {
+            if source.byte(i) != 124 { continue }
+            let cell = source[start..i].trim()
+            if !cell.starts_with("---") && !cell.starts_with(":---") { divider = false }
+            if start > 1 { line.text.push("\t") }
+            append_span(mut line, cell, .Plain)
+            start = i + 1
+        }
+        if divider { return Line { text: "", kind: .Fence } }
+        return move line
+    }
     if source.starts_with("#") { line.kind = .Heading }
     if source.starts_with("![") { line.kind = .Image }
     let prefix = source.find(". ") ?? source.len()
@@ -66,7 +80,7 @@ priv fn parse_tail(mut m: Message, complete: bool) -> Line {
             m.fenced = !m.fenced
             if m.fenced { m.lexer = syntax.start(m.tail[3..m.tail.len()].trim()) }
         }
-        return Line { text: "", kind: .Code }
+        return Line { text: "", kind: .Fence }
     }
     if !m.fenced { return prose(m.tail) }
     let line = Line { text: m.tail.clone(), kind: .Code }

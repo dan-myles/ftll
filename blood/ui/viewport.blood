@@ -10,18 +10,25 @@ priv fn ink(t: ftll.design.Theme, tone: syntax.Tone) -> ui.Color {
     }
 }
 
-priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, lo: u64, hi: u64) {
-    let a = std.num.clamp(lo, span.start, span.end)
-    let b = std.num.clamp(hi, span.start, span.end)
-    let color = if line.kind == .Writing { theme.live } else { ink(theme, span.tone) }
-    let normal = ui.Style { font: font(theme, line), color: .Some(color) }
-    let st = v.style(normal)
-    if a > span.start { v.label_styled(line.text[span.start..a], st) }
-    if b > a {
-        let mark = v.style(ui.Style { bg: .Some(theme.text_select), ..normal })
-        v.hstack_box(ui.Box { w: .Hug, style: mark }) { mut v => v.label_styled(line.text[a..b], st) }
+priv fn advance(w: Wrap, byte: u64) -> f32 {
+    let lo: u64 = 0
+    let hi = w.stops.len() - 1
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if w.stops[mid] < byte { lo = mid + 1 } else { hi = mid }
     }
-    if b < span.end { v.label_styled(line.text[b..span.end], st) }
+    w.advances[lo]
+}
+
+priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, origin: f32, y: f32) {
+    if span.tone == .Space { return }
+    let w = line.layout
+    let x = origin + advance(w, span.start)
+    let color = if line.kind == .Writing { theme.live } else { ink(theme, span.tone) }
+    let _ = v.paint_text(line.text[span.start..span.end], ui.PaintText {
+        at: ui.Rect { x, y, w: std.num.max(w.font.size_pt, w.width - x), h: w.font.line_height },
+        font: w.font, color
+    })
 }
 
 priv fn input(t: Transcript, e: ui.InputEvent) -> ui.Reply<Msg> {
@@ -46,26 +53,26 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
     let w = line.layout
     let start = w.stops[w.starts[n]]
     let end = w.stops[w.starts[n + 1]]
-    v.row_ix(n, ui.Box { h: .Fixed(w.font.line_height), align: .Center }) { mut v =>
-        if line.kind == .Thought || line.kind == .Quote {
-            ftll.design.icon(mut v, "chevron", ftll.design.GLYPH_CHEVRON_RIGHT, theme.ink3)
-            v.spacer("indent", .Fixed(ftll.design.SPACE_X3), .Hug)
-        } else if line.kind == .Writing {
-            ftll.design.mark(mut v, theme, "writing", .Running)
-        } else if w.left > 0.0 { v.spacer("left", .Fixed(w.left), .Hug) }
-        if line.spans.is_empty() {
-            run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, lo, hi)
-        } else {
-            for span in line.spans {
-                if span.start >= end { break }
-                if span.end > start {
-                    run(mut v, theme, line, syntax.Span { start: std.num.max(start, span.start), end: std.num.min(end, span.end), tone: span.tone }, lo, hi)
-                }
+    let origin = w.left - w.advances[w.starts[n]]
+    let y = w.inset + n.to_f32() * w.font.line_height
+    let a = std.num.max(start, lo)
+    let b = std.num.min(end, hi)
+    if b > a {
+        let x = advance(w, a)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect { x: origin + x, y, w: advance(w, b) - x, h: w.font.line_height }, fill: theme.text_select
+        })
+    }
+    if line.spans.is_empty() {
+        run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, origin, y)
+    } else {
+        for span in line.spans {
+            if span.start >= end { break }
+            if span.end > start {
+                run(mut v, theme, line, syntax.Span {
+                    start: std.num.max(start, span.start), end: std.num.min(end, span.end), tone: span.tone
+                }, origin, y)
             }
-        }
-        if line.kind == .Command && line.passed {
-            v.spacer("fill", .Fill, .Hug)
-            ftll.design.label(mut v, theme, "passed", "Passed", ftll.design.TEXT_CAPTION, theme.ok)
         }
     }
 }
@@ -76,10 +83,11 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     if w.starts.len() < 2 { return }
     let (lo, hi) = bounds(app.transcript, i, k)
     let theme = app.theme
-    let style = if line.kind == .Code || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
+    let style = if line.kind == .Code || line.kind == .Fence || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else if line.kind == .User { ui.Style { bg: .Some(theme.bubble), radius: ftll.design.RADIUS_BUBBLE } }
         else { ui.Style {} }
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if line.kind == .Fence { return }
         if line.image is .Some(image) {
             v.image("image", ui.Size.new(ftll.design.SIZE_EMPTY_SYMBOL, ftll.design.SIZE_EMPTY_SYMBOL), image)
             v.describe_image(line.text)
@@ -87,10 +95,23 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         }
         let first = std.num.min(w.starts.len() - 1, (std.num.max(0.0, -y - w.inset) / w.font.line_height).to_u64())
         let count = (app.transcript.height / w.font.line_height).to_u64() + 2
-        v.spacer("before", .Hug, .Fixed(w.inset + first.to_f32() * w.font.line_height))
         for n in first..std.num.min(w.starts.len() - 1, first + count) { wrapped(mut v, theme, line, lo, hi, n) }
+        if line.kind == .Thought || line.kind == .Quote || line.kind == .Writing || (line.kind == .Command && line.passed) {
+            v.row("status", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                if line.kind == .Thought {
+                    ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3)
+                } else if line.kind == .Writing { ftll.design.mark(mut v, theme, "writing", .Running) }
+                else if line.kind == .Quote {
+                    v.rect("quote", ui.Box { w: .Fixed(ftll.design.SPACE_X1), h: .Fill, style: v.style(ui.Style { bg: .Some(theme.ink3) }) })
+                } else {
+                    v.spacer("fill", .Fill, .Hug)
+                    ftll.design.label(mut v, theme, "passed", "Passed", ftll.design.TEXT_CAPTION, theme.ok)
+                }
+            }
+        }
     }
     v.describe_label(line.text)
+    if line.kind == .Heading { v.describe_heading() }
 }
 
 pub fn transcript_view(app: App, mut v: ui.View<Msg>) {

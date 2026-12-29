@@ -20,7 +20,7 @@ ID in actions that affect only one window.
 
 The desktop host provides `ftll.ui.Scripted` for the `ftll.ui.Client` service.
 `apply(mut app, event)` consumes a borrowed `ftll.protocol.Event`.
-`update(mut app, move msg, mut cmds)` needs Client. Use a closure when passing
+`update(mut app, move msg, mut cmds)` needs Client and ui.WindowHost. Use a closure when passing
 it to Runner. Only the host uses AppKit. The current two windows share App
 state, including selection and draft.
 
@@ -35,3 +35,15 @@ The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
 Build `ftll.desktop.profile.main` separately with `--release` to measure the
 2× headless transcript. The profiler includes updates, text layout and the
 runner turn. It does not measure monitor presentation latency.
+
+The profile dispatches wheel, drag and resize events to a 2× headless window.
+It checks scroll movement, selection across messages and the changed viewport.
+The host suppresses resize events for programmatic size changes, so the profile
+posts one after setting the backing size. It counts the turn immediately after
+the final resize separately from the next 100 idle turns. Use FTLL_DESIGN_ASSETS
+to point a bundled desktop build at its design assets.
+
+The open Markdown line is parsed again on each delta. A long unbroken line
+continues in slices of up to 4096 bytes plus the remainder of a UTF-8 character.
+Copy rejoins those slices. Formatting that crosses a slice or a physical newline
+can still be lost. Table cells use equal columns and copy with tabs.

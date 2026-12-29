@@ -52,7 +52,7 @@ pub enum Msg {
     ClearQuit
 }
 
-pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client } {
+pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     match move msg {
         .Start { point, clicks } => {
             app.context = false
@@ -68,6 +68,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             let dy = app.transcript.edge
             if dy != 0.0 && app.transcript.dragging {
                 app.transcript.scroll_by(dy)
+                refresh(mut app)
                 let y = if dy > 0.0 { app.transcript.height } else { 0.0 }
                 app.transcript.head = hit(app.transcript, app.transcript.pointer_x, y)
                 cmds.after(std.time.millis(16), .Edge)
@@ -79,7 +80,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                 for link in line.links {
                     if p.byte >= link.start && p.byte < link.end { app.url = .Some(link.url.clone()) }
                 }
-                if !line.detail.is_empty() { toggle_detail(mut app.transcript, p) }
+                if !line.detail.is_empty() { toggle_detail(mut app.transcript, p); refresh(mut app) }
             }
             app.transcript.dragging = false
             app.transcript.edge = 0.0
@@ -88,6 +89,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Scroll { dy, height } => {
             app.transcript.height = height
             app.transcript.scroll_by(dy)
+            refresh(mut app)
         }
         .All => app.transcript.select_all()
         .Copy => {
@@ -101,7 +103,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Edit(value) => app.draft = move value
         .Quit => {
             let now = std.perf.now_ns()
-            if now < app.quit_until { cmds.quit() }
+            if now <= app.quit_until { cmds.quit() }
             else {
                 app.quit_until = now + 1500000000
                 cmds.after(std.time.millis(1500), .ClearQuit)
@@ -114,6 +116,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             if !app.draft.trim().is_empty() || !app.attachments.is_empty() {
                 let event = Client.submit(app.thread, app.items.len(), app.draft, app.attachments)
                 apply(mut app, event)
+                refresh(mut app)
                 app.draft = ""
                 app.attachments.clear()
             }

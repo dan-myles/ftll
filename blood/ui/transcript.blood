@@ -4,7 +4,7 @@ namespace ftll.ui
 pub struct Point { row: u64 = 0, block: u64 = 0, byte: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum Kind { Body, User, Thought, Command, Heading, Writing, Code, Quote, Image, Table }
+pub enum Kind { Body, User, Thought, Command, Heading, Writing, Code, Fence, Quote, Image, Table }
 
 pub struct Link { start: u64, end: u64, url: str }
 
@@ -70,12 +70,14 @@ pub fn Transcript.selected_text(t: Transcript) -> str {
     for i in a.row..std.num.min(b.row + 1, t.messages.len()) {
         let first = if a.row == i { a.block } else { 0 }
         let end = t.messages[i].blocks.len()
+        let separator = false
         for k in first..(if b.row == i { std.num.min(b.block + 1, end) } else { end }) {
             let (lo, hi) = bounds(t, i, k)
-            if i != a.row || k != first {
-                if k == 0 { result.push("\n\n") }
-                else if !t.messages[i].blocks[k].joined { result.push("\n") }
-            }
+            let line = t.messages[i].blocks[k]
+            if line.kind == .Fence { continue }
+            if !separator && i != a.row { result.push("\n\n") }
+            else if separator && !line.joined { result.push("\n") }
+            separator = true
             result.push(t.messages[i].blocks[k].text[lo..hi])
         }
     }

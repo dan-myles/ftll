@@ -39,11 +39,16 @@ pub fn main() -> u8 {
         let r = if snap { ui.app.Runner.open_headless<u64, ftll.ui.Msg>(.Retina2x) } else { ui.app.Runner.open<u64, ftll.ui.Msg>() }
         defer r.close()
         if snap { r.set_idle_wait_ms(0) }
-        r.set_fonts(ftll.design.fonts("blood/design/assets"))
+        r.set_fonts(ftll.design.fonts(std.sys.Env.var("FTLL_DESIGN_ASSETS") ?? "blood/design/assets"))
         let registered = false
         let windows: u64 = 0
         let probe = args.contains("--desktop-probe")
         while r.next(mut app, shell, ftll.ui.draw, |mut state, move msg, mut cmds| ftll.ui.update(mut state, move msg, mut cmds)) {
+            if app.demo && app.transcript.host == 0 && !app.transcript.messages.is_empty() {
+                let uploaded = false
+                let _ = r.with_window(1) { mut w => uploaded = ftll.ui.mount_sample_image(mut app, mut w) }
+                if !uploaded { std.sys.Stdio.eprintln("Image upload failed"); return 2 }
+            }
             if r.window(1) is .Some(info) {
                 if ftll.ui.prepare(mut app, r.window_handle(1), info.w, info.h) {
                     r.invalidate(1)

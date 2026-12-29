@@ -27,6 +27,9 @@ pub fn main() -> u8 {
         while chunk.len() < 1024 { chunk.push("**Streaming** a reply with `code` and a [link](https://example.org/).\n") }
         chunk = chunk[0..1024].clone()
         let width: u32 = 1180
+        let scrolled = false
+        let moved = false
+        let resized = false
         let last = app.transcript.messages.len() - 1
         while r.next(mut app, shell, |_id, state, mut v| {
             draws += 1
@@ -35,10 +38,22 @@ pub fn main() -> u8 {
             let now = std.perf.now_ns()
             let host = r.window_handle(1)
             if frame == 0 {
+                let uploaded = false
+                let _ = r.with_window(1) { mut w => uploaded = ftll.ui.mount_sample_image(mut app, mut w) }
+                if !uploaded { std.sys.Stdio.eprintln("Image upload failed"); return 2 }
+            }
+            if frame == 0 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
             } else if frame == 1 {
                 std.sys.Stdio.eprintln("first rendered transcript ns=${now - start} messages=${app.transcript.messages.len()}")
             } else if frame <= 801 {
+                if frame == 101 { scrolled = app.transcript.scroll > 0 }
+                if frame == 601 {
+                    moved = app.transcript.dragging && app.transcript.head.row > app.transcript.anchor.row
+                }
+                if frame == 701 {
+                    if r.window(1) is .Some(info) { resized = info.w == width.to_f32() }
+                }
                 samples.push(now - since)
                 if frame == 201 { report("scroll", mut samples) }
                 if frame == 401 { report("stream 204800 bytes", mut samples) }
@@ -47,14 +62,24 @@ pub fn main() -> u8 {
                     report("resize", mut samples)
                     draws = 0
                 }
-            } else if frame == 901 {
+            } else if frame == 802 {
+                std.sys.Stdio.eprintln("draws immediately after resize=$draws")
+                draws = 0
+            } else if frame == 902 {
                 std.sys.Stdio.eprintln("idle draws=$draws over 100 turns")
+                if !scrolled || !moved || !resized {
+                    std.sys.Stdio.eprintln("scroll routed=$scrolled drag routed=$moved resize applied=$resized")
+                    return 2
+                }
                 return 0
             }
             since = std.perf.now_ns()
             if frame >= 1 && frame < 201 {
                 if frame == 101 { app.transcript.scroll = app.transcript.heights.top(997) }
-                app.transcript.scroll_by(ftll.design.SIZE_THREAD_TWO)
+                let _ = r.with_window(1) { mut w =>
+                    if frame == 1 { let _ = w.post_event(ui.engine.EV_MOVE, 0, 300 * 16, 200 * 16) }
+                    let _ = w.post_event(ui.engine.EV_SCROLL, 0, 0, -ftll.design.SIZE_THREAD_TWO.to_i32() * 16)
+                }
             } else if frame >= 201 && frame < 401 {
                 app.transcript.follow = true
                 ftll.ui.append_delta(mut app.transcript, last, chunk)
@@ -63,13 +88,25 @@ pub fn main() -> u8 {
                     app.transcript.follow = false
                     app.transcript.scroll = 0
                     let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)
-                    ftll.ui.start_selection(mut app.transcript, ftll.ui.hit(app.transcript, 30.0, 10.0), 1)
+                    let _ = r.with_window(1) { mut w =>
+                        let _ = w.post_event(ui.engine.EV_DOWN, 0, 30 * 16, 75 * 16)
+                    }
                 }
-                let y = (frame - 401).to_f32() * 3.0
-                app.transcript.head = ftll.ui.hit(app.transcript, 300.0, y)
+                let y = (frame - 401).to_i32() * 3 + 75
+                let _ = r.with_window(1) { mut w =>
+                    let _ = w.post_event(ui.engine.EV_MOVE, 0, 300 * 16, y * 16)
+                }
             } else if frame >= 601 && frame < 801 {
+                if frame == 601 {
+                    let _ = r.with_window(1) { mut w =>
+                        let _ = w.post_event(ui.engine.EV_UP, 0, 300 * 16, 672 * 16)
+                    }
+                }
                 width = if frame < 701 { width - 4 } else { width + 4 }
-                let _ = r.with_window(1) { mut w => w.set_logical_size(width, 760) }
+                let _ = r.with_window(1) { mut w =>
+                    w.set_logical_size(width, 760)
+                    let _ = w.post_event(ui.engine.EV_RESIZE, 0, width.to_i32() * 16, 760 * 16)
+                }
             }
             if frame < 801 {
                 let _ = ftll.ui.prepare(mut app, host, width.to_f32(), 760.0)

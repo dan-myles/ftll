@@ -1,0 +1,88 @@
+# UI port coverage
+
+Relative to native/crates/ftll-ui/src. Partial and missing entries block cutover.
+
+| Rust | Blood | Status |
+|---|---|---|
+| a11y.rs | chrome.blood, viewport.blood | Partial |
+| app/mod.rs | app.blood | Partial |
+| app/state.rs | app.blood, client.blood | Partial |
+| appearance.rs | ../design/theme.blood | Partial |
+| appearance/print.rs |  | Missing |
+| chrome.rs | chrome.blood | Partial |
+| composer/attachments.rs | app.blood, ../desktop/mac.blood | Partial |
+| composer/context.rs |  | Missing |
+| composer/input.rs | chrome.blood | Partial |
+| composer/keys.rs | chrome.blood | Partial |
+| composer/limits.rs |  | Missing |
+| composer/logins.rs |  | Missing |
+| composer/mentions.rs |  | Missing |
+| composer/mod.rs | chrome.blood | Partial |
+| composer/pickers.rs |  | Missing |
+| composer/popovers.rs |  | Missing |
+| composer/prefs.rs |  | Missing |
+| composer/queue.rs |  | Missing |
+| composer/references.rs |  | Missing |
+| composer/scenes.rs |  | Missing |
+| composer/send_options.rs |  | Missing |
+| composer/suggestion.rs |  | Missing |
+| composer/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
+| copy.rs |  | Missing |
+| i18n/es.rs |  | Missing |
+| i18n/mod.rs |  | Missing |
+| i18n/native.rs |  | Missing |
+| keys/actions.rs |  | Missing |
+| keys/keymap.rs |  | Missing |
+| keys/menu.rs | ../desktop/mac.blood | Partial |
+| keys/mod.rs | app.blood | Partial |
+| keys/quit.rs | app.blood, ../desktop/mac.blood | Partial |
+| keys/settings.rs |  | Missing |
+| keys/when.rs |  | Missing |
+| lib.rs | app.blood, client.blood | Partial |
+| links.rs |  | Missing |
+| motion/mod.rs |  | Missing |
+| notify/mod.rs | client.blood, ../desktop/main.blood | Partial |
+| palette/index.rs |  | Missing |
+| palette/mod.rs |  | Missing |
+| palette/scenes.rs |  | Missing |
+| palette/status_move.rs |  | Missing |
+| palette/view.rs | chrome.blood | Partial |
+| panel/mod.rs | chrome.blood | Partial |
+| prompt_links.rs |  | Missing |
+| prompt_links/review.rs |  | Missing |
+| scenes.rs | scenes.blood | Partial |
+| scenes/code.rs |  | Missing |
+| scenes/hill.rs |  | Missing |
+| scenes/motion.rs |  | Missing |
+| scenes/motion/machines.rs |  | Missing |
+| scenes/sidebar.rs |  | Missing |
+| scenes/states.rs |  | Missing |
+| terminal/emulator.rs | terminal.blood via ui.terminal | Partial |
+| terminal/keys.rs |  | Missing |
+| terminal/mod.rs | terminal.blood | Partial |
+| terminal/scenes.rs | scenes.blood | Partial |
+| terminal/session.rs | terminal.blood | Partial |
+| terminal/view.rs | chrome.blood | Partial |
+| theme.rs | ../design/theme.blood | Partial |
+| thread/diff.rs |  | Missing |
+| thread/find.rs |  | Missing |
+| thread/goal.rs |  | Missing |
+| thread/images.rs | scenes.blood, viewport.blood | Partial |
+| thread/items.rs | client.blood, viewport.blood | Partial |
+| thread/links.rs | markdown.blood | Partial |
+| thread/markdown.rs | markdown.blood | Partial |
+| thread/mod.rs | chrome.blood, viewport.blood | Partial |
+| thread/output.rs |  | Missing |
+| thread/quote.rs |  | Missing |
+| thread/recovery.rs |  | Missing |
+| thread/scenes.rs | scenes.blood | Partial |
+| thread/side.rs |  | Missing |
+| thread/state.rs | transcript.blood, selection.blood | Partial |
+| thread/tests.rs | dropped: Rune runtime simulations excluded by the UI test policy | Dropped |
+| thread/timeline.rs | layout.blood, heights.blood | Partial |
+| thread/tools.rs | viewport.blood | Partial |
+| widgets/confirm.rs |  | Missing |
+| widgets/menu.rs |  | Missing |
+| widgets/mod.rs |  | Missing |
+| widgets/toast.rs |  | Missing |
+| windows.rs | ../desktop/main.blood | Partial |

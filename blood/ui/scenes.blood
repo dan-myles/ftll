@@ -8,7 +8,9 @@ pub fn transcript_scene(dark: bool) -> App {
     for n in 0..500 { code.push("let number = $n  // sample\n") }
     code.push("```")
     for i in 0..10000 {
-        let message = if i % 997 == 0 && i > 0 { markdown(code) }
+        let message = if i == 9999 { markdown("Construct\n") }
+            else if i == 4 { markdown("![Checkerboard](fixture.png)") }
+            else if i % 997 == 0 && i > 0 { markdown(code) }
             else if i % 11 == 0 { markdown("## Message $i\n$sample\n\n> A quote\n1. First step\n2. Second step\n```blood\nlet n = $i\n```") }
             else if i % 7 == 0 { single(Line { text: "Ran   cargo check", detail: "Finished successfully", kind: .Command, passed: true }) }
             else if i % 5 == 0 { markdown("| Step | State |\n| --- | --- |\n| $i | Done |") }
@@ -57,4 +59,23 @@ pub fn scene(name: str, dark: bool) -> Option<App> {
         app.terminal = .Some(move pane)
     }
     .Some(move app)
+}
+
+
+pub fn mount_sample_image(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
+    if !app.demo || app.transcript.messages.len() <= 4 { return false }
+    let pixels: Vec<u8> = []
+    for y in 0..8 {
+        for x in 0..8 {
+            let c = if (x + y) % 2 == 0 { app.theme.live } else { app.theme.well }
+            pixels.push(ui.linear_to_srgb_u8(c.r))
+            pixels.push(ui.linear_to_srgb_u8(c.g))
+            pixels.push(ui.linear_to_srgb_u8(c.b))
+            pixels.push(255)
+        }
+    }
+    let image = window.upload_image(pixels, 8, 8)
+    if image.is_none() { return false }
+    app.transcript.messages[4].blocks[0].image = .Some(image)
+    true
 }

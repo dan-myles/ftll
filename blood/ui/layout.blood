@@ -16,6 +16,7 @@ priv fn estimate(line: Line) -> f32 {
         .User | .Thought | .Heading => ftll.design.SIZE_THREAD_LOCATION
         .Image => ftll.design.SIZE_EMPTY_SYMBOL
         .Command => ftll.design.SIZE_BAR
+        .Fence => ftll.design.SPACE_X2
         .Code => ftll.design.BRAND_CODE.line_height
         _ => ftll.design.SIZE_ROW
     }
@@ -35,7 +36,7 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
     w.width = width
     w.starts.clear()
     let text = line.text
-    if w.font != f || w.stops.is_empty() {
+    if w.font != f || w.stops.is_empty() || line.kind == .Table {
         w.font = f
         w.stops.clear()
         w.advances.clear()
@@ -54,10 +55,22 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
         }
     }
     let last = w.stops.len() - 1
+    if line.kind == .Table && line.spans.len() > 1 {
+        let column = width / line.spans.len().to_f32()
+        let shift = 0.0
+        let index: u64 = 0
+        for i in 0..last {
+            if text.byte(w.stops[i]) == 9 {
+                index += 1
+                shift = std.num.max(w.advances[i] + f.size_pt, column * index.to_f32()) - w.advances[i + 1]
+            }
+            w.advances[i + 1] += shift
+        }
+    }
     let bubble = line.kind == .User
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
-        else if line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
+        else if line.kind == .Writing || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
         else { 0.0 }
     let limit = std.num.max(f.size_pt, width - if bubble { pad * 2.0 } else { w.left })
     w.starts.push(0)
@@ -75,7 +88,7 @@ priv fn shape(mut line: Line, host: u64, width: f32, f: ui.Font) -> bool needs {
     }
     if last == 0 { w.starts.push(0) }
     let content = (w.starts.len() - 1).to_f32() * f.line_height
-    w.height = std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 })
+    w.height = if line.kind == .Fence { estimate(line) } else { std.num.max(estimate(line), content + if bubble { ftll.design.SPACE_X5 } else { 0.0 }) }
     w.inset = (w.height - content) / 2.0
     line.layout = move w
     true
@@ -131,6 +144,13 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
     let adjusted = t.heights.top(anchor) + t.messages[anchor].heights.top(block) + within
     t.scroll = if t.follow { t.bottom() } else { std.num.clamp(adjusted, 0, t.bottom()) }
     changed || old != t.scroll
+}
+
+priv fn refresh(mut app: App) needs { ui.WindowHost } {
+    let host = app.transcript.host
+    let width = app.transcript.width
+    let height = app.transcript.height
+    let _ = layout(mut app.transcript, app.theme, host, width, height)
 }
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {

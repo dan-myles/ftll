@@ -67,7 +67,11 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
     }
     if item.status is .Running { app.run = item.run.clone() }
     if app.items.lookup(item.id) is .Some(row) {
+        let old = app.transcript.heights.top(row + 1)
         app.transcript.heights.set(row, message.heights.total())
+        if !app.transcript.follow && old <= app.transcript.scroll {
+            app.transcript.scroll += app.transcript.heights.top(row + 1) - old
+        }
         app.transcript.messages[row] = move message
     } else {
         app.items.insert(item.id.clone(), app.transcript.messages.len())
@@ -78,7 +82,10 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem) {
 pub fn append_delta(mut transcript: Transcript, row: u64, text: str) {
     if row >= transcript.messages.len() { return }
     if transcript.messages[row].blocks[0].kind == .Thought {
-        transcript.messages[row].blocks[0].detail.push(text)
+        if transcript.messages[row].blocks[0].expanded {
+            transcript.messages[row].blocks[0].text.push(text)
+            transcript.messages[row].blocks[0].layout = Wrap {}
+        } else { transcript.messages[row].blocks[0].detail.push(text) }
         return
     }
     let old = transcript.heights.top(row + 1)
