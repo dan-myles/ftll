@@ -170,11 +170,48 @@ pub struct GrepFile {
     pub matches: Vec<GrepLine>,
 }
 
-@derive(Eq, std.Json)
+@derive(Eq)
 pub struct GrepLine {
     pub line: u32,
     pub text: str,
     pub ranges: Vec<Vec<u32>>,
+}
+
+@derive(std.Json)
+priv struct GrepLineWire {
+    line: u32,
+    text: str,
+    ranges: Vec<Vec<u32>>,
+}
+
+impl std.Json for GrepLine {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        std.json.put(mut out, mut at, r#"{"line":"#)
+        std.Json.to_json(x.line, mut out, mut at)
+        std.json.put(mut out, mut at, r#","text":"#)
+        std.Json.to_json(x.text, mut out, mut at)
+        std.json.put(mut out, mut at, r#","ranges":"#)
+        std.Json.to_json(x.ranges, mut out, mut at)
+        std.json.put(mut out, mut at, "}")
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let row: GrepLineWire = std.Json.from_json_at(bytes, mut at, depth)?
+        for span in row.ranges {
+            if span.len() != 2 {
+                fail std.json.Bad { at: at, expected: "start and end of match", found: .OpenList }
+            }
+        }
+        GrepLine { line: row.line, text: row.text, ranges: row.ranges }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "grep line", found: .Missing }
+    }
 }
 
 @derive(Copy, Eq, std.Json)
@@ -279,4 +316,10 @@ pub fn FilesCommand.scope(command: FilesCommand) -> view FilesScope {
 
 pub fn FilesCommand.changes(command: FilesCommand) -> bool {
     command is .Write { .. } || command is .Open { .. }
+}
+
+test "grep ranges have a start and an end" {
+    let line = r#"{"line":1,"text":"match","ranges":[[0,5]]}"#
+    assert(std.json.encode(decode<GrepLine>(line)?) == line)
+    assert((try decode<GrepLine>(r#"{"line":1,"text":"match","ranges":[[0]]}"#)).is_err())
 }

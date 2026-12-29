@@ -211,7 +211,7 @@ pub struct ImagePart {
     pub mime: str,
     pub uri: str,
     @std.Json(omit_empty) pub name: Option<str> = .None,
-    @std.Json(omit_empty) pub size: Option<Vec<u32>> = .None,
+    @std.Json(omit_empty) pub size: Option<Pair<u32, u32>> = .None,
 }
 
 @derive(Eq, std.Json)

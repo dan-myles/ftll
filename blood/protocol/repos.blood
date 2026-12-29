@@ -142,3 +142,250 @@ test "every way of writing a remote names the same repository" {
         "ssh://user:sample@github.com/org/repo", "github.com/org/repo",
     ] { assert(RepoKey.remote(bad).is_none()) }
 }
+
+@derive(std.Json)
+pub struct CloneSource {
+    pub bundle: Option<BlobRef> = .None,
+    pub default_branch: Option<str> = .None,
+}
+
+@derive(std.Json)
+@std.Json(tag: "reply")
+pub enum ReposReply {
+    @std.Json(rename: "repos.autopilot") Autopilot {
+        @std.Json(rename: "result") result_: ftll.protocol.autopilot.Response,
+    },
+    @std.Json(rename: "repos.clone") Clone {
+        job: CloneJob,
+    },
+    @std.Json(rename: "repos.heads") Heads {
+        heads: Vec<str>,
+    },
+    @std.Json(rename: "repos.checkout") Checkout {
+        path: str,
+    },
+    @std.Json(rename: "repos.github") GitHub {
+        repos: Vec<HostRepo>,
+        budget: GitHubBudget,
+        @std.Json(omit_empty) why: Option<str> = .None,
+    },
+    @std.Json(rename: "repos.github_budget") Budget {
+        budget: GitHubBudget,
+    },
+    @std.Json(rename: "repos.bundle") Bundle {
+        commit: str,
+        @std.Json(omit_empty) bundle: Option<BlobRef> = .None,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct GitHubBudget {
+    @std.Json(omit_empty) pub remaining: Option<u64> = .None,
+    @std.Json(omit_empty) pub limit: Option<u64> = .None,
+    @std.Json(omit_empty) pub reset: Option<i64> = .None,
+    @std.Json(omit_empty) pub waiting_until: Option<i64> = .None,
+    pub authenticated: bool = false,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "step", rename_all: "snake_case")
+pub enum CreateStep {
+    Create {
+        origin: Option<RepoKey> = .None,
+    },
+    Push {
+        branch: str,
+        commit: str,
+    },
+}
+
+@derive(Eq, std.Json)
+pub struct Publish {
+    pub request: RequestId,
+    pub thread: ThreadId,
+    pub branch: str,
+    pub source: str,
+    pub commit: str,
+    pub base: Option<str> = .None,
+}
+
+@derive(Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum PullRead {
+    Found {
+        login: Option<str> = .None,
+        @std.Json(rename: "view") view_: str,
+    },
+    Missing,
+    Limited,
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "read", rename_all: "snake_case")
+pub enum ReviewRead {
+    List {
+        filter: PullsFilter,
+        query: str,
+        limit: u32,
+    },
+    Page {
+        number: u64,
+    },
+    Diff {
+        number: u64,
+    },
+    Head {
+        number: u64,
+    },
+}
+
+@derive(Eq, std.Json)
+@std.Json(tag: "kind", rename_all: "snake_case")
+pub enum ReviewData {
+    List {
+        login: Option<str> = .None,
+        rows: str,
+    },
+    Page {
+        login: Option<str> = .None,
+        @std.Json(rename: "view") view_: str,
+        stack: Option<str> = .None,
+        inline: Option<str> = .None,
+        notes: Vec<str>,
+    },
+    Diff {
+        text: str,
+    },
+    Head {
+        oid: str,
+    },
+}
+
+@derive(Eq)
+pub enum FetchRef {
+    Default,
+    Branch(str),
+    Pull(u64),
+}
+
+impl std.Json for FetchRef {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Default => std.json.put_str(mut out, mut at, "default"),
+            .Branch(value) => put_variant("branch", value, mut out, mut at),
+            .Pull(value) => put_variant("pull", value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        if read_variant<str>(bytes, mut at, depth) is .Some(text) {
+            if text == "default" { return .Default }
+            fail std.json.Bad { at: at, expected: "default", found: .Str }
+        }
+        let fields: Map<str, JsonValue> = std.Json.from_json_at(bytes, mut at, depth)?
+        if fields.len() == 1 {
+            if fields.get_view("branch") is .Some(value) { return .Branch(decode<str>(value.text)?) }
+            if fields.get_view("pull") is .Some(value) { return .Pull(decode<u64>(value.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "FetchRef", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "FetchRef", found: .Missing }
+    }
+}
+
+@derive(Eq)
+pub enum PullSelector {
+    Number(u64),
+    Url(str),
+    Branch(str),
+}
+
+impl std.Json for PullSelector {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Number(value) => put_variant("number", value, mut out, mut at),
+            .Url(value) => put_variant("url", value, mut out, mut at),
+            .Branch(value) => put_variant("branch", value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let fields: Map<str, JsonValue> = std.Json.from_json_at(bytes, mut at, depth)?
+        if fields.len() == 1 {
+            if fields.get_view("number") is .Some(value) { return .Number(decode<u64>(value.text)?) }
+            if fields.get_view("url") is .Some(value) { return .Url(decode<str>(value.text)?) }
+            if fields.get_view("branch") is .Some(value) { return .Branch(decode<str>(value.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "PullSelector", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "PullSelector", found: .Missing }
+    }
+}
+
+pub enum CloneResult {
+    Ok(CloneSource),
+    Err(str),
+}
+
+impl std.Json for CloneResult {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Ok(value) => put_variant("Ok", value, mut out, mut at),
+            .Err(value) => put_variant("Err", value, mut out, mut at),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        std.Json.from_json_at(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let fields: Map<str, JsonValue> = std.Json.from_json_at(bytes, mut at, depth)?
+        if fields.len() == 1 {
+            if fields.get_view("Ok") is .Some(value) { return .Ok(decode<CloneSource>(value.text)?) }
+            if fields.get_view("Err") is .Some(value) { return .Err(decode<str>(value.text)?) }
+        }
+        fail std.json.Bad { at: at, expected: "CloneResult", found: .Other }
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail std.json.Bad { at: 0, expected: "CloneResult", found: .Missing }
+    }
+}
+
+@derive(std.Json)
+@std.Json(tag: "command")
+pub enum ReposCommand {
+    @std.Json(rename: "repos.autopilot") Autopilot { work: ftll.protocol.autopilot.Step },
+    @std.Json(rename: "repos.prepare_clone") PrepareClone {
+        request: RequestId,
+        url: str,
+        destination: ftll.protocol.placement.CloneDestination,
+        project: Option<ProjectId> = .None,
+    },
+    @std.Json(rename: "repos.finish_clone") FinishClone { job: str, source: CloneResult },
+    @std.Json(rename: "repos.heads") Heads { repo: RepoKey },
+    @std.Json(rename: "repos.receive") Receive {
+        repo: RepoKey,
+        url: str,
+        @std.Json(omit_empty) bundle: Option<BlobRef> = .None,
+        @std.Json(omit_empty) default_branch: Option<str> = .None,
+    },
+    @std.Json(rename: "repos.send") Send {
+        repo: RepoKey,
+        branch: str,
+        @std.Json(rename: "not") excluded: Vec<str> = [],
+    },
+}

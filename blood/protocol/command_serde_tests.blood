@@ -52,6 +52,9 @@ test "Rust Command fixtures round trip" {
         r#"{"command":"git.publish","project":"sample","private":true}"#,
         r#"{"command":"git.publish_owners","project":"sample"}"#,
         r#"{"command":"git.hook_preview","hooks":{"destination":"sample","project":"sample","thread":null,"names":[],"digest":"sample"},"index":1}"#,
+        r#"{"command":"repos.heads","repo":"github.com/org/repo"}"#,
+        r#"{"command":"repos.receive","repo":"github.com/org/repo","url":"sample"}"#,
+        r#"{"command":"repos.send","repo":"github.com/org/repo","branch":"sample","not":[]}"#,
         r#"{"command":"pr.list","project":"sample","filter":"open","query":"","limit":1}"#,
         r#"{"command":"pr.view","project":"sample","number":1}"#,
         r#"{"command":"pr.diff","project":"sample","number":1,"head":null}"#,
@@ -142,8 +145,14 @@ test "Rust Command fixtures round trip" {
         r#"{"command":"thread.login_set","thread":"sample","revision":1,"selection":"default"}"#,
         r#"{"command":"tool.secret_answer","question":"sample","value":"example","one_password":false}"#,
         r#"{"command":"build.secret_run","thread":"sample","line":"sample","env":{},"timeout_secs":1}"#,
+        r#"{"command":"repos.autopilot","work":{"step":"bind","lease":{"thread":"sample","epoch":1,"repo":"github.com/org/repo","number":1,"branch":"sample","base":"main"},"active":true,"paused":false}}"#,
+        r#"{"command":"repos.prepare_clone","request":"sample","url":"sample","destination":{},"project":null}"#,
+        r#"{"command":"repos.finish_clone","job":"sample","source":{"Ok":{"bundle":null,"default_branch":null}}}"#,
     ] {
         let message = decode<Command>(line)?
         assert(std.json.encode(message) == line)
+        let request = Request.Command(move message)
+        let wire = std.json.encode(request)
+        assert(std.json.encode(decode<Request>(wire)?) == wire)
     }
 }

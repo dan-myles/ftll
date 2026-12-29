@@ -87,8 +87,8 @@ pub struct SearchHit {
     pub snippet: Option<str> = .None,
     pub item: Option<TurnItemId> = .None,
     pub field: SearchField = .Title,
-    @std.Json(omit_empty) pub title_marks: Vec<Vec<u32>> = [],
-    @std.Json(omit_empty) pub marks: Vec<Vec<u32>> = [],
+    @std.Json(omit_empty) pub title_marks: Vec<Pair<u32, u32>> = [],
+    @std.Json(omit_empty) pub marks: Vec<Pair<u32, u32>> = [],
     @std.Json(omit_empty) pub machine: Option<MachineId> = .None,
 }
 

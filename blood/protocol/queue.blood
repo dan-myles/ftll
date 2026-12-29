@@ -154,6 +154,7 @@ pub fn Queue.notifies(queue: Queue, level: ftll.protocol.hub.outbox.Level) -> bo
 @derive(std.Json)
 @std.Json(tag: "event")
 pub enum QueueEvent {
+    @std.Json(rename: "queue.notice") Notice { notice: ftll.protocol.hub.outbox.Notice },
     @std.Json(rename: "queue.answered") Answered { entry: str, answer: QueueAnswer },
     @std.Json(rename: "queue.paused") Paused { until: Option<i64> = .None },
 }

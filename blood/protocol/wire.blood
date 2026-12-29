@@ -7,7 +7,10 @@ pub fn encode<T: std.Json>(message: T) -> str {
 }
 
 pub fn encoded_len<T: std.Json>(message: T) -> u64 {
-    std.json.encode(message).len()
+    let scratch: [u8; 1] = [0]
+    let at: u64 = 0
+    std.Json.to_json(message, mut scratch, mut at)
+    at
 }
 
 pub fn decode<T: std.Json>(line: str) -> T fails { std.json.Bad } {
@@ -36,4 +39,24 @@ priv fn read_variant<T: std.Json>(bytes: [u8], mut at: u64, depth: u64) -> Optio
 priv fn put_flattened<T: std.Json>(value: T, mut out: [u8], mut at: u64) {
     let nested = std.json.encode(value)
     std.json.put(mut out, mut at, nested[1..nested.len()])
+}
+
+priv fn put_variant<T: std.Json>(key: str, value: T, mut out: [u8], mut at: u64) {
+    std.json.put(mut out, mut at, "{")
+    std.json.put_str(mut out, mut at, key)
+    std.json.put(mut out, mut at, ":")
+    std.Json.to_json(value, mut out, mut at)
+    std.json.put(mut out, mut at, "}")
+}
+
+impl<A: Eq, B: Eq> Eq for Pair<A, B> {
+    fn eq(a: Self, b: Self) -> bool {
+        Eq.eq(a.first, b.first) && Eq.eq(a.second, b.second)
+    }
+}
+
+test "image dimensions require exactly two numbers" {
+    assert((try decode<ImagePart>(r#"{"mime":"image/png","uri":"blob","size":[1]}"#)).is_err())
+    let image = decode<ImagePart>(r#"{"mime":"image/png","uri":"blob","size":[2,3]}"#)?
+    assert(image.size is .Some(Pair { first: 2, second: 3 }))
 }
