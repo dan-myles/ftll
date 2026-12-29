@@ -31,7 +31,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         "machines-approve", "machines-disconnect", "machines-diverged", "machines-ssh-failed",
         "machines-rename", "boat-add", "boat-confirm", "boat-review",
         "boat", "state-machines-loading", "state-no-machines", "boat-cancel-setup",
-        "boat-machines", "boat-setting-up", "boat-setup", "fleet-baku-failed",
+        "boat-machines", "boat-setting-up", "boat-setup", "fleet-baku-failed", "fleet-baku-confirm",
         "fleet-baku-installing", "fleet-machines", "fleet-simlock-confirm", "fleet-simlock-missing",
         "fleet-thread-builds", "fleet-thread-device", "machines-actions", "machines-client",
         "machines-list", "machines-map-four", "machines-map-link", "machines-map-local",
@@ -190,7 +190,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
         app.machines.page = .Devices
         activity.leases.clear()
         let key = if name.starts_with("fleet-baku") { "baku" } else { "simlock" }
-        let cap = ftll.protocol.fleet.Capability { key, state: if name.ends_with("failed") { .Failed } else if name.ends_with("installing") { .Installing } else { .Unavailable },
+        let cap = ftll.protocol.fleet.Capability { key: key.clone(), state: if name.ends_with("failed") { .Failed } else if name.ends_with("installing") { .Installing } else { .Unavailable },
             reason: if name.ends_with("failed") { .Some("Installer failed. Check the host network and retry.") } else { .None } }
         if f.machines[1].host is .Some(h) {
             let updated = h.clone()
@@ -198,7 +198,7 @@ pub fn machines_area_scene(name: str, dark: bool) -> Option<App> {
             f.machines[1].host = .Some(move updated)
         }
         if name.ends_with("confirm") {
-            app.machines.change = .Some(MachineChange { action: "Install simlock", title: "Install simlock on studio?", detail: "FTLL will download and run the installer on this machine.", command: .Fleet(.Setup { machine: host.clone(), tool: .Simlock }) })
+            app.machines.change = .Some(MachineChange { action: "Install $key", title: "Install $key on studio?", detail: "FTLL will download and run the installer on this machine.", command: .Fleet(.Setup { machine: host.clone(), tool: if key == "baku" { .Baku } else { .Simlock } }) })
         }
     }
     f.activity = .Some(move activity)

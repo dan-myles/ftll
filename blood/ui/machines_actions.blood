@@ -272,6 +272,17 @@ priv fn still_available(app: App, command: ftll.protocol.Command) -> bool {
     let s = app.machines
     let .Some(f) = s.fleet else { return false }
     match command {
+        .Fleet(.Setup { machine, tool }) => {
+            if !f.admin { return false }
+            let key = if tool == .Simlock { "simlock" } else { "baku" }
+            for e in f.machines {
+                if e.machine.id != machine || e.machine.status != .Online { continue }
+                let .Some(host) = e.host else { return false }
+                for c in host.capabilities {
+                    if c.key == key { return c.state == .Unavailable || c.state == .Failed }
+                }
+            }
+        }
         .Machine(.Remirror { machine }) => {
             for e in f.machines { if e.machine.id == machine { return f.admin && e.machine.diverged.is_some() } }
         }
