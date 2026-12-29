@@ -51,6 +51,9 @@ pub fn run_with_home(move config: Config,move home: Option<std.sync.Shared<std.s
     defer { if move home is .Some(gate) { close_home(move gate) } }
     let guard = lock(config.data_dir) catch { _ => { std.sys.Stdio.eprintln("Cannot lock satellite data directory"); return 1 } }
     defer std.sys.Fs.close_quiet(move guard)
+    // The lock excludes another owner. No listener or worker can stage files yet.
+    let blobs = ftll.blobs.Blobs { dir: "${config.data_dir}/$BLOBS" }
+    let _ = blobs.sweep_staged() catch { _ => { std.sys.Stdio.eprintln("Cannot clear unfinished satellite uploads"); return 1 } }
     config.settle_machine() catch { _ => { std.sys.Stdio.eprintln("Cannot determine satellite identity"); return 1 } }
     let db = open_store(config.data_dir,transfer_subject()) catch { _ => { std.sys.Stdio.eprintln("Cannot open satellite store"); return 1 } }
     defer ftll.store.close(move db)

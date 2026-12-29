@@ -17,6 +17,9 @@ pub fn Blobs.has(b: Blobs, id: ftll.protocol.BlobId) -> bool needs { std.sys.Fs 
 pub fn Blobs.sweep_staged(b: Blobs) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
     let tmp = "${b.dir}/tmp"
     if !std.sys.Fs.exists(tmp)? { return 0 }
+    if std.sys.Fs.lstat(b.dir)?.kind != .Dir || std.sys.Fs.lstat(tmp)?.kind != .Dir {
+        fail std.sys.io(.Invalid,"Invalid blob staging directory")
+    }
     let count: u64 = 0
     for entry in std.sys.Fs.list(tmp)? {
         if entry.kind == .File {
