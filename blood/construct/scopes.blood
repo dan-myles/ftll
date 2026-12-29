@@ -1,0 +1,169 @@
+namespace ftll.construct
+
+priv fn command_scope(tag: str, command: std.json.Value) -> str fails { Rejected } {
+    if tag == "captain.create" {
+        if command.get_view("repositories") is .Some(repos) {
+            if !repos.is_array() || repos.len() > 0 { return "admin" }
+        }
+    }
+    match tag {
+        "account.list" | "account.local" | "account.usage" => "read"
+        "artifact.history" | "artifact.list" | "artifact.open" => "read"
+        "artifact.preview" | "artifact.read" | "attachment.read" => "read"
+        "autopilot.status" | "backup.list" | "build.logs" => "read"
+        "canvas.describe" | "captain.drive_history" | "captain.drive_list" => "read"
+        "captain.drive_read" | "catalog.exposed" | "chief.activity" => "read"
+        "chief.snapshot" | "clone.list" | "clone.repos" => "read"
+        "command.list" | "config.loadout_get" | "config.loadout_list" => "read"
+        "config.mcp_get" | "config.mcp_list" | "config.resolve" => "read"
+        "config.secret_list" | "config.status" | "dream.list" => "read"
+        "executor.status" | "feedback.get" | "feedback.list" => "read"
+        "file.search" | "files.editors" | "files.exist" => "read"
+        "files.find" | "files.list" | "files.read" => "read"
+        "git.commits" | "git.diff" | "git.forge" => "read"
+        "git.pr_resolve" | "git.publish_owners" | "git.push_preview" => "read"
+        "git.refresh" | "git.refs" | "git.restore_plan" => "read"
+        "git.worktrees" | "issue.list" | "issue.view" => "read"
+        "machine.list" | "machine.network" | "memory.diff" => "read"
+        "memory.history" | "memory.list" | "memory.read" => "read"
+        "model.list" | "placement.github_budget" | "pr.diff" => "read"
+        "pr.list" | "pr.view" | "project.list" => "read"
+        "provider.list" | "provider.sign_in_wait" | "queue.seen" => "read"
+        "scripts.list" | "secret.overview" | "secret.policy" => "read"
+        "settings.get" | "settings.mcp_assignments" | "settings.usage" => "read"
+        "setup.state" | "swarm.report" | "thread.logins" => "read"
+        "thread.search" | "tool.call" | "tool.questions" => "read"
+        "usage.limits" | "visual.open" | "visual.render" => "read"
+        "approval.respond" | "artifact.archive" | "artifact.comment" => "operate"
+        "artifact.kv" | "artifact.pin" | "artifact.resolve" => "operate"
+        "artifact.tag" | "automation.create" | "automation.delete" => "operate"
+        "automation.pause" | "automation.preview" | "automation.resume" => "operate"
+        "automation.rotate_secret" | "automation.run" | "automation.update" => "operate"
+        "autopilot.candidate" | "autopilot.off" | "autopilot.on" => "operate"
+        "autopilot.pause" | "autopilot.pause_all" | "backup.now" => "operate"
+        "board.post" | "board.review_changes" | "board.review_grant" => "operate"
+        "board.task_create" | "board.task_set_status" | "build.cancel" => "operate"
+        "canvas.act" | "canvas.clear" | "captain.archive" => "operate"
+        "captain.configure" | "captain.create" | "captain.crew_add" => "operate"
+        "captain.crew_release" | "captain.delete" | "captain.demote" => "operate"
+        "captain.drive_write" | "captain.promote" | "captain.reset" => "operate"
+        "captain.restore" | "captain.wake" | "chief.errand" => "operate"
+        "chief.open" | "chief.pause" | "chief.pause_until" => "operate"
+        "chief.resume" | "chief.review" | "chief.undo_idea" => "operate"
+        "clone.cancel" | "clone.start" | "command.run" => "operate"
+        "delivery.discard" | "delivery.retry" | "dream.configure" => "operate"
+        "dream.revert" | "dream.start" | "dream.stop" => "operate"
+        "feedback.cleanup" | "feedback.comment" | "feedback.merge" => "operate"
+        "feedback.task" | "feedback.triage" | "files.open" => "operate"
+        "files.write" | "fleet.release" | "git.action" => "operate"
+        "git.branch_create" | "git.hook_preview" | "git.init" => "operate"
+        "git.message" | "git.pr_link" | "git.pr_refresh" => "operate"
+        "git.pr_unlink" | "git.pr_watch" | "git.publish" => "operate"
+        "git.pull" | "git.restore" | "git.restore_undo" => "operate"
+        "git.switch" | "git.worktree_remove" | "hub.configure" => "operate"
+        "hub.disable" | "hub.enable" | "hub.pause" => "operate"
+        "hub.reorder" | "hub.reset" | "hub.wake" => "operate"
+        "issue.act" | "issue.link" | "memory.habit" => "operate"
+        "memory.habit_add" | "memory.habit_edit" | "memory.request_open" => "operate"
+        "memory.request_set" | "memory.revert" | "memory.write" => "operate"
+        "message.send" | "placement.github_repos" | "placement.project_add" => "operate"
+        "placement.repo_add" | "placement.thread_create" | "post_kind" => "operate"
+        "pr.act" | "pr.guide" | "project.add" => "operate"
+        "project.archive" | "project.attach" | "project.create" => "operate"
+        "project.identity" | "project.pin" | "project.promote" => "operate"
+        "project.trust.set" | "question.respond" | "queue.answer" => "operate"
+        "queue.brief_dismiss" | "queue.move" | "queue.pause" => "operate"
+        "queue.remove" | "queue.send_now" | "queue.update" => "operate"
+        "run.interrupt" | "runtime_mode.default.set" | "scratch.create" => "operate"
+        "scripts.run" | "scripts.stop" | "swarm.cancel" => "operate"
+        "swarm.launch" | "thread.clear" | "thread.compact" => "operate"
+        "thread.configure" | "thread.create" | "thread.delete" => "operate"
+        "thread.fork" | "thread.grant.revoke" | "thread.group_set" => "operate"
+        "thread.import" | "thread.login_set" | "thread.mark_read" => "operate"
+        "thread.mark_unread" | "thread.move" | "thread.move_project" => "operate"
+        "thread.regenerate_title" | "thread.rename" | "thread.reorder" => "operate"
+        "thread.restore" | "thread.resume" | "thread.resume_at" => "operate"
+        "thread.rewind" | "thread.runtime_mode.set" | "thread.shelve" => "operate"
+        "thread.side_chat" | "thread.suggest" | "tool.answer" => "operate"
+        "account.activate" | "account.add_endpoint" | "account.add_key" => "admin"
+        "account.import" | "account.remove" | "account.rename" => "admin"
+        "account.set_machines" | "account.sign_in" | "artifact.share" => "admin"
+        "autopilot.configure" | "backup.export" | "build.bundle" => "admin"
+        "build.have" | "build.place" | "build.secret_run" => "admin"
+        "build.snapshot" | "build.start" | "build.status" => "admin"
+        "build.stop" | "build.watch" | "captain.repositories" => "admin"
+        "catalog.test" | "catalog.to_executor" | "config.apply" => "admin"
+        "config.assign" | "config.loadout_delete" | "config.loadout_put" => "admin"
+        "config.mcp_delete" | "config.mcp_put" | "config.secret_remove" => "admin"
+        "config.secret_set" | "config.sync" | "config.unassign" => "admin"
+        "credentials.apply" | "credentials.check" | "credentials.export" => "admin"
+        "credentials.forget_all" | "credentials.local" | "credentials.sign_in" => "admin"
+        "credentials.usage" | "device.approve" | "device.catalog" => "admin"
+        "device.held" | "device.lease" | "device.list" => "admin"
+        "device.pair" | "device.release" | "device.renew" => "admin"
+        "device.revoke" | "device.run" | "device.setup" => "admin"
+        "executor.configure" | "executor.install" | "fleet.setup" => "admin"
+        "machine.diagnose" | "machine.reach" | "machine.remirror" => "admin"
+        "machine.rename" | "machine.ssh_add" | "machine.ssh_remove" => "admin"
+        "provider.account" | "provider.sign_in" | "provider.sign_in_cancel" => "admin"
+        "provider.sign_in_code" | "provision.add" | "provision.cancel" => "admin"
+        "provision.connect" | "provision.delete" | "provision.disconnect" => "admin"
+        "provision.drain" | "provision.guard" | "provision.resume" => "admin"
+        "provision.retry" | "provision.status" | "provision.stop" => "admin"
+        "repos.autopilot" | "repos.finish_clone" | "repos.heads" => "admin"
+        "repos.prepare_clone" | "repos.receive" | "repos.send" => "admin"
+        "secret.create" | "secret.remove" | "secret.set" => "admin"
+        "secret.set_scope" | "secret.use_store" | "settings.mcp_assign" => "admin"
+        "settings.set" | "settings.slack_list" | "setup.doctor" => "admin"
+        "setup.fix" | "setup.import_apply" | "setup.import_scan" => "admin"
+        "setup.save" | "tool.secret_answer" | "transfer.abandon" => "admin"
+        "transfer.export" | "transfer.freeze" | "transfer.import" => "admin"
+        "transfer.release" | "transfer.thaw" | "update.app" => "admin"
+        "update.apply" | "update.check" | "update.fleet" => "admin"
+        "update.logs" | "update.machine" | "update.now" => "admin"
+        "update.opencode" | "update.release" | "update.retry" => "admin"
+        "update.status" => "admin"
+        _ => fail Rejected { code: "bad_request", message: "Unknown command $tag" }
+    }
+}
+
+priv fn field(value: std.json.Value, name: str) -> str fails { Rejected } {
+    if value.get_view(name) is .Some(item) {
+        if item.as_str() is .Some(text) { return text }
+    }
+    fail Rejected { code: "bad_request", message: "Missing or invalid $name" }
+}
+
+pub fn required(request: std.json.Value) -> str fails { Rejected } {
+    match field(request, "kind")? {
+        "command" => command_scope(field(request, "command")?, request)?
+        "subscribe_log" | "backup_get" => "admin"
+        "blob_put" | "terminal_resize" | "terminal_close" => "operate"
+        "terminal_attach" => {
+            if request.get_view("open") is .Some(open) {
+                if !open.is_null() { return "operate" }
+            }
+            "read"
+        }
+        "subscribe_shell" | "subscribe_thread" | "unsubscribe" | "blob_get"
+        | "subscribe_live" | "subscribe_fleet" | "subscribe_hub" | "subscribe_grep"
+        | "subscribe_automations" | "subscribe_queue" | "subscribe_board"
+        | "subscribe_flows" | "subscribe_canvas" | "terminal_list"
+        | "device_watch" | "scene_watch" => "read"
+        _ => fail Rejected { code: "bad_request", message: "Unknown request" }
+    }
+}
+
+pub enum Caller {
+    Owner
+    Device { id: str, scopes: Vec<str> }
+}
+
+pub fn Caller.allow(caller: Caller, request: std.json.Value) fails { Rejected } {
+    let scope = required(request)?
+    if caller is .Device { scopes, .. } {
+        if !scopes.contains(scope) {
+            fail Rejected { code: "forbidden", message: "This request needs the $scope scope" }
+        }
+    }
+}

@@ -1,0 +1,17 @@
+namespace ftll.construct
+
+test "only granted scopes authorize commands, including nested repository changes" {
+    let device: Caller = .Device { id: "phone", scopes: ["read", "operate"] }
+    let create = std.json.Value.parse(r#"{"kind":"command","command":"captain.create","repositories":[]}"#)?
+    device.allow(create)?
+    let change = std.json.Value.parse(r#"{"kind":"command","command":"captain.create","repositories":[{}]}"#)?
+    let denied = try device.allow(change)
+    assert denied is .Err(Rejected { code: "forbidden", .. })
+    let unknown = std.json.Value.parse(r#"{"kind":"command","command":"future"}"#)?
+    assert (try device.allow(unknown)) is .Err(_)
+}
+
+test "watching a terminal is read access and opening one needs operate" {
+    assert required(std.json.Value.parse(r#"{"kind":"terminal_attach"}"#)?)? == "read"
+    assert required(std.json.Value.parse(r#"{"kind":"terminal_attach","open":{}}"#)?)? == "operate"
+}
