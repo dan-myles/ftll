@@ -1,0 +1,107 @@
+namespace ftll.ui
+
+priv const FEEDBACK_NOW: i64 = 1765800000000
+
+priv fn sample_issue(seq: u64, title: str, status: ftll.protocol.feedback.Status, priority: u8,
+                     reporter: str, reports: u32, workaround: bool, tag: str, ago: i64) -> ftll.protocol.feedback.Summary {
+    ftll.protocol.feedback.Summary { seq, title: title.clone(), status, priority, tags: [tag.clone()], reporter: reporter.clone(),
+        reports, comments: 0, has_workaround: workaround, created: FEEDBACK_NOW - (ago + 180) * 60000,
+        updated: FEEDBACK_NOW - ago * 60000, automatic_cleanup: true, project: ftll.protocol.ProjectId { value: if seq == 41 { "p-site" } else { "p-ftll" } } }
+}
+
+priv fn sample_feedback_page(empty: bool) -> ftll.protocol.feedback.Page {
+    let stats = ftll.protocol.feedback.Stats { open: 0, closed: 0, statuses: Map.new(), by_model: [], by_machine: [],
+        reports: 0, with_workaround: 0, priorities: ftll.protocol.feedback.Priorities { counts: [0, 0, 0, 0] }, tags: [] }
+    let query = ftll.protocol.feedback.Query { limit: 40 }
+    if empty { return ftll.protocol.feedback.Page { query, stats, issues: [], total: 0 } }
+    let issues: Vec<ftll.protocol.feedback.Summary> = [
+        sample_issue(42, "Simulator image missing", .Triage, 1, "Codex on Iris", 3, true, "iOS", 5),
+        sample_issue(41, "Cloned repos lose the executable bit", .Todo, 2, "Claude Code on forge", 1, false, "git", 18),
+        sample_issue(40, "Device lease stays busy after the thread ends", .Blocked, 1, "Codex on studio", 2, true, "devices", 60),
+        sample_issue(39, "Build cache keeps expiring", .InProgress, 2, "Codex on forge", 3, false, "builds", 180),
+        sample_issue(38, "No preview for wide screenshots", .Triage, 3, "Claude Code on Iris", 1, true, "desktop", 1440)
+    ]
+    issues[0].created = FEEDBACK_NOW - 86400000
+    issues[1].cleanup = .Some(.Activation { entry: "cleanup:activate:1" })
+    issues[2].cleanup = .Some(.NeedsYou { entry: "cleanup:40:1" })
+    issues[3].cleanup = .Some(.Fixing { thread: ftll.protocol.ThreadId { value: "thr_studio" } })
+    stats.open = 5
+    stats.closed = 18
+    stats.reports = 10
+    stats.with_workaround = 3
+    stats.priorities.counts = [0, 2, 2, 1]
+    stats.by_machine = [ftll.protocol.Pair<str, u32> { first: "Iris", second: 4 }, ftll.protocol.Pair<str, u32> { first: "forge", second: 4 },
+        ftll.protocol.Pair<str, u32> { first: "studio", second: 2 }]
+    stats.by_model = [ftll.protocol.Pair<str, u32> { first: "Codex", second: 8 }, ftll.protocol.Pair<str, u32> { first: "Claude Code", second: 2 }]
+    for row in issues {
+        let key = row.status.name()
+        let count = stats.statuses.lookup(key) ?? 0
+        stats.statuses.insert(key, count + 1)
+        stats.tags.push(ftll.protocol.Pair<str, u32> { first: row.tags[0].clone(), second: 1 })
+    }
+    stats.statuses.insert(ftll.protocol.feedback.Status.Closed.name(), 18)
+    ftll.protocol.feedback.Page { query, stats, issues, total: 5 }
+}
+
+priv fn sample_report(machine: str, branch: str, revision: str, ago: i64) -> ftll.protocol.feedback.Report {
+    ftll.protocol.feedback.Report { thread: ftll.protocol.ThreadId { value: "thr_$revision" }, project: ftll.protocol.ProjectId { value: "p-ftll" },
+        machine: ftll.protocol.MachineId { value: machine.clone() }, backend: "opencode", model: .Some("GPT-6.3"), health: "Online",
+        checkout: .Some(ftll.protocol.feedback.Checkout { workspace: "~/work/ftll", branch: .Some(branch.clone()), revision: .Some(revision.clone()) }),
+        workaround: ago == 5, at_: FEEDBACK_NOW - ago * 60000 }
+}
+
+priv fn feedback_scene(name: str, dark: bool) -> Option<App> {
+    let app = side_area_scene("projects", dark)?
+    app.now_ms = FEEDBACK_NOW
+    if name == "fleet-issues-decision" {
+        app.nav.page = .Some(Route { area: .Files, path: "inbox" })
+        app.files.loaded = true
+        let question = "Activate the cleanup for ftll?"
+        let thread = ftll.protocol.ThreadId { value: "t-sqlite" }
+        let card = ftll.protocol.Decision { question: question.clone(), context: "#42 Simulator image missing\nUp to 2 cleanup starts per UTC day, within Construct’s budget.",
+            links: [.Thread { label: "Issue #42 · reporting thread", thread: thread.clone() }],
+            why_human: "The project swarm is asleep. Only you can authorize ongoing work in this repository.", options: [
+                ftll.protocol.OptionChange { label: "Activate cleanup", consequence: "Start the project swarm for these issues and future eligible reports. Each worker opens a PR for review. Pause still applies." },
+                ftll.protocol.OptionChange { label: "Turn off automatic cleanup", consequence: "Leave these issues open. No automatic work starts until you turn cleanup on again." }
+            ] }
+        refresh_inbox(mut app.files.inbox, mut app.files.revision, [ftll.protocol.QueueEntry { key: "cleanup:activate:1", kind: .Notice,
+            thread: .Some(thread), at: FEEDBACK_NOW, title: question, options: ["Activate cleanup", "Turn off automatic cleanup"],
+            recommended: .Some(0), decision_card: .Some(card) }])
+        return .Some(move app)
+    }
+    app.nav.page = .Some(Route { area: .Files, path: "feedback" })
+    app.files.feedback.request = .Some(1)
+    let page = sample_feedback_page(name == "fleet-issues-empty")
+    if name == "fleet-issues" || name == "fleet-issues-empty" {
+        feedback_reply(mut app, 1, .Feedback(.Page { value: move page }))
+        return .Some(move app)
+    }
+    let summary = page.issues[0].clone()
+    summary.tags.push("simulators")
+    let thread = ftll.protocol.ThreadId { value: "thr_studio" }
+    match name {
+        "fleet-issues-page" => ()
+        "fleet-issues-activation" => summary.cleanup = .Some(.Activation { entry: "cleanup:activate:1" })
+        "fleet-issues-waiting" => summary.cleanup = .Some(.NeedsYou { entry: "cleanup:42:1" })
+        "fleet-issues-queued" => summary.cleanup = .Some(.Queued)
+        "fleet-issues-off" => summary.automatic_cleanup = false
+        "fleet-issues-fixing" => summary.cleanup = .Some(.Fixing { thread })
+        "fleet-issues-fixed" => {
+            summary.status = .Closed
+            summary.cleanup = .Some(.Fixed { thread, pr: "https://example.org/team/app/pull/42" })
+        }
+        "fleet-issues-task" => summary.status = .InProgress
+        "fleet-issues-assigned" => ()
+        _ => return .None
+    }
+    if name == "fleet-issues-task" || name == "fleet-issues-assigned" || name == "fleet-issues-fixing" || name == "fleet-issues-fixed" {
+        summary.task = .Some(ftll.protocol.feedback.TaskLink { project: summary.project.clone(),
+            seq: if name == "fleet-issues-assigned" { 10412 } else { 31 }, done: name == "fleet-issues-task" || name == "fleet-issues-fixed" })
+    }
+    app.files.feedback.target = .Some(summary.seq)
+    feedback_reply(mut app, 1, .Feedback(.Issue { value: ftll.protocol.feedback.Issue { summary,
+        intent: "Running the iOS smoke test before merging the pairing fix.", details: "simctl: No available devices for iOS 18.5",
+        workaround: .Some("Run the test on studio. It has the iOS 18.5 runtime and an available simulator."),
+        filed: [sample_report("Iris", "main", "45ae18c", 5), sample_report("studio", "fix/pairing", "b8ded91", 26), sample_report("Iris", "main", "93c88e4", 1440)], discussion: [] } }))
+    .Some(move app)
+}
