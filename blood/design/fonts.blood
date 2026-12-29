@@ -92,6 +92,8 @@ pub fn fonts(root: str) -> ui.app.FontSet {
     fs.add(30, "$root/fonts/Geist-640.ttf")
     fs.add(31, "$root/fonts/Geist-650.ttf")
     fs.add(32, "$root/fonts/GeistMono-500.ttf")
+    fs.add(33, "$root/fonts/Geist-520.ttf")
+    fs.add(34, "$root/fonts/GeistMono-600.ttf")
     fs.add(60, "$root/fonts/GeistPixel-Variable.ttf")
     fs.add(61, "$root/fonts/SpaceGrotesk-Variable.ttf")
     fs.add(62, "$root/fonts/JetBrainsMono-Variable.ttf")

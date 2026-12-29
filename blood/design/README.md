@@ -65,3 +65,37 @@ Only the snapshot host needs filesystem access.
 Pass `--measure` instead of `--snap` to time 120 forced frames and count non-idle frames
 over 120 more ticks after two seconds of settling. This measures host step and submission,
 excluding PNG encoding. It does not measure display latency.
+
+## Panels and overlays
+
+Use `surface(t, .Glass)` on a panel. Set `t.solid` for opaque surfaces. The host owns open,
+highlight and dismissal state. Use Blood's `ui.kit.MenuState` and `ui.kit.MenuEntry` for menus.
+
+```blood
+ftll.design.menu(mut v, t, "actions", menu_state, entries, Msg.Close) { i => Msg.Pick(i) }
+ftll.design.select(mut v, t, "host", "Machine", names, selection, open, Msg.Toggle) { i => Msg.Host(i) }
+ftll.design.popover(mut v, t, "more", open, ftll.design.SIZE_MENU, Msg.Close) { mut v => content(mut v) }
+ftll.design.tooltip(mut v, t, "hint", "Open beside", visible)
+ftll.design.dialog(mut v, t, "confirm", title, detail, Msg.Close) { mut v => actions(mut v) }
+ftll.design.toast(mut v, t, "notification", .Done, title, detail, "View", Msg.Open)
+ftll.design.command_palette(mut v, t, "palette", query, results, index,
+    { move s => Msg.Search(move s) }) { i => Msg.Select(i) }
+```
+
+## Conversation and machines
+
+```blood
+ftll.design.message(mut v, t, "prompt", text)
+ftll.design.tool_line(mut v, t, "build", .Running, "Running", command, elapsed)
+ftll.design.composer(mut v, t, "draft", draft, .Ready, { move s => Msg.Edit(move s) }, Msg.Send, machine, Msg.Attach)
+ftll.design.decision(mut v, t, "approval", request) { mut v => actions(mut v) }
+ftll.design.board_card(mut v, t, "card", .Done, title, owner, number)
+ftll.design.machine_tile(mut v, t, "machine", name, kind, .Online, detail, samples)
+ftll.design.load_meter(mut v, t, "cpu", samples)
+ftll.design.meter(mut v, t, "used", fraction, t.ink, t.line)
+ftll.design.change_ratio(mut v, t, "diff", added, removed)
+ftll.design.plan_bar(mut v, t, "steps", states)
+```
+
+A `Request` holds the title, meta and detail. Meter samples are fractions. The theme also
+exposes `terminal(index)`, `syntax(.Keyword)`, `project(index)` and `series(index)`.

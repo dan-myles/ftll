@@ -1,0 +1,116 @@
+namespace ftll.design
+
+pub const CODE_KEY: f32 = 44.0
+pub const CODE_RAIL_WIDTH: f32 = 58.0
+pub const CODE_KEY_RADIUS: f32 = 8.0
+pub const CODE_GAP: f32 = 6.0
+pub const CODE_ACTIVE_ROW: f32 = 59.0
+pub const CODE_ROW_PITCH: f32 = 64.0
+pub const CODE_INSPECTOR: f32 = 540.0
+pub const CONNECTION_CAPTION_GAP: f32 = 1.0
+pub const CONNECTION_CARD_TITLE: ui.Font = ui.Font { size_pt: 18.0, line_height: 27.0, trim_line_height: false, face: 33, explicit_face: true, letter_spacing: -0.36 }
+pub const CONNECTION_DIAGRAM_NAME: ui.Font = ui.Font { size_pt: 13.0, line_height: 18.0, trim_line_height: false, face: 19, explicit_face: true, letter_spacing: 0.0 }
+pub const CONNECTION_DIAGRAM_DETAIL: ui.Font = ui.Font { size_pt: 12.0, line_height: 16.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_PANEL: f32 = 670.0
+pub const FILES_INDENT: f32 = 22.0
+pub const FILES_TREE_ROW: f32 = 34.0
+pub const FILES_GAP: f32 = 18.0
+pub const FILES_META: ui.Font = ui.Font { size_pt: 12.0, line_height: 18.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_TREE_NAME: ui.Font = ui.Font { size_pt: 14.0, line_height: 22.0, trim_line_height: false, face: 20, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_RESULT: ui.Font = ui.Font { size_pt: 15.0, line_height: 24.0, trim_line_height: false, face: 18, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_PICKER_NAME: ui.Font = ui.Font { size_pt: 15.0, line_height: 23.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_SOURCE: ui.Font = ui.Font { size_pt: 13.0, line_height: 25.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_GUTTER: ui.Font = ui.Font { size_pt: 12.0, line_height: 25.0, trim_line_height: false, face: 21, explicit_face: true, letter_spacing: 0.0 }
+pub const FILES_HEADING: ui.Font = ui.Font { size_pt: 32.0, line_height: 48.0, trim_line_height: false, face: 16, explicit_face: true, letter_spacing: 0.0 }
+pub const INSTRUMENT_DISPLAY: f32 = 6.0
+pub const INSTRUMENT_METER: f32 = 5.0
+pub const INSTRUMENT_INDEX: f32 = 3.5
+pub const TERMINAL_DOCK_HEIGHT: f32 = 302.0
+pub const TERMINAL_STRIP_HEIGHT: f32 = 40.0
+pub const TERMINAL_ADVANCE: f32 = 0.6
+pub const TERMINAL_SHELL: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 17, explicit_face: true, letter_spacing: 0.0 }
+pub const TERMINAL_TEXT: ui.Font = BRAND_CODE
+pub const TERMINAL_TEXT_BOLD: ui.Font = ui.Font { size_pt: 13.0, line_height: 20.0, trim_line_height: false, face: 34, explicit_face: true, letter_spacing: 0.0 }
+pub const LOGO_ICON_CANVAS: f32 = 1024.0
+pub const LOGO_ICON_RADIUS: f32 = 0.225
+pub const STATION_STRIP: f32 = 76.0
+
+@derive(Copy, Eq) pub enum Syntax { Comment, String, Keyword, Number, Type, Plain }
+pub fn Theme.syntax(t: Theme, role: Syntax) -> ui.Color {
+    match role {
+        .Comment => t.ink3
+        .String => t.ok.mix_srgb(t.ink, 0.6)
+        .Keyword => t.ink
+        .Number => t.signal.mix_srgb(t.ink2, 0.5)
+        .Type => t.live.mix_srgb(t.ink, 0.6)
+        .Plain => t.ink2
+    }
+}
+
+priv fn level(n: u8) -> u8 { if n == 0 { 0 } else { 55 + n * 40 } }
+
+pub fn Theme.terminal(t: Theme, index: u8) -> ui.Color {
+    if index >= 232 {
+        let v: u8 = 8 + (index - 232) * 10
+        return ui.Color.srgb(v, v, v, 1.0)
+    }
+    if index >= 16 {
+        let n = index - 16
+        return ui.Color.srgb(level(n / 36), level(n / 6 % 6), level(n % 6), 1.0)
+    }
+    if t.dark {
+        match index {
+            0 => ui.Color { r: 0.03276800, g: 0.03276800, b: 0.03276800, a: 1.0 }
+            1 => t.failure
+            2 => t.palette.live
+            3 => ui.Color { r: 0.68053549, g: 0.62517970, b: 0.12600232, a: 1.0 }
+            4 => t.palette.chart_3
+            5 => ui.Color { r: 0.66748110, g: 0.24788771, b: 0.62017285, a: 1.0 }
+            6 => ui.Color { r: 0.16528065, g: 0.62742923, b: 0.66190446, a: 1.0 }
+            7 => ui.Color { r: 0.59270400, g: 0.59270400, b: 0.59270400, a: 1.0 }
+            8 => ui.Color { r: 0.14060800, g: 0.14060800, b: 0.14060800, a: 1.0 }
+            9 => ui.Color { r: 1.02967293, g: 0.24470348, b: 0.21508723, a: 1.0 }
+            10 => ui.Color { r: 0.28915418, g: 0.80595119, b: 0.40183866, a: 1.0 }
+            11 => ui.Color { r: 0.84634681, g: 0.79191344, b: 0.23255745, a: 1.0 }
+            12 => ui.Color { r: 0.27076766, g: 0.54000758, b: 0.97929653, a: 1.0 }
+            13 => ui.Color { r: 0.81880320, g: 0.38605990, b: 0.76693040, a: 1.0 }
+            14 => ui.Color { r: 0.30532764, g: 0.80684296, b: 0.84078554, a: 1.0 }
+            _ => ui.Color { r: 0.91267300, g: 0.91267300, b: 0.91267300, a: 1.0 }
+        }
+    } else {
+        match index {
+            0 => ui.Color { r: 0.01382400, g: 0.01382400, b: 0.01382400, a: 1.0 }
+            1 => t.failure
+            2 => t.palette.live
+            3 => ui.Color { r: 0.21391052, g: 0.18594290, b: -0.00124707, a: 1.0 }
+            4 => t.palette.chart_3
+            5 => ui.Color { r: 0.31962888, g: 0.04937413, b: 0.29505030, a: 1.0 }
+            6 => ui.Color { r: -0.01225051, g: 0.21105765, b: 0.25483669, a: 1.0 }
+            7 => ui.Color { r: 0.37324800, g: 0.37324800, b: 0.37324800, a: 1.0 }
+            8 => ui.Color { r: 0.09733600, g: 0.09733600, b: 0.09733600, a: 1.0 }
+            9 => ui.Color { r: 0.64776532, g: 0.07312001, b: 0.06720151, a: 1.0 }
+            10 => ui.Color { r: 0.02741059, g: 0.27711332, b: 0.08460186, a: 1.0 }
+            11 => ui.Color { r: 0.31085042, g: 0.27736646, b: 0.02269051, a: 1.0 }
+            12 => ui.Color { r: 0.05119685, g: 0.19978977, b: 0.56032573, a: 1.0 }
+            13 => ui.Color { r: 0.43658007, g: 0.10386518, b: 0.40309474, a: 1.0 }
+            14 => ui.Color { r: 0.01231327, g: 0.30993637, b: 0.36473760, a: 1.0 }
+            _ => ui.Color { r: 0.63605600, g: 0.63605600, b: 0.63605600, a: 1.0 }
+        }
+    }
+}
+
+pub fn Theme.project(t: Theme, i: u64) -> ui.Color {
+    let dark: [u32; 6] = [0x6ac3a3, 0x8baae7, 0xda917f, 0xe9c877, 0xc29ebd, 0x949aa1]
+    let light: [u32; 6] = [0x20745e, 0x365c9d, 0x9d4639, 0x805e10, 0x824c7b, 0x525d68]
+    ui.Color.from_rgb(if t.dark { dark[i % 6] } else { light[i % 6] }, 1.0)
+}
+
+pub fn Theme.series(t: Theme, i: u64) -> ui.Color {
+    match i {
+        0 => if t.dark { ui.Color { r: -0.00227958, g: 0.46066090, b: 0.47904189, a: 1.0 } } else { ui.Color { r: -0.04557354, g: 0.20396024, b: 0.21786484, a: 1.0 } }
+        1 => if t.dark { ui.Color { r: 0.56586227, g: 0.06493808, b: 0.22429805, a: 1.0 } } else { ui.Color { r: 0.38565828, g: 0.00430233, b: 0.12449507, a: 1.0 } }
+        2 => if t.dark { ui.Color { r: 0.04253493, g: 0.42702993, b: 0.13058584, a: 1.0 } } else { ui.Color { r: 0.02741059, g: 0.27711332, b: 0.08460186, a: 1.0 } }
+        3 => if t.dark { ui.Color { r: 0.33258680, g: 0.16749209, b: 0.72768736, a: 1.0 } } else { ui.Color { r: 0.17438854, g: 0.05814785, b: 0.45426472, a: 1.0 } }
+        _ => t.ink3
+    }
+}

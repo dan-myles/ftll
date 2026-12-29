@@ -1,0 +1,93 @@
+namespace ftll.design
+
+@derive(Copy, Eq) pub enum Lift { Flat, Float, Pane, Glass }
+@derive(Copy) pub struct Shadow { pub dy: f32, pub blur: f32, pub spread: f32, pub alpha: f32 }
+
+pub fn shadows(t: Theme, lift: Lift) -> (Shadow, Shadow) {
+    let flat = Shadow { dy: 0.0, blur: 0.0, spread: 0.0, alpha: 0.0 }
+    match lift {
+        .Flat => (flat, flat)
+        .Float => (Shadow { dy: 1.0, blur: 2.0, spread: 0.0, alpha: if t.dark { 0.4 } else { 0.06 } },
+            Shadow { dy: 16.0, blur: 48.0, spread: -8.0, alpha: if t.dark { 0.55 } else { 0.14 } })
+        .Pane => (Shadow { dy: 1.0, blur: 2.0, spread: 0.0, alpha: if t.dark { 0.3 } else { 0.05 } },
+            Shadow { dy: 8.0, blur: 32.0, spread: -6.0, alpha: if t.dark { 0.4 } else { 0.09 } })
+        .Glass => (Shadow { dy: 1.0, blur: 3.0, spread: 0.0, alpha: if t.dark { 0.35 } else { 0.08 } },
+            Shadow { dy: 14.0, blur: 44.0, spread: -6.0, alpha: if t.dark { 0.5 } else { 0.18 } })
+    }
+}
+
+pub fn surface(t: Theme, lift: Lift, radius: f32 = RADIUS_FLOAT) -> ui.Style {
+    let (_, ambient) = shadows(t, lift)
+    let blur = t.blur && !t.solid && (lift == .Glass || lift == .Float)
+    ui.Style { radius, border_w: 1.0, border: .Some(t.line), bg: .Some(if blur { t.float } else { t.raised }),
+        overlay: lift == .Float || lift == .Glass, blocks_input: false, frost: if blur { 1.0 } else { 0.0 },
+        shadow_dy: ambient.dy, shadow_alpha: ambient.alpha, shadow_blur: ambient.blur,
+        fade_enter: !t.reduced_motion, fade_exit: !t.reduced_motion, transition: t.transition(FLOAT_IN) }
+}
+
+pub fn menu<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, state: ui.kit.MenuState, entries: [ui.kit.MenuEntry],
+    move close: M, pick: |u32| -> M) {
+    ui.kit.menu_with(mut v, key, state, entries, t.mode(), ui.kit.MenuConfig {
+        width: SIZE_MENU, radius: RADIUS_CARD, dismiss_on_outside: true }, move close, pick)
+}
+
+pub fn popover<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, open: bool, width: f32, move close: M,
+    body: |mut ui.View<M>| -> ()) {
+    ui.kit.popover(mut v, key, open, t.mode(), ui.kit.PopoverConfig {
+        width, max_height: SIZE_PANEL, radius: RADIUS_FLOAT, pad: SPACE_X3 }, move close, body)
+}
+
+pub fn select<M>(mut v: ui.View<M>, t: Theme, key: str, hint: str, options: [str], selected: Option<u64>, open: bool,
+    move toggle: M, pick: |u64| -> M) {
+    ui.kit.select(mut v, key, hint, options, selected, open, t.mode(), move toggle, pick)
+}
+
+pub fn tooltip<M>(mut v: ui.View<M>, t: Theme, key: str, text: str, visible: bool) {
+    ui.kit.tooltip_with(mut v, key, visible, text, t.mode(), ui.kit.TooltipConfig {})
+}
+
+pub fn dialog<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, title: str, detail: str, move close: M,
+    actions: |mut ui.View<M>| -> ()) {
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..surface(t, .Float) })
+    v.stack(key, ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, close.clone())
+        v.rect("dismiss", ui.Box.fill())
+        v.on_click(close.clone())
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.col("panel", ui.Box { max_w: SIZE_DIALOG, style: panel, pad: ui.Insets.all(SPACE_X6), gap: SPACE_X3 }) { mut v =>
+                label(mut v, t, "title", title, TEXT_TITLE, t.ink)
+                v.describe_heading()
+                v.text_box("body", detail, .Fill, .Hug, v.style(ui.Style { color: .Some(t.ink2), font: t.font(TEXT_READ) }))
+                v.row("actions", ui.Box { justify: .End, gap: SPACE_X2, pad: ui.Insets { top: SPACE_X3 } }, actions)
+            }
+        }
+    }
+}
+
+pub fn toast<M: std.Clone>(mut v: ui.View<M>, t: Theme, key: str, state: Status, title: str, detail: str, action: str, move msg: M) {
+    let style = v.style(surface(t, .Float))
+    v.row(key, ui.Box { w: ui.Sizing.fixed(SIZE_TOAST), style, align: .Center, gap: SPACE_X3, pad: ui.Insets.xy(SPACE_X4, SPACE_X3) }) { mut v =>
+        mark(mut v, t, "mark", state)
+        v.col("text", ui.Box {}) { mut v =>
+            label(mut v, t, "title", title, TEXT_UI_STRONG, t.ink)
+            if !detail.is_empty() { v.text_box("detail", detail, .Fill, .Hug, v.style(ui.Style { color: .Some(t.ink2), font: t.font(TEXT_UI) })) }
+        }
+        button(mut v, t, "action", action, msg.clone(), Button { tone: .Quiet })
+    }
+    v.describe_live_polite()
+}
+
+pub fn command_palette<M>(mut v: ui.View<M>, t: Theme, key: str, query: str, results: [str], selected: u64,
+    edit: |move str| -> M, pick: |u64| -> M) {
+    let style = v.style(surface(t, .Float))
+    v.col(key, ui.Box { max_w: SIZE_PALETTE, style, gap: SPACE_X1, pad: ui.Insets.all(SPACE_X2) }) { mut v =>
+        field(mut v, t, "query", t.word("Search or run"), query, edit)
+        if results.is_empty() { row(mut v, t, "none", t.word("Nothing matches.")) }
+        for i in 0..results.len() {
+            row(mut v, t, "item-$i", results[i], Row { selected: selected == i, height: SIZE_ITEM })
+            v.on_click(pick(i))
+        }
+        if selected < results.len() { v.key(.Enter, ui.Mods {}, pick(selected)) }
+    }
+}
