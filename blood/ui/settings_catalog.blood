@@ -8,6 +8,9 @@ pub struct CatalogEdit {
 }
 
 pub enum CatalogAction {
+    Refresh
+    Enable(str, bool, u64)
+    Account(str)
     Price(str)
     ResetPrice
     Discover(str)
@@ -49,6 +52,18 @@ priv fn add_entry(mut form: CatalogEdit) {
 priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { Client } {
     p.error = ""
     match move action {
+        .Refresh => refresh_providers(mut p)
+        .Enable(id, enabled, revision) => toggle_provider(mut p, id, enabled, revision)
+        .Account(id) => {
+            if p.page != .Providers || !p.open || p.searching { return }
+            let .Some(catalog) = p.browser.catalog else { return }
+            let name = for item in catalog.providers { if item.id == id { break item.name.clone() } } else { return }
+            p.select(.Accounts)
+            load_service(mut p)
+            vault_update(mut p, .Add)
+            vault_update(mut p, .Name(move id))
+            vault_update(mut p, .Label(move name))
+        }
         .Price(model) => edit_price(mut p, model)
         .ResetPrice => save_price(mut p, true)
         .Cancel => { p.menu = ""; p.catalog = CatalogEdit {} }
@@ -61,6 +76,10 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
         }
         .Discover(key) => {
             p.menu = move key
+            if p.page == .Providers {
+                if p.browser.catalog.is_none() && !p.browser.loading { refresh_providers(mut p) }
+                return
+            }
             let machine: Option<ftll.protocol.MachineId> = if p.level is .Machine { machine: id } { .Some(id.clone()) } else { .None }
             p.providers.clear()
             if p.remote.live { p.remote.queue(.Provider(.List { machine }), .Providers); return }
@@ -106,6 +125,11 @@ priv fn catalog_update(mut p: Preferences, move action: CatalogAction) needs { C
                 }
                 rows.push(obj.finish())
             }
+            if key == "models.custom" && rows.is_empty() {
+                p.submit(key, .None)
+                if p.error.is_empty() { p.catalog = CatalogEdit {} }
+                return
+            }
             let value = std.json.Value.parse(std.json.encode(rows)) catch { std.json.Bad { .. } => { p.error = "Invalid list."; return } }
             p.submit(key, .Some(move value))
             if p.error.is_empty() {
@@ -129,7 +153,7 @@ priv fn catalog_view(p: Preferences, d: ftll.protocol.settings.Def, value: std.j
                 }
             }
             v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.button(mut v, t, "edit", "Edit", .Preferences(.Catalog(.Open(d.key.clone()))))
+                ftll.design.button(mut v, t, "edit", if d.control is .Models && value.len() == 0 { "Add model" } else { "Edit" }, .Preferences(.Catalog(.Open(d.key.clone()))))
                 v.describe_label("Edit ${d.title}")
                 if changed { ftll.design.button(mut v, t, "reset", "Reset", .Preferences(.Set(d.key.clone(), .None))) }
             }
@@ -173,8 +197,13 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
     ftll.design.button(mut v, t, "hide", "Close models", .Preferences(.Menu(d.key.clone())))
     let query = if p.editing == d.key { std.text.lower(p.draft.trim()) } else { "" }
     let found: u64 = 0
-    for provider in p.providers {
-        if provider.disabled == .Some(true) { continue }
+    let items = if p.page == .Providers {
+        let .Some(catalog) = p.browser.catalog else { return }
+        catalog.providers
+    } else { p.providers }
+    let off = disabled_providers(p)
+    for provider in items {
+        if provider.disabled == .Some(true) || off.contains(provider.id) { continue }
         for model in provider.models {
             let id = provider.model_ref(model)
             if !query.is_empty() && !std.text.lower("$id ${model.name}").contains(query) { continue }
@@ -185,7 +214,7 @@ priv fn model_choices(p: Preferences, d: ftll.protocol.settings.Def, t: ftll.des
             if found == 12 { ftll.design.paragraph(mut v, t, "refine", "Type to filter the catalog.", t.ink2); return }
         }
     }
-    if found == 0 && !p.providers.is_empty() { ftll.design.paragraph(mut v, t, "none", "No matching models.", t.ink2) }
+    if found == 0 && !items.is_empty() { ftll.design.paragraph(mut v, t, "none", "No matching models.", t.ink2) }
 }
 
 priv fn choose_repository(p: Preferences, index: u64, t: ftll.design.Theme, mut v: ui.View<Msg>) {

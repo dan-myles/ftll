@@ -50,12 +50,13 @@ priv fn usage_metrics(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme,
     ftll.design.rule(mut v, t, "end")
 }
 
-priv fn usage_date(date: str) -> str {
+priv fn usage_date(date: str, t: ftll.design.Theme) -> str {
     if date.len() != 10 { return date.clone() }
     for i in 0..10 { if date.byte(i) > 127 { return date.clone() } }
     let month = std.num.parse_u64(date[5..7]) ?? 0
     let day = std.num.parse_u64(date[8..10]) ?? 0
     if month == 0 || month > 12 || day == 0 || day > 31 { return date.clone() }
+    if t.language == .Spanish { return "$day/$month" }
     let names = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
     "${names[month-1]} $day"
 }
@@ -220,4 +221,63 @@ priv fn inactive_prices(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg
             v.describe_click_label("Edit price for $name")
         }
     }
+}
+
+priv fn usage_summary(models: Vec<ftll.protocol.Spending>, t: ftll.design.Theme) -> str {
+    let prompt: u64 = 0
+    let cached: u64 = 0
+    let output: u64 = 0
+    for model in models {
+        let u = model.usage
+        prompt = usage_total(prompt, usage_total(u.input, usage_total(u.cache_read, u.cache_write)))
+        cached = usage_total(cached, u.cache_read)
+        output = usage_total(output, usage_total(u.output, u.reasoning))
+    }
+    let es = t.language == .Spanish
+    let hit = if prompt == 0 { if es { "Sin entrada" } else { "No input" } }
+        else {
+            let percent = (cached.to_f64() * 100.0 / prompt.to_f64() + 0.5).to_u64()
+            if es { "$percent% de aciertos de caché" } else { "$percent% cache hits" }
+        }
+    "${usage_count(usage_total(prompt, output))} tokens · $hit"
+}
+
+priv fn usage_chart(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    if s.daily.is_empty() { return }
+    let es = t.language == .Spanish
+    let peak: f32 = 1.0
+    for day in s.daily { peak = std.num.max(peak, usage_total(day.input, day.output).to_f32()) }
+    v.row("legend", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
+        ftll.design.label(mut v, t, "tokens", if es { "Tokens por día" } else { "Tokens per day" }, ftll.design.FONT_BODY_STRONG, t.ink)
+        v.spacer("space", .Fill, .Hug)
+        ftll.design.label(mut v, t, "input", if es { "Entrada" } else { "Input" }, ftll.design.TEXT_UI, t.palette.live)
+        ftll.design.label(mut v, t, "output", if es { "Salida" } else { "Output" }, ftll.design.TEXT_UI, t.palette.chart_3)
+    }
+    let gap = if s.daily.len() > 30 { 2.0 } else if s.daily.len() > 15 { 6.0 } else { 10.0 }
+    let chart_height: f32 = 135.0
+    v.row("days", ui.Box { h: .Fixed(chart_height + ftll.design.SPACE_X1), justify: .Center, gap }) { mut v =>
+        for day in s.daily {
+            v.col(day.date, ui.Box { h: .Fill, max_w: if s.daily.len() == 1 { 72.0 } else { v.width() }, justify: .End, gap: 3.0 }) { mut v =>
+                let scale = chart_height / peak
+                if day.output > 0 { v.rect("out", ui.Box { w: .Fill, h: .Fixed(day.output.to_f32() * scale), style: v.style(ui.Style { radius: ftll.design.RADIUS_CHART, bg: .Some(t.palette.chart_3) }) }) }
+                if day.input > 0 { v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { radius: ftll.design.RADIUS_CHART, bg: .Some(t.palette.live) }) }) }
+            }
+            v.describe_image(if es { "${day.date} · ${day.input} de entrada · ${day.output} de salida" } else { "${day.date} · ${day.input} in · ${day.output} out" })
+        }
+    }
+    if s.daily.len() > 1 {
+        v.row("dates", ui.Box {}) { mut v =>
+            ftll.design.label(mut v, t, "first", usage_date(s.daily[0].date, t), ftll.design.FONT_META, t.ink2)
+            v.spacer("gap", .Fill, .Hug)
+            if s.daily.len() >= 3 {
+                ftll.design.label(mut v, t, "middle", usage_date(s.daily[s.daily.len()/2].date, t), ftll.design.FONT_META, t.ink2)
+                v.spacer("right", .Fill, .Hug)
+            }
+            ftll.design.label(mut v, t, "last", usage_date(s.daily[s.daily.len()-1].date, t), ftll.design.FONT_META, t.ink2)
+        }
+    } else {
+        ftll.design.label(mut v, t, "date", usage_date(s.daily[0].date, t), ftll.design.FONT_META, t.ink2)
+    }
+    ftll.design.paragraph(mut v, t, "zone", if es { "Las ejecuciones cuentan el día que terminan en la zona horaria del constructo." }
+        else { "Runs count on the day they finish in your construct’s time zone." }, t.ink2, ftll.design.TEXT_UI)
 }

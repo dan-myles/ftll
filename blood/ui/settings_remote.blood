@@ -7,6 +7,7 @@ pub enum SettingsAwait {
     FirstCatalog(ftll.protocol.credential.AccountId, u64, u64)
     FirstWrite(str, u64)
     Providers
+    BrowseProviders(ftll.protocol.settings.Level, Option<ftll.protocol.MachineId>)
     Swarm
     Pause
     Boat
@@ -71,6 +72,7 @@ priv fn reload_settings(mut p: Preferences) {
 
 priv fn load_remote_page(mut p: Preferences) {
     match p.page {
+        .Providers => if !p.searching { queue_providers(mut p) }
         .Accounts => p.remote.queue(.Account(.List), .Accounts)
         .Diagnostics => check_online(mut p, false)
         .Secrets => p.remote.queue(.Secret(.Overview), .Secrets)
@@ -91,6 +93,7 @@ priv fn stream_key(asked: SettingsAwait) -> str {
         .CheckInvitation => "invite"
         .Setup(_) => "setup"
         .Read => "settings"
+        .BrowseProviders(_, _) => "provider-browser"
         .Providers => "providers"
         .Boat => "boat"
         .Machines => "machines"
@@ -184,6 +187,18 @@ priv fn settings_receive(mut app: App, input: AreaInput) {
     }
     let key = stream_key(asked)
     if !key.is_empty() && app.preferences.remote.latest.lookup(key) != .Some(id) { return }
+    if asked is .BrowseProviders(level, machine) {
+        if !app.preferences.open || app.preferences.page != .Providers || app.preferences.searching || app.preferences.level != level { return }
+        app.preferences.browser.loading = false
+        if input is .Reply(_, .Provider(.Catalog { catalog })) {
+            if machine is .Some(id) && catalog.machine != id {
+                app.preferences.error = "The model list came from another machine."
+                return
+            }
+            app.preferences.browser.catalog = .Some(catalog.clone())
+        } else { app.preferences.error = "Could not load providers. Refresh to try again." }
+        return
+    }
     if asked is .Limits(project) {
         if app.preferences.services.limits.project != .Some(project.clone()) { return }
         app.preferences.services.limits.waiting = false
@@ -270,6 +285,7 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
                     return
                 }
                 if key == "models.default" { p.first_model = "" }
+                if p.open && p.page == .Providers && !p.searching { queue_providers(mut p) }
                 if key == "usage.prices" {
                     if p.catalog.key == key && p.catalog.revision == before { p.catalog = CatalogEdit {} }
                     if p.page == .Usage { load_remote_page(mut p) }
@@ -284,7 +300,11 @@ priv fn settings_result(mut p: Preferences, asked: SettingsAwait, reply: ftll.pr
             for machine in machines { p.targets.push(.Machine { machine: machine.id.clone() }) }
             p.fleet.machines = machines.clone()
             check_online(mut p, false)
-            if !p.targets.contains(p.level) { p.level = .Global }
+            if !p.targets.contains(p.level) {
+                p.level = .Global
+                p.refresh_rows()
+                if p.open && p.page == .Providers && !p.searching { queue_providers(mut p) }
+            }
         }
         .Core(.Network { network }) => {
             if asked is .Network(reach) && (reach.is_none() || network.reach == reach) { p.fleet.network = .Some(network.clone()) }

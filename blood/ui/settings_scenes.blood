@@ -34,6 +34,11 @@ priv fn scripted_preferences(request: PreferenceRequest, state: Preferences) -> 
             net.reach = .Some(reach)
             .Network(move net)
         }
+        .Provider(.List { machine }) if state.page == .Providers => {
+            let catalog = sample_model_catalog()
+            if machine is .Some(id) { catalog.machine = id.clone() }
+            .Provider(.Catalog { catalog })
+        }
         .Provider(.List { .. }) => .Provider(.Catalog { catalog: sample_providers() })
         .Account(.SignIn { integration, method, .. }) => .Provider(.SignIn { sign_in: example_login(integration, method == "paste") })
         .Provider(.SignInWait { attempt, provider, .. }) | .Provider(.SignInCode { attempt, provider, .. }) => {
@@ -172,6 +177,10 @@ priv fn preferences_scene(name: str, dark: bool) -> Option<App> {
         p.paused = .Some(app.now_ms + 45 * 60000)
     }
     if name == "settings-notifications-hours" { p.menu = "attention.quiet_from"; p.editing = "attention.quiet_from"; p.draft = "22:00" }
+    if p.page == .Providers {
+        p.synced.put("providers.disabled", .Global, .Some(std.json.Value.parse(r#"["xai"]"#) ?? .Null))
+        provide { Scripted } { refresh_providers(mut p) }
+    }
     if name == "settings-providers-text" { p.editing = "models.text"; p.draft = "openai/gpt-5" }
     app.preferences = move p
     .Some(move app)
@@ -460,4 +469,15 @@ priv fn health_scene(mut p: Preferences, now: i64) {
         findings.push(ftll.protocol.machine.Finding { verdict: .Ok, sentence: "The data folder is writable." })
         p.fleet.health.reports.insert(name.clone(), ftll.protocol.machine.Diagnosis { machine, at_: now - 120000, findings })
     }
+}
+
+priv fn sample_model_catalog() -> ftll.protocol.provider.Catalog {
+    let catalog = sample_providers()
+    catalog.providers.clear()
+    for (id, name) in [("anthropic", "Anthropic"), ("opencode", "OpenCode"), ("xai", "xAI")] {
+        let names: Vec<str> = if id == "anthropic" { ["claude-sonnet-4-5", "claude-opus-4-5"] } else if id == "opencode" { ["big-pickle", "gpt-5"] } else { [] }
+        let models = [ftll.protocol.provider.Model { id: model.clone(), name: model.clone(), context: .None, status: .None, free: .None } for model in names]
+        catalog.providers.push(ftll.protocol.provider.Provider { id: id.clone(), name: name.clone(), models, ready: id != "xai", disabled: .Some(id == "xai") })
+    }
+    move catalog
 }

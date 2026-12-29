@@ -27,6 +27,7 @@ priv fn settings_feeds(mut app: App) {
 }
 
 priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
+    let previous = provider_machine(p)
     p.construct = fleet.commander.clone()
     p.fleet.home = fleet.home.clone()
     p.fleet.you = fleet.you.clone()
@@ -54,7 +55,9 @@ priv fn fleet_snapshot(mut p: Preferences, fleet: ftll.protocol.machine.Fleet) {
         p.fleet.machines.push(machine.clone())
         if row.host is .Some(host) { p.fleet.hosts.insert(machine.id.value.clone(), host.clone()) }
     }
-    if !p.targets.contains(p.level) { p.level = .Global; p.refresh_rows() }
+    let lost = !p.targets.contains(p.level)
+    if lost { p.level = .Global; p.refresh_rows() }
+    if p.open && p.page == .Providers && !p.searching && !p.directory && (lost || previous != provider_machine(p)) { queue_providers(mut p) }
 }
 
 priv fn machine_rows(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {

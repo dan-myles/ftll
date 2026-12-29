@@ -14,6 +14,7 @@ pub struct Preferences {
     rent: Option<ftll.protocol.provision.Rent> = .None
     disconnecting: bool = false
     slack: Option<DirectoryPage> = .None
+    browser: ProviderBrowser = ProviderBrowser {}
     providers: Vec<ftll.protocol.provider.Provider> = []
     login_generation: u64 = 0
     login: LoginForm = LoginForm {}
@@ -170,6 +171,8 @@ pub enum PreferenceAction {
 
 pub fn Preferences.refresh_rows(mut p: Preferences) {
     clear_vault(mut p.vault)
+    p.browser = ProviderBrowser {}
+    let _ = p.remote.latest.remove("provider-browser")
     p.rent = .None
     p.disconnecting = false
     p.slack = .None
@@ -270,6 +273,10 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         return
     }
     if action is .BrowserLogin { open_login_page(mut app); return }
+    if action is .InstallCli && (app.preferences.setup.open || app.preferences.mac.removed || app.preferences.mac.review.is_some()) {
+        app.preferences.error = "Finish setup or review the pending change first."
+        return
+    }
     let p = std.mem.replace(mut app.preferences, Preferences {})
     let read_limits = action is .Match("usage.prices") || action is .Page(.Usage) || (action is .Open && p.page == .Usage)
     let refresh_limits = action is .Service(.Usage(days)) && days == p.services.days
@@ -304,8 +311,13 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             cmds.send(.Navigate(Route { area: .Machines, path }))
         }
         .InstallCli => {
-            if p.host.active && !p.host.installing && p.mac.busy.is_none() && p.mac.review.is_none() && !p.mac.removed {
-                p.error = ""
+            if p.login.listing { login_update(mut p, .Cancel) }
+            p.open = true
+            p.select(.ThisMac)
+            if !p.host.active { p.error = "Installing the ftll command requires a connected desktop." }
+            else if p.mac.busy.is_some() { p.error = "Wait for this Mac to finish, then try installing the command again." }
+            else if !p.host.installing {
+                p.host.installed = false
                 p.host.installing = true
                 p.host.ask(.InstallCli, .Install)
             }
@@ -366,7 +378,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
         .Open => { p.open = true
             let page = p.page
             p.select(page)
-            if page == .ThisMac { load_service(mut p) }
+            if page == .ThisMac || (page == .Providers && !p.remote.live) { load_service(mut p) }
             if page == .Diagnostics { check_online(mut p, true) }
             if p.remote.live { reload_settings(mut p) } }
         .Close => {
@@ -382,7 +394,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             else if !p.menu.is_empty() { p.menu = "" }
             else if !p.editing.is_empty() { p.editing = ""; p.draft = ""; p.error = "" }
             else if p.configure_slack && !p.searching { p.configure_slack = false; p.refresh_rows() }
-            else if p.directory || p.searching { let page = p.page; p.select(page) }
+            else if p.directory || p.searching { let page = p.page; p.select(page); refresh_providers(mut p) }
             else { p.open = false }
         }
         .Page(page) => {
@@ -425,7 +437,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
             p.refresh_rows()
             translated_search(mut p, app.theme)
         }
-        .Target(level) => { p.level = move level; p.refresh_rows() }
+        .Target(level) => { p.level = move level; p.refresh_rows(); refresh_providers(mut p) }
         .Menu(key) => p.menu = if p.menu == key { "" } else { move key }
         .Edit(key, text) => { p.slack = .None; p.editing = move key; p.draft = move text; p.error = "" }
         .Save(key) => p.save(key)

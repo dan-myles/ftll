@@ -131,10 +131,15 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
         ftll.design.button(mut v, t, "quit", "Quit FTLL", .Quit)
         return
     }
+    if p.host.installing || p.host.installed {
+        ftll.design.label(mut v, t, "cli-status", if p.host.installing { "Installing the ftll command…" } else { "The ftll command is installed." },
+            ftll.design.TEXT_UI, if p.host.installing { t.ink2 } else { t.live })
+        v.describe_live_polite()
+    }
     let .Some(survey) = p.mac.survey else {
         ftll.design.label(mut v, t, "title", "This Mac", ftll.design.BRAND_PAGE_TITLE, t.ink)
         if p.mac.busy.is_some() { ftll.design.paragraph(mut v, t, "loading", "Checking this Mac…", t.ink2) }
-        else { ftll.design.button(mut v, t, "refresh", "Check this Mac", mac_msg(.Refresh)) }
+        else if !p.host.installing { ftll.design.button(mut v, t, "refresh", "Check this Mac", mac_msg(.Refresh)) }
         return
     }
     let local = survey.local == .Some(true)
@@ -195,9 +200,7 @@ priv fn mac_view(p: Preferences, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     }
     v.row("actions", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
         if local { ftll.design.button(mut v, t, "backups", "Backups", .Preferences(.Page(.Backups))) }
-        if p.host.installing { ftll.design.label(mut v, t, "installing", "Installing the command line tool", ftll.design.TEXT_UI, t.ink2) }
-        else if p.host.installed { ftll.design.label(mut v, t, "installed", "Command line tool installed", ftll.design.TEXT_UI, t.live) }
-        else if survey.shim.is_none() && !p.host.installing && !p.host.installed && p.host.active { ftll.design.button(mut v, t, "cli", "Install the command line tool", .Preferences(.InstallCli)) }
+        if survey.shim.is_none() && !p.host.installing && !p.host.installed && p.host.active { ftll.design.button(mut v, t, "cli", "Install the command line tool", .Preferences(.InstallCli)) }
         ftll.design.button(mut v, t, "refresh", "Refresh", mac_msg(.Refresh))
     }
 }

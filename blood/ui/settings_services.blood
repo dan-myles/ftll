@@ -35,6 +35,7 @@ priv fn load_service(mut p: Preferences) needs { Client } {
             if response is .Accounts(accounts) { received_accounts(mut p, accounts.clone()) }
             else { p.error = "Could not read accounts." }
         }
+        .Providers => refresh_providers(mut p)
         .Machines => load_network(mut p, .None)
         .Updates => service_request(mut p, .Update(.Status))
         .Backups => service_request(mut p, .Backup(.List))
@@ -126,39 +127,10 @@ priv fn usage_view(s: SettingsServices, t: ftll.design.Theme, mut v: ui.View<Msg
     }
     if s.models.is_empty() { ftll.design.paragraph(mut v, t, "empty", "No finished runs reported usage in this period.", t.ink2); return }
     usage_metrics(s.models, t, mut v)
-    let peak: f32 = 1.0
-    for day in s.daily { peak = std.num.max(peak, day.input.to_f32() + day.output.to_f32()) }
-    v.row("legend", ui.Box { min_h: ftll.design.SIZE_ROW_TWO, align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-        ftll.design.label(mut v, t, "tokens", "Tokens by day", ftll.design.FONT_BODY_STRONG, t.ink)
-        v.spacer("space", .Fill, .Hug)
-        ftll.design.label(mut v, t, "input", "Input", ftll.design.TEXT_UI, t.palette.live)
-        ftll.design.label(mut v, t, "output", "Output", ftll.design.TEXT_UI, t.palette.chart_3)
-    }
-    let gap = if s.daily.len() > 30 { 2.0 } else if s.daily.len() > 15 { 6.0 } else { 10.0 }
-    let chart_height: f32 = 135.0
-    v.row("days", ui.Box { h: .Fixed(chart_height + ftll.design.SPACE_X1), justify: .Center, gap }) { mut v =>
-        for day in s.daily {
-            v.col(day.date, ui.Box { h: .Fill, max_w: if s.daily.len() == 1 { 72.0 } else { v.width() }, justify: .End, gap: 3.0 }) { mut v =>
-                let scale = chart_height / peak
-                if day.output > 0 { v.rect("out", ui.Box { w: .Fill, h: .Fixed(day.output.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.palette.chart_3) }) }) }
-                if day.input > 0 { v.rect("in", ui.Box { w: .Fill, h: .Fixed(day.input.to_f32() * scale), style: v.style(ui.Style { bg: .Some(t.palette.live) }) }) }
-            }
-            v.describe_label("${day.date} · ${day.input} input, ${day.output} output")
-        }
-    }
-    if !s.daily.is_empty() {
-        v.row("dates", ui.Box {}) { mut v =>
-            ftll.design.label(mut v, t, "first", usage_date(s.daily[0].date), ftll.design.FONT_META, t.ink2)
-            v.spacer("gap", .Fill, .Hug)
-            if s.daily.len() >= 3 {
-                ftll.design.label(mut v, t, "middle", usage_date(s.daily[s.daily.len()/2].date), ftll.design.FONT_META, t.ink2)
-                v.spacer("right", .Fill, .Hug)
-            }
-            ftll.design.label(mut v, t, "last", usage_date(s.daily[s.daily.len()-1].date), ftll.design.FONT_META, t.ink2)
-        }
-    }
+    usage_chart(s, t, mut v)
     usage_by_provider(s.models, t, mut v)
-    ftll.design.label(mut v, t, "models", "By model", ftll.design.FONT_BODY_STRONG, t.ink)
+    ftll.design.label(mut v, t, "total", usage_summary(s.models, t), ftll.design.TEXT_FIGURE, t.ink2)
+    ftll.design.label(mut v, t, "models", if t.language == .Spanish { "Por modelo" } else { "By model" }, ftll.design.FONT_BODY_STRONG, t.ink)
     for i in 0..s.models.len() {
         let model = s.models[i]
         ftll.design.rule(mut v, t, "rule-$i")

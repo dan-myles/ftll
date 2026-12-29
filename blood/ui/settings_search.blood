@@ -53,6 +53,7 @@ priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs {
         if p.fleet.home is .Some(home) { p.level = .Machine { machine: home.clone() } }
         else if !p.fleet.machines.is_empty() { p.level = .Machine { machine: p.fleet.machines[0].id.clone() } }
     }
+    if key == "models.text" { p.menu = key.clone() }
     if page == .Notifications {
         if key.starts_with("slack.") { p.configure_slack = true }
         else if key != "attention.mode" && key != "attention.quiet_hours" {

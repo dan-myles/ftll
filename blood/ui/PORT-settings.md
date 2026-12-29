@@ -10,7 +10,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/view/preferences.rs | settings_general, settings_view | Schema rows, command list and settings_appearance for confirmed theme, texture, text size and motion. Confirmed language and activity preferences, picture picker and Preview. Shortcut editing, app version and some translations missing. Change connection uses the role and disconnect reviews. Sidebar rendering belongs to the shell. |
 | settings/view/notifications.rs | settings_notifications, settings_feeds | Queue pause, delivery presets, quiet times, time zone and Slack detail. Permissions, time format and delivery preview differ. |
 | settings/view/boat.rs | settings_boat | Account status, charges, running and stopped counts, limits, masked replacement sheet, disconnect confirmation and rental management through Machines. First connection layout and account site differ. Live replacement and disconnect unverified. |
-| settings/view/catalog.rs | settings_catalog, settings_view | Schema editors, model discovery and suggestions. Provider metadata and filtering incomplete. |
+| settings/view/catalog.rs | settings_catalog, settings_providers, settings_view | Catalog refresh on entry, scope change and confirmed writes. Switches by scope, expandable model lists, custom model editing and provider ID prefill for API keys. Inactive provider filtering and account method selection differ. |
 | settings/view/machines.rs | settings_fleet, settings_feeds | Live fleet subscription, per-machine Manage, network reach, fixed policy and diagnoses. Pair, SSH and rental shortcuts open Machines. Machine tile details differ. |
 | settings/view/projects.rs | settings_fleet | Per-project swarms and inbound messages. Remaining project-specific controls missing. |
 | settings/accounts.rs | settings_vault, settings_signin | Key entry, default, removal, rename, scope, subscription sign-in, usage and selected machine imports in settings_import. One-use credentials via settings_sensitive. Live subscription completion unverified. |
@@ -32,7 +32,7 @@ Keep the Rust implementation. All 42 reference files have a Blood counterpart. E
 | settings/updates.rs | settings_services | Check, release notes, install and errors. Schema controls for release channel, automatic updates and install window. Host update unverified. |
 | settings/updates/fleet.rs | settings_updates, settings_services | Review roster, consent before fleet update, progress refresh, attempt checks, retry and logs. Log timestamps use UTC. Per-app restart missing. |
 | settings/usage.rs | settings_services, settings_usage, settings_limits | Period, totals, provider and model breakdowns, per-model rate editing and reset. Project picker and account limits with reset times. Inactive models retain an Edit price row. |
-| settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars and date labels. Hover and localization incomplete. |
+| settings/usage/chart.rs | settings_services, settings_usage | Daily stacked bars, localized date labels, Construct time zone explanation, total tokens and cache hit rate. Hover and localization incomplete. |
 | settings/worker_tools.rs | settings_fleet | Defaults, machine switches, inheritance and availability. Capacity and detail editors missing. |
 | onboarding/mod.rs | onboarding | Set up again, Set up later, role choice before start, progress, doctor, import, tools, project, nearby approval, masked pairing links and login. onboarding_remote handles client replies after local confirmation. Existing local links resume saved steps quietly. Live role and pairing workers are wired. End-to-end pairing unverified here. |
 | onboarding/scenes.rs | onboarding_scenes | All reference names render. No credentials in fixtures. |
@@ -66,6 +66,8 @@ A scripted offline exercise checked a double click, queued acknowledgement after
 A temporary scripted exercise checked helper selection, an invalid command, Verify on a moved vault, recovery, switching back to the built-in vault, duplicate references and read-only history. Another exercised the Construct review, opening and cancelling the masked link and continuing locally. After native automation disconnected, a temporary Blood runner opened native windows and posted keyboard events directly to each window. Return and Escape opened and cancelled the masked link, the remote approval path reached the shell, and the local path advanced through the import receipt to the shell. The permanent security checks exercise a policy change during rotation and removal, private replacement and explicit All before widening access. No real helper was invoked.
 
 A native runner using the desktop page scope opened search with Command-F, typed worktree, found five results and opened Worktrees with Return. Typing idioma in the directory reached General. Return on an unmatched query stayed in search. The Boat key field took keyboard input and Escape wiped it without closing the account. The combined temporary runner needed a larger stack to construct the nested Boat fixture. The standard desktop rendered that fixture on the default stack.
+
+An isolated provider exercise discarded late and wrong-machine replies, refused a stale switch, waited for the matching write before changing the displayed value and refreshed the targeted catalog. It also saved and removed a custom model. A cache example checked input, output, cache writes and reads against 120 tokens and 50% hits. A simulated InstallCli request opened This Mac, suppressed duplicate requests, displayed a refusal and ignored the expired serial before accepting the retry and requesting a fresh survey. No installer ran.
 
 An isolated Diagnostics exercise refused stale versions, the wrong report time and non-admin actions. Two clicks produced one command. A failed repair queued a fresh check, a mismatched reply stayed out of the report, and an offline host was skipped. No installation was attempted.
 
@@ -177,9 +179,9 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-machines-fixed | 8.24 | 9.46 | Machine list, network and role controls |
 | settings-notifications | 10.57 | 11.51 | Sidebar, tabs, type, controls and section spacing |
 | settings-notifications-hours | 10.63 | 12.0 | Sidebar, tabs, type, controls and section spacing |
-| settings-prices | 10.55 | 11.22 | Price sheet and underlying usage report |
-| settings-providers | 10.67 | 11.78 | Sidebar, tabs, type, controls and section spacing |
-| settings-providers-text | 10.53 | 11.74 | Sidebar, tabs, type, controls and section spacing |
+| settings-prices | 10.42 | 10.92 | Price sheet and underlying usage report |
+| settings-providers | 7.82 | 8.9 | Sidebar, tabs, type, controls and section spacing |
+| settings-providers-text | 8.02 | 9.33 | Sidebar, tabs, type, controls and section spacing |
 | settings-repositories | 8.69 | 9.76 | Sidebar, tabs, type, controls and section spacing |
 | settings-search | 6.52 | 7.84 | Sidebar, tabs, type, controls and section spacing |
 | settings-secrets | 8.4 | 10.14 | Store overview, policy rows, audit details |
@@ -197,7 +199,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-source-control | 7.65 | 9.35 | Sidebar, tabs, type, controls and section spacing |
 | settings-subscriptions | 10.19 | 11.03 | Claude and Antigravity icons, active labels, list spacing and sidebar |
 | settings-swarms | 6.13 | 7.21 | Sidebar, tabs, type, controls and section spacing |
-| settings-this-mac | 9.14 | 10.41 | Laptop icon, paths, refresh button and spacing |
+| settings-this-mac | 8.36 | 9.61 | Laptop icon, paths, refresh button and spacing |
 | settings-threads | 10.0 | 11.27 | Sidebar, tabs, type, controls and section spacing |
 | settings-tools | 6.53 | 7.62 | Catalog positions, form fields, assignment list |
 | settings-tools-add | 11.13 | 16.24 | Catalog positions, form fields, assignment list |
@@ -208,7 +210,7 @@ The render pass used the standard Blood desktop with the scripted client and bun
 | settings-updates | 9.51 | 10.47 | Participant list, approval and progress layout |
 | settings-updates-no-clock | 9.57 | 10.52 | Participant list, approval and progress layout |
 | settings-updates-ready | 10.36 | 11.31 | Participant list, approval and progress layout |
-| settings-usage | 8.81 | 9.8 | Totals, plot geometry and model breakdown |
-| settings-usage-empty | 5.61 | 6.69 | Totals, plot geometry and model breakdown |
+| settings-usage | 9.11 | 10.12 | Totals, plot geometry and model breakdown |
+| settings-usage-empty | 5.61 | 6.7 | Totals, plot geometry and model breakdown |
 | settings-worker-tools | 9.64 | 11.13 | Sidebar, tabs, type, controls and section spacing |
 | settings-worktrees | 9.22 | 10.34 | Sidebar, tabs, type, controls and section spacing |
