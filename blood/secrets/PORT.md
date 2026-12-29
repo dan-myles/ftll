@@ -13,7 +13,7 @@ operate on the same database.
 | src/lib.rs | vault.blood, crypto.blood |
 | src/vault.rs | vault.blood, files.blood, crypto.blood, owner.c |
 | tests/it/main.rs | dropped, Blood discovers tests |
-| tests/it/contract.rs | vault_tests.blood |
+| tests/it/contract.rs | provider_tests.blood and vault_tests.blood |
 | tests/it/vault.rs | vault_tests.blood and crypto_tests.blood |
 
 owner.c supplies the owner check absent from Blood Stat. The archive is
@@ -22,3 +22,16 @@ libsodium 1.0.23 for macOS arm64, built from the upstream release tarball
 Run configure with MACOSX_DEPLOYMENT_TARGET=15.0, --disable-shared
 --enable-static --disable-dependency-tracking, then make. Copy
 src/libsodium/.libs/libsodium.a to vendor/libftllsodium.a. See vendor/LICENSE.
+
+| ftll-secrets | Blood |
+| --- | --- |
+| src/memory.rs | memory.blood |
+| src/keychain.rs | providers.blood, backed by ftll.keychain strict operations |
+| src/process.rs | process.blood |
+| src/deadbolt.rs | providers.blood |
+| src/helper.rs | providers.blood |
+| tests/fixtures/fake-vault.py | fixtures/fake-vault.py, test only |
+
+Provider covers strict keychain, operator helper and Deadbolt calls. Provide
+ProviderHost and use status, put, resolve, rotate and delete. Provider tests
+also exercise the operator helper's locked and unauthorized responses.
