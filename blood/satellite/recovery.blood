@@ -44,3 +44,27 @@ pub fn restore_sessions(db: ftll.store.Db, mut state: ftll.opencode.State, limit
         }
     }
 }
+
+// A stop can reach SQLite just before the satellite dies. Record the
+// undelivered state once and retain the stop flag until retry or discard.
+// Another crash before inbox cleanup must still schedule that cleanup.
+priv fn restore_stops(db: ftll.store.Db, mut state: ftll.opencode.State, now: i64)
+    needs { ftll.store.Sqlite } fails { ftll.store.Error, ftll.backend.BackendError } {
+    db.batch("BEGIN IMMEDIATE")?
+    errdefer db.rollback()
+    let rows = db.query("SELECT o.thread,o.session,o.message,o.item,(o.stopped=1 AND o.discarded=0 AND o.queued IS NULL),o.failed,r.id FROM outbox o JOIN sessions s ON s.thread=o.thread AND s.session=o.session JOIN items i ON i.thread=o.thread AND i.id=o.item LEFT JOIN runs r ON r.thread=i.thread AND r.id=i.run AND r.status='running' WHERE (o.stopped=1 AND o.discarded=0 AND o.queued IS NULL) OR ((o.failed IS NOT NULL OR o.discarded=1) AND o.refused=0) OR o.queued IS NOT NULL ORDER BY o.rowid",[])?
+    for row in rows {
+        let stopped = row[4].integer()? == 1
+        let session = ftll.backend.SessionId { value: row[1].text()? }
+        let message = ftll.backend.MessageRef { value: row[2].text()? }
+        let owner: Option<ftll.protocol.RunId> = .None
+        if stopped && row[6] is .Text(id) { owner = .Some(ftll.protocol.RunId { value: id.clone() }) }
+        state.withdraw_on_start(session,message,owner)?
+        if stopped && row[5] is .Null {
+            let thread = ftll.protocol.ThreadId { value: row[0].text()? }
+            let item = ftll.protocol.TurnItemId { value: row[3].text()? }
+            let _ = append_event(db,.DeliveryFailed { thread: move thread, item: move item, error: "Stopped before it was known to reach the agent", refused: false },now)?
+        }
+    }
+    db.commit()?
+}

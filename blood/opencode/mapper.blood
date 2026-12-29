@@ -41,6 +41,8 @@ pub struct Tracker {
     priv period: Option<Period> = .None,
     priv queued: Map<str, str> = Map.new(),
     priv restart_pending: bool = false,
+    priv withdrawing: Set<str> = Set.new(),
+    priv stopping: bool = false,
     priv unconfirmed: Option<str> = .None,
     priv uncertain_stop: bool = false,
     priv delivered: bool = false,
@@ -79,6 +81,7 @@ priv fn finish(mut t: Tracker, move outcome: ftll.protocol.RunOutcome) needs { f
     if t.prompt is .Some(id) { let _ = t.queued.remove(id) }
     t.prompt = .None
     t.unconfirmed = .None
+    t.stopping = false
     t.delivered = false
     t.text.clear()
     t.tools.clear()

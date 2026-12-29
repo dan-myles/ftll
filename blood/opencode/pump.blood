@@ -149,7 +149,7 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
                 if t.mark is .None && t.run is .None && string(msg, "type") == "idle" { start = i; break }
             }
             if queued || missing { start = 0 }
-            if !snap.active && t.delivered && start < snap.history.len() {
+            if !t.stopping && !snap.active && t.delivered && start < snap.history.len() {
                 let ended = for i in 0..start {
                     if string(snap.history[i], "type") == "idle" { break true }
                 } else { false }
@@ -194,7 +194,9 @@ priv fn reconcile(mut t: Tracker, snapshots: Vec<Snapshot>) needs { ftll.backend
     }
     rename(mut t, root.title)
     if queued || root.active { return }
-    if missing && t.prompt is .Some(id) {
+    if t.stopping && (missing || !idle) {
+        finish(mut t,.Interrupted { reason: "user" })
+    } else if missing && t.prompt is .Some(id) {
         emit(t, .NotTaken { message: ftll.backend.MessageRef { value: id.clone() },
             error: "OpenCode did not receive the message", withdrawn: false })
         finish(mut t, .Failed { message: "OpenCode stopped before taking the message." })
@@ -222,6 +224,36 @@ priv fn missing_send(t: Tracker, root: Snapshot) -> Option<(str,str)> {
     } else if mark.cursor.is_empty() || string(root.history[0],"id") != mark.cursor { return .None }
     let .Some(body) = t.queued.lookup(id) else { return .None }
     .Some((id.clone(),move body))
+}
+
+// Work back from the newest event. An idle marker separates a later
+// autonomous wake-up from the execution the user asked to stop.
+priv fn owns_execution(root: Snapshot, ids: Set<str>) -> bool {
+    if !root.active { return false }
+    for entry in root.history {
+        if string(entry,"type") == "idle" { return false }
+        if ids.contains(string(entry,"id")) { return true }
+    }
+    false
+}
+
+priv fn clear_inbox(c: Client, batch: Vec<Snapshot>, ids: Set<str>, stopping: bool) -> bool
+    needs { Network } fails { Error } {
+    let root = batch[0]
+    let changed = false
+    for entry in root.inbox {
+        let id = string(entry,"id")
+        if !ids.contains(id) { continue }
+        cancel_pending(c,root.id,id)?
+        changed = true
+    }
+    if stopping && owns_execution(root,ids) {
+        for session in batch {
+            if session.active { let _ = interrupt(c,session.id)? }
+        }
+        changed = true
+    }
+    changed
 }
 
 priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Client, restricted: bool)
@@ -252,14 +284,25 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
             },
             err => { missed = .Some(err); continue },
         }
-        // Re-submit only messages the replacement still holds. A repeated POST
-        // with the original id wakes the inbox without creating another message.
+        let cleanup: Option<(Set<str>,bool)> = std.sync.Shared.with_mutex(shared) { mut s =>
+            if s.tracked.get_view(key) is .Some(t) && t.generation == generation && !t.dispatching && !t.withdrawing.is_empty() {
+                return .Some((t.withdrawing.clone(),t.stopping))
+            }
+            .None
+        }
+        if cleanup is .Some((ids,stopping)) {
+            let changed = clear_inbox(c,batch,ids,stopping) catch { e => { missed = .Some(e); continue } }
+            if changed { missed = .Some(.Gap); continue }
+        }
+        // A repeated POST with the original id wakes the inbox without
+        // creating another message. Never wake a stopped message.
         let replay: Vec<(str, str)> = []
         let start = false
         let applied = std.sync.Shared.with_mutex(shared) { mut s =>
             if s.tracked.remove(key) is .Some(t) {
                 let current = t.generation == generation && !t.dispatching
                 if current {
+                    t.withdrawing.clear()
                     if missing_send(t,batch[0]) is .Some(send) {
                         replay.push(send.clone())
                         start = true
@@ -270,7 +313,7 @@ priv fn reconcile_all(shared: view std.sync.Shared<std.sync.Mutex<State>>, c: Cl
                     }
                     t.unconfirmed = .None
                     reconcile(mut t, batch)
-                    if t.restart_pending && !t.uncertain_stop {
+                    if t.restart_pending && !t.stopping && !t.uncertain_stop {
                         for entry in batch[0].inbox {
                             let id = string(entry, "id")
                             if t.queued.lookup(id) is .Some(body) { replay.push((id.clone(), body)) }

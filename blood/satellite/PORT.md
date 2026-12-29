@@ -25,7 +25,7 @@ typed data for transfer landing when needed.
 | src/store/tests.rs | store_tests.blood exercises legacy search migration, receipts and restart. |
 | src/store/messages.rs | store.blood reads backend message references. |
 | src/store/prs.rs | prs.blood |
-| src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. interrupt.blood stops replay before worker dispatch. Missing stopped-message reconciliation and child-only interruption. |
+| src/store/composer.rs | composer.blood and outbox.blood handle projections, queue tickets, attachment storage and prompt reads. interrupt.blood stops replay before worker dispatch. recovery.blood marks stopped sends undelivered and ftll.opencode.pump withdraws uncertain inbox entries before sending. Missing child-only interruption. |
 | src/approvals/policy.rs | policy.blood, policy_tests.blood |
 | src/approvals/managed.rs | managed.blood and policy_tests.blood |
 | src/approvals/project_config.rs | managed.blood checks ancestors and trust before dispatch. |
@@ -55,7 +55,7 @@ The following files still need implementation or registration.
 | --- | --- |
 | src/lib.rs, src/server/mod.rs | startup.blood supplies standalone(args) for the supervised and --no-opencode roles. SatelliteServices handles accounts and loadouts. The scheduler calls machine_immediate for management and trust changes. Credential requests skip receipts, including failure paths. Loopback and construct connections share a writer with separate reply queues. Missing remaining machine commands. server.blood runs ftll.link.Host on a native thread. reader.blood services reads and dispatch.blood prepares commands. |
 | src/orchestrator/activity.rs, src/orchestrator/idle.rs | Activity and settlement workers |
-| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. recovery.blood and ftll.opencode.pump retry an unacknowledged first text prompt only at an unchanged idle checkpoint after trust checks. Missing full reconciliation of attachments, login pins, stopped sends and steers. |
+| src/orchestrator/resume.rs, src/backends.rs | backends.blood supplies --no-opencode. supervision.blood restores sessions and starts both supervisors and shell monitors when passed an initial ftll.opencode.State. startup.blood creates the initial state. recovery.blood and ftll.opencode.pump retry an unacknowledged first text prompt only at an unchanged idle checkpoint after trust checks. Missing full reconciliation of attachments, login pins and steers. |
 | src/deferred.rs | Missing deferred backend startup and recovery after installation. |
 | src/hub.rs | hub.blood requests hub context before delivery with a two second deadline. |
 | src/handoff.rs | handoff.blood writes and consumes private tool and executor endpoint records. supervision.blood arms both watchdogs, rebinds the private endpoints and renews the authenticated hold on adoption. |

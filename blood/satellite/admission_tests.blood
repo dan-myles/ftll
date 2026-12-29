@@ -38,6 +38,17 @@ test "one request admits one run and a busy thread queues later messages" {
         assert stop_delivery(db,thread,send.run.id)?.value == "s1"
         assert outstanding(db,binding)?.is_empty()
         assert outbox(db,thread,true)?.len() == 1
+        let backend = ftll.opencode.State.new()
+        restore_sessions(db,mut backend,.None)?
+        restore_stops(db,mut backend,4)?
+        assert outbox(db,thread,true)?.is_empty()
+        let seq = db.last_seq()?
+        assert db.integer("SELECT count(*) FROM outbox WHERE stopped=1 AND failed IS NOT NULL AND refused=0",[])? == 1
+        let restarted = ftll.opencode.State.new()
+        restore_sessions(db,mut restarted,.None)?
+        restore_stops(db,mut restarted,5)?
+        assert restarted.tracked.get("s1")?.run == .Some(send.run.id.clone())
+        assert db.last_seq()? == seq
         assert db.integer("SELECT count(*) FROM queue",[])? == 1
         assert db.running_runs()?.len() == 1
     }

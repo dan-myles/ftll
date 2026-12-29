@@ -65,6 +65,23 @@ pub fn State.unconfirmed(mut s: State, session: ftll.backend.SessionId, message:
     }
 }
 
+pub fn State.withdraw_on_start(mut s: State, session: ftll.backend.SessionId, message: ftll.backend.MessageRef, owner: Option<ftll.protocol.RunId>)
+    fails { ftll.backend.BackendError } {
+    if !is_segment(message.value) { fail .Other("Invalid message ID") }
+    let .Some(t) = s.tracked.remove(session.value) else { fail .UnknownSession(session.clone()) }
+    let _ = t.withdrawing.insert(message.value.clone())
+    if owner is .Some(run) {
+        if t.run is .Some(other) && other != run {
+            s.tracked.insert(session.value.clone(),move t)
+            fail .Busy
+        }
+        t.stopping = true
+        t.run = .Some(run.clone())
+        if t.prompt.is_none() { t.prompt = .Some(message.value.clone()) }
+    }
+    s.tracked.insert(session.value.clone(),move t)
+}
+
 priv fn backend_error(e: Error) -> ftll.backend.BackendError {
     match e {
         .Http(code) => .Refused("OpenCode returned HTTP $code"),
@@ -131,7 +148,7 @@ priv fn begin(shared: view std.sync.Shared<std.sync.Mutex<State>>, session: ftll
     let conflict = std.sync.Shared.with_mutex(shared) { mut s =>
         if !s.tracked.contains(session.value) { s.know(session, .None) }
         let .Some(tracker) = s.tracked.remove(session.value) else { return true }
-        let busy = tracker.dispatching || tracker.uncertain_stop || (tracker.run is .Some(previous) && (previous != run || prompt is .None))
+        let busy = tracker.dispatching || !tracker.withdrawing.is_empty() || tracker.stopping || tracker.uncertain_stop || (tracker.run is .Some(previous) && (previous != run || prompt is .None))
         if !busy {
             tracker.dispatching = true
             tracker.generation += 1

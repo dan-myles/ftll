@@ -193,3 +193,26 @@ test "Only an untouched idle session may receive a missing initial prompt" {
     t.uncertain_stop = true
     assert missing_send(t,snap).is_none()
 }
+
+test "A restored stop cannot wake an inbox or interrupt a later execution" {
+    let state = State.new()
+    let id = ftll.backend.SessionId { value: "root" }
+    state.know(id,.Some(""))
+    state.withdraw_on_start(id,ftll.backend.MessageRef { value: "mine" },.Some(ftll.protocol.RunId { value: "user" }))?
+    let tracker = state.tracked.get("root")?
+    let snap = Snapshot { id: "root", title: "", seq: .Some(3), parent: .None, active: true,
+        history: [raw(r#"{"type":"user","id":"mine"}"#)?], inbox: [], forms: [], permissions: [] }
+    assert owns_execution(snap,tracker.withdrawing)
+    snap.history = [raw(r#"{"type":"idle","id":"ended"}"#)?,raw(r#"{"type":"user","id":"mine"}"#)?]
+    assert !owns_execution(snap,tracker.withdrawing)
+    snap.active = false
+    snap.history.clear()
+    assert missing_send(tracker,snap).is_none()
+    let events = std.sync.Channel.unbounded<ftll.backend.BackendEvent>()
+    defer std.sync.Channel.release(move events)
+    let sink = events.sink()
+    provide { ftll.backend.Events(move sink) } { reconcile(mut tracker,[snap]) }
+    assert tracker.run.is_none()
+    let .Ok(event) = events.try_recv() else { fail Error.Invalid }
+    assert trace_event(event) == "u!"
+}
