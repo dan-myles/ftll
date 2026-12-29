@@ -267,12 +267,43 @@ priv fn board_cards(app: App, mut v: ui.View<Msg>, page: ftll.protocol.hub.board
     }
 }
 
+priv fn hub_overlay(app: App, mut v: ui.View<Msg>) {
+    let .Some(route) = app.nav.page else { return }
+    if route.area != .Hub { return }
+    let sharing = route.path == "artifacts" && app.hub.reader.share.is_some()
+    if !sharing && !(route.path == "board" && app.hub.board.compose) { return }
+    let t = app.theme
+    let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
+    let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
+    v.stack(if sharing { "share-artifact" } else { "board-compose" }, ui.Box { h: .Fill, style: scrim }) { mut v =>
+        v.rect("dismiss", ui.Box.fill())
+        if sharing {
+            v.on_click(.Hub(.Reader(.CloseShare)))
+            v.key(.Escape, ui.Mods {}, .Hub(.Reader(.CloseShare)))
+        } else if app.hub.board.pending == 0 { v.on_click(.Hub(.Board(.Cancel))) }
+        v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.scroll("form", ui.Box { w: .Fixed(std.num.min(if sharing { 550.0 } else { 576.0 }, v.width())), max_h: v.height() - ftll.design.SPACE_X6,
+                style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
+                if sharing && app.hub.reader.share is .Some(details) {
+                    ftll.design.label(mut v, t, "title", "Share ${app.hub.reader.title}", ftll.design.TEXT_TITLE, t.ink)
+                    reader_share(app, mut v, details)
+                } else { board_form(app, mut v) }
+            }
+        }
+    }
+}
+
 priv fn board_form(app: App, mut v: ui.View<Msg>) {
     let b = app.hub.board
     let t = app.theme
-    v.key(.Escape, ui.Mods {}, .Hub(.Board(.Cancel)))
+    if b.pending == 0 { v.key(.Escape, ui.Mods {}, .Hub(.Board(.Cancel))) }
     let task = b.query.tab == .Tasks && b.query.open.is_none()
-    ftll.design.label(mut v, t, "heading", if task { "New task" } else if b.answer.is_some() { "Reply" } else { "New post" }, ftll.design.BRAND_PAGE_TITLE, t.ink)
+    v.row("header", ui.Box { align: .Center }) { mut v =>
+        ftll.design.label(mut v, t, "heading", if task { "New task" } else if b.answer.is_some() { "Reply" } else { "New post" }, ftll.design.TEXT_TITLE, t.ink)
+        v.spacer("gap", .Fill, .Hug)
+        if b.pending == 0 { icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .Hub(.Board(.Cancel))) }
+    }
+    if !app.hub.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.hub.problem, t.failure) }
     if task {
         ftll.design.field(mut v, t, "title", "Task title", b.title, |move text| .Hub(.Board(.Title(move text))))
     }
@@ -291,10 +322,11 @@ priv fn board_form(app: App, mut v: ui.View<Msg>) {
         ftll.design.field(mut v, t, "deps", "Depends on task numbers", b.depends, |move text| .Hub(.Board(.Depends(move text))))
         ftll.design.field(mut v, t, "links", "Artifact slugs separated by commas", b.artifacts, |move text| .Hub(.Board(.Artifacts(move text))))
     }
-    v.row("buttons", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
+    ftll.design.rule(mut v, t, "divider")
+    v.row("buttons", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
         if b.pending == 0 {
-            ftll.design.button(mut v, t, "send", if task { "Create task" } else { "Post" }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
             ftll.design.button(mut v, t, "cancel", "Cancel", .Hub(.Board(.Cancel)))
+            ftll.design.button(mut v, t, "send", if task { "Create task" } else { "Post" }, .Hub(.Board(.Send)), ftll.design.Button { tone: .Primary })
         }
     }
 }
@@ -304,9 +336,8 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let q = b.query
     let tasks = q.tab == .Tasks
-    if b.compose { board_form(app, mut v); return }
     if q.open.is_some() {
-        v.key(.Escape, ui.Mods {}, .Hub(.Board(.Open(.None))))
+        if !b.compose { v.key(.Escape, ui.Mods {}, .Hub(.Board(.Open(.None)))) }
         ftll.design.button(mut v, t, "back", "Back to board", .Hub(.Board(.Open(.None))))
         if b.page is .Some(page) && page.detail is .Some(detail) {
             let task = detail.task
@@ -346,7 +377,7 @@ priv fn board_view(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    if !app.palette.open && app.nav.sheet.is_none() {
+    if !b.compose && !app.palette.open && app.nav.sheet.is_none() {
         v.key(.Char { ch: 'n' }, ui.Mods { cmd: true, opt: true }, .Hub(.Board(.Compose(.None))))
         v.key(.Char { ch: '1' }, ui.Mods { opt: true }, .Hub(.Board(.Tab(0))))
         v.key(.Char { ch: '2' }, ui.Mods { opt: true }, .Hub(.Board(.Tab(1))))

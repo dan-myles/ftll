@@ -150,7 +150,6 @@ priv fn artifact_view(app: App, mut v: ui.View<Msg>) {
         ftll.design.row(mut v, t, "task-${task.seq}", task.title, ftll.design.Row { detail: "Task #${task.seq}", meta: task.status.words() })
         v.on_click(.Navigate(Route { area: .Hub, path: "board/${task.seq}" }))
     }
-    if reader.share is .Some(details) { reader_share(app, mut v, details) }
     for version in reader.versions {
         ftll.design.button(mut v, t, "version-${version.version}", "Version ${version.version} · ${version.title}", .Hub(.Reader(.Version(version.version))))
     }

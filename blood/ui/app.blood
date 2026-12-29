@@ -393,6 +393,7 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             }
             let picker_progress = ftll.design.float_progress(mut v, app.theme, "picker-motion", app.models.picker != .Closed)
             shell_view(app, mut v)
+            hub_overlay(app, mut v)
             side_overlay(app, mut v)
             visual_overlay(app, mut v)
             area_overlay(app, mut v)

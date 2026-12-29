@@ -1,10 +1,55 @@
 namespace ftll.ui
 
 priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
+    if name == "automations" || name == "automation-paused" || name == "automation-editor" {
+        let app = hub_area_scene("hub-automations", dark)?
+        automation_fixture(mut app, name)
+        return .Some(move app)
+    }
+    if name == "hub-waiting" || name == "hub-empty" || name == "hub-paused" || name == "hub-all" || name == "hub" {
+        let app = hub_area_scene(if name == "hub-all" { "hub-activity" } else { "hub-overview" }, dark)?
+        let hub = app.hub.snapshot.hubs[0].clone()
+        hub.pm = .Some(ftll.protocol.ThreadId { value: "t-pm" })
+        hub.turns = 7
+        if name == "hub-empty" {
+            hub.enabled = false
+            hub.state = .Idle
+            hub.settings.goal = .None
+            hub.workers.clear()
+            hub.turns = 0
+            hub.pm = .None
+        } else if name == "hub-waiting" {
+            hub.state = .Waiting
+            hub.alert = .Some(ftll.protocol.hub.project.Alert { kind: .Churn, at_: app.now_ms - 60000, until: .Some(app.now_ms + 240000),
+                message: "Split the protocol into modules woke it 5 times in 3 minutes, so it’s paused for 5 minutes." })
+        } else if name == "hub-paused" { hub.paused = true }
+        app.hub.snapshot.hubs[0] = move hub
+        side_hubs(mut app.side, app.hub.snapshot)
+        return .Some(move app)
+    }
+    if name == "dream-partial" || name == "dream-reverted" || name == "dream-settled" {
+        let app = hub_area_scene("dreaming", dark)?
+        let run = app.hub.snapshot.hubs[0].dream.runs[0].clone()
+        run.started = app.now_ms - 1200000
+        run.cap_at = app.now_ms
+        run.ended = .Some(app.now_ms)
+        run.state = if name == "dream-partial" { .Partial } else if name == "dream-reverted" { .Reverted } else { .Finished }
+        if name == "dream-partial" {
+            run.trigger = .Idle
+            run.message = .Some("Two revisions were saved before the run stopped.")
+        } else {
+            run.steps[3].state = .Done
+            run.ended = .Some(app.now_ms - 240000)
+            if name == "dream-reverted" { run.reverted = .Some(app.now_ms - 120000) }
+        }
+        app.hub.snapshot.hubs[0].dream.runs[0] = move run
+        app.hub.dream.expanded = .Some(1)
+        return .Some(move app)
+    }
     let welcome = name == "empty" || name == "home-first-thread" || name == "empty-texture-off"
     let home = welcome || name == "home" || name == "home-review" || name == "home-offline"
     let board_scene = name == "board" || name == "board-empty" || name == "board-new-task" || name == "board-new-post" || name == "board-reply" || name == "board-task" || name == "board-posts"
-    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share"]
+    let extra: Vec<str> = ["hub-threads", "hub-activity-tools", "hub-memory-habits", "hub-memory-history", "hub-automations", "hub-memory", "hub-memory-edit", "hub-activity", "hub-usage", "dreaming", "dream-settings", "hub-settings", "hub-artifacts-html", "hub-artifacts-share", "hub-artifacts-shared", "hub-artifacts-empty", "hub-artifacts-json", "hub-artifacts-code"]
     if !extra.contains(name) && !home && name != "hub-overview" && name != "hub-artifacts" && name != "hub-artifacts-studio" && !board_scene { return .None }
     let project = ftll.protocol.ProjectId { value: "p-ftll" }
     let app = App { theme: ftll.design.theme(dark), project_id: project.clone(), project: "ftll", connection: "Connected", now_ms: 6000000 }
@@ -137,16 +182,14 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         app.hub.manage = true
         app.hub.goal = "Complete the project board."
     }
-    if name == "hub-artifacts-html" || name == "hub-artifacts-share" {
+    if name == "hub-artifacts-html" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
         app.hub.reader = Reader { title: "Project board", slug: "board", version: 1, kind: .Html, text: "<h1>Project board</h1>" }
-        if name == "hub-artifacts-share" { app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: .None, comments: 0 }) }
+
     }
-    if name == "hub-artifacts" {
+    if name.starts_with("hub-artifacts") && name != "hub-artifacts-html" && name != "hub-artifacts-studio" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
-        app.hub.reader.list.push(ftll.protocol.hub.artifact.Artifact {
-            slug: "board", title: "Project board", kind: .Html, version: 1, size: 64, actor: .Pm, created: 0, updated: 5700000
-        })
+        artifact_fixture(mut app, name)
     }
     if name == "hub-artifacts-studio" {
         app.nav.page = .Some(Route { area: .Hub, path: "artifacts" })
@@ -158,7 +201,7 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.page = .Some(Route { area: .Hub, path: "board" })
         app.hub.board.query = ftll.protocol.hub.board.BoardView.tasks(project, 50)
         let page = ftll.protocol.hub.board.BoardPage { view: app.hub.board.query.clone(), total: 0 }
-        if name != "board-empty" {
+        if name != "board-empty" && name != "board-new-task" {
             page.total = 10412
             let titles = ["Wake the swarm when a lease runs out", "Snapshot the Board tab in both themes", "Retry a renewal the link dropped", "Load Board tasks a page at a time", "Label facets count under the other filters", "Resume a blocked worker", "Finish the review"]
             let states: Vec<ftll.protocol.hub.board.TaskStatus> = [.Todo, .Todo, .InProgress, .InReview, .InReview, .Todo, .Done]
@@ -194,4 +237,62 @@ priv fn hub_area_scene(name: str, dark: bool) -> Option<App> {
         if name == "board-reply" { board_update(mut app, .Compose(.Some(44))) }
     }
     .Some(move app)
+}
+
+priv fn automation_fixture(mut app: App, name: str) {
+    app.hub.rules = ProjectRules { timezone: "Europe/London" }
+    app.hub.rules.entries.push(ftll.protocol.automation.Automation {
+        id: ftll.protocol.automation.AutomationId { value: "a-standup" }, project: app.project_id.clone(),
+        name: "Morning standup", paused: name == "automation-paused", created_at: 0,
+        trigger: .Schedule { schedule: .FixedTime { time: "09:00", weekdays: [.Mon, .Tue, .Wed, .Thu, .Fri], timezone: "Europe/London" } },
+        action: .WakeSwarm { hint: "Plan the day from the open pull requests." },
+        words: "Every weekday at 09:00, Europe/London", next: .Some("Thu 10 Dec, 09:00 GMT")
+    })
+    app.hub.rules.entries.push(ftll.protocol.automation.Automation {
+        id: ftll.protocol.automation.AutomationId { value: "a-review" }, project: app.project_id.clone(),
+        name: "Review what finished", paused: false, created_at: 0, trigger: .ThreadFinished {},
+        action: .WakeSwarm { hint: "Review completed work." }, words: "When a thread finishes"
+    })
+    if name == "automation-editor" {
+        app.hub.rules.creating = true
+        app.hub.rules.name = "Weekly release notes"
+        app.hub.rules.hint = "Write this week's release notes from the merged pull requests."
+        app.hub.rules.trigger = 4
+        app.hub.rules.form = RuleForm { schedule: 1, target: 1, time: "16:30", zone: "Europe/London", weekdays: [.Fri] }
+        app.hub.rules.preview = .Some(ftll.protocol.automation.Preview { words: "Every Friday at 16:30, Europe/London", next: ["Fri 11 Dec, 16:30 GMT", "Fri 18 Dec, 16:30 GMT"] })
+    }
+}
+
+priv fn artifact_fixture(mut app: App, name: str) {
+    if name == "hub-artifacts-empty" { return }
+    if name == "hub-artifacts-code" {
+        app.hub.reader = Reader { title: "Scroll anchor", slug: "scroll-anchor", version: 1, kind: .CodeRef,
+            reference: .Some(ftll.protocol.hub.artifact.Reference { path: "crates/ftll-ui/src/thread/scroll.rs", line: .Some(42),
+                snippet: "let anchor = rows.partition_point(|row| row.bottom < offset);",
+                thread: ftll.protocol.ThreadId { value: "t-worker" }, machine: ftll.protocol.MachineId { value: "studio" } }) }
+        return
+    }
+    if name == "hub-artifacts-json" {
+        app.hub.reader = Reader { title: "Frame time by scene", slug: "bench", version: 4, kind: .Json,
+            text: r#"{
+  "machine": "studio",
+  "commit": "03ef1189",
+  "scenes": {
+    "transcript-2000": { "p50_ms": 1.2, "p99_ms": 3.1, "frames": 3600 },
+    "hub": { "p50_ms": 0.9, "p99_ms": 2.4, "frames": 3600 },
+    "artifacts": { "p50_ms": 1.0, "p99_ms": 2.7, "frames": 3600 }
+  },
+  "regressions": [],
+  "notes": ["release build", "wgpu metal backend", "1180x760 window"]
+}"# }
+        return
+    }
+    app.hub.reader = Reader { title: "Login page plan", slug: "login-plan", version: 3,
+        text: "# Login page plan\n\nWe ship the login page first, then the session API. The page posts to `/api/session` and keeps the old `/signin` URL working.\n\n## Steps\n\n- Build the form with the design tokens; no new components.\n- Rate-limit failed sign-ins: five a minute for each address.\n- Keep the remember-me box off by default.\n\n## Open questions\n\nPasskeys can wait for the second version. Magic links stay out: they need an email provider." }
+    app.hub.reader.comments.push(ftll.protocol.hub.artifact.Comment { id: 1, version: 2, actor: .User, at_: 5280000,
+        anchor: .Text { quote: "Rate-limit failed sign-ins: five a minute for each address" }, text: "Five feels tight for shared offices. Per address and account?" })
+    if name == "hub-artifacts-share" || name == "hub-artifacts-shared" {
+        let link: Option<str> = if name == "hub-artifacts-shared" { .Some("http://studio.local/shared/example") } else { .None }
+        app.hub.reader.share = .Some(ShareDetails { generation: "scene", link: move link, comments: 1 })
+    }
 }

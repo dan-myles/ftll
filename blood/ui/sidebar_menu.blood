@@ -54,6 +54,13 @@ priv fn side_choice(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, move 
     v.on_click(.Side(move msg))
 }
 
+priv fn side_sheet(menu: SideMenu) -> bool {
+    match menu {
+        .EditProject | .Create | .Clone | .GitHub | .Publish | .Archive | .Restore | .Confirm | .Group | .Rename | .Snooze => true
+        _ => false
+    }
+}
+
 priv fn side_menu(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.side.list
@@ -64,27 +71,35 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
         .Move => "Move to project"
         .MoveReview => "Move this thread?"
         .Project(p) => s.projects[p].name.clone()
-        .EditProject => "Edit project"
+        .EditProject => "Edit project identity"
         .Attach => "Attach checkout"
         .Add => "Add project"
-        .Create => "Create project"
+        .Create => "New project"
         .Clone => "Clone repository"
         .GitHub => "GitHub repositories"
         .Jobs => "Clones"
         .Import => "Import conversation"
         .Publish => "Publish to GitHub"
         .Workspace => "Choose workspace"
-        .Archive => "Archive threads?"
+        .Archive => if s.selected.len() == 1 { "Archive this thread?" } else { "Archive threads?" }
         .Restore => "Restore threads?"
-        .Confirm => "Delete threads?"
+        .Confirm => if s.selected.len() == 1 && s.index.lookup(s.selected.keys_view()[0]) is .Some(i) { "Delete “${s.rows[i].data.title}”?" } else { "Delete threads?" }
         .Group => "Group threads"
         .Rename => "Rename thread"
         .Snooze => "Snooze until"
         _ => if s.selected.len() > 1 { "${s.selected.len()} threads" } else { "Thread" }
     }
     v.key(.Escape, ui.Mods {}, .Side(.Cancel))
-    if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
-    v.scroll("options", ui.Box { max_h: v.height() - ftll.design.SIZE_THREAD_TWO * 2.0, pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
+    let sheet = side_sheet(menu)
+    if sheet {
+        v.row("header", ui.Box { align: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "heading", title, ftll.design.TEXT_TITLE, t.ink)
+            v.spacer("gap", .Fill, .Hug)
+            icon_button(mut v, t, "close", ftll.design.GLYPH_X, "Close", .Side(.Cancel))
+        }
+        if !app.problem.is_empty() { ftll.design.paragraph(mut v, t, "problem", app.problem, t.failure) }
+    } else if menu != .Thread { side_link(mut v, t, "back", title, .Cancel, ftll.design.GLYPH_CHEVRON_LEFT, "", true) }
+    v.scroll("options", ui.Box { gap: if sheet { ftll.design.SPACE_X3 } else { 0.0 }, max_h: std.num.max(1.0, v.height() - ftll.design.SIZE_THREAD_TWO * 2.0), pad: ui.Insets.xy(ftll.design.SPACE_X1, ftll.design.SPACE_X2) }) { mut v =>
         match menu {
             .None => ()
             .Copy => {
@@ -136,21 +151,33 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 }
             }
             .Archive | .Restore | .Confirm => {
-                for id in s.selected.keys_view() {
-                    if s.index.lookup(id) is .Some(i) { ftll.design.row(mut v, t, "target-$i", s.rows[i].data.title) }
+                if menu != .Confirm || s.selected.len() > 1 {
+                    for id in s.selected.keys_view() {
+                        if s.index.lookup(id) is .Some(i) { ftll.design.paragraph(mut v, t, "target-$i", s.rows[i].data.title, t.ink) }
+                    }
                 }
                 if menu == .Confirm {
-                    ftll.design.label(mut v, t, "warning", "This can’t be undone.", ftll.design.TEXT_UI, t.failure)
-                    ftll.design.button(mut v, t, "delete", "Delete", .Side(.Submit), ftll.design.Button { tone: .Destructive })
+                    ftll.design.paragraph(mut v, t, "warning", "The selected threads and their agent sessions will be deleted. This can’t be undone.", t.ink)
                 } else if menu == .Restore {
                     for target in app.side.restores {
                         if target.workspace is .Some(workspace) && workspace.parked is .Some(branch) {
                             ftll.design.row(mut v, t, "workspace-${target.thread.value}", "Recreate worktree", ftll.design.Row { detail: branch.clone() })
                         }
                     }
-                    ftll.design.button(mut v, t, "restore", "Restore", .Side(.Submit))
-                } else { ftll.design.button(mut v, t, "archive", "Archive", .Side(.Shelve(.Archived))) }
-                side_option(mut v, t, "Cancel", .Cancel)
+                } else {
+                    ftll.design.paragraph(mut v, t, "detail", "You can restore archived threads from the sidebar.", t.ink2)
+                }
+                ftll.design.rule(mut v, t, "divider")
+                v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet })
+                    if menu == .Confirm {
+                        ftll.design.button(mut v, t, "delete", "Delete", .Side(.Submit), ftll.design.Button { tone: .Destructive })
+                    } else if menu == .Restore {
+                        ftll.design.button(mut v, t, "restore", "Restore", .Side(.Submit), ftll.design.Button { tone: .Primary })
+                    } else {
+                        ftll.design.button(mut v, t, "archive", "Archive", .Side(.Shelve(.Archived)), ftll.design.Button { tone: .Primary })
+                    }
+                }
             }
             _ => {
                 let hint = match menu { .Clone => "Repository URL", .Add | .Attach => "Existing folder path", .Group => "Group name", .Rename => "Thread title", _ => "Project name" }
@@ -163,7 +190,10 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 if menu is .EditProject(p) { side_identity(app, mut v, p) }
                 if menu == .Group { ftll.design.label(mut v, t, "remove", "Leave blank to ungroup", ftll.design.TEXT_CAPTION, t.ink3) }
                 let submit = match menu { .Attach => "Attach checkout", .Clone => "Clone", .Add => "Add project", .Create => "Create project", _ => "Save" }
-                ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
+                v.row("actions", ui.Box { justify: .End, gap: ftll.design.SPACE_X2 }) { mut v =>
+                    if sheet { ftll.design.button(mut v, t, "cancel", "Cancel", .Side(.Cancel), ftll.design.Button { tone: .Quiet }) }
+                    ftll.design.button(mut v, t, "save", submit, .Side(.Submit), ftll.design.Button { tone: .Primary })
+                }
                 if menu == .Add {
                     side_option(mut v, t, "Create a new project", .Show(.Create))
                     side_option(mut v, t, "Browse GitHub", .Show(.GitHub))
@@ -197,7 +227,7 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
         }
         return
     }
-    if menu == .Import {
+    if menu == .Import || side_sheet(menu) {
         let t = app.theme
         let scrim = v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(t.scrim) })
         let panel = v.style(ui.Style { blocks_input: true, ..ftll.design.surface(t, .Float) })
@@ -207,13 +237,13 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
             v.on_click(.Side(.Cancel))
             v.col("center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 v.scroll("sheet", ui.Box { w: .Fixed(std.num.min(528.0, v.width())), max_h: v.height() - ftll.design.SPACE_X6, style: panel, pad: ui.Insets.all(ftll.design.SPACE_X6), gap: ftll.design.SPACE_X3 }) { mut v =>
-                    side_import_view(app, mut v)
+                    if menu == .Import { side_import_view(app, mut v) } else { side_menu(app, mut v) }
                 }
             }
         }
         return
     }
-    let width = if menu is .Publish { std.num.min(480.0, v.width()) } else if menu == .Thread { 256.0 } else { ftll.design.SIZE_MENU }
+    let width = if menu == .Thread { 256.0 } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
         .Thread => 14.0
