@@ -1,0 +1,40 @@
+namespace ftll.client
+
+@derive(Copy, Eq, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Role { Client, Commander }
+
+@derive(std.Json)
+pub struct Choice {
+    pub role: Role
+    @std.Json(omit_empty) pub service: Option<str> = .None
+}
+
+pub fn root() -> Option<str> needs { std.sys.Env } {
+    if std.sys.Env.var("FTLL_DATA_DIR") is .Some(dir) && !dir.is_empty() { return .Some(dir.clone()) }
+    let home = std.sys.Env.var("HOME") ?? (std.sys.Env.var("USERPROFILE") ?? "")
+    if home.is_empty() { return .None }
+    .Some("$home/.ftll")
+}
+
+pub fn choice(dir: str) -> Option<Choice> needs { std.sys.Fs } fails { ftll.link.LinkError } {
+    let path = "$dir/client/role.json"
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            let paired = ftll.link.Joined.load("$dir/client") catch { _ => fail .Protocol("Cannot read saved pairing") }
+            if paired is .Some(peer) && peer.role == .Client { return .Some(Choice { role: .Client }) }
+            if (try std.sys.Fs.stat("$dir/commander")) is .Ok(info) && info.kind == .Dir { return .Some(Choice { role: .Commander }) }
+            return .None
+        }
+        _ => fail .Protocol("Cannot read this Mac’s role")
+    }
+    if text.len() > 4096 { fail .Protocol("Role file exceeds 4096 bytes") }
+    .Some(std.json.decode<Choice>(text) catch { _ => fail .Protocol("Invalid role file") })
+}
+
+pub fn choose(dir: str, value: Choice) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/client")?
+    let path = "$dir/client/role.json"
+    std.sys.write_text("$path.tmp", std.json.encode(value))?
+    std.sys.Fs.rename("$path.tmp", path)?
+}

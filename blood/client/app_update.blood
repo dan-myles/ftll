@@ -1,0 +1,49 @@
+namespace ftll.client
+
+@derive(Eq)
+pub enum Skew { App(str), Construct(str) }
+
+pub fn skew(refusal: ftll.protocol.Refusal) -> Option<Skew> {
+    if refusal.code != .Version { return .None }
+    let .Ok(current) = try semver.Version.parse(ftll.link.VERSION) else { return .None }
+    if refusal.mismatch is .Some(info) {
+        if info.dialer != ftll.protocol.PROTOCOL_VERSION { return .None }
+        let .Ok(peer) = try semver.Version.parse(info.release) else { return .None }
+        if info.acceptor < info.dialer { return .Some(.Construct(peer.to_str())) }
+        if info.acceptor > info.dialer && peer > current { return .Some(.App(peer.to_str())) }
+        return .None
+    }
+    let .Some(label) = refusal.software else { return .None }
+    let .Ok(peer) = try ftll.release.version_of(label) else { return .None }
+    if peer < current { return .Some(.Construct(peer.to_str())) }
+    if peer > current { return .Some(.App(peer.to_str())) }
+    .None
+}
+
+test "only a newer version refusal offers an update" {
+    let r = ftll.protocol.Refusal { code: .Version, reason: "version mismatch" }
+    for v in ["bad", "0.0.0", ftll.link.VERSION] {
+        r.software = .Some("ftll $v (build 0123456789ab)")
+        assert !(skew(r) is .Some(.App(_)))
+    }
+    let n = ftll.protocol.PROTOCOL_VERSION
+    let info = ftll.protocol.VersionMismatch { dialer: n, acceptor: n + 1, release: "99.0.0" }
+    r.mismatch = .Some(info.clone())
+    assert skew(r) == .Some(.App("99.0.0"))
+    info.release = "0.0.1"
+    info.acceptor = n - 1
+    r.mismatch = .Some(info.clone())
+    assert skew(r) == .Some(.Construct("0.0.1"))
+    r.software = .Some("ftll 99.0.0")
+    info.acceptor = n + 1
+    r.mismatch = .Some(info.clone())
+    assert skew(r).is_none()
+    info.dialer = n - 1
+    info.release = "99.0.0"
+    r.mismatch = .Some(move info)
+    assert skew(r).is_none()
+    r.mismatch = .None
+    assert skew(r) == .Some(.App("99.0.0"))
+    r.code = .Auth
+    assert skew(r).is_none()
+}

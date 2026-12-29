@@ -1,0 +1,37 @@
+namespace ftll.client
+
+pub fn local_port() -> u16 needs { std.sys.Env } {
+    let port = std.num.parse_u64(std.sys.Env.var("FTLL_PORT") ?? "") ?? 7420
+    if port <= 65535 { port.to_u16() } else { 7420 }
+}
+
+pub fn binary() -> str needs { std.sys.Fs, std.sys.Process } {
+    if (try std.sys.Process.self_path()) is .Ok(exe) && (try std.path.parent(exe)) is .Ok(dir) {
+        if (try std.sys.Fs.stat("$dir/ftll")) is .Ok(info) && info.kind == .File { return "$dir/ftll" }
+    }
+    "ftll"
+}
+
+pub fn start_local(dir: str, port: u16) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { ftll.link.LinkError, std.sys.IoError } {
+    let .Some(config) = choice(dir)? else { return false }
+    if config.role != .Commander || config.service.is_some() || ftll.release.owner(dir)?.is_some() { return false }
+    let lock = "$dir/commander/${ftll.release.HANDOVER}"
+    if std.sys.Fs.exists(lock)? {
+        let fd = std.sys.Fs.open(lock, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)).is_err() { return false }
+    }
+    let cmd = std.sys.command(binary())
+    cmd.args = ["up", "--port", "$port"]
+    let process = std.sys.spawn_io(cmd, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true
+    })?
+    match move std.sys.IoChild.detach(move process) {
+        .Ok(_) => true
+        .Err(problem) => {
+            let std.sys.IoDetachError { child, error } = move problem
+            std.sys.IoChild.abort(move child)
+            fail error
+        }
+    }
+}
