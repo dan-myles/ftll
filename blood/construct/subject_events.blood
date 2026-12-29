@@ -30,10 +30,10 @@ priv fn schedule_events(db: ftll.store.Db, subjects: Subjects, jobs: std.sync.Ch
     needs { ftll.store.Sqlite } fails { ftll.store.Error } {
     for subject in subjects.all() {
         if subject.events.is_empty() { continue }
-        let sql = "WITH logs(source,stop) AS (SELECT '',coalesce(max(seq),0) FROM events UNION ALL SELECT log,relayed FROM mirrors)
+        let sql = "WITH logs(source,stop) AS (SELECT '',coalesce(max(seq),0) FROM events UNION ALL SELECT log,relayed FROM mirrors WHERE ?2)
             SELECT logs.source,coalesce(c.sent,0),stop FROM logs LEFT JOIN subject_cursors c ON c.source=logs.source AND c.subject=?1
             WHERE stop>coalesce(c.sent,0) ORDER BY coalesce(c.sent,0),logs.source"
-        for row in db.query(sql,[.Text(subject.name.clone())])? {
+        for row in db.query(sql,[.Text(subject.name.clone()),.Integer(if subject.registry_events_only { 0 } else { 1 })])? {
             let source = row[0].text()?
             let key = ("events:${subject.name}",source.clone())
             if running.contains(key) { continue }

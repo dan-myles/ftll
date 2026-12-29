@@ -95,6 +95,7 @@ pub fn subject() -> ftll.construct.Subject {
         steps
         commands: ["captain.create", "captain.promote", "captain.configure", "captain.repositories", "captain.archive", "captain.restore", "captain.demote", "captain.delete", "captain.crew_add", "captain.crew_release", "captain.wake", "captain.reset", "captain.drive_list", "captain.drive_read", "captain.drive_history", "captain.drive_write"]
         events: ["captain.drive_written", "captain.deleted", "captain.demoted"]
+        registry_events_only: true
         jobs: ["captain"]
     }
 }

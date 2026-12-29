@@ -6,6 +6,7 @@ pub struct Subject {
     pub commands: Vec<str>
     pub uplinks: Vec<str> = []
     pub events: Vec<str>
+    pub registry_events_only: bool = false
     // A subject may discard a whole batch only when no configured consumer
     // could act on it. The check runs on the registry worker before opening a mirror.
     pub events_when: str = ""

@@ -36,6 +36,7 @@ pub fn subject() -> ftll.construct.Subject {
         ]
         commands: ["autopilot.status", "autopilot.candidate", "autopilot.on", "autopilot.off", "autopilot.pause", "autopilot.configure", "autopilot.pause_all"]
         events: ["thread.pr_linked","thread.pr_updated"]
+        events_when: "SELECT EXISTS(SELECT 1 FROM autopilot WHERE active=1 AND due IS NOT NULL)"
         jobs: ["autopilot"]
     }
 }
