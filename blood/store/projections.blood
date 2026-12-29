@@ -44,7 +44,7 @@ priv fn project_event(db: Db, row: LogRow) needs { Sqlite } fails { Error } {
                 change(db, row, "UPDATE $table SET archived=coalesce(?1->>'$.place.shelf.shelf','active')='archived' WHERE thread=?1->>'$.thread'")?
             }
         }
-        "threads.reordered" => change(db, row, "UPDATE threads SET json=json_set(json,'$.sidebar.rank',j.key,'$.sidebar.placement_revision',coalesce(json->>'$.sidebar.placement_revision',0)+1) FROM json_each(?1,'$.threads') j WHERE threads.id=j.value")?
+        "threads.reordered" => change(db, row, "UPDATE threads SET json=json_set(threads.json,'$.sidebar.rank',j.key,'$.sidebar.placement_revision',coalesce(threads.json->>'$.sidebar.placement_revision',0)+1) FROM json_each(?1,'$.threads') j WHERE threads.id=j.value")?
         "thread.deleted" => {
             change(db, row, "DELETE FROM search WHERE rowid IN (SELECT id FROM search_docs WHERE thread=?1->>'$.thread')")?
             change(db, row, "DELETE FROM item_text WHERE item IN (SELECT id FROM items WHERE thread=?1->>'$.thread')")?

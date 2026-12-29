@@ -40,6 +40,7 @@ test "log projection and snapshot fold streamed text and preserve queue order" {
         let _ = db.append(project_row(1, false))?
         let events = [
             r#"{"event":"thread.created","thread":{"id":"t","project":"p1","updated_at":1,"title":"Example"}}"#,
+            r#"{"event":"threads.reordered","threads":["t"]}"#,
             r#"{"event":"run.started","run":{"id":"r","thread":"t","status":"running"}}"#,
             r#"{"event":"item.upserted","item":{"id":"i","thread":"t","ordinal":1,"status":"running","body":{"type":"assistant_message","text":"hi"}}}"#,
             r#"{"event":"item.text_appended","item":"i","thread":"t","text":"!"}"#,
@@ -53,6 +54,7 @@ test "log projection and snapshot fold streamed text and preserve queue order" {
         }
         let .Some(snapshot) = db.thread_snapshot("t")? else { fail Error.Invalid }
         assert db.integer("SELECT ?1->>'$.items[0].body.text'='hi!' AND ?1->>'$.queue[0].id'='z' AND ?1->>'$.thread.status'='idle'", [.Text(move snapshot)])? == 1
+        assert db.integer("SELECT json->>'$.sidebar.rank'=0 AND json->>'$.sidebar.placement_revision'=1 FROM threads WHERE id='t'",[])? == 1
         assert db.shell_snapshot()?.contains("mint")
         assert db.search("Exam", 3)?.len() == 1
     }
