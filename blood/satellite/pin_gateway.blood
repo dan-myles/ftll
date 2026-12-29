@@ -51,7 +51,12 @@ priv fn chat_current(shared: view std.sync.Shared<std.sync.Mutex<Equipment>>, ch
 }
 
 priv fn chat_error(client: ftll.link.Stream, status: u16) needs { ftll.link.OpenSsl, std.os.Libc, std.sys.Clock } {
-    let data = "HTTP/1.1 $status Refused\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+    // Never echo upstream content. It may contain the provider credential.
+    let message = if status == 401 || status == 403 {
+        "This thread's login is unavailable. Restore it in Accounts, then retry."
+    } else { "The login proxy could not complete this request." }
+    let body = "{\"error\":{\"message\":${std.json.encode(message)}}}"
+    let data = "HTTP/1.1 $status Refused\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: ${body.len()}\r\n\r\n$body"
     client.write(std.bytes.of_str(data),std.sys.Clock.now()+1000000000) ?? ()
 }
 
@@ -100,9 +105,8 @@ priv fn chat_response(client: ftll.link.Stream, upstream: ftll.link.Stream, shar
             }
         }
         started = true
-        // The upstream may already have charged for this POST. A retryable
-        // status would ask OpenCode to issue the prompt again.
-        chat_error(client,if head.status == 401 || head.status == 403 { head.status } else { 400 })
+        // Match the Rust relay. OpenCode owns retries and rate-limit backoff.
+        chat_error(client,if head.status >= 400 && head.status < 500 { head.status } else { 502 })
         return
     }
     let mime = if chat.streaming { "text/event-stream" } else { "application/json" }
@@ -237,9 +241,9 @@ priv fn chat_connection(move job: Ingress)
     let .Ok(client) = try ftll.link.Stream.take(move socket) else { return }
     defer client.close()
     let .Ok(request) = try receive_chat(client,shared) else { chat_error(client,401); return }
-    // Never repeat a POST after a timeout or write another response after a partial stream.
+    // Only a failure before response headers can become a gateway error.
     let started = false
-    if (try forward_chat(client,shared,request,mut started)).is_err() && !started { chat_error(client,400) }
+    if (try forward_chat(client,shared,request,mut started)).is_err() && !started { chat_error(client,502) }
 }
 
 priv const MAX_CHATS: u64 = 256
