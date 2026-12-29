@@ -89,6 +89,7 @@ priv fn retire(db: ftll.store.Db, dir: str, now: i64) needs { ftll.store.Sqlite,
             continue
         }
         if state is .Some(.Queued { .. }) { continue }
+        if retry_delivery(db, request, now)? { continue }
         if state is .Some(.Delivered(.Ok { reply })) {
             let response = std.json.decode<ftll.protocol.CoreReply>(reply.encode()) catch { _ => fail .Invalid }
             let .Thread { thread } = response else { fail .Invalid }

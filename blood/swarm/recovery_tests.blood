@@ -45,5 +45,41 @@ test "a restart cannot overfill a batch, duplicate settlement or lose a late cre
         assert db.integer("SELECT count(*) FROM events WHERE json_extract(json,'$.event')='swarm.settled'", [])? == 1
         assert snapshot(db, 9)?[0].rollup().canceled == 3
         assert report(db, "b")?.contains("3 canceled")
+
+        // A worker in an attached repository does not inherit crew access.
+        let mirror = ftll.store.open_mirror(ftll.construct.mirror_path(dir, "log_a")?, "log_a", false)?
+        defer ftll.store.close(move mirror)
+        mirror.batch(r#"INSERT INTO projects VALUES('q','/other','{"id":"q","name":"Q","path":"/other","created_at":0}')"#)?
+        db.batch(r#"INSERT INTO captains(id,project,name,runs_on,spec,created,updated,repositories)
+            VALUES('lead','p','lead','{"on":"any"}','{}',1,1,'["q"]')"#)?
+        let work = ftll.construct.Work.Command { request: "cross", device: .None, json: r#"{"command":"swarm.launch","batch":"x","project":"p","owner":{"swarm":"named","captain":"lead"},"title":"checks","brief":"check {key}","items":[{"key":"test","project":"q"}],"max_parallel":1}"# }
+        let _ = run(db, dir, work, 10)?
+        tick(db, dir, 11)?
+        let .Some(first) = ftll.construct.outbox_next(db, "m", 12)? else { fail ftll.store.Error.Invalid }
+        assert first.request == "swarm/x/0/1/create"
+        let error = std.json.Value.parse(r#"{"code":"unreachable","message":"lost reply"}"#)?
+        assert ftll.construct.delivered(db, first.request, .Err { error }, 13)?
+        tick(db, dir, 14)?
+        assert ftll.construct.outbox_waiting(db, "m")? == 0
+        tick(db, dir, 1013)?
+        let .Some(retry) = ftll.construct.outbox_next(db, "m", 1014)? else { fail ftll.store.Error.Invalid }
+        assert retry.request == first.request && retry.command == first.command
+        let worker = r#"{"id":"w","project":"q","title":"test","backend":"opencode","status":"idle","created_at":12,"updated_at":12,"workspace":{"path":"/other/worktree","worktree":true}}"#
+        let response = std.json.Value.parse("{\"reply\":\"thread\",\"thread\":$worker}")?
+        assert ftll.construct.delivered(db, retry.request, .Ok { reply: response }, 1015)?
+        tick(db, dir, 1016)?
+        assert ftll.captain.crew_of(db, "w")?.is_none()
+        tick(db, dir, 1017)?
+        let sent = std.json.Value.parse(r#"{"reply":"message_sent","run":"r","item":"msg"}"#)?
+        assert ftll.construct.delivered(db, "swarm/x/0/1/brief", .Ok { reply: sent }, 1018)?
+        let _ = mirror.execute("INSERT INTO threads VALUES('w','q',12,?1)", [.Text(worker)])?
+        mirror.batch(r#"INSERT INTO runs VALUES('r','w','completed','{}');
+            INSERT INTO items VALUES('a','w','r',1,'completed','{"body":{"type":"assistant_message","text":"private answer"}}')"#)?
+        tick(db, dir, 1019)?
+        tick(db, dir, 1020)?
+        assert report(db, "x")?.contains("private answer")
+        assert !can_read(db, "x", "p", .None)?
+        assert can_read(db, "x", "p", .Some("lead"))?
+        assert db.integer("SELECT count(*) FROM captain_inbox WHERE origin='batch:x'", [])? == 1
     }
 }

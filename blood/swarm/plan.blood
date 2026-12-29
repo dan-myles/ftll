@@ -58,6 +58,21 @@ priv fn complete(db: ftll.store.Db, item: Attempt, spec: ftll.protocol.swarm.Lau
     let _ = db.execute("INSERT INTO swarm_items(batch,idx,key,model,brief,state,project) VALUES(?1,?2,substr(?3,1,?7),?4,?5,'queued',?6)", [.Text(item.batch.clone()), .Integer(item.idx + offset), .Text(key), ftll.captain.nullable(item.model), .Text(brief), .Text(item.project.clone()), .Integer(ftll.protocol.swarm.MAX_KEY.to_i64())])?
 }
 
+// A transport or backend refusal can arrive after a create was accepted.
+// Preserve the satellite request id and command until its outcome is known.
+priv fn retry_delivery(db: ftll.store.Db, request: str, now: i64) -> bool needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    let rows = db.query("SELECT sent,finished_at,expires_at FROM outbox WHERE request=?1 AND state='delivered'
+        AND json_extract(outcome,'$.error.code') IN ('backend','internal','unreachable')", [.Text(request.clone())])?
+    if rows.is_empty() { return false }
+    let row = rows[0]
+    if now >= row[2].integer()? { return false }
+    let wait = std.num.min(60, std.num.max(1, row[0].integer()?)) * 1000
+    if now - row[1].integer()? >= wait {
+        let _ = db.execute("UPDATE outbox SET state='queued',finished_at=NULL,outcome=NULL WHERE request=?1 AND state='delivered'", [.Text(request.clone())])?
+    }
+    true
+}
+
 priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.swarm.Launch, worktree: bool, now: i64) needs { ftll.store.Sqlite, std.sys.Random } fails { ftll.store.Error, ftll.construct.Rejected } {
     let request = item.key_for("create")
     let title = item.key.clone()
@@ -73,7 +88,7 @@ priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.s
     args.push(.Integer(now))
     let _ = db.execute("INSERT OR IGNORE INTO swarm_sent(request,batch,idx,attempt,machine,at) VALUES(?4,?1,?2,?3,?5,?6)", args)?
     let result = ftll.captain.create_at(db, dir, request, item.machine, cmd, now)?
-    if result is .Pending { return }
+    if result is .Pending || (result is .Failed && retry_delivery(db, request, now)?) { return }
     let _ = db.execute("DELETE FROM swarm_sent WHERE request=?1", [.Text(request.clone())])?
     let .Reply(.Thread { thread }) = result else { give_up(db, item, "Thread creation failed", false, now)?; return }
     let valid = thread.project.value == item.project
@@ -91,11 +106,11 @@ priv fn create(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol.s
         return
     }
     let _ = db.execute("UPDATE swarm_items SET thread=?4 WHERE batch=?1 AND idx=?2 AND attempt=?3 AND thread IS NULL", [.Text(item.batch.clone()), .Integer(item.idx), .Integer(item.number), .Text(thread.id.value.clone())])?
-    if spec.owner is .Named { captain } {
+    if item.project == spec.project.value && spec.owner is .Named { captain } {
         let _ = db.execute("INSERT OR IGNORE INTO captain_crew(thread,captain,member,at) VALUES(?1,?2,1,?3)", [.Text(thread.id.value.clone()), .Text(captain.value.clone()), .Integer(now)])?
     }
     if db.integer("SELECT count(*) FROM sqlite_master WHERE name='issues'", [])? != 0 {
-        if db.execute("UPDATE issues SET worker=?2,route=CASE WHEN route='queued' THEN 'active' ELSE route END,updated=?3 WHERE batch=?1 AND route IN ('queued','active','pending','waiting')", [.Text(item.batch.clone()), .Text(thread.id.value.clone()), .Integer(now)])? != 0 {
+        if db.execute("UPDATE issues SET worker=?2,route='active',updated=?3 WHERE batch=?1 AND route='queued' AND worker IS NULL", [.Text(item.batch.clone()), .Text(thread.id.value.clone()), .Integer(now)])? != 0 {
             let _ = db.execute("UPDATE chief_reservations SET thread=?2 WHERE request=?1", [.Text("cleanup/${item.batch}"), .Text(thread.id.value.clone())])?
         }
     }
@@ -128,7 +143,12 @@ priv fn progress(db: ftll.store.Db, dir: str, item: Attempt, spec: ftll.protocol
             .Reply(.MessageSent { .. } | .MessageQueued { .. }) => {
                 let _ = db.execute("UPDATE swarm_items SET briefed=1,state='running' WHERE batch=?1 AND idx=?2 AND attempt=?3 AND state='starting'", item.params())?
             }
-            _ => give_up(db, item, "Brief refused", false, now)?
+            _ => {
+                let key = item.key_for("brief")
+                if retry_delivery(db, key, now)? { return }
+                let missing = db.optional("SELECT json_extract(outcome,'$.error.code') FROM outbox WHERE request=?1", [.Text(key)])? == .Some("not_found")
+                give_up(db, item, "Brief refused", retry && missing, now)?
+            }
         }
         return
     }
