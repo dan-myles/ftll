@@ -1,0 +1,56 @@
+namespace ftll.satellite
+
+test "a bad download leaves both builds untouched and watchdog launch failure restores the old build" {
+    provide { std.sys.Host, InstallMode, ftll.link.OpenSsl, ftll.store.Sqlite, ftll.release.Verify } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.path()
+        let exe = "$dir/ftll"
+        let source = "$dir/incoming"
+        std.sys.write_text(exe,"old")?
+        std.sys.write_text("$exe.prev","older")?
+        std.sys.write_text(source,"new")?
+        let .Some(id) = ftll.protocol.BlobId.parse(ftll.link.file_digest(source)?) else { fail UpdateFailure.InvalidBuild }
+        std.sys.write_text(source,"damaged")?
+        let bad: Option<()> = try install_at(exe,source,id)
+        assert bad.is_none()
+        assert std.sys.Fs.read_text(exe)? == "old"
+        assert std.sys.Fs.read_text("$exe.prev")? == "older"
+        std.sys.write_text(source,"new")?
+        let db = ftll.store.open(":memory:",[satellite_subject(),transfer_subject()])?
+        defer ftll.store.close(move db)
+        let gate = UpdateGate { dir: dir.clone(), exe: exe.clone() }
+        gate.begin()?
+        gate.enter()?
+        assert !gate.try_idle(db,0,100)?
+        gate.leave()
+        assert !gate.try_idle(db,1,100)?
+        assert gate.try_idle(db,0,100)?
+        assert (try gate.enter()).is_err()
+        std.sys.Fs.make_dir_all("$dir/update.log")?
+        let result: Option<()> = try gate.install(.Binary(source.clone(),id.clone()),[],false)
+        assert result.is_none()
+        assert std.sys.Fs.read_text(exe)? == "old"
+        assert !std.sys.Fs.exists("$exe.prev")?
+        let undone: Option<()> = try restore_build(dir,exe)
+        assert undone.is_none()
+        assert std.sys.Fs.exists("$dir/update-broken")?
+        let blocked: Option<()> = try gate.begin()
+        assert blocked.is_none()
+    }
+}
+
+test "a stale ready marker cannot certify a build that exits without registering" {
+    provide { std.sys.Host, InstallMode, ftll.link.OpenSsl } {
+        let temp = std.r#test.TempDir.new()?
+        defer { std.r#test.TempDir.close(move temp) ?? () }
+        let dir = temp.path()
+        let watch = UpdateWatch { exe: "$dir/ftll", ready: "$dir/update-ready", lock_path: "$dir/ftlld.lock", pid: std.sys.Process.pid(), args: [] }
+        executable_copy("/usr/bin/true",watch.exe)?
+        executable_copy("/usr/bin/false","${watch.exe}.prev")?
+        std.sys.write_text(watch.ready,"${watch.pid}")?
+        watch.run()?
+        assert ftll.link.file_digest(watch.exe)? == ftll.link.file_digest("/usr/bin/false")?
+        assert !std.sys.Fs.exists(watch.ready)?
+    }
+}

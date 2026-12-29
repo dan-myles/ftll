@@ -7,5 +7,13 @@
 | credentials.rs, credentials/, loadout/, executor.rs | Missing account distribution, sign-in, loadout and executor. |
 | trust.rs | trust.blood resolves pinned, paired QUIC and numeric loopback targets and constructs the authenticated hello. Missing host connection. ftll.link needs a MachineKey constructor for a 32-byte keychain seed. |
 | settings.rs, manage.rs, manage/ | Missing trust, configuration and management. |
-| update.rs | Missing update drain, installation and rollback. |
+| update.rs | update.blood handles binary fetch, digest verification, signed release staging, update admission, startup markers, backup and launch. update_watch.blood runs the PID-checked watchdog and rollback. Missing CLI argument dispatch, host integration, handoff and release staging cleanup. |
 | fleet, build, devices, baku, artifacts, visuals | Missing satellite routing and worker supervision. |
+
+Use one UpdateGate on the state owner. Call enter before admitting work and
+leave when it becomes visible in runs or builds. Call begin before preparing
+a release or fetching a binary, cancel on preparation failure, and try_idle
+before install. No network or process calls belong in the store transaction.
+A successful install keeps admission closed until process exit. Call
+update_registered after construct registration. The CLI supplies UpdateWatch
+with the original arguments after the double dash.

@@ -1,0 +1,81 @@
+namespace ftll.satellite
+
+pub struct UpdateWatch {
+    pub exe: str
+    pub ready: str
+    pub lock_path: str
+    pub pid: u32
+    pub args: Vec<str>
+}
+
+priv fn old_build_holds(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path,.ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd,.ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => return true
+        _ => ?
+    }
+    false
+}
+
+priv fn launch_build(watch: UpdateWatch) -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(watch.exe)
+    cmd.args = watch.args.clone()
+    let env: Vec<str> = []
+    for (key,value) in std.sys.Env.vars() {
+        if key != "FTLL_LISTEN_ON_STDIN" { env.push("$key=$value") }
+    }
+    cmd.env = .Some(move env)
+    std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: true
+    })?
+}
+
+priv fn disown(move child: std.sys.IoChild) -> bool needs { std.sys.Process } {
+    match move std.sys.IoChild.detach(move child) {
+        .Ok(_) => true
+        .Err(problem) => {
+            let std.sys.IoDetachError { child: owned, .. } = move problem
+            std.sys.IoChild.abort(move owned)
+            false
+        }
+    }
+}
+
+priv fn came_back(move child: std.sys.IoChild, ready: str, limit: u64) -> bool
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let started = std.sys.Clock.now()
+    let pid = child.pid()
+    while (std.sys.Clock.now()-started)/1000000000 < limit {
+        if (std.sys.Fs.read_text(ready) ?? "").trim() == "$pid" { return disown(move child) }
+        if !((try child.wait_within(100000000)) is .Ok(.None)) { break }
+    }
+    std.sys.IoChild.abort(move child)
+    false
+}
+
+pub fn UpdateWatch.run(watch: UpdateWatch) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock }
+    fails { std.sys.IoError, UpdateFailure } {
+    if watch.pid < 2 { fail .Watchdog }
+    let dir = std.path.parent(watch.ready) catch { _ => fail .Watchdog }
+    let limit = std.num.parse_u64(std.sys.Env.var("FTLL_UPDATE_ROLLBACK_SECS") ?? "") ?? ftll.protocol.ROLLBACK_SECS
+    let started = std.sys.Clock.now()
+    let stopped = false
+    while old_build_holds(watch.lock_path)? {
+        if !stopped && std.sys.Clock.now()-started >= 30000000000 {
+            let stop = std.sys.command("/bin/kill")
+            stop.args = ["-TERM","${watch.pid}"]
+            let result: Option<std.sys.Output> = try std.sys.Process.run(stop)
+            if result.is_none() && old_build_holds(watch.lock_path)? { fail .Watchdog }
+            stopped = true
+        }
+        std.time.sleep(std.time.millis(100))
+    }
+    if std.sys.Fs.exists(watch.ready)? { std.sys.Fs.remove(watch.ready)? }
+    if (try launch_build(watch)) is .Ok(child) {
+        if came_back(move child,watch.ready,limit) { return }
+    }
+    restore_build(dir,watch.exe)?
+    std.sys.Fs.remove(watch.ready) ?? ()
+    if !disown(launch_build(watch)?) { fail .Watchdog }
+}

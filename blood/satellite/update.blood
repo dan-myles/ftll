@@ -1,0 +1,176 @@
+namespace ftll.satellite
+
+pub extern service InstallMode {
+    priv fn chmod(path: std.ffi.CStr, mode: u16) -> i32 = "chmod"
+}
+
+@derive(Copy)
+pub enum UpdateFailure { Busy, Broken, InvalidBuild, NotRegistered, Watchdog, Cancelled }
+
+@derive(Copy, Eq)
+pub enum UpdatePhase { Idle, Preparing, Restarting, HandedOff }
+
+pub struct UpdateGate {
+    pub dir: str
+    pub exe: str
+    priv phase: UpdatePhase = .Idle
+    priv active: u64 = 0
+}
+
+pub fn UpdateGate.enter(mut gate: UpdateGate) fails { UpdateFailure } {
+    if gate.phase == .Restarting || gate.phase == .HandedOff { fail .Busy }
+    gate.active += 1
+}
+
+pub fn UpdateGate.leave(mut gate: UpdateGate) {
+    assert gate.active > 0
+    gate.active -= 1
+}
+
+pub fn UpdateGate.begin(mut gate: UpdateGate) needs { std.sys.Fs } fails { UpdateFailure, std.sys.IoError } {
+    if gate.phase != .Idle { fail .Busy }
+    if std.sys.Fs.exists("${gate.dir}/update-broken")? { fail .Broken }
+    gate.phase = .Preparing
+}
+
+pub fn UpdateGate.cancel(mut gate: UpdateGate) {
+    if gate.phase == .Preparing { gate.phase = .Idle }
+}
+
+pub fn UpdateGate.try_idle(mut gate: UpdateGate, db: ftll.store.Db, builds: u64, now: i64) -> bool
+    needs { ftll.store.Sqlite } fails { ftll.store.Error } {
+    if gate.phase != .Preparing || gate.active != 0 || builds != 0 || holding_update(db,now)? != 0 { return false }
+    gate.phase = .Restarting
+    true
+}
+
+pub fn update_registered(dir: str, version: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.write_durable("$dir/update-ready","${std.sys.Process.pid()}",.Stable)?
+    let pending = "$dir/update-pending"
+    if (std.sys.Fs.read_text(pending) ?? "") == version { std.sys.Fs.remove(pending)? }
+}
+
+priv fn executable_copy(source: str, dest: str) needs { std.sys.Fs, InstallMode } fails { std.sys.IoError, UpdateFailure } {
+    let _ = std.sys.Fs.copy_file(source,dest)?
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(dest) catch { _ => fail .InvalidBuild }
+        if InstallMode.chmod(path,0o755) != 0 { fail .InvalidBuild }
+    }
+    let fd = std.sys.Fs.open(dest,.ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.sync(fd,.Stable)?
+}
+
+pub fn install_at(exe: str, source: str, expected: ftll.protocol.BlobId)
+    needs { std.sys.Fs, std.sys.Random, InstallMode, ftll.link.OpenSsl } fails { std.sys.IoError, UpdateFailure } {
+    let nonce = std.Uuid.v4() catch { _ => fail .InvalidBuild }
+    let staged = "$exe.new-${nonce.text()}"
+    let backup = "$exe.prev-${nonce.text()}"
+    errdefer { std.sys.Fs.remove(staged) ?? () }
+    executable_copy(source,staged)?
+    let digest = ftll.link.file_digest(staged) catch { _ => fail .InvalidBuild }
+    if digest != expected.as_str() { fail .InvalidBuild }
+    errdefer { std.sys.Fs.remove(backup) ?? () }
+    executable_copy(exe,backup)?
+    std.sys.Fs.rename(backup,"$exe.prev")?
+    std.sys.Fs.rename(staged,exe)?
+}
+
+pub fn watchdog_of(exe: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.exists("$exe.prev")? { return "$exe.prev" }
+    let target = ftll.release.Target.of(exe)
+    if target.bundle { return "${target.path}.prev${exe[target.path.len()..exe.len()]}" }
+    "$exe.prev"
+}
+
+pub fn restore_build(dir: str, exe: str) needs { std.sys.Fs } fails { std.sys.IoError, UpdateFailure } {
+    let target = ftll.release.Target.of(exe)
+    let binary = std.sys.Fs.exists("$exe.prev")?
+    let path = if binary { exe.clone() } else { target.path.clone() }
+    ftll.release.undo(path,!binary && target.bundle) catch {
+        _ => {
+            std.sys.Fs.write_durable("$dir/update-broken","Cannot restore the previous build. Check the installation and its .prev backup before clearing update-broken.",.Stable)?
+            fail .Broken
+        }
+    }
+}
+
+priv fn start_watchdog(dir: str, exe: str, args: Vec<str>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(watchdog_of(exe)?)
+    cmd.args = ["update-watch","--exe",exe.clone(),"--pid","${std.sys.Process.pid()}","--ready","$dir/update-ready","--lock","$dir/$LOCK","--"]
+    for arg in args { cmd.args.push(arg.clone()) }
+    let process = std.sys.spawn_io(cmd,std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: "$dir/update.log", append: true }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true
+    })?
+    match move std.sys.IoChild.detach(move process) {
+        .Ok(_) => ()
+        .Err(problem) => {
+            let std.sys.IoDetachError { child, error } = move problem
+            std.sys.IoChild.abort(move child)
+            fail error
+        }
+    }
+}
+
+pub enum PreparedUpdate {
+    Binary(str,ftll.protocol.BlobId)
+    Release(ftll.release.Staged,str)
+}
+
+pub fn UpdateGate.prepare_release(gate: UpdateGate, api: str, tag: str, automatic: bool) -> PreparedUpdate
+    needs { ftll.release.Verify, std.sys.Fs, std.sys.Process } fails { UpdateFailure } {
+    let dir = gate.dir
+    let exe = gate.exe
+    if gate.phase != .Preparing { fail .Busy }
+    if !tag.starts_with("v") || tag.contains("/") || tag.contains("\\") { fail .InvalidBuild }
+    let version = tag[1..tag.len()].clone()
+    if automatic && (std.sys.Fs.read_text("$dir/update-pending") ?? "") == version { fail .NotRegistered }
+    let installed = ftll.release.version_of("ftll ${ftll.link.VERSION}") catch { _ => fail .InvalidBuild }
+    let release = ftll.release.release(api,tag) catch { _ => fail .InvalidBuild }
+    if release.tag_name != tag { fail .InvalidBuild }
+    let target = ftll.release.Target.of(exe)
+    let staged = ftll.release.stage(release,installed,.Nightly,target.bundle,"$dir/updates/$tag") catch { _ => fail .InvalidBuild }
+    .Release(move staged,move version)
+}
+
+pub fn UpdateGate.install(mut gate: UpdateGate, move update: PreparedUpdate, args: Vec<str>, cancelled: bool)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Random, ftll.release.Verify, InstallMode, ftll.link.OpenSsl }
+    fails { UpdateFailure, std.sys.IoError } {
+    if gate.phase != .Restarting { fail .Busy }
+    let dir = gate.dir
+    let exe = gate.exe
+    errdefer { gate.phase = .Idle }
+    if cancelled { fail .Cancelled }
+    match move update {
+        .Binary(source,id) => install_at(exe,source,id)?
+        .Release(staged,version) => {
+            std.sys.Fs.write_durable("$dir/update-pending",version,.Stable)?
+            ftll.release.install(move staged,ftll.release.Target.of(exe).path) catch {
+                _ => {
+                    std.sys.Fs.remove("$dir/update-pending") ?? ()
+                    fail .InvalidBuild
+                }
+            }
+        }
+    }
+    start_watchdog(dir,exe,args) catch {
+        _ => {
+            restore_build(dir,exe)?
+            std.sys.Fs.remove("$dir/update-pending") ?? ()
+            fail .Watchdog
+        }
+    }
+    gate.phase = .HandedOff
+}
+
+pub fn fetch_update(blobs: ftll.blobs.Blobs, id: ftll.protocol.BlobId, size: u64) -> PreparedUpdate
+    needs { ftll.blobs.Transfer, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { ftll.blobs.Error, std.sys.IoError } {
+    if size > ftll.protocol.MAX_BLOB { fail ftll.blobs.Error.TooLarge }
+    let until = std.sys.Clock.now()+600000000000
+    let .Blob { ticket, size: sent } = ftll.blobs.Transfer.get(id,until)? else { fail ftll.blobs.Error.Invalid }
+    if sent != size || ticket.kind != .Blob { fail ftll.blobs.Error.WrongSize }
+    if ticket.size is .Some(n) && n != size { fail ftll.blobs.Error.WrongSize }
+    ftll.blobs.Transfer.accept(ticket)?
+    blobs.take(ticket.lane,id,size,until)?
+    .Binary(blobs.path(id),id.clone())
+}
