@@ -18,7 +18,7 @@ priv fn answer(db: ftll.store.Db, id: str, text: str, now: i64) -> str needs { f
     errdefer db.rollback()
     let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1", [.Text(id.clone())])? else { fail invalid("no such question $id") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
-    if q.secret_name.is_some() { fail refused("Use the private answer form for this question.") }
+    if q.secret_name.is_some() && text!=DISMISSED { fail refused("Use the private answer form for this question.") }
     if q.answer is .Some(given) {
         if given != text { fail invalid("question $id was already answered") }
     } else {
@@ -71,6 +71,7 @@ priv fn ask(db: ftll.store.Db, thread: ftll.protocol.Thread, request: str, run: 
     let .Some(json) = db.optional("SELECT json FROM questions WHERE id=?1 AND thread=?2", [.Text(id.clone()), .Text(thread.id.value.clone())])? else { fail refused("There is no question $id from this thread.") }
     let q = std.json.decode<ftll.protocol.ToolQuestion>(json) catch { _ => fail .Invalid }
     db.commit()?
+    if q.secret_name.is_some() && q.answer.is_some() && q.answer!=.Some(SAVED) && q.answer!=.Some(DISMISSED) { fail refused("Invalid private answer.") }
     if q.answer is .Some(given) { return ftll.protocol.ToolResult.ok("The user answered: $given") }
     ftll.protocol.ToolResult.ok("The user hasn't answered yet; the question waits for them in FTLL. To keep waiting, call this tool with `wait_for` set to \"$id\".")
 }

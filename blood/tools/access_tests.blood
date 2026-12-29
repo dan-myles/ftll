@@ -155,3 +155,43 @@ test "device scopes are reloaded and sensitive fields are removed recursively" {
         assert !result.text.contains("private") && result.text.contains("null")
     }
 }
+
+test "private questions accept only administrator input and disclose only the outcome" {
+    provide { ftll.store.Sqlite, std.sys.Host, ftll.secrets.Sodium } {
+        let tmp = std.r#test.TempDir.new()?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let subjects = ftll.construct.Subjects.new()
+        subjects.register(subject())?
+        subjects.register(private_subject())?
+        subjects.register(ftll.captain.subject())?
+        subjects.register(ftll.swarm.subject())?
+        subjects.register(ftll.loadouts.subject())?
+        subjects.register(ftll.vaults.subject())?
+        let db = ftll.construct.open(":memory:",subjects)?
+        defer ftll.store.close(move db)
+        db.batch("INSERT INTO devices(id,name,role,scopes,status,token_hash,created) VALUES('d','ci','client','read,operate','active',X'00',1)")?
+        let t = ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "t" },machine: .Some(ftll.protocol.MachineId { value: "m" }),project: ftll.protocol.ProjectId { value: "p" },title: "work",backend: "test",status: .Running,created_at: 1,updated_at: 2 }
+        let call = Call { agent: .Thread(t.clone()),request: "new",tool: "request_secret",args: arguments(r#"{"name":"TEST_KEY","reason":"test","value":"forbidden"}"#)?,now: 1 }
+        let bad: Option<ftll.protocol.ToolResult> = try request_secret(db,t,call)
+        assert bad.is_none()
+        call.args = arguments(r#"{"name":"TEST_KEY","reason":"test"}"#)?
+        assert request_secret(db,t,call)?.text.contains("secret:new")
+        let value = std.enc.hex_str(std.sys.Random.bytes(32)?)
+        defer std.text.zeroize(mut value)
+        let cmd = ftll.protocol.ToolCommand.SecretAnswer { question: ftll.protocol.QuestionId { value: "secret:new" }, value: ftll.protocol.config.SecretValue { value: value.clone() },one_password: false }
+        let work = ftll.construct.Work.Command { request: "save",device: .Some("d"),json: std.json.encode(cmd) }
+        let unauthorized: Option<str> = try private_answer(db,tmp.path(),work.clone(),2)
+        assert unauthorized.is_none()
+        let ordinary: Option<str> = try answer(db,"secret:new","ordinary answer",2)
+        assert ordinary.is_none()
+        db.batch("UPDATE devices SET scopes='read,admin'")?
+        let accepted = private_answer(db,tmp.path(),work.clone(),3)?
+        assert accepted == private_answer(db,tmp.path(),move work,4)?
+        let response = request_secret(db,t,call)?
+        assert response.text.contains(SAVED) && !response.text.contains(value) && !accepted.contains(value)
+        assert db.integer("SELECT count(*) FROM config_secrets WHERE length(sealed)=0",[])? == 1
+        for row in db.strings("SELECT json FROM events UNION ALL SELECT json FROM questions UNION ALL SELECT reference FROM secret_refs UNION ALL SELECT reply FROM config_receipts",[])? {
+            assert !row.contains(value)
+        }
+    }
+}

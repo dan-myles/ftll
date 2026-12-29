@@ -69,5 +69,10 @@ pub fn subject() -> ftll.construct.Subject {
     CREATE INDEX questions_by_run ON questions (thread, run) WHERE answered = 0;
     "
     ]
-    ftll.construct.Subject { name: "tools", steps, uplinks: ["hub.tool_call"], commands: ["tool.call", "tool.questions", "tool.answer", "tool.secret_answer"], events: [], jobs: [] }
+    ftll.construct.Subject { name: "tools", steps, uplinks: ["hub.tool_call"], commands: ["tool.call", "tool.questions", "tool.answer"], events: [], jobs: [] }
+}
+
+// Route private input directly to the vault owner, off the tool worker pool.
+pub fn private_subject() -> ftll.construct.Subject {
+    ftll.construct.Subject { name: "private_answers", steps: [], commands: ["tool.secret_answer"], events: [], jobs: [] }
 }
