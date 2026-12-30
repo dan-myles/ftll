@@ -15,7 +15,7 @@ pub linear struct GitEvents {
 }
 
 pub fn git_events(roots: [str]) -> GitEvents needs { std.sys.Fs } fails { std.sys.IoError } {
-    let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
+    let watcher = watch.Watch.open(watch.Config { ignore: ["objects", "logs", "refs/ftll/", "*.ftll-*"], coalesce_ms: 150, gitignore: false })?
     let attached: Vec<str> = []
     for root in roots {
         if watcher.attach(root).is_some() { attached.push(root.clone()) }
