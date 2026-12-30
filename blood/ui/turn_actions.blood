@@ -14,7 +14,7 @@ priv fn current_item(app: App, item: ftll.protocol.TurnItemId) -> bool {
 }
 
 priv fn can_fork_reply(app: App, item: ftll.protocol.TurnItemId) -> bool {
-    if app.side.opening.is_some() || !current_item(app, item) { return false }
+    if app.construct.home || app.side.opening.is_some() || !current_item(app, item) { return false }
     let .Some(i) = app.side.list.index.lookup(app.thread) else { return false }
     let can = app.side.list.rows[i].data.sidebar.can
     can.fork && !can.predates_forks

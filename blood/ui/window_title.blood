@@ -12,6 +12,7 @@ priv fn title_status(state: ftll.protocol.ThreadStatus) -> str {
 }
 
 pub fn window_title(app: App) -> str {
+    if app.construct.home { return "FTLL" }
     let title = "FTLL"
     if app.side.list.index.lookup(app.thread) is .Some(i) {
         let thread = app.side.list.rows[i].data
@@ -37,7 +38,7 @@ priv fn focus_region(mut app: App, back: bool, mut cmds: ui.Cmds<Msg>) {
         app.spoken = match index { 0 => "Sidebar", 1 => "Transcript", 2 => "Composer", _ => "Panel" }
         let field = match index {
             0 => root.child("navigation").child("toolbar").child("new")
-            1 => thread_body(app, thread_root(ui.key("page").child("layers"))).child("history").child("viewport")
+            1 => if app.construct.home { home_root().child("history").child("viewport") } else { thread_body(app, thread_root(ui.key("page").child("layers"))).child("history").child("viewport") }
             2 => composer_field(app)
             _ => root.child("workspace").child("panes").child("area-panel")
         }

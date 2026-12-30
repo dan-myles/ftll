@@ -127,7 +127,12 @@ priv fn thread_body(app: App, thread: ui.Id) -> ui.Id {
     if app.transcript.split { thread.child("split").child("body") } else { thread.child("body") }
 }
 
+priv fn home_root() -> ui.Id {
+    ui.key("page").child("layers").child("shell").child("area-page").child("construct").child("conversation")
+}
+
 pub fn composer_root(app: App) -> ui.Id {
+    if app.construct.home { return home_root().child("composer") }
     thread_body(app, thread_root(ui.key("page").child("layers"))).child("composer")
 }
 

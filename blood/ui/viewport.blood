@@ -10,7 +10,7 @@ priv fn advance(w: Wrap, byte: u64) -> f32 {
     w.advances[lo]
 }
 
-priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, origin: f32, y: f32, selected: bool = false) {
+priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syntax.Span, origin: f32, y: f32, selected: bool = false, opacity: f32 = 1.0) {
     if span.tone == .Space { return }
     let w = line.layout
     let x = origin + advance(w, span.start)
@@ -50,7 +50,7 @@ priv fn run(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, span: syn
     }
     let _ = v.paint_text(line.text[span.start..span.end], ui.PaintText {
         at: ui.Rect { x, y, w: std.num.max(w.font.size_pt, w.width - x), h: w.font.line_height },
-        font: face, color
+        font: face, color: if opacity < 1.0 { color.with_alpha(color.a * opacity) } else { color }
     })
 }
 
@@ -89,12 +89,13 @@ priv fn input(t: Transcript, e: ui.InputEvent, history: bool) -> ui.Reply<Msg> {
     }
 }
 
-priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u64, hi: u64, n: u64) {
+priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u64, hi: u64, n: u64, top: f32 = 126.0) {
     let w = line.layout
     let start = w.stops[w.starts[n]]
     let end = w.stops[w.starts[n + 1]]
     let origin = w.left + (if n == 0 { 0.0 } else { w.hang }) - w.advances[w.starts[n]]
     let y = w.inset + n.to_f32() * w.font.line_height
+    let opacity = ((top + y + w.font.line_height * 0.5) / 126.0).clamp(0.0, 1.0)
     let a = std.num.max(start, lo)
     let b = std.num.min(end, hi)
     if b > a {
@@ -104,7 +105,7 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
         })
     }
     if line.spans.is_empty() {
-        run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, origin, y)
+        run(mut v, theme, line, syntax.Span { start, end, tone: .Plain }, origin, y, false, opacity)
     } else {
         let a0 = span_at(line.spans, start)
         for index in a0..line.spans.len() {
@@ -113,7 +114,7 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
             if span.end > start {
                 run(mut v, theme, line, syntax.Span {
                     start: std.num.max(start, span.start), end: std.num.min(end, span.end), tone: span.tone
-                }, origin, y, b > a && span.start < b && span.end > a)
+                }, origin, y, b > a && span.start < b && span.end > a, opacity)
             }
         }
     }
@@ -137,13 +138,14 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         wake_view(app, mut v, i, line)
         return
     }
-    if app.construct.active && line.kind == .User {
+    if app.construct.active && !app.construct.home && line.kind == .User {
         v.col_ix(k, ui.Box { h: .Fixed(w.height), justify: .Center }) { mut v =>
             ftll.design.paragraph(mut v, app.theme, "ask", line.text, app.theme.ink, ftll.design.FONT_LEAD)
         }
         return
     }
-    let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
+    let theme = if app.construct.active { conversation_theme(app.theme, app.construct.home) } else { app.theme.clone() }
+    let top = if app.construct.home && app.transcript.scroll > 0 && app.transcript.height > 300.0 { y } else { 126.0 }
     let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
     let style = if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
         else if line.kind == .CodeHeader || line.fenced { ui.Style { clip_children: true } }
@@ -155,6 +157,17 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
     let count = (height / w.font.line_height).to_u64() + 2
     let stop = std.num.min(w.starts.len() - 1, first + count)
     v.col_ix(k, ui.Box { h: .Fixed(w.height), style: v.style(style) }) { mut v =>
+        if app.construct.home && line.call is .Some(call) && call.checked_count > 0 {
+            let speaker = k == 0 && turn_author(app.transcript, i)
+            let opacity = ((top + w.height * 0.5) / 126.0).clamp(0.0, 1.0)
+            v.row("checked", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { opacity }) }) { mut v =>
+                if speaker && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 25.0) }
+                if speaker { ftll.design.label(mut v, app.theme, "iris", "Iris", ftll.design.FONT_BODY_STRONG, theme.ink) }
+                ftll.design.label(mut v, app.theme, "summary", line.text, ftll.design.TEXT_UI, theme.ink2)
+                ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink2)
+            }
+            return
+        }
         if k == 0 && !app.construct.active && turn_author(app.transcript, i) {
             paint_author(app, mut v, i)
         }
@@ -243,7 +256,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             return
         }
         if line.kind == .Files { sent_files(mut v, theme, line.files, app.sent); return }
-        if line.kind == .User {
+        if line.kind == .User && !app.construct.home {
             let x = std.num.max(0.0, w.left - ftll.design.SPACE_X4)
             let _ = v.paint_rect(ui.PaintRect {
                 at: ui.Rect { x, y: w.paragraph_gap + ftll.design.SPACE_X2, w: w.width - x, h: w.height - w.paragraph_gap - ftll.design.SPACE_X4 },
@@ -300,7 +313,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 1.0, y: top+1.0, w: w.width-2.0, h: w.height-top-2.0 }, fill: theme.well })
         }
         find_marks(mut v,app,line,i,first,stop)
-        for n in first..stop { wrapped(mut v, theme, line, lo, hi, n) }
+        for n in first..stop { wrapped(mut v, theme, line, lo, hi, n, top) }
         let end = w.starts[w.starts.len()-1]
         if end + 1 < w.stops.len() {
             let _ = v.paint_text("…", ui.PaintText { at: ui.Rect { x: w.left + w.advances[end], y: w.inset, w: w.font.size_pt, h: w.font.line_height }, font: w.font, color: theme.ink2 })
@@ -310,6 +323,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 ftll.design.button(mut v, theme, "continue", if theme.language == .Spanish { "Reanudar" } else { "Resume" },
                     .Side(.Resume(app.thread.clone(), after)))
             }
+        }
+        if app.construct.home && k == 0 && (line.kind == .User || turn_author(app.transcript, i)) && line.call.is_none() {
+            home_author(app, mut v, line.kind == .User, w.paragraph_gap, top)
         }
         if line.call is .Some(info) {
             if k == 0 && info.output_at > 0 && !info.completed && !info.failed && !line.expanded && w.starts.len() > 2 {

@@ -1,6 +1,13 @@
 namespace ftll.desktop
 
-priv fn pictures(root: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) needs { PngWriter, std.sys.Fs, std.sys.Random } {
+priv fn desktop_picture(assets: str, job: ftll.ui.PictureJob) -> ftll.ui.PictureResult needs { std.sys.Fs } {
+    if job.source is .Wallpaper {
+        return ftll.ui.PictureResult { window_id: job.window_id, serial: job.serial, target: .Wallpaper, pixels: asset(assets, "backdrop/construct-home") }
+    }
+    ftll.ui.render_picture(job)
+}
+
+priv fn pictures(root: str, assets: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: std.sync.Channel<ftll.ui.PictureResult>) needs { PngWriter, std.sys.Fs, std.sys.Random } {
     loop {
         let job = jobs.recv() catch { std.sync.ChannelClosed {} => break }
         if job.target is .Recover || job.target is .FullImage || job.target is .Sent || job.target is .Preview || job.target is .Paste || job.target is .Clipboard {
@@ -9,15 +16,15 @@ priv fn pictures(root: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, ready: s
             let problem = if save_png(path, bytes) { "" } else { "Could not save this PNG." }
             let result = ftll.ui.PictureResult { window_id: job.window_id, serial: job.serial, target: .Export, problem, pixels: .None }
             if ready.send(move result).is_err() { break }
-        } else if ready.send(ftll.ui.render_picture(job)).is_err() { break }
+        } else if ready.send(desktop_picture(assets, job)).is_err() { break }
     }
 }
 
-priv fn submit_pictures(mut app: ftll.ui.App, jobs: std.sync.Channel<ftll.ui.PictureJob>, mut window: ui.Window) needs { ui.WindowHost, ui.desktop.Host } {
+priv fn submit_pictures(mut app: ftll.ui.App, assets: str, jobs: std.sync.Channel<ftll.ui.PictureJob>, mut window: ui.Window) needs { ui.WindowHost, ui.desktop.Host, std.sys.Fs } {
     let work = std.mem.replace(mut app.construct.pictures, [])
     for job in move work {
         if app.headless {
-            ftll.ui.picture_result(mut app, ftll.ui.render_picture(job), mut window)
+            ftll.ui.picture_result(mut app, desktop_picture(assets, job), mut window)
         } else {
             if job.source is .Export(path, _) && path.is_empty() {
                 let options = ui.desktop.SaveFileOptions { title: .Some("Save PNG"), default_name: .Some("Visual.png"), allowed_extensions: ["png"] }

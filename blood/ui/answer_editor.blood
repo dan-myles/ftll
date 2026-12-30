@@ -77,6 +77,7 @@ priv fn answer_editor(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool, n
 
 pub fn answer_row(app: App, inbox: bool) -> Option<u64> {
     if inbox {
+        if app.construct.home { return decision_current(app.files.inbox) }
         let .Some(page) = app.nav.page else { return .None }
         if page.path != "inbox" || (page.area != .Files && page.area != .Hub) { return .None }
         if page.area == .Hub && app.hub.ticket.is_none() { return .None }

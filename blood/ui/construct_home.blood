@@ -1,0 +1,222 @@
+namespace ftll.ui
+
+priv fn home_author(app: App, mut v: ui.View<Msg>, user: bool, gap: f32, top: f32) {
+    let t = app.theme
+    let opacity = ((top + gap - 26.0) / 126.0).clamp(0.0, 1.0)
+    v.row("speaker", ui.Box { h: .Fixed(gap), align: .Center, gap: 10.0, pad: ui.Insets { top: (gap - 38.0).max(0.0), bottom: 13.0 }, style: v.style(ui.Style { opacity }) }) { mut v =>
+        if !user && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 25.0) }
+        ftll.design.label(mut v, t, "name", if user { t.word("You") } else { "Iris" }, ftll.design.FONT_BODY_STRONG, if user { t.ink2 } else { t.ink })
+    }
+}
+
+priv fn home_decision(app: App, mut v: ui.View<Msg>, row: Ticket) {
+    let t = app.theme
+    if row.secret.is_some() || row.review.hooks.is_some() || row.review.candidate {
+        v.col("review", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            ftll.design.paragraph(mut v, t, "title", row.title, t.ink)
+            ftll.design.button(mut v, t, "review", t.word("Review decision"), .Navigate(Route { area: .Files, path: "inbox" }))
+            if app.files.inbox.rows.len() > 1 { ftll.design.button(mut v, t, "next", t.word("Later"), respond(true, row.revision, .Next)) }
+        }
+        return
+    }
+    let quick = row.ask is .Questions(q) && q.len() == 1 && !q[0].multiple && !q[0].custom && q[0].options.len() > 0 && q[0].options.len() <= 3
+        && q[0].options.all(|option| (option.description.clone() ?? "").is_empty()) && q[0].header.is_empty()
+        && row.card.is_none() && row.error.is_empty() && !row.stale && row.sending.is_none() && app.connection == "Connected"
+    if !quick { ticket_view(app, mut v, row, true); return }
+    let .Questions(questions) = row.ask else { return }
+    let q = questions[0]
+    v.col("question", ui.Box { gap: 12.0, pad: ui.Insets { top: 24.0 } }) { mut v =>
+        v.row("source", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 25.0) }
+            ftll.design.label(mut v, t, "iris", "Iris", ftll.design.FONT_BODY_STRONG, t.ink)
+            let source = request_origin(app, row)
+            let label = if source.is_empty() { t.word("Needs you") } else if t.language == .Spanish { "$source te necesita" } else { "$source needs you" }
+            let font = t.font(ftll.design.TEXT_UI_STRONG)
+            let room = app.transcript.width - (if app.files.inbox.rows.len() > 1 { 200.0 } else { 120.0 })
+            v.text_box("where", label, if v.measure_text(label, font) <= room { .Hug } else { .Fill }, .Hug, v.style(ui.Style { color: .Some(t.signal), font }))
+            if row.thread is .Some(thread) {
+                icon_button(mut v, t, "open", ftll.design.GLYPH_EXTERNAL_LINK, t.word("Open thread"), .WatchThread(thread.clone()))
+            }
+            if app.files.inbox.rows.len() > 1 { ftll.design.button(mut v, t, "next", t.word("Later"), respond(true, row.revision, .Next)) }
+        }
+        ftll.design.paragraph(mut v, t, "title", row.title, t.ink, ftll.design.FONT_LEAD)
+        if !q.question.is_empty() && q.question != row.title { ftll.design.paragraph(mut v, t, "ask", q.question, t.ink, ftll.design.FONT_LEAD) }
+        if !row.detail.is_empty() && row.detail != q.question { ftll.design.paragraph(mut v, t, "detail", row.detail, t.ink, ftll.design.FONT_LEAD) }
+        let width = 0.0
+        for option in q.options { width += v.measure_text(option.label, t.font(ftll.design.FONT_BODY_STRONG)) + 64.0 }
+        if width <= app.transcript.width {
+            v.row("options", ui.Box { gap: 20.0, align: .Center }) { mut v =>
+                for i in 0..q.options.len() {
+                    if i > 0 { v.rect("divider-$i", ui.Box { w: .Fixed(1.0), h: .Fixed(17.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
+                    home_option(mut v, t, row.revision, i, q.options[i].label, false)
+                }
+            }
+        } else { for i in 0..q.options.len() { home_option(mut v, t, row.revision, i, q.options[i].label, true) } }
+    }
+}
+
+priv fn home_option(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, i: u64, label: str, wrap: bool) {
+    v.row("option-$i", ui.Box { w: if wrap { .Fill } else { .Hug }, align: .Center, gap: 8.0, pad: ui.Insets.xy(0.0, 4.0) }) { mut v =>
+        v.text_box("choice", label, if wrap { .Fill } else { .Hug }, .Hug, v.style(ui.Style { color: .Some(t.ink), font: t.font(ftll.design.FONT_BODY_STRONG) }))
+        ftll.design.icon(mut v, "send", ftll.design.GLYPH_ARROW_UP, t.ink2)
+    }
+    v.on_click(respond(true, revision, .SendOption(i)))
+    v.describe_click_label(label)
+}
+
+priv fn home_width(width: f32) -> f32 { (width - 130.0).clamp(40.0, 660.0) }
+
+priv fn home_bottom(height: f32) -> f32 { (height - 580.0).clamp(12.0, 61.0) }
+
+priv fn home_context(app: App) -> f32 {
+    context_height(app).min(app.construct.size.h * 0.3)
+}
+
+priv fn home_tail(app: App) -> f32 {
+    if decision_current(app.files.inbox) is .Some(i) {
+        let limit: f32 = if app.files.inbox.rows[i].ask is .Questions && app.construct.size.w >= 790.0 { 230.0 } else { 340.0 }
+        return (app.construct.size.h * 0.46).min(limit)
+    }
+    if !app.files.inbox.notice.is_empty() { return 60.0 }
+    if app.run.is_some() { return ftll.design.SIZE_CONTROL_LG }
+    0.0
+}
+
+priv fn prepare_home(mut app: App, host: u64, size: ui.Size) -> bool needs { ui.WindowHost } {
+    let width = home_width(size.w)
+    let inset = 32.0 + ftll.design.SIZE_ROW + 20.0 + ftll.design.SIZE_SEND
+    if speech_available(app) { inset += ftll.design.SIZE_ROW + 10.0 }
+    if app.run.is_some() && composer_filled(app) { inset += ftll.design.SIZE_SEND + 10.0 }
+    let changed = false
+    if host != 0 {
+        sync_draft(mut app)
+        changed = draft_layout(mut app.prompt_editor, app.theme, host, (width - inset).max(40.0), (size.h * 0.3).min(DRAFT_MAX_HEIGHT))
+    }
+    let tail = ui.engine.units(home_tail(app))
+    let working = app.run.is_some() && decision_current(app.files.inbox).is_none()
+    if app.transcript.decision_height != tail || app.transcript.working != working { changed = true }
+    app.transcript.decision_height = tail
+    app.transcript.working = working
+    app.transcript.writing = !app.open_items.is_empty()
+    app.transcript.split = false
+    let height = size.h - home_bottom(size.h) - home_context(app) - app.prompt_editor.height - 50.0
+    layout(mut app.transcript, conversation_theme(app.theme, true), host, width, height.max(40.0), .Home) || changed
+}
+
+priv fn home_rail(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let labels = [t.word("Construct"), "Dev", t.word("Machines"), t.word("Settings")]
+    let glyphs = [ftll.design.GLYPH_RAIL_INBOX, ftll.design.GLYPH_RAIL_CODE, ftll.design.GLYPH_RAIL_MACHINES, ftll.design.GLYPH_RAIL_SETTINGS]
+    let count = files_inbox_count(app)
+    let panel = ui.Style { bg: .Some(if t.dark { ui.Color.from_rgb(0x191e24, 1.0) } else { t.raised }), radius: 8.0,
+        border: .Some(if t.dark { ui.Color.from_rgb(0x454b53, 1.0) } else { t.line_strong }), border_w: 1.0 }
+    v.col("float", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 22.0 } }) { mut v =>
+        v.col("rail", ui.Box { w: .Fixed(60.0), gap: 6.0, align: .Center, pad: ui.Insets.all(8.0), style: v.style(panel) }) { mut v =>
+            for i in 0..4 {
+                if i == 3 { v.rect("line", ui.Box { w: .Fixed(30.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
+                let active = i == 0
+                let style = if active { ui.Style { bg: .Some(ui.Color.from_rgb(0x443228, 1.0)), border: .Some(ui.Color.from_rgb(0x875b42, 1.0)), border_w: 1.0, radius: 5.0 } }
+                    else { ui.Style { radius: 5.0, ..t.interactive(ui.Color.clear(), .Rest) } }
+                v.col("mode-$i", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: v.style(style) }) { mut v =>
+                    if active && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 30.0) }
+                    else { ftll.design.icon(mut v, "icon", glyphs[i], t.ink2, 22.0) }
+                }
+                v.on_click(match i {
+                    0 => .Latest
+                    1 => .Side(.Code)
+                    2 => .Navigate(Route { area: .Machines })
+                    _ => .Preferences(.Open)
+                })
+                v.describe_click_label(labels[i])
+                v.describe_label(labels[i])
+                v.on_input { move event =>
+                    match event.kind {
+                        .Move if app.construct.hovered != .Some(i) => .Send(.Construct(.Hover(.Some(i))))
+                        .Leave if app.construct.hovered == .Some(i) => .Send(.Construct(.Hover(.None)))
+                        _ => .Pass
+                    }
+                }
+            }
+        }
+    }
+    let y = (app.construct.size.h - 217.0) / 2.0
+    if count > 0 {
+        let badge = if count > 99 { "99+" } else { "$count" }
+        let w = (v.measure_text(badge, t.font(ftll.design.TEXT_CAPTION)) + 10.0).max(18.0)
+        v.row("badge", ui.Box { w: .Hug, pad: ui.Insets { left: 69.0 - w / 2.0, top: y + 3.0 } }) { mut v =>
+            v.col("signal", ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center, justify: .Center,
+                style: v.style(ui.Style { bg: .Some(t.signal), radius: 9.0, border_w: 2.0, border: .Some(t.base) }) }) { mut v =>
+                ftll.design.label(mut v, t, "count", badge, ftll.design.TEXT_CAPTION, t.base)
+            }
+        }
+    }
+    if app.construct.hovered is .Some(i) {
+        v.row("hint", ui.Box { w: .Hug, pad: ui.Insets { left: 92.0, top: y + 14.0 + i.to_f32() * 50.0 + (if i == 3 { 7.0 } else { 0.0 }) } }) { mut v =>
+            v.row("label", ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 6.0), style: v.style(panel) }) { mut v =>
+                ftll.design.label(mut v, t, "name", labels[i], ftll.design.TEXT_UI_STRONG, t.ink)
+            }
+        }
+    }
+}
+
+priv fn home_composer(app: App, mut v: ui.View<Msg>) {
+    let t = app.theme
+    let context = home_context(app)
+    if context > 0.0 {
+        v.scroll("context", ui.Box { h: .Fixed(context), gap: ftll.design.SPACE_X3 }) { mut v =>
+            queue_view(app, mut v)
+            composer_context(app, mut v)
+        }
+    }
+    let style = ui.Style { bg: .Some(if t.dark { ui.Color.from_rgb(0x191e24, 1.0) } else { t.raised }), radius: 10.0,
+        border: .Some(if t.dark { ui.Color.from_rgb(0x48525c, 1.0) } else { t.line_strong }), border_w: 1.0 }
+    v.row("composer", ui.Box { h: .Fixed(26.0 + app.prompt_editor.height), pad: ui.Insets.xy(16.0, 0.0), align: .Center, gap: 10.0, style: v.style(style) }) { mut v =>
+        icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, t.word("Attach files"), .Attach)
+        draft_view(app, mut v, if t.language == .Spanish { "Mensaje a Iris" } else { "Message Iris" })
+        if speech_available(app) {
+            let field = v.scope_id().child("editor").child("draft")
+            icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
+        }
+        delivery_controls(app, mut v, t)
+    }
+}
+
+priv fn construct_home(app: App, mut v: ui.View<Msg>) {
+    let c = app.construct
+    let t = app.theme
+    let width = home_width(c.size.w)
+    let left = ((c.size.w - width) / 2.0 + 19.0).max(106.0)
+    let empty = app.transcript.messages.is_empty() && app.transcript.decision_height == 0
+    v.stack("construct", ui.Box.fill()) { mut v =>
+        if t.texture != .Off && c.wallpaper is .Some(art) {
+            let opacity = if t.dark { if t.texture == .Quiet { 0.52 } else { 1.0 } } else { 0.09 }
+            v.image_styled("wallpaper", c.size, art.id, v.style(ui.Style { opacity }))
+        }
+        if !c.overview && !c.pause { v.key(.Escape, ui.Mods {}, .CloseArea(.Page)) }
+        let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 } else { home_bottom(c.size.h) } }
+        v.col("conversation", ui.Box { h: .Fill, pad, justify: if empty { .Center } else { .End } }) { mut v =>
+            if c.session.thread != .Some(app.thread.clone()) {
+                ftll.design.paragraph(mut v, t, "status", if c.error.is_empty() { t.word("Opening Construct…") } else { c.error.text(t) }, t.ink2)
+                if c.opening == 0 { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Construct(.Retry)) }
+                return
+            }
+            if empty && home_context(app) + app.prompt_editor.height + 130.0 <= c.size.h {
+                v.row("welcome", ui.Box { justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
+                    if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 48.0) }
+                }
+            } else if !empty {
+                let h = ui.engine.points(app.transcript.heights.total() + app.transcript.decision_height).min(app.transcript.height)
+                v.col("history", ui.Box { h: .Fixed(h) }) { mut v => transcript_view(app, mut v) }
+                v.spacer("gap", .Hug, .Fixed(24.0))
+            }
+            home_composer(app, mut v)
+        }
+        home_rail(app, mut v)
+        v.row("toolbar", ui.Box.fixed(80.0, 36.0)) { mut v => traffic_lights(app, mut v) }
+        if c.overview {
+            v.key(.Escape, ui.Mods {}, .Construct(.Overview))
+            construct_panel(mut v, app)
+        }
+        if c.pause { pause_sheet(mut v, app) }
+    }
+}

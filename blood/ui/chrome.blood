@@ -87,6 +87,12 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
     let show_branch = (!linked || width >= 760.0) && !branch.is_empty() && width >= (if busy { 515.0 } else { 410.0 }) && app.git.thread == app.thread.value
     let compact = width < 540.0
     v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 }, pad: ui.Insets.xy(if compact { ftll.design.SPACE_X2 } else { ftll.design.SPACE_X5 }, 0.0) }) { mut v =>
+        if !ftll.design.room(v.width()).sidebar && app.construct_mark is .Some(mark) {
+            v.spacer("lights", .Fixed(76.0), .Hug)
+            ftll.design.artwork(mut v, "construct", mark, ftll.design.SIZE_ROW)
+            v.on_click(.Construct(.Command(0)))
+            v.describe_click_label(t.word("Open Construct"))
+        }
         if !app.sidebar && !tabbed(app, v.width()) { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
         if app.transcript.manager && app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Hub && hub_chat_bar(app, mut v, width) { return }
         if tabbed(app, v.width()) {
@@ -235,11 +241,19 @@ priv fn composer(app: App, mut v: ui.View<Msg>) {
             if speech_available(app) {
                 icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
             }
-            let filled = has_excerpts(app) || git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
-            if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && !too_long && app.pending_submit.is_none() && app.creating.is_none()) }
-            if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
+            delivery_controls(app, mut v, t)
         }
     }
+}
+
+priv fn composer_filled(app: App) -> bool {
+    has_excerpts(app) || git_review_count(app) > 0 || has_conversation(app) || !app.draft.trim().is_empty() || !app.attachments.is_empty() || !app.quote.is_empty()
+}
+
+priv fn delivery_controls(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme) {
+    let filled = composer_filled(app)
+    if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && prompt_counter(app.draft) <= ftll.protocol.MAX_PROMPT_CHARS && app.pending_submit.is_none() && app.creating.is_none()) }
+    if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
 }
 
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {

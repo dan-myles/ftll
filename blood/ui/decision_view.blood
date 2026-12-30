@@ -38,7 +38,7 @@ priv fn decision_visible(app: App) -> bool {
 priv fn request_controls(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool, hub: bool = false) {
     let t = app.theme
     let id = row.revision
-    let keys = !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
+    let keys = !app.construct.home && !app.preferences.connection.card && app.side.menu == .None && app.nav.sheet.is_none() && app.nav.panel.is_none() && !app.palette.open && app.review.is_none()
         && app.models.picker == .Closed && !app.find.open && (inbox || (decision_visible(app) && app.draft.is_empty() && app.attachments.is_empty() && app.quote.is_empty() && !has_conversation(app) && app.terminal.is_none() && app.editing.is_none()))
     if inbox && row.review.hooks.is_none() && row.thread is .Some(thread) {
         let linked = false

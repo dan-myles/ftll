@@ -246,7 +246,7 @@ priv fn upsert(mut app: App, item: ftll.protocol.TurnItem, eligible: bool = true
         .AssistantMessage { text, streaming } => markdown(text, streaming)
         .Reasoning { text, streaming } => thought(item,text,streaming)
         .Tool { name, .. } if name == ftll.protocol.VISUAL_TOOL || name == "ftll_3d" => single(Line { text: name.clone(), kind: .Command })
-        .Tool | .CommandExecution | .FileChange | .ApprovalRequest => call_row(item)
+        .Tool | .CommandExecution | .FileChange | .ApprovalRequest => call_row(item, app)
         .Error { message } => single(Line { text: message.clone(), kind: .Quote, failed: true })
         .SystemNotice { message } => single(Line { text: message.clone(), kind: .Quote })
         .UserInputRequest { title, questions, answers, .. } => {

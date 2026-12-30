@@ -51,6 +51,7 @@ priv struct Requests {
 }
 
 pub enum DecisionAction {
+    SendOption(u64)
     Patch(u64)
     ExpandPatch(bool)
     Select

@@ -77,7 +77,7 @@ pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec
     let root = ui.key("page").child("layers")
     let shell = root.child("shell")
     if app.preferences.connection.card || app.side.menu != .None || app.nav.sheet.is_some() || app.palette.open || app.preferences.open || app.review.is_some() || app.models.picker != .Closed { return .None }
-    let inbox = app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox"
+    let inbox = app.construct.home || (app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox")
     if !inbox && app.nav.page.is_some() { return .None }
     let r = if inbox { app.files.inbox } else { app.files.inline }
     let .Some(i) = decision_current(r) else { return .None }
@@ -85,7 +85,12 @@ pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec
     let .Questions(questions) = row.ask else { return .None }
     if row.item.is_none() || row.stale || row.sending.is_some() { return .None }
     let rev = row.revision
-    let clip = if inbox {
+    let clip = if app.construct.home {
+        let viewport = home_root().child("history").child("viewport")
+        if !(scene.rect_of(viewport) is .Some(rect) && rect.contains(x, y)) { return .None }
+        let list = if app.transcript.messages.is_empty() || app.transcript.scroll >= app.transcript.heights.total() { "decision" } else { "messages" }
+        viewport.child(list).child("waiting-$rev")
+    } else if inbox {
         shell.child("area-page").child("inbox").child("detail-$rev")
     } else {
         let viewport = thread_body(app, thread_root(root)).child("history").child("viewport")
@@ -154,6 +159,6 @@ priv fn finish_drop(mut r: Requests, serial: u64, file: Option<ftll.protocol.Att
 }
 
 pub fn composer_drop_allowed(app: App, inside: bool) -> bool {
-    app.nav.sheet.is_none() && app.nav.page.is_none() && !app.palette.open && !app.preferences.open && app.review.is_none()
+    app.nav.sheet.is_none() && (app.nav.page.is_none() || (app.construct.home && inside && !app.construct.overview)) && !app.palette.open && !app.preferences.open && app.review.is_none()
         && !app.preferences.connection.card && app.side.menu == .None && (inside || !files_waiting(app))
 }

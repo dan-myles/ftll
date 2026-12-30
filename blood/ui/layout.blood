@@ -47,7 +47,7 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
     })
 }
 
-priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, prompt: bool = false, wake: bool = false) -> bool needs { ui.WindowHost } {
+priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, mode: ConversationLayout = .Thread, wake: bool = false) -> bool needs { ui.WindowHost } {
     if line.caption != .None && line.caption_language != theme.language { localize_caption(mut line, theme) }
     if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
@@ -97,7 +97,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
             w.advances[i + 1] += shift
         }
     }
-    let bubble = line.kind == .User && !prompt
+    let bubble = line.kind == .User && mode == .Thread
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
     w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
         else if line.call.is_some() || line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
@@ -141,7 +141,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
         w.height = figure_height(p,width)
     }
     if line.kind == .Code && !line.fenced { w.height += ftll.design.SPACE_X1 }
-    if prompt { w.height = content + ftll.design.SPACE_X10 }
+    if line.kind == .User && mode == .Canvas { w.height = content + ftll.design.SPACE_X10 }
     if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     if wake { w.height = std.num.max(ftll.design.SIZE_THREAD, f.line_height) }
@@ -185,7 +185,9 @@ pub fn Transcript.locate(t: Transcript, y: i64) -> (u64, u64, i64) {
     (i, k, top + t.messages[i].heights.top(k))
 }
 
-pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, construct: bool = false) -> bool needs { ui.WindowHost } {
+@derive(Copy, Eq) pub enum ConversationLayout { Thread, Canvas, Home }
+
+pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, mode: ConversationLayout = .Thread) -> bool needs { ui.WindowHost } {
     if host == 0 { return false }
     let changed = t.width != width || t.height != height || t.host != host
     t.width = width
@@ -197,15 +199,17 @@ pub fn layout(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32
     }
     if t.split {
         let before = t.floor()
-        if measure_pane(mut t, theme, host, width, t.past_height, false, true) { changed = true }
+        if measure_pane(mut t, theme, host, width, t.past_height, .Thread, true) { changed = true }
         t.scroll += t.floor() - before
     }
-    measure_pane(mut t, theme, host, width, height, construct, false) || changed
+    measure_pane(mut t, theme, host, width, height, mode, false) || changed
 }
 
 // Both panes use the same row ids and measured heights, so selection,
 // copying and item updates never need to translate or duplicate rows.
-priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, construct: bool, history: bool) -> bool needs { ui.WindowHost } {
+priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, width: f32, height: f32, mode: ConversationLayout, history: bool) -> bool needs { ui.WindowHost } {
+    let construct = mode != .Thread
+    let home = mode == .Home
     let changed = false
     let old = if history { t.past_scroll } else { t.scroll }
     let follow = if history { t.past_follow } else { t.follow }
@@ -269,8 +273,15 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         } else if i > 0 && k == 0 && !t.messages[i - 1].plan.is_empty() { gap += ftll.design.SPACE_X4 }
         let quoted = t.messages[i].quoted_prompt.is_some() && t.messages[i].blocks[k].kind == .Quote
         let wake = k == 0 && t.messages[i].wake
+        if home {
+            if prompt { f = theme.font(ftll.design.TEXT_READ) }
+            if prompt || prose { f.line_height = f.size_pt * (28.0 / 18.0) }
+            if k == 0 && (prompt || turn_author(t, i)) {
+                gap = if i == 0 { 38.0 } else if line.call.is_some() { 20.0 } else { 54.0 }
+            }
+        }
         if wake { f = theme.font(ftll.design.TEXT_UI) }
-        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted, prompt, wake) {
+        if shape(mut t.messages[i].blocks[k], theme, host, width, f, gap, quoted, mode, wake) {
             changed = true
             let size = ui.engine.height_units(t.messages[i].blocks[k].layout.height)
             t.messages[i].heights.set(k, size)
@@ -297,8 +308,8 @@ priv fn refresh(mut app: App) needs { ui.WindowHost } {
     let host = app.transcript.host
     let width = app.transcript.width
     let height = app.transcript.height
-    let theme = if app.construct.active { conversation_theme(app.theme) } else { app.theme.clone() }
-    let _ = layout(mut app.transcript, theme, host, width, height, app.construct.active)
+    let theme = if app.construct.active { conversation_theme(app.theme, app.construct.home) } else { app.theme.clone() }
+    let _ = layout(mut app.transcript, theme, host, width, height, if app.construct.home { .Home } else if app.construct.active { .Canvas } else { .Thread })
 }
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
@@ -321,7 +332,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     if app.nav.page is .Some(r) {
         app.transcript.host = host
         let compact = if !app.sidebar || !ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR } else { 0.0 }
-        let room = width - sidebar - panel - compact - ftll.design.SPACE_X4 * 4.0
+        let room = if app.construct.home { home_width(width - panel) - ftll.design.SPACE_X4 * 2.0 } else { width - sidebar - panel - compact - ftll.design.SPACE_X4 * 4.0 }
         let mic = speech_available(app)
         if answer_row(app, true).is_some() {
             changed = prepare_answers(mut app.files.inbox, app.theme, host, room, mic) || changed

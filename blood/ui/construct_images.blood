@@ -12,6 +12,7 @@ pub enum PictureSource {
     File(str)
     Export(str, Vec<u8>)
     Ground(ftll.design.Theme, u32, u32, ui.Rect)
+    Wallpaper
     Chart(str, u32)
     Visual(Vec<u8>)
     Frame(Vec<u8>)
@@ -29,6 +30,7 @@ pub enum PictureTarget {
     File
     Export
     Ground
+    Wallpaper
     Artifact
     Enlarged
     Visual(u64)
@@ -70,6 +72,7 @@ pub fn render_picture(job: PictureJob) -> PictureResult {
             } else { .None }
         }
         .Export => { result.problem = "Saving requires a desktop window."; .None }
+        .Wallpaper => .None
         .Chart(spec, width) => {
             match try ftll.chart.checked(spec) {
                 .Ok(value) => {
@@ -143,6 +146,9 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
         .Export => {
             if result.problem.is_empty() { app.notice = .Some(.Local("Saved PNG")) }
             else { app.problem = .Raw(result.problem.clone()) }
+        }
+        .Wallpaper => {
+            if result.pixels is .Some(pixels) { app.construct.wallpaper = ftll.design.upload(mut window, pixels) }
         }
         .Ground if app.construct.ground_serial == result.serial => {
             if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }

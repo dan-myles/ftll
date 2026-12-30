@@ -507,7 +507,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                 let _ = request(mut app, move command)
             }
         }
-        .Sidebar => app.sidebar = !app.sidebar
+        .Sidebar => if !app.construct.home { app.sidebar = !app.sidebar }
         .FindOpen(id) => {
             app.palette = Palette {}
             app.find.open = true

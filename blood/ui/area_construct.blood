@@ -28,6 +28,10 @@ pub struct ConstructArea {
     previous: Option<ftll.protocol.ThreadId> = .None
     sidebar: bool = true
     active: bool = false
+    home: bool = false
+    hovered: Option<u64> = .None
+    wallpaper: Option<ftll.design.Art> = .None
+    wallpaper_requested: bool = false
     overview: bool = false
     tools: bool = false
     errand: str = ""
@@ -56,6 +60,7 @@ pub enum ConstructMsg {
     Origin(ftll.protocol.ForkOrigin)
     Reveal(ftll.protocol.TurnItemId)
     Tools
+    Hover(Option<u64>)
     Errand(str)
     StartErrand
     FullBrief
@@ -86,6 +91,11 @@ priv fn construct_id() -> ftll.protocol.captain.CaptainId {
 
 priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
     entries.push(CommandEntry { id: "construct.open", title: "Open Construct", command: .Area(.Construct, 0) })
+    entries.push(CommandEntry { id: "construct.canvas", title: "Open generative canvas", command: .Area(.Construct, 6) })
+    if app.construct.home {
+        entries.push(CommandEntry { id: "construct.overview", title: "Construct overview", command: .Area(.Construct, 7) })
+        entries.push(CommandEntry { id: "construct.pause", title: if app.construct.session.chat.paused { "Resume Construct" } else { "Pause Construct" }, command: .Area(.Construct, 8) })
+    }
     entries.push(CommandEntry { id: "swarms.open", title: "Open swarms", command: .Area(.Construct, 1) })
     if !app.thread.value.is_empty() { entries.push(CommandEntry { id: "thread.scene", title: "Open 3D scene", command: .Area(.Construct, 3) }) }
     if !app.thread.value.is_empty() && !app.project_id.value.is_empty() && !app.construct.active {
@@ -99,9 +109,10 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn construct_open(mut app: App) {
     app.construct.error = .None
+    if app.construct.opening == 0 { app.construct.opening = area_request(mut app, .Construct, .Chief(.Open)) }
+    if app.construct.home { follow_inbox(mut app); return }
     app.construct.session.state.beside_chat = true
     if app.construct.hub_feed == 0 { app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub) }
-    if app.construct.opening == 0 { app.construct.opening = area_request(mut app, .Construct, .Chief(.Open)) }
     if app.construct.canvas_feed == 0 {
         app.construct.canvas_feed = area_follow(mut app, .Construct, .SubscribeCanvas { conversation: construct_id() })
     }
@@ -160,6 +171,9 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
                     app.construct.clearing = area_request(mut app, .Construct, .Core(.ThreadClear { thread: app.thread.clone() }))
                 }
             }
+            else if code == 8 { cmds.send(.Construct(.Pause)) }
+            else if code == 7 { cmds.send(.Construct(.Overview)) }
+            else if code == 6 { cmds.send(.Navigate(Route { area: .Construct, path: "canvas" })) }
             else if code == 4 { cmds.send(.Navigate(Route { area: .Construct, path: "swarms-promote" })) }
             else if code == 3 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "scene" })) }
             else if code == 2 { cmds.send(.Navigate(Route { area: .Construct, place: .Panel, path: "details" })) }
@@ -169,8 +183,8 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             if route.place == .Panel && route.path == "scene" { stage_open(mut app) }
             if route.place != .Page { return }
             app.construct.error = .None
-            app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
             if route.path.starts_with("swarms") {
+                app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub)
                 app.construct.swarm = SwarmPage { projects: app.construct.swarm.projects.clone() }
                 app.construct.queue_feed = area_follow(mut app, .Construct, .SubscribeQueue)
                 if route.path.starts_with("swarms-batch/") && route.path.len() > 13 {
@@ -193,9 +207,11 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
                 return
             }
             app.construct.active = true
+            app.construct.home = route.path != "canvas"
             app.construct.sidebar = app.sidebar
             app.sidebar = false
-            if !app.thread.value.is_empty() { app.construct.previous = .Some(app.thread.clone()) }
+            if app.watch.is_some() { app.construct.previous = std.mem.replace(mut app.watch, .None) }
+            else if !app.thread.value.is_empty() { app.construct.previous = .Some(app.thread.clone()) }
             construct_open(mut app)
         }
         .Close(place) => {
@@ -218,6 +234,8 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.full_brief = false
             app.construct.grip = .None
             app.construct.active = false
+            app.construct.home = false
+            app.construct.hovered = .None
             app.construct.previous = .None
             app.construct.pause = false
             app.construct.overview = false
@@ -235,6 +253,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.error = .None
             app.construct.errand_request = area_request(mut app, .Construct, .Chief(.Errand { spec }))
         }
+        .Hover(i) => app.construct.hovered = i
         .Tools => app.construct.tools = !app.construct.tools
         .FullBrief => app.construct.full_brief = !app.construct.full_brief
         .ReadBrief(dismiss) => {

@@ -2,7 +2,45 @@ namespace ftll.ui
 
 priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
     if name.starts_with("batch-") || name.starts_with("motion-batch") || name == "named-directory" || name == "named-create" { return batch_scene(name, dark) }
-    if name == "construct" { return construct_area_scene("commander", dark) }
+    if name == "construct" || name.starts_with("construct-home") {
+        let app = App { theme: ftll.design.theme(dark), sidebar: false, connection: "Connected" }
+        app.nav.page = .Some(Route { area: .Construct, path: "construct" })
+        app.construct.active = true
+        app.construct.home = true
+        app.thread = ftll.protocol.ThreadId { value: "chief" }
+        app.construct.session.thread = .Some(app.thread.clone())
+        app.feed.speech_recorder = true
+        if name == "construct-home-empty" { return .Some(move app) }
+        item(mut app, .UserMessage { text: "Keep drafts and photos on this device. They need to survive a restart offline.", attachments: [] })
+        let streaming = name == "construct-home-streaming"
+        if !streaming {
+            for chat in ["Draft storage", "Photo recovery", "Sign-out"] {
+                item(mut app, .Tool { name: "ftll_thread", input: "{\"action\":\"read\",\"thread\":\"$chat\"}", output: .Some("Done") })
+            }
+        }
+        item(mut app, .AssistantMessage { text: if streaming { "All eight drafts came back. Photo recovery is still testing" } else { "All eight drafts came back. Photo recovery is still testing a restart with an empty cache." }, streaming }, streaming)
+        if !streaming {
+            let id = ftll.protocol.RunId { value: "r1" }
+            finish_calls(mut app.transcript, id, 2100)
+            reply_footer(mut app.transcript, id)
+        }
+        if name == "construct-home-checked" { fold_calls(mut app.transcript, 1) }
+        if name == "construct-home" {
+            item(mut app, .UserMessage { text: "What about switching accounts?", attachments: [] })
+            item(mut app, .AssistantMessage { text: "Drafts stay with the account that created them. The sign-out check is still running.", streaming: false })
+            item(mut app, .UserMessage { text: "Can we try airplane mode too?", attachments: [] })
+            item(mut app, .AssistantMessage { text: "The offline test passed. All eight drafts reopened without a network connection.", streaming: false })
+        }
+        if name == "construct-home-question" || name == "construct-home-narrow" {
+            item(mut app, .UserMessage { text: "What’s left before we ship?", attachments: [] })
+            refresh_inbox(mut app.files.inbox, mut app.files.revision, [ftll.protocol.QueueEntry {
+                key: "drafts", kind: .Question, title: "What should happen to drafts on sign-out?", at: 0,
+                detail: "I’d warn people first, then clear their drafts so nobody else can open them.",
+                options: ["Warn, then clear", "Keep for this account"], thread: .Some(ftll.protocol.ThreadId { value: "Sign-out" })
+            }])
+        }
+        return .Some(move app)
+    }
     if name == "motion-named-swarm" {
         let app = swarm_scene("named-swarm-create",dark)?
         app.feed = SceneFeed { name: name.clone(), times: [0,300,350], thread: app.thread.value.clone() }

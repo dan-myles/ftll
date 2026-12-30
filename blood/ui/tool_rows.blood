@@ -1,6 +1,8 @@
 namespace ftll.ui
 
 pub struct Call {
+    checked: str = ""
+    checked_count: u64 = 0
     verb: str = ""
     heading: str = ""
     folded_calls: u64 = 0
@@ -34,7 +36,7 @@ priv fn call_argument(input: std.json.Value, keys: [str]) -> str {
     ""
 }
 
-priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
+priv fn call_row(item: ftll.protocol.TurnItem, app: App) -> Message {
     let running = item.status is .Running
     let failed = item.status is .Failed
     let info = Call { glyph: ftll.design.GLYPH_WRENCH, operation: item.body is .Tool || item.body is .CommandExecution, failed, result: if failed { "Failed" } else if running { "Running" } else { "Done" } }
@@ -84,7 +86,17 @@ priv fn call_row(item: ftll.protocol.TurnItem) -> Message {
         .Tool { name, input, output, metadata, .. } => {
             let args = std.json.Value.parse(input) ?? .Null
             detail = input.clone()
+            if name == "ftll_thread" && app.construct.home && item.status == .Completed && call_argument(args, ["action"]) == "read" {
+                info.checked = call_argument(args, ["thread"])
+            }
             match name {
+                "ftll_thread" if !info.checked.is_empty() => {
+                    let id = ftll.protocol.ThreadId { value: info.checked.clone() }
+                    target = if app.side.list.index.lookup(id) is .Some(i) && !app.side.list.rows[i].data.title.is_empty() {
+                        app.side.list.rows[i].data.title.clone()
+                    } else { info.checked.clone() }
+                    verb = "Checked"
+                }
                 "execute" => {
                     verb = if running { "Running code" } else { "Ran code" }
                     info.code_end = call_argument(args, ["code"]).len()
@@ -209,10 +221,13 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
         let row = i
         let failed = false
         let calls: u64 = 0
+        let chats: Set<str> = Set.new()
         while i < end {
             if t.messages[i].blocks.is_empty() || t.messages[i].blocks[0].fold_end != 0 { break }
             let .Some(call) = t.messages[i].blocks[0].call else { break }
             if i > row && !call.operation { break }
+            if i > row && call.checked.is_empty() != chats.is_empty() { break }
+            if !call.checked.is_empty() { chats.insert(call.checked.clone()) }
             failed = failed || call.failed
             if call.operation { calls += 1 }
             for k in 0..call.paths.len() {
@@ -237,13 +252,13 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
             i += 1
             if !call.operation { break }
         }
-        if t.tools != .All || calls <= 6 || t.messages[row].blocks.len() != 1 { continue }
+        if t.tools != .All || (calls <= 6 && chats.is_empty()) || t.messages[row].blocks.len() != 1 { continue }
         let duration = if timed { 0 } else { ms }
-        let label = folded_title(.English, calls, duration, failed)
+        let label = if chats.is_empty() { folded_title(.English, calls, duration, failed) } else { checked_title(.English, chats.len()) }
         timed = true
         let original = std.mem.replace(mut t.messages[row].blocks[0], Line {
-            text: move label, kind: .Command, fold_end: i - 3, expanded: true,
-            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, failed, result: "", folded_calls: calls, worked_ms: duration })
+            text: move label, kind: .Command, fold_end: if chats.is_empty() { i - 3 } else { i }, expanded: true,
+            call: .Some(Call { glyph: ftll.design.GLYPH_CHECK, failed, result: "", folded_calls: calls, worked_ms: duration, checked_count: chats.len() })
         })
         t.messages[row].push(move original)
         fold_calls(mut t, row)
@@ -253,6 +268,7 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
             if t.messages[j].blocks.is_empty() { break false }
             let line = t.messages[j].blocks[0]
             if line.kind != .Thought && line.call.is_none() { break false }
+            if line.call is .Some(call) && call.checked_count > 0 { break false }
             if line.call is .Some(call) && call.failed { break false }
         } else { true }
         if work {
@@ -313,6 +329,11 @@ priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: 
     }
 }
 
+priv fn checked_title(language: ftll.design.Language, count: u64) -> str {
+    if language == .Spanish { if count == 1 { "Consultó 1 chat" } else { "Consultó $count chats" } }
+    else if count == 1 { "Checked 1 chat" } else { "Checked $count chats" }
+}
+
 priv fn folded_title(language: ftll.design.Language, calls: u64, duration: i64, failed: bool) -> str {
     let count = "$calls ${language.word(if calls == 1 { "tool call" } else { "tool calls" })}"
     if failed { count.push(" · ${language.word("Failed")}") }
@@ -366,7 +387,7 @@ priv fn localize_activity(mut line: Line, language: ftll.design.Language) {
             else { "Thought for" }
     } else if line.call is .Some(info) {
         if info.folded_calls > 0 {
-            let title = folded_title(language, info.folded_calls, info.worked_ms, info.failed)
+            let title = if info.checked_count > 0 { checked_title(language, info.checked_count) } else { folded_title(language, info.folded_calls, info.worked_ms, info.failed) }
             line.text = move title
             line.layout = Wrap {}
             line.caption_language = language

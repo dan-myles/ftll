@@ -279,7 +279,7 @@ priv fn window(move app: ftll.ui.App, args: Vec<str>, path: str, wake: Option<vi
             if demand.recv() ?? false { let _ = machine_art.send(load_machines(root)) }
         }
         let artist = fork { illustrations(root, illustrations_in, illustrations_out) }
-        let painter = fork { pictures(prompt_dir, jobs, ready) }
+        let painter = fork { pictures(prompt_dir, root, jobs, ready) }
         let checkpoint = fork { draft_worker(draft_dir, checkpoints, restored) }
         let prompts = fork {
             if !prompt_dir.is_empty() { ftll.client.prompt_worker(prompt_dir, prompt_jobs, prompt_results) }
@@ -359,6 +359,8 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     load_window_preferences(mut desk.pages[0].state,desk.remembered,desk.window)
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
+    if !live && args.contains("construct-home-narrow") { desk.pages[0].initial_size = ui.Size.new(480.0, 640.0) }
+    else if !live && args.any(|arg| arg.starts_with("construct-home")) { desk.pages[0].initial_size = ui.Size.new(1440.0, 900.0) }
     defer {
         if live {
             if !snap && !desk.removed { let _ = prompt_turn(mut desk, prompt_jobs, prompt_results, true) }
@@ -392,6 +394,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let draws: u64 = 0
     let reported: u64 = 0
     let wakes: u64 = 0
+    let hover_frames: u64 = if snap && args.contains("construct-home-hover") { 2 } else { 0 }
     loop {
         // Cocoa returns autoreleased arrays for windows, views and screens.
         // The runner drains its native event pool before our host work.
@@ -609,7 +612,8 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             let state = desk.pages[i].state
             if desk.window.shortcuts.is_some() || state.preferences.open || state.preferences.setup.open || state.machines.active || desk.pages[i].synth.is_some() ||
                !state.construct.pictures.is_empty() || !state.preferences.host.pending.is_empty() { polling = true }
-            let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && state.nav.page.is_none()
+            let iris = state.construct.home && state.construct.session.thread == .Some(state.thread.clone())
+            let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && (state.nav.page.is_none() || iris)
             if !draft { desk.pages[i].draft_mounted = false }
             else if !desk.pages[i].draft_mounted && !snap && info.focused {
                 desk.pages[i].draft_mounted = true
@@ -657,7 +661,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 if ftll.ui.area_window(mut desk.pages[i].state, mut w) { redraw = true }
                 if live && !snap { ftll.ui.visible_images(mut desk.pages[i].state, mut w) }
                 if !snap && attachment_effects(mut desk.pages[i].state, mut w) { redraw = true }
-                if !desk.pages[i].state.construct.pictures.is_empty() { submit_pictures(mut desk.pages[i].state, jobs, mut w) }
+                if !desk.pages[i].state.construct.pictures.is_empty() { submit_pictures(mut desk.pages[i].state, root, jobs, mut w) }
             }
             if desk.pages[i].art.pending || desk.pages[i].state.preferences.setup.launch { loading = true }
             if !snap && std.mem.replace(mut desk.pages[i].state.choose_attachments, false) {
@@ -725,6 +729,12 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         if changed { r.wake_now(); continue }
         if snap {
             if !ready && std.sys.Clock.now() - began < 15000000000 { continue }
+            if hover_frames > 0 {
+                if hover_frames == 2 { let _ = r.with_window(first) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, 52 * 16, 421 * 16) } }
+                hover_frames -= 1
+                r.invalidate(first)
+                continue
+            }
             let saved = false
             let _ = r.with_window(first) { mut w => saved = w.screenshot(path) }
             if !saved { return 2 }

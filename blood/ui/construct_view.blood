@@ -202,6 +202,7 @@ priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
     }
     let c = app.construct
     if !c.active { swarm_view(app, mut v); return }
+    if c.home { construct_home(app, mut v); return }
     let t = app.theme
     let s = c.session.state
     let (chat, _) = ftll.canvas.chat_place(s.doc.chat, s.hold, c.size)
@@ -260,6 +261,7 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
         }
         return resized
     }
+    if app.construct.home { return prepare_home(mut app, host, size) || resized }
     let updated = canvas_threads(mut app.construct, app.side.list)
     if canvas_history(mut app.construct, app.now_ms) { updated = true }
     app.construct.session.state.reduced_motion = app.theme.reduced_motion
@@ -269,13 +271,17 @@ priv fn construct_area_prepare(mut app: App, host: u64, width: f32, height: f32)
     let inset = if app.construct.tools { ftll.design.SPACE_X6 } else { 26.0 + 16.0 + 2.0 * ftll.design.SIZE_ROW }
     let edited = host != 0 && prepare_draft(mut app, host, chat.w - 108.0 - inset)
     bottom += app.prompt_editor.height - ftll.design.SIZE_CONTROL_LG
-    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app) - (if app.construct.tools { 116.0 } else { 0.0 })).max(40.0), true) || resized || updated || edited
+    layout(mut app.transcript, scale, host, (chat.w - 108.0).max(40.0), (chat.h - bottom - queue_height(app) - (if app.construct.tools { 116.0 } else { 0.0 })).max(40.0), .Canvas) || resized || updated || edited
 }
 
 priv fn construct_area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.WindowHost } {
     let painted = visual_window(mut app, mut window)
     if stage_window(mut app) { painted = true }
-    if !app.construct.active {
+    if app.construct.home && !app.construct.wallpaper_requested && app.theme.texture != .Off {
+        app.construct.wallpaper_requested = true
+        let _ = schedule_picture(mut app, .Wallpaper, .Wallpaper)
+    }
+    if !app.construct.active || app.construct.home {
         if app.construct.session.state.backdrop is .Some(old) { window.release_image(old.id) }
         app.construct.session.state.backdrop = .None
         app.construct.ground = .None
@@ -365,8 +371,8 @@ priv fn construct_pending(app: App, mut v: ui.View<Msg>, e: ftll.protocol.QueueE
 }
 
 
-priv fn conversation_theme(t: ftll.design.Theme) -> ftll.design.Theme {
-    ftll.design.Theme { text_scale: t.text_scale * 1.4, ..t.clone() }
+priv fn conversation_theme(t: ftll.design.Theme, home: bool = false) -> ftll.design.Theme {
+    ftll.design.Theme { text_scale: t.text_scale * (if home { 1.2 } else { 1.4 }), ..t.clone() }
 }
 
 priv fn conversation_grip(mut v: ui.View<Msg>, t: ftll.design.Theme, c: ConstructArea, chat: ftll.canvas.Box) {

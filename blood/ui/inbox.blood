@@ -102,6 +102,11 @@ priv fn decide(mut r: Requests, revision: u64, move action: DecisionAction) -> O
     if action is .Highlight(field, n) { r.rows[i].highlight = .Some((field, n)); return .None }
     r.rows[i].highlight = .None
     if action is .Choose(field, n) { decision_choose(mut r.rows[i], field, n); return .None }
+    if action is .SendOption(n) {
+        let .Questions(q) = r.rows[i].ask else { return .None }
+        if q.len() != 1 || q[0].multiple || q[0].custom || n >= q[0].options.len() { return .None }
+        decision_choose(mut r.rows[i], 0, n)
+    }
     let command = decision_response(r.rows[i], action)
     if command.is_none() { r.rows[i].error = .Local("Choose an answer for each required question.") }
     move command
