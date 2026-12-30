@@ -73,13 +73,18 @@ Each message and each block has a height in a Fenwick tree. New blocks use
 estimates until visible. The anchor identifies a block and an offset inside it.
 A point stores a message index, block index and UTF-8 byte in displayed text.
 
-Construct opens the Chief's existing conversation with Iris. Dev returns to
+After setup a fresh launch opens Construct. Home reads the Chief snapshot,
+fleet and provider catalog. Only the first Send provisions a missing Chief;
+while the thread starts, the draft stays in this window. Once a thread exists
+the normal prompt journal owns delivery and retries. Dev returns to
 the previous workspace. Use “Open generative canvas” in the command palette
 for the canvas and “Open Construct” for chat. Only the canvas view follows
 the canvas feed. The home view uses the same inbox as the rest of the app.
 For snapshots use `construct-home`, `construct-home-empty`,
 `construct-home-checked`, `construct-home-question`, `construct-home-streaming`,
-`construct-home-narrow`, `construct-home-wide` and `construct-home-hover`.
+`construct-home-narrow`, `construct-home-wide`, `construct-home-hover`,
+`construct-home-offline`, `construct-home-accounts`, `construct-home-unavailable`
+and `construct-home-retry`.
 
 The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
 `terminal-tests`, `composer-idle`, `composer-queue`, `markdown`, `find`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.

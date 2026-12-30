@@ -295,9 +295,11 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
         .Machines(child) => machines_area_update(mut app, move child, mut cmds)
         .Shortcut(action) => shortcut_update(mut app,move action,mut cmds)
         .Preferences(action) => {
+            let was_open = app.preferences.open || app.preferences.setup.open
             if action is .Page || action is .Close || action is .Search { app.shortcuts.recording = ""; app.shortcuts.confirm = false }
             if action is .Page { app.preferences.open = true }
             preferences_update(mut app, move action, mut cmds)
+            if was_open && !app.preferences.open && !app.preferences.setup.open && app.construct.home { check_home(mut app) }
         }
         .Start { point, clicks } => {
             app.context = false

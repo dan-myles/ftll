@@ -321,7 +321,6 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let snap = !path.is_empty()
     app.headless = snap
     app.version = ftll.link.VERSION
-    if live { app.nav.page = ftll.ui.hub_start() }
     let mark = brand_art(root, "construct-64")
     let home = brand_art(root, "construct-small")
     let wordmark = brand_art(root, "wordmark-small")
@@ -357,6 +356,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let resume = take_resume(mut document,args.contains("--after-update"))
     desk.window.root = move document
     load_window_preferences(mut desk.pages[0].state,desk.remembered,desk.window)
+    if live { ftll.ui.start_home(mut desk.pages[0].state) }
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
     if !live && args.contains("construct-home-narrow") { desk.pages[0].initial_size = ui.Size.new(480.0, 640.0) }
@@ -567,7 +567,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 }
             }
             if desk.store.seq.is_some() && std.mem.replace(mut target, .None) is .Some(id) {
-                desk.pages[0].state.nav.page = .None
+                ftll.ui.leave_areas(mut desk.pages[0].state)
                 desk.pages[0].state.watch = .Some(ftll.protocol.ThreadId { value: move id })
             }
             if changed { for page in desk.pages { if !page.hidden { r.invalidate(page.id) } } }
@@ -584,6 +584,13 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                 changed = true
             }
             if live {
+                if ftll.ui.home_turn(mut desk.pages[i].state) {
+                    if desk.pages[i].state.delivery.command.is_some() {
+                        prompt_observe(mut desk.prompts, mut desk.pages[i], desk.drafts.peer, 0)
+                    }
+                    r.invalidate(desk.pages[i].id)
+                    changed = true
+                }
                 ftll.ui.resume_move_prompt(mut desk.pages[i].state)
                 ftll.ui.load_logins(mut desk.pages[i].state)
                 ftll.ui.load_commands(mut desk.pages[i].state)
@@ -613,7 +620,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             let state = desk.pages[i].state
             if desk.window.shortcuts.is_some() || state.preferences.open || state.preferences.setup.open || state.machines.active || desk.pages[i].synth.is_some() ||
                !state.construct.pictures.is_empty() || !state.preferences.host.pending.is_empty() { polling = true }
-            let iris = state.construct.home && state.construct.session.thread == .Some(state.thread.clone())
+            let iris = ftll.ui.home_editor(state)
             let draft = !state.demo && !state.preferences.setup.open && !state.preferences.open && (state.nav.page.is_none() || iris)
             if !draft { desk.pages[i].draft_mounted = false }
             else if !desk.pages[i].draft_mounted && !snap && info.focused {

@@ -1,0 +1,192 @@
+namespace ftll.ui
+
+@derive(Copy, Eq) pub enum HomeAccess { Checking, Offline, Accounts, Ready, Failed }
+
+pub struct HomeStart {
+    access: HomeAccess = .Checking
+    fleet: Option<ftll.protocol.machine.Fleet> = .None
+    host: Option<ftll.protocol.MachineId> = .None
+    revision: Option<u64> = .None
+    catalog: u64 = 0
+    composing: bool = false
+    previous: Option<ThreadDraft> = .None
+    first: Option<FirstMessage> = .None
+    next: i64 = 0
+    deadline: i64 = 0
+}
+
+pub struct FirstMessage {
+    text: str
+    files: Vec<str>
+}
+
+pub fn start_home(mut app: App) {
+    app.nav.page = .Some(Route { area: .Construct, path: "construct" })
+    app.construct.active = true
+    app.construct.home = true
+    app.construct.sidebar = app.sidebar
+    app.sidebar = false
+}
+
+priv fn leave_home(mut app: App) {
+    if app.construct.start.composing {
+        let draft = take_thread_draft(mut app)
+        if !draft.draft.is_empty() || !draft.files.is_empty() { app.construct.unsent = .Some(move draft) }
+        stop_voice(mut app)
+    }
+    if std.mem.replace(mut app.construct.start.previous, .None) is .Some(old) && app.thread.value.is_empty() {
+        use_thread_draft(mut app, move old)
+    }
+    app.construct.start = HomeStart {}
+}
+
+priv fn check_home(mut app: App) {
+    if app.preferences.setup.open || !app.side.loaded || app.connection != "Connected" { return }
+    follow_inbox(mut app)
+    if app.construct.fleet_feed == 0 { app.construct.fleet_feed = area_follow(mut app, .Construct, .SubscribeFleet) }
+    if app.construct.opening != 0 || app.construct.start.first.is_some() { return }
+    app.construct.start.catalog = 0
+    app.construct.start.host = .None
+    app.construct.start.access = .Checking
+    app.construct.start.deadline = app.now_ms + 15000
+    app.construct.opening = area_request(mut app, .Construct, .Chief(.Snapshot))
+}
+
+priv fn home_host(mut app: App, fleet: ftll.protocol.machine.Fleet) {
+    let pinned = if app.construct.chief is .Some(c) && c.machine.is_some() { c.machine.clone() } else { fleet.home.clone() }
+    let host: Option<ftll.protocol.MachineId> = .None
+    for entry in fleet.machines {
+        if entry.machine.status != .Online || (pinned.is_some() && pinned != .Some(entry.machine.id.clone())) { continue }
+        if entry.host is .Some(h) && (!h.roles.threads || h.roles.cordon == .Some(true) ||
+            (app.construct.session.thread.is_none() && entry.machine.load is .Some(load) && h.roles.full(load.running_threads))) { continue }
+        host = .Some(entry.machine.id.clone())
+        break
+    }
+    if host.is_none() {
+        app.construct.start.access = .Offline
+        app.construct.start.host = .None
+        app.construct.start.catalog = 0
+        return
+    }
+    if host == app.construct.start.host && fleet.catalog_revision == app.construct.start.revision { return }
+    app.construct.start.host = host.clone()
+    app.construct.start.revision = fleet.catalog_revision
+    app.construct.start.access = .Checking
+    if app.construct.start.first.is_none() { app.construct.start.deadline = app.now_ms + 15000 }
+    app.construct.start.catalog = area_request(mut app, .Construct, .Provider(.List { machine: move host }))
+}
+
+priv fn home_snapshot(mut app: App, value: ftll.protocol.chief.Chief) {
+    app.construct.opening = 0
+    app.construct.chief = .Some(value.clone())
+    app.construct.session.chat.paused = value.state == .Paused
+    canvas_usage(mut app.construct.session.state.live, value.today)
+    app.construct.session.thread = value.thread.clone()
+    if value.thread is .Some(id) {
+        if !app.drafts.contains(id) && id != app.thread && std.mem.replace(mut app.construct.unsent, .None) is .Some(old) {
+            app.drafts.insert(id.clone(), move old)
+        }
+        if id != app.thread { app.watch = .Some(id.clone()) }
+    } else if app.construct.start.first.is_some() {
+        app.construct.start.next = app.now_ms + 500
+    } else if (value.state == .Off || app.construct.unsent.is_some()) && !app.construct.start.composing {
+        if app.pending_submit.is_some() || app.creating.is_some() { app.construct.start.access = .Failed; return }
+        if app.thread.value.is_empty() {
+            let draft = take_thread_draft(mut app)
+            app.construct.start.previous = .Some(move draft)
+        }
+        switch_thread(mut app, ftll.protocol.ThreadId { value: "" })
+        app.construct.start.composing = true
+        if std.mem.replace(mut app.construct.unsent, .None) is .Some(old) { use_thread_draft(mut app, move old) }
+    }
+    if app.construct.start.fleet is .Some(fleet) { home_host(mut app, fleet) }
+}
+
+priv fn home_failed(mut app: App) {
+    app.construct.opening = 0
+    app.construct.start.next = 0
+    if app.construct.start.first.is_some() {
+        app.construct.start.first = .None
+        app.problem = .Local("Iris couldn’t open the chat. Press Send to try again.")
+    } else { app.construct.start.access = .Failed }
+}
+
+priv fn usable_provider(p: ftll.protocol.provider.Provider) -> bool {
+    if !p.ready || p.disabled == .Some(true) || p.models.is_empty() { return false }
+    p.accounts.is_empty() || p.accounts.any(|account| account.problem.is_none()) || p.models.any(|model| model.free == .Some(true))
+}
+
+priv fn home_receive(mut app: App, input: AreaInput) -> bool {
+    match input {
+        .Shell(_) => { check_home(mut app); return false }
+        .Feed(id, .Plain(.Fleet { value })) if id == app.construct.fleet_feed => {
+            if app.construct.opening == 0 || app.construct.start.first.is_some() { home_host(mut app, value) }
+            app.construct.start.fleet = .Some(value.clone())
+        }
+        .Reply(serial, .Provider(.Catalog { catalog })) if serial == app.construct.start.catalog => {
+            app.construct.start.catalog = 0
+            app.construct.start.access = if catalog.providers.any(|p| usable_provider(p)) { .Ready } else { .Accounts }
+        }
+        .Reply(serial, .Chief(.Chief { value })) if serial == app.construct.opening => home_snapshot(mut app, value)
+        .Failed(serial, _) | .Reply(serial, _) if serial == app.construct.opening => home_failed(mut app)
+        .Failed(serial, _) | .Reply(serial, _) if serial == app.construct.start.catalog => {
+            app.construct.start.catalog = 0
+            app.construct.start.access = .Failed
+        }
+        .FeedStopped(id, _) if id == app.construct.fleet_feed => {
+            app.construct.fleet_feed = 0
+            app.construct.start.catalog = 0
+            app.construct.start.fleet = .None
+            app.construct.start.access = .Failed
+        }
+        _ => return false
+    }
+    true
+}
+
+pub fn home_editor(app: App) -> bool {
+    app.construct.home && app.connection == "Connected" && app.construct.start.access == .Ready &&
+        (app.construct.start.composing || app.construct.session.thread == .Some(app.thread.clone()))
+}
+
+priv fn home_submit(mut app: App) -> bool {
+    if !home_editor(app) || app.construct.start.first.is_some() || app.delivery.checking { return false }
+    if !app.construct.start.composing { return true }
+    if app.construct.opening != 0 || (app.draft.trim().is_empty() && app.attachments.is_empty()) { return false }
+    if prompt_counter(app.draft) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = .Local("Message is too long"); return false }
+    if app.attached.paste || !app.attached.saving.is_empty() { app.problem = .Local("Wait for the paste to finish"); return false }
+    app.problem = .None
+    app.construct.start.first = .Some(FirstMessage { text: app.draft.clone(), files: app.attachments.clone() })
+    app.construct.start.deadline = app.now_ms + 20000
+    app.construct.opening = area_request(mut app, .Construct, .Chief(.Open))
+    false
+}
+
+pub fn home_turn(mut app: App) -> bool needs { Client, ui.WindowHost } {
+    if !app.construct.home || app.preferences.setup.open { return false }
+    let s = app.construct.start
+    if !app.side.loaded {
+        if s.deadline == 0 { app.construct.start.deadline = app.now_ms + 15000 }
+        else if app.now_ms >= s.deadline && s.access == .Checking { app.construct.start.access = .Failed; return true }
+        return false
+    }
+    if s.deadline == 0 { check_home(mut app); return app.construct.opening != 0 }
+    if app.now_ms >= s.deadline && (s.first.is_some() || app.construct.opening != 0 || s.access == .Checking) {
+        home_failed(mut app)
+        return true
+    }
+    let .Some(first) = s.first else { return false }
+    if app.construct.opening != 0 || app.connection != "Connected" { return false }
+    if app.construct.session.thread == .Some(app.thread.clone()) && s.access == .Ready && !app.delivery.checking {
+        let unchanged = first.text == app.draft && first.files == app.attachments
+        app.construct.start.first = .None
+        if unchanged { submit(mut app, .Queue) }
+        else { app.problem = .Local("Your draft changed. Press Send when it’s ready.") }
+        return true
+    }
+    if s.next > 0 && s.next <= app.now_ms && app.construct.session.thread.is_none() {
+        app.construct.start.next = 0
+        app.construct.opening = area_request(mut app, .Construct, .Chief(.Snapshot))
+    }
+    false
+}

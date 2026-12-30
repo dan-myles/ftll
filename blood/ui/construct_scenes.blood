@@ -7,10 +7,20 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
         app.nav.page = .Some(Route { area: .Construct, path: "construct" })
         app.construct.active = true
         app.construct.home = true
+        app.construct.start.access = .Ready
+        app.feed.speech_recorder = true
+        if name == "construct-home-empty" || name == "construct-home-offline" || name == "construct-home-accounts" || name == "construct-home-unavailable" || name == "construct-home-retry" {
+            app.construct.start.composing = name != "construct-home-unavailable"
+            if name == "construct-home-offline" { app.construct.start.access = .Offline }
+            if name == "construct-home-accounts" { app.construct.start.access = .Accounts }
+            if name == "construct-home-retry" {
+                app.draft = "Can we check the offline drafts?"
+                app.problem = .Local("Iris couldn’t open the chat. Press Send to try again.")
+            }
+            return .Some(move app)
+        }
         app.thread = ftll.protocol.ThreadId { value: "chief" }
         app.construct.session.thread = .Some(app.thread.clone())
-        app.feed.speech_recorder = true
-        if name == "construct-home-empty" { return .Some(move app) }
         item(mut app, .UserMessage { text: "Keep drafts and photos on this device. They need to survive a restart offline.", attachments: [] })
         let streaming = name == "construct-home-streaming"
         if !streaming {

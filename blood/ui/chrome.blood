@@ -252,7 +252,8 @@ priv fn composer_filled(app: App) -> bool {
 
 priv fn delivery_controls(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme) {
     let filled = composer_filled(app)
-    if filled || app.run.is_none() { delivery_button(app, mut v, t, false, filled && prompt_counter(app.draft) <= ftll.protocol.MAX_PROMPT_CHARS && app.pending_submit.is_none() && app.creating.is_none()) }
+    let waiting = app.construct.home && (!home_editor(app) || app.construct.start.first.is_some() || app.delivery.checking)
+    if filled || app.run.is_none() { delivery_button(app, mut v, t, false, !waiting && filled && prompt_counter(app.draft) <= ftll.protocol.MAX_PROMPT_CHARS && app.pending_submit.is_none() && app.creating.is_none()) }
     if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
 }
 

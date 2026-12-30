@@ -91,7 +91,7 @@ pub fn resolve_link(mut app: App) {
             leave_areas(mut app)
             app.preferences.open = false
             if id != app.thread { app.watch = .Some(move id) }
-            else { app.transcript.follow = true }
+            else { app.watch = .None; app.transcript.follow = true }
         }
         .Draft(draft) => {
             let name = draft.project.clone()

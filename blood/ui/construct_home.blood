@@ -181,12 +181,36 @@ priv fn home_composer(app: App, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn home_status(app: App, mut v: ui.View<Msg>) -> bool {
+    let t = app.theme
+    let es = t.language == .Spanish
+    let s = app.construct.start
+    let offline = app.connection != "Connected" || s.access == .Offline
+    let (reason, label, action): (str, str, Msg) = if offline {
+        (if es { "No hay ningún equipo disponible para Iris." } else { "No machine is available to run Iris." }, t.word("Open Machines"), .Navigate(Route { area: .Machines }))
+    } else if s.access == .Accounts {
+        (if es { "Iris necesita una cuenta para responder." } else { "Iris needs an account to reply." }, t.word("Open Accounts"), .Preferences(.Page(.Accounts)))
+    } else if s.access == .Checking || (app.construct.opening != 0 && s.first.is_none()) {
+        ftll.design.paragraph(mut v, t, "status", t.word("Opening Construct…"), t.ink2)
+        return true
+    } else if app.construct.chief is .Some(chief) && chief.state == .Paused && !home_editor(app) {
+        (if es { "Iris está en pausa." } else { "Iris is paused." }, t.word("Resume Construct"), .Construct(.Pause))
+    } else if s.access == .Failed || !home_editor(app) {
+        (if es { "No se pudo abrir el chat de Iris." } else { "Iris couldn’t open the chat." }, t.word("Try again"), .Construct(.Retry))
+    } else { return false }
+    v.col("help", ui.Box { align: .Center, gap: 16.0 }) { mut v =>
+        ftll.design.label(mut v, t, "reason", reason, ftll.design.FONT_BODY, t.ink)
+        ftll.design.button(mut v, t, "fix", label, move action)
+    }
+    true
+}
+
 priv fn construct_home(app: App, mut v: ui.View<Msg>) {
     let c = app.construct
     let t = app.theme
     let width = home_width(c.size.w)
     let left = ((c.size.w - width) / 2.0 + 19.0).max(106.0)
-    let empty = app.transcript.messages.is_empty() && app.transcript.decision_height == 0
+    let empty = c.session.thread != .Some(app.thread.clone()) || (app.transcript.messages.is_empty() && app.transcript.decision_height == 0)
     v.stack("construct", ui.Box.fill()) { mut v =>
         if t.texture != .Off && c.wallpaper is .Some(art) {
             let opacity = if t.dark { if t.texture == .Quiet { 0.52 } else { 1.0 } } else { 0.09 }
@@ -199,11 +223,6 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
         if !c.overview && !c.pause { v.key(.Escape, ui.Mods {}, .CloseArea(.Page)) }
         let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 } else { home_bottom(c.size.h) } }
         v.col("conversation", ui.Box { h: .Fill, pad, justify: if empty { .Center } else { .End } }) { mut v =>
-            if c.session.thread != .Some(app.thread.clone()) {
-                ftll.design.paragraph(mut v, t, "status", if c.error.is_empty() { t.word("Opening Construct…") } else { c.error.text(t) }, t.ink2)
-                if c.opening == 0 { ftll.design.button(mut v, t, "retry", t.word("Try again"), .Construct(.Retry)) }
-                return
-            }
             if empty && home_context(app) + app.prompt_editor.height + 130.0 <= c.size.h {
                 v.row("welcome", ui.Box { justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
                     if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 48.0) }
@@ -213,6 +232,14 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
                 v.col("history", ui.Box { h: .Fixed(h) }) { mut v => transcript_view(app, mut v) }
                 v.spacer("gap", .Hug, .Fixed(24.0))
             }
+            if home_status(app, mut v) {
+                if (c.start.composing || c.session.thread == .Some(app.thread.clone())) && (!app.draft.is_empty() || !app.attachments.is_empty()) {
+                    v.spacer("status-gap", .Hug, .Fixed(16.0))
+                    home_composer(app, mut v)
+                }
+                return
+            }
+            if c.start.first.is_some() { ftll.design.paragraph(mut v, t, "starting", t.word("Opening Construct…"), t.ink2) }
             home_composer(app, mut v)
         }
         home_rail(app, mut v)

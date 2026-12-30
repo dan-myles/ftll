@@ -125,25 +125,38 @@ pub struct ThreadDraft {
     files: Vec<str>
 }
 
+priv fn take_thread_draft(mut app: App) -> ThreadDraft {
+    let text = if app.editing.is_some() { std.mem.replace(mut app.saved_draft, "") } else { std.mem.replace(mut app.draft, "") }
+    ThreadDraft {
+        excerpts: std.mem.replace(mut app.excerpts, []),
+        mentioned: std.mem.replace(mut app.mentioned, []),
+        draft: move text, quote: std.mem.replace(mut app.quote, ""), files: std.mem.replace(mut app.attachments, [])
+    }
+}
+
+priv fn use_thread_draft(mut app: App, move old: ThreadDraft) {
+    app.draft = move old.draft
+    app.mentioned = move old.mentioned
+    app.excerpts = move old.excerpts
+    app.attachments = move old.files
+    app.quote = move old.quote
+}
+
 pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
     if !app.thread.value.is_empty() {
-        let text = if app.editing.is_some() { std.mem.replace(mut app.saved_draft, "") } else { std.mem.replace(mut app.draft, "") }
-        app.drafts.insert(app.thread.clone(), ThreadDraft {
-            excerpts: std.mem.replace(mut app.excerpts, []),
-            mentioned: std.mem.replace(mut app.mentioned, []),
-            draft: move text, quote: std.mem.replace(mut app.quote, ""), files: std.mem.replace(mut app.attachments, [])
-        })
+        let old = take_thread_draft(mut app)
+        app.drafts.insert(app.thread.clone(), move old)
+    }
+    let first = app.construct.home && app.construct.start.composing && app.construct.session.thread == .Some(thread.clone())
+    if first {
+        let draft = take_thread_draft(mut app)
+        app.construct.start.composing = false
+        app.drafts.insert(thread.clone(), move draft)
     }
     reset_thread(mut app)
     app.thread = move thread
     app.status = "Loading thread…"
-    if app.drafts.remove(app.thread) is .Some(old) {
-        app.draft = move old.draft
-        app.mentioned = move old.mentioned
-        app.excerpts = move old.excerpts
-        app.attachments = move old.files
-        app.quote = move old.quote
-    }
+    if app.drafts.remove(app.thread) is .Some(old) { use_thread_draft(mut app, move old) }
 }
 
 pub fn studio_failed(mut app: App) {

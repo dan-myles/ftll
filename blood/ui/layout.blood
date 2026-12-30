@@ -279,6 +279,10 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
             if prompt || prose { f.line_height = f.size_pt * (28.0 / 18.0) }
             if k == 0 && (prompt || turn_author(t, i)) {
                 gap = if i == 0 { 34.0 } else if line.call.is_some() { 20.0 } else { 54.0 }
+                if prompt && i > 0 && t.messages[i-1].author {
+                    let previous = t.messages[i-1].blocks
+                    if !previous.is_empty() && previous[previous.len()-1].kind != .Footer { gap += 26.0 }
+                }
             }
         }
         if wake { f = theme.font(ftll.design.TEXT_UI) }

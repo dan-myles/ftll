@@ -29,6 +29,8 @@ pub struct ConstructArea {
     sidebar: bool = true
     active: bool = false
     home: bool = false
+    start: HomeStart = HomeStart {}
+    unsent: Option<ThreadDraft> = .None
     hovered: Option<u64> = .None
     wallpaper: Option<ftll.design.Art> = .None
     wallpaper_serial: u64 = 0
@@ -109,8 +111,8 @@ priv fn construct_area_commands(app: App, mut entries: Vec<CommandEntry>) {
 
 priv fn construct_open(mut app: App) {
     app.construct.error = .None
+    if app.construct.home { check_home(mut app); return }
     if app.construct.opening == 0 { app.construct.opening = area_request(mut app, .Construct, .Chief(.Open)) }
-    if app.construct.home { follow_inbox(mut app); return }
     app.construct.session.state.beside_chat = true
     if app.construct.hub_feed == 0 { app.construct.hub_feed = area_follow(mut app, .Construct, .SubscribeHub) }
     if app.construct.canvas_feed == 0 {
@@ -217,6 +219,7 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
         .Close(place) => {
             if place == .Panel { stage_stop(mut app) }
             if place != .Page { return }
+            if app.construct.home { leave_home(mut app) }
             swarm_board_stop(mut app)
             app.construct.swarm.creating = false
             app.construct.swarm.models_request = 0
@@ -372,6 +375,7 @@ priv fn construct_area_apply(mut app: App, event: ftll.protocol.Event) {
 }
 
 priv fn construct_area_receive(mut app: App, input: AreaInput) {
+    if app.construct.home && home_receive(mut app, input) { return }
     match input {
         .Reply(serial, .Core(.Models { models, .. })) => {
             if serial == app.construct.swarm.models_request {

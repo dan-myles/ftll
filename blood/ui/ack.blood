@@ -249,7 +249,14 @@ pub fn reject(mut app: App, serial: u64, reason: str) {
         if app.models.catalog.is_none() { app.models.picker = .Closed }
     }
     else if app.creating is .Some(pending) && pending.serial == serial { app.creating = .None }
-    else if app.pending_submit is .Some(sent) && sent.serial == serial { app.pending_submit = .None; app.spoken = "Message failed to send" }
+    else if app.pending_submit is .Some(sent) && sent.serial == serial {
+        app.pending_submit = .None
+        app.spoken = "Message failed to send"
+        if app.construct.home {
+            app.problem = .Local("Your message wasn’t sent. Press Send to try again.")
+            return
+        }
+    }
     else if app.serial != serial { return }
     app.problem = .Raw(reason.clone())
 }
