@@ -25,7 +25,7 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
             reply_footer(mut app.transcript, id)
         }
         if name == "construct-home-checked" { fold_calls(mut app.transcript, 1) }
-        if name == "construct-home" {
+        if name == "construct-home" || name == "construct-home-wide" {
             item(mut app, .UserMessage { text: "What about switching accounts?", attachments: [] })
             item(mut app, .AssistantMessage { text: "Drafts stay with the account that created them. The sign-out check is still running.", streaming: false })
             item(mut app, .UserMessage { text: "Can we try airplane mode too?", attachments: [] })

@@ -142,6 +142,7 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     }
     if line.kind == .Code && !line.fenced { w.height += ftll.design.SPACE_X1 }
     if line.kind == .User && mode == .Canvas { w.height = content + ftll.design.SPACE_X10 }
+    if line.kind == .User && mode == .Home { w.height = content }
     if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     if wake { w.height = std.num.max(ftll.design.SIZE_THREAD, f.line_height) }
@@ -263,7 +264,7 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         if line.kind == .Body {
             if k > 0 && t.messages[i].blocks[k-1].kind == .Body {
                 gap = if line.marker > 0 && t.messages[i].blocks[k-1].marker > 0 { 0.0 } else { ftll.design.SPACE_X3 }
-            } else if !author && k == 0 && i > 0 && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].call.is_some() {
+            } else if !home && !author && k == 0 && i > 0 && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].call.is_some() {
                 gap = ftll.design.SPACE_X4
             }
         }
@@ -277,7 +278,7 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
             if prompt { f = theme.font(ftll.design.TEXT_READ) }
             if prompt || prose { f.line_height = f.size_pt * (28.0 / 18.0) }
             if k == 0 && (prompt || turn_author(t, i)) {
-                gap = if i == 0 { 38.0 } else if line.call.is_some() { 20.0 } else { 54.0 }
+                gap = if i == 0 { 34.0 } else if line.call.is_some() { 20.0 } else { 54.0 }
             }
         }
         if wake { f = theme.font(ftll.design.TEXT_UI) }

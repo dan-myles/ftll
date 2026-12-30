@@ -452,7 +452,7 @@ priv fn traffic_lights(app: App, mut v: ui.View<Msg>) {
         v.spacer("lights", .Fixed(80.0), .Hug)
         return
     }
-    let capsule = v.style(ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 18.0 })
+    let capsule = v.style(if app.construct.home { ui.Style {} } else { ui.Style { bg: .Some(t.panel), border: .Some(t.line_strong), border_w: 1.0, radius: 18.0 } })
     v.row("lights", ui.Box { w: .Fixed(80.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: capsule,
         gap: ftll.design.TRAFFIC_PITCH - ftll.design.SIZE_GLYPH }) { mut v =>
         for i in 0..3 {

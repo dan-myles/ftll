@@ -79,7 +79,7 @@ for the canvas and “Open Construct” for chat. Only the canvas view follows
 the canvas feed. The home view uses the same inbox as the rest of the app.
 For snapshots use `construct-home`, `construct-home-empty`,
 `construct-home-checked`, `construct-home-question`, `construct-home-streaming`,
-`construct-home-narrow` and `construct-home-hover`.
+`construct-home-narrow`, `construct-home-wide` and `construct-home-hover`.
 
 The desktop entry accepts `--scene demo`, `streaming`, `terminal-prompt`,
 `terminal-tests`, `composer-idle`, `composer-queue`, `markdown`, `find`, `markdown-cases` or `transcript`. Add `--light` and `--snap PATH` as needed.

@@ -147,7 +147,7 @@ pub fn picture_result(mut app: App, result: PictureResult, mut window: ui.Window
             if result.problem.is_empty() { app.notice = .Some(.Local("Saved PNG")) }
             else { app.problem = .Raw(result.problem.clone()) }
         }
-        .Wallpaper => {
+        .Wallpaper if result.serial == app.construct.wallpaper_serial && app.construct.wallpaper.is_none() => {
             if result.pixels is .Some(pixels) { app.construct.wallpaper = ftll.design.upload(mut window, pixels) }
         }
         .Ground if app.construct.ground_serial == result.serial => {

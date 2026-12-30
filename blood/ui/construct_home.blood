@@ -3,7 +3,7 @@ namespace ftll.ui
 priv fn home_author(app: App, mut v: ui.View<Msg>, user: bool, gap: f32, top: f32) {
     let t = app.theme
     let opacity = ((top + gap - 26.0) / 126.0).clamp(0.0, 1.0)
-    v.row("speaker", ui.Box { h: .Fixed(gap), align: .Center, gap: 10.0, pad: ui.Insets { top: (gap - 38.0).max(0.0), bottom: 13.0 }, style: v.style(ui.Style { opacity }) }) { mut v =>
+    v.row("speaker", ui.Box { h: .Fixed(gap), align: .Center, gap: 10.0, pad: ui.Insets { top: (gap - 34.0).max(0.0), bottom: 9.0 }, style: v.style(ui.Style { opacity }) }) { mut v =>
         if !user && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 25.0) }
         ftll.design.label(mut v, t, "name", if user { t.word("You") } else { "Iris" }, ftll.design.FONT_BODY_STRONG, if user { t.ink2 } else { t.ink })
     }
@@ -39,7 +39,7 @@ priv fn home_decision(app: App, mut v: ui.View<Msg>, row: Ticket) {
             }
             if app.files.inbox.rows.len() > 1 { ftll.design.button(mut v, t, "next", t.word("Later"), respond(true, row.revision, .Next)) }
         }
-        ftll.design.paragraph(mut v, t, "title", row.title, t.ink, ftll.design.FONT_LEAD)
+        ftll.design.paragraph(mut v, t, "title", row.title, t.ink, ui.Font { face: ftll.design.FONT_BODY_STRONG.face, ..ftll.design.FONT_LEAD })
         if !q.question.is_empty() && q.question != row.title { ftll.design.paragraph(mut v, t, "ask", q.question, t.ink, ftll.design.FONT_LEAD) }
         if !row.detail.is_empty() && row.detail != q.question { ftll.design.paragraph(mut v, t, "detail", row.detail, t.ink, ftll.design.FONT_LEAD) }
         let width = 0.0
@@ -190,7 +190,11 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
     v.stack("construct", ui.Box.fill()) { mut v =>
         if t.texture != .Off && c.wallpaper is .Some(art) {
             let opacity = if t.dark { if t.texture == .Quiet { 0.52 } else { 1.0 } } else { 0.09 }
-            v.image_styled("wallpaper", c.size, art.id, v.style(ui.Style { opacity }))
+            let fit = c.size.w.min(c.size.h / art.aspect).max(1.0)
+            let scale = c.size.w.max(c.size.h / art.aspect) / fit
+            v.col("backdrop", ui.Box { h: .Fill, align: .Center, justify: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                v.image_styled("wallpaper", ui.Size.new(fit, fit * art.aspect), art.id, v.style(ui.Style { opacity, scale, anchor_x: 0.5, anchor_y: 0.5 }))
+            }
         }
         if !c.overview && !c.pause { v.key(.Escape, ui.Mods {}, .CloseArea(.Page)) }
         let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 } else { home_bottom(c.size.h) } }
@@ -212,7 +216,7 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
             home_composer(app, mut v)
         }
         home_rail(app, mut v)
-        v.row("toolbar", ui.Box.fixed(80.0, 36.0)) { mut v => traffic_lights(app, mut v) }
+        if app.headless { traffic_lights(app, mut v) }
         if c.overview {
             v.key(.Escape, ui.Mods {}, .Construct(.Overview))
             construct_panel(mut v, app)

@@ -160,7 +160,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         if app.construct.home && line.call is .Some(call) && call.checked_count > 0 {
             let speaker = k == 0 && turn_author(app.transcript, i)
             let opacity = ((top + w.height * 0.5) / 126.0).clamp(0.0, 1.0)
-            v.row("checked", ui.Box { h: .Fill, align: .Center, gap: 12.0, style: v.style(ui.Style { opacity }) }) { mut v =>
+            v.row("checked", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { top: w.paragraph_gap }, style: v.style(ui.Style { opacity }) }) { mut v =>
                 if speaker && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 25.0) }
                 if speaker { ftll.design.label(mut v, app.theme, "iris", "Iris", ftll.design.FONT_BODY_STRONG, theme.ink) }
                 ftll.design.label(mut v, app.theme, "summary", line.text, ftll.design.TEXT_UI, theme.ink2)

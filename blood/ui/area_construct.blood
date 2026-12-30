@@ -31,7 +31,7 @@ pub struct ConstructArea {
     home: bool = false
     hovered: Option<u64> = .None
     wallpaper: Option<ftll.design.Art> = .None
-    wallpaper_requested: bool = false
+    wallpaper_serial: u64 = 0
     overview: bool = false
     tools: bool = false
     errand: str = ""
