@@ -27,7 +27,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parent.parent
 DESIGN = ROOT / "design"
 COMMIT = "c49a9debf5bdc23a3f47447fec9e63d8336f5436"
-PATCH = "live-1"
+PATCH = "live-2"
 BLEED = Path.home() / ".cache/ftll-bleed" / f"{COMMIT[:12]}-{PATCH}"
 MCP_PORT = 29980  # agents
 APP_PORT = 48995  # the editor and its relay
@@ -38,7 +38,8 @@ HIDDEN = {"project_connect", "project_share", "project_disconnect"}
 
 # Pinned Bleed caps a live room message at 1 MiB, a room frame at 2 MiB and a decoded wire
 # frame at 16 MiB. One 29-page file is about 3.9 MiB compressed and 45 MiB decoded. Raise those
-# caps in a separate build, and ignore a browser snapshot that would overwrite newer local edits.
+# caps in a separate build, serialize agent edits with the live room, merge a lagging browser
+# snapshot with local ops, and restore picture metadata a browser snapshot omits.
 PATCHES = [
     ("pkg/crdt/wire.blood",
      "/// Hard maximum encoded `BDSY` frame size (16 MiB).\npub const MAX_FRAME_BYTES: u64 = 16_777_216u64\npub const MAX_PAYLOAD_BYTES: u64 = 16_777_204u64",
@@ -71,20 +72,577 @@ PATCHES = [
      'std.sys.Stdio.eprintln("bleed room: warning: encrypted frame (${frame.len()} bytes) exceeds 1 MiB relay limit; skipped")',
      'std.sys.Stdio.eprintln("bleed room: warning: encrypted frame (${frame.len()} bytes) exceeds room frame limit; skipped")'),
     ("apps/server/cli_room.blood",
+     "/// Mirrors `hi_encode_doc_granted`: strips empty-URL assets not backed by a verified AND granted local SHA-256 blob.",
+     """/// Restores local asset metadata that an inbound snapshot omitted (for example a browser
+/// snapshot that stripped assets whose blobs it had not downloaded yet). Only hashes still
+/// referenced by live nodes in `nd` are kept so deleted media is not resurrected.
+priv fn cl_restore_local_assets(mut nd: doc.Doc, cur: doc.Doc) {
+    if cur.assets.is_empty() { return }
+    let live_refs = nd.asset_hashes_for_nodes(nd.share_live_ids(), true)
+    let ks = cur.assets.keys_view()
+    let vs = cur.assets.values_view()
+    for i in 0u64..ks.len() {
+        let h = ks[i]
+        if !nd.assets.contains(h) && live_refs.contains(h) {
+            nd.assets.insert(h.clone(), vs[i].clone())
+        }
+    }
+}
+
+/// Mirrors `hi_encode_doc_granted`: strips empty-URL assets not backed by a verified AND granted local SHA-256 blob."""),
+    ("apps/server/cli_room.blood",
+     """    if inner.len() == crdt.BDC1_FRAME_LEN && (crdt.decode_cursor_tiny(inner) is .Some(_)) {
+        return .Ok(())
+    }
+    let .Ok(msg) = crdt.decode_msg_compact(inner, mut ss.stats) else { return .Ok(()) }""",
+     """    if inner.len() == crdt.BDC1_FRAME_LEN && (crdt.decode_cursor_tiny(inner) is .Some(_)) {
+        return .Ok(())
+    }
+    // Flush pending local edits before applying remote work, so a later delta seed cannot
+    // swallow them and force a full snapshot.
+    cl_flush_outbound(mut ws, cfg, shared, my_gen, mut ss)?
+    let .Ok(msg) = crdt.decode_msg_compact(inner, mut ss.stats) else { return .Ok(()) }"""),
+    ("apps/server/cli_room.blood",
      """        .Snapshot { doc_id: _, sv, data } => {
             if !cl_sv_strictly_newer(sv, ss.log.seen, cfg.peer_id, ss.log.local_seq) {
                 return .Ok(())
             }
+            let text = std.text.from_utf8_lossy(data.view_of())
+            let .Ok(nd0) = doc.decode_doc(text) else { return .Ok(()) }
+            let now_ms = wall_now_ms()
+            let (updated, missing, save_err) = std.sync.Shared.with_mutex(shared) { mut st =>
+                let empty_m: Vec<str> = []
+                if st.session_gen != my_gen || st.stop { return (Option<doc.Doc>.None, move empty_m, "") }
+                let (owned_s, owned_m) = match st.doc {
+                    .Some(cur) => cl_collect_live_pixel_ids(cur, st.bundle),
+                    .None => (Set.new<u64>(), Set.new<u64>()),
+                }
+                let nd = move nd0
+                let keep_peer = ss.local_peer_id
+                let max_seq = if nd.next_seq == 0u64 { 1u64 } else if nd.next_seq > doc.MAX_SAFE_SEQ { doc.MAX_SAFE_SEQ } else { nd.next_seq }
+                for i in 0u64..nd.nodes.len() {
+                    if nd.nodes[i].id.peer == keep_peer && nd.nodes[i].id.seq >= max_seq {
+                        max_seq = if nd.nodes[i].id.seq < doc.MAX_SAFE_SEQ { nd.nodes[i].id.seq + 1u64 } else { doc.MAX_SAFE_SEQ }
+                    }
+                }
+                nd.peer_id = keep_peer
+                nd.next_seq = max_seq
+                if !cfg.local_doc_id.is_empty() {
+                    nd.id = cfg.local_doc_id.clone()
+                }
+                cl_restrict_pixel_surfaces(mut nd, owned_s, owned_m)
+                nd.rebuild_tree()
+                for pi in 0u64..nd.pages.len() {
+                    layout.layout_page(mut nd, nd.pages[pi])
+                }
+                nd.recompute_all_transforms()
+                nd.updated_ms = now_ms
+
+                let want_list: Vec<str> = []
+                let ks = nd.assets.keys_view()
+                let vs = nd.assets.values_view()
+                for i in 0u64..ks.len() {
+                    if want_list.len() >= CL_MAX_ASSET_HAVE_BATCH { break }
+                    if vs[i].url.trim().is_empty() && cl_is_canon_hex64(ks[i]) {
+                        let have = false
+                        for j in 0u64..st.assets.len() {
+                            if st.assets[j].hash == ks[i] { have = true; break }
+                        }
+                        if !have { want_list.push(ks[i].clone()) }
+                    }
+                }
+                // Never widen granted_assets from a remote snapshot; revoke grants for deleted nodes.
+                cl_update_granted_assets(mut st.granted_assets, nd, [])
+                st.assets = cm_filter_live_assets(st.assets.view_of(), st.granted_assets)
+                let out_d = nd.clone()
+                st.doc = .Some(move nd)
+                st.inbound_seq += 1u64
+                let err = match cl_save_locked(mut st, target, now_ms) {
+                    .Ok(()) => "",
+                    .Err(e) => e,
+                }
+                (.Some(move out_d), move want_list, err)
+            }
+            if updated is .Some(ud) {
+                ss.log.adopt_snapshot(sv)
+                ss.delta.seed(ud)
+                ss.meta_sig = cl_doc_meta_sig(ud)
+            }
+            if !save_err.is_empty() {
+                std.sys.Stdio.eprintln("bleed room: save error: $save_err")
+            }
+            for i in 0u64..missing.len() {
+                if cl_should_stop(shared, my_gen) { break }
+                cl_fetch_and_store_blob(cfg, target, missing[i], shared, my_gen, mut ss)
+            }
+        }
 """,
      """        .Snapshot { doc_id: _, sv, data } => {
-            if !cl_sv_strictly_newer(sv, ss.log.seen, cfg.peer_id, ss.log.local_seq) {
-                return .Ok(())
-            }
-            // A browser snapshot built before our latest local edits must not overwrite them.
-            let pending_local = std.sync.Shared.with_mutex(shared) { st =>
+            // Flush any pending local edits so they are in our CRDT log and on the wire before we merge.
+            let flush_needed = std.sync.Shared.with_mutex(shared) { st =>
                 st.session_gen == my_gen && st.outbound_seq != ss.last_out_seq
             }
-            if pending_local { return .Ok(()) }
+            if flush_needed {
+                cl_flush_outbound(mut ws, cfg, shared, my_gen, mut ss)?
+            }
+            if !cl_sv_acceptable(sv, ss.log.seen, cfg.peer_id, ss.log.local_seq) {
+                return .Ok(())
+            }
+            let text = std.text.from_utf8_lossy(data.view_of())
+            let .Ok(nd0) = doc.decode_doc(text) else { return .Ok(()) }
+            let nd = move nd0
+            let now_ms = wall_now_ms()
+            let keep_peer = ss.local_peer_id
+            let updated: Option<doc.Doc> = .None
+            let missing: Vec<str> = []
+            let save_err = ""
+            let skip = false
+            let retry = true
+            let attempts = 0u32
+            while retry && attempts < 8u32 {
+                retry = false
+                attempts += 1
+                let pending = std.sync.Shared.with_mutex(shared) { st =>
+                    st.session_gen == my_gen && st.outbound_seq != ss.last_out_seq
+                }
+                if pending {
+                    cl_flush_outbound(mut ws, cfg, shared, my_gen, mut ss)?
+                    retry = true
+                    continue
+                }
+                let res = std.sync.Shared.with_mutex(shared) { mut st =>
+                    let empty_m: Vec<str> = []
+                    if st.session_gen != my_gen || st.stop { return (Option<doc.Doc>.None, move empty_m, "", false, false) }
+                    if st.outbound_seq != ss.last_out_seq { return (Option<doc.Doc>.None, move empty_m, "", false, true) }
+                    // Merge ops the browser snapshot has not seen yet. Every missing op must still be in our log.
+                    let peers = ss.log.seen.entries.keys_view()
+                    let merge_ok = true
+                    for pi in 0u64..peers.len() {
+                        let p = peers[pi]
+                        let have = sv.get(p)
+                        let want = ss.log.seen.get(p)
+                        if p == cfg.peer_id && want < ss.log.local_seq { want = ss.log.local_seq }
+                        if have < want {
+                            for si in (have + 1u64)..(want + 1u64) {
+                                let found = false
+                                for oi in 0u64..ss.log.ops.len() {
+                                    let op = ss.log.ops[oi]
+                                    if op.peer == p && op.seq == si {
+                                        found = true
+                                        let rk = crdt.Op.reg_key(op)
+                                        if ss.log.lww.lookup(rk) is .Some(h) {
+                                            if h.wall_ms == op.hlc.wall_ms && h.logical == op.hlc.logical && h.peer == op.hlc.peer {
+                                                let _ = crdt.apply_remote_op_full(mut nd, op.clone())
+                                            }
+                                        }
+                                        break
+                                    }
+                                }
+                                if !found { merge_ok = false; break }
+                            }
+                        }
+                        if !merge_ok { break }
+                    }
+                    if !merge_ok { return (Option<doc.Doc>.None, move empty_m, "", true, false) }
+                    let (owned_s, owned_m) = match st.doc {
+                        .Some(cur) => cl_collect_live_pixel_ids(cur, st.bundle),
+                        .None => (Set.new<u64>(), Set.new<u64>()),
+                    }
+                    let max_seq = if nd.next_seq == 0u64 { 1u64 } else if nd.next_seq > doc.MAX_SAFE_SEQ { doc.MAX_SAFE_SEQ } else { nd.next_seq }
+                    for i in 0u64..nd.nodes.len() {
+                        if nd.nodes[i].id.peer == keep_peer && nd.nodes[i].id.seq >= max_seq {
+                            max_seq = if nd.nodes[i].id.seq < doc.MAX_SAFE_SEQ { nd.nodes[i].id.seq + 1u64 } else { doc.MAX_SAFE_SEQ }
+                        }
+                    }
+                    nd.peer_id = keep_peer
+                    nd.next_seq = max_seq
+                    if !cfg.local_doc_id.is_empty() {
+                        nd.id = cfg.local_doc_id.clone()
+                    }
+                    cl_restrict_pixel_surfaces(mut nd, owned_s, owned_m)
+                    nd.rebuild_tree()
+                    for pi in 0u64..nd.pages.len() {
+                        layout.layout_page(mut nd, nd.pages[pi])
+                    }
+                    nd.recompute_all_transforms()
+                    nd.updated_ms = now_ms
+                    match st.doc {
+                        .Some(cur) => cl_restore_local_assets(mut nd, cur),
+                        .None => (),
+                    }
+
+                    let want_list: Vec<str> = []
+                    let ks = nd.assets.keys_view()
+                    let vs = nd.assets.values_view()
+                    for i in 0u64..ks.len() {
+                        if want_list.len() >= CL_MAX_ASSET_HAVE_BATCH { break }
+                        if vs[i].url.trim().is_empty() && cl_is_canon_hex64(ks[i]) {
+                            let have = false
+                            for j in 0u64..st.assets.len() {
+                                if st.assets[j].hash == ks[i] { have = true; break }
+                            }
+                            if !have { want_list.push(ks[i].clone()) }
+                        }
+                    }
+                    // Never widen granted_assets from a remote snapshot; revoke grants for deleted nodes.
+                    cl_update_granted_assets(mut st.granted_assets, nd, [])
+                    st.assets = cm_filter_live_assets(st.assets.view_of(), st.granted_assets)
+                    let out_d = nd.clone()
+                    st.doc = .Some(nd.clone())
+                    st.inbound_seq += 1u64
+                    let err = match cl_save_locked(mut st, target, now_ms) {
+                        .Ok(()) => "",
+                        .Err(e) => e,
+                    }
+                    (.Some(move out_d), move want_list, err, false, false)
+                }
+                let (ud_opt, want_list, err, merge_failed, retry_again) = res
+                if merge_failed { skip = true; break }
+                if retry_again { retry = true; continue }
+                if ud_opt is .Some(ud) {
+                    updated = .Some(move ud)
+                    missing = move want_list
+                    save_err = move err
+                    skip = false
+                }
+                retry = false
+                break
+            }
+            if skip || updated is .None {
+                if skip { return .Ok(()) }
+                if attempts >= 8u32 { return .Ok(()) }
+            }
+            if updated is .Some(ud) {
+                ss.log.adopt_snapshot(sv)
+                ss.delta.seed(ud)
+                ss.meta_sig = cl_doc_meta_sig(ud)
+            }
+            if !save_err.is_empty() {
+                std.sys.Stdio.eprintln("bleed room: save error: $save_err")
+            }
+            for i in 0u64..missing.len() {
+                if cl_should_stop(shared, my_gen) { break }
+                cl_fetch_and_store_blob(cfg, target, missing[i], shared, my_gen, mut ss)
+            }
+        }
+"""),
+    ("apps/server/cli_room.blood",
+     """priv fn cl_push_doc(
+    shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+    d: doc.Doc,
+    assets: Vec<codec.BleedAssetBlob>,
+    newly_granted: [str],
+    move bundle: Option<ClRoomBundle>,
+) {
+    std.sync.Shared.with_mutex(shared) { mut st =>
+        if !st.active || st.stop { return }
+        cl_update_granted_assets(mut st.granted_assets, d, newly_granted)
+        st.doc = .Some(d.clone())
+        st.assets = cm_filter_live_assets(assets.view_of(), st.granted_assets)
+        st.bundle = move bundle
+        st.outbound_seq += 1u64
+    }
+}
+
+priv fn cl_drain_inbound(
+    shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+) -> Option<(doc.Doc, Vec<codec.BleedAssetBlob>)> {
+    std.sync.Shared.with_mutex(shared) { mut st =>
+        if st.inbound_seq <= st.inbound_acked {
+            Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.None
+        } else {
+            st.inbound_acked = st.inbound_seq
+            match st.doc {
+                .Some(d) => Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.Some((d.clone(), st.assets.clone())),
+                .None => Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.None,
+            }
+        }
+    }
+}
+
+""",
+     """pub fn cl_push_doc_locked(
+    mut st: ClRoomShared,
+    d: doc.Doc,
+    assets: Vec<codec.BleedAssetBlob>,
+    newly_granted: [str],
+    move bundle: Option<ClRoomBundle>,
+) {
+    if !st.active || st.stop { return }
+    cl_update_granted_assets(mut st.granted_assets, d, newly_granted)
+    st.doc = .Some(d.clone())
+    st.assets = cm_filter_live_assets(assets.view_of(), st.granted_assets)
+    st.bundle = move bundle
+    st.outbound_seq += 1u64
+}
+
+priv fn cl_push_doc(
+    shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+    d: doc.Doc,
+    assets: Vec<codec.BleedAssetBlob>,
+    newly_granted: [str],
+    move bundle: Option<ClRoomBundle>,
+) {
+    std.sync.Shared.with_mutex(shared) { mut st =>
+        cl_push_doc_locked(mut st, d, assets, newly_granted, move bundle)
+    }
+}
+
+pub fn cl_drain_inbound_locked(
+    mut st: ClRoomShared,
+) -> Option<(doc.Doc, Vec<codec.BleedAssetBlob>)> {
+    if st.inbound_seq <= st.inbound_acked {
+        Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.None
+    } else {
+        st.inbound_acked = st.inbound_seq
+        match st.doc {
+            .Some(d) => Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.Some((d.clone(), st.assets.clone())),
+            .None => Option<(doc.Doc, Vec<codec.BleedAssetBlob>)>.None,
+        }
+    }
+}
+
+priv fn cl_drain_inbound(
+    shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+) -> Option<(doc.Doc, Vec<codec.BleedAssetBlob>)> {
+    std.sync.Shared.with_mutex(shared) { mut st =>
+        cl_drain_inbound_locked(mut st)
+    }
+}
+
+priv fn cl_sv_acceptable(sv: crdt.StateVec, local: crdt.StateVec, self_peer: u64, self_seq: u64) -> bool {
+    let ik = sv.entries.keys_view()
+    let newer = false
+    for i in 0u64..ik.len() {
+        let p = ik[i]
+        let s = sv.get(p)
+        if s > doc.MAX_SAFE_SEQ { return false }
+        if p == self_peer {
+            if s > self_seq { return false }
+        } else if s > local.get(p) {
+            newer = true
+        }
+    }
+    newer
+}
+
+"""),
+    ("apps/server/cli_mcp.blood",
+     """priv fn cm_handle_local_doc_call(
+    mut st: CmState,
+    mut sc: CrSidecar,
+    cr_cmd_ch: std.sync.Channel<CrSrvCmd>,
+    cr_ready_ch: std.sync.Channel<CrSrvReady>,
+    cr_slot: std.sync.Shared<std.sync.Mutex<CrDocSlot>>,
+    room_shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+    tool_name: str,
+    args_raw: str,
+    line: str,
+    id_raw: str,
+) -> str
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Stdio, WinApi }
+{
+    cm_drain_room_into_state(mut st, mut sc, room_shared)
+
+    st.ctx.doc_mutated = false
+    st.ctx.pending_render = .None
+    st.ctx.pending_assets.clear()
+    st.ctx.pending_font_loads.clear()
+    st.ctx.now_ms = wall_now_ms()
+
+    let reply = st.bridge.handle_json(
+        line, mut st.ctx, mut st.d, mut st.store, mut st.hist,
+        mut st.snaps, mut st.catalog, mut st.sessions,
+    )
+    let newly_granted: Vec<str> = []
+    for i in 0u64..st.ctx.pending_assets.len() {
+        let pa = st.ctx.pending_assets[i]
+        if !pa.bytes.is_empty() && cl_is_canon_hex64(pa.hash) {
+            newly_granted.push(pa.hash.clone())
+        }
+    }
+    let added_assets = cli_bleed_merge_pending_assets(mut st.assets, st.ctx.pending_assets.view_of())
+    if added_assets { st.images_loaded = false }
+
+    if st.ctx.pending_render is .Some(rreq) && !reply.is_empty() {
+        let orig_args = cm_extract_render_orig_args(tool_name, args_raw)
+        let rendered_by_browser = false
+        let browser_failed_hard = false
+        if !(sc.mode is .Cpu) {
+            match cr_render_req(
+                mut sc, cr_cmd_ch, cr_ready_ch, cr_slot,
+                st.doc_gen, st.d, st.store, st.assets, st.fonts_v, st.luts, st.rules_json,
+                rreq, orig_args, 0u32, false,
+            ) {
+                .Ok(rr) => {
+                    let override_meta = if rreq.kind == "specimen" { rr.meta_json } else { "" }
+                    reply = cm_inject_mcp_render(reply, rr.b64, rr.mime, rr.w, rr.h, rr.backend, override_meta)
+                    rendered_by_browser = true
+                }
+                .Err(err) => {
+                    if sc.mode is .Browser {
+                        reply = agent.format_mcp_tool_err(id_raw, "Browser renderer failed: $err")
+                        browser_failed_hard = true
+                    } else {
+                        std.sys.Stdio.eprintln("mcp render: browser sidecar unavailable ($err); falling back to cpu")
+                    }
+                }
+            }
+        }
+        if !rendered_by_browser && !browser_failed_hard {
+            if rreq.kind == "specimen" {
+                reply = cm_inject_mcp_render(reply, "", "", 0u32, 0u32, "cpu", "")
+            } else {
+                cm_ensure_cpu_images(mut st)
+                match fulfill_render_req(st.d, st.store, st.images, rreq) {
+                    .Ok(img) => {
+                        let b64 = std.enc.base64_str(img.bytes.view_of(), .Standard)
+                        reply = cm_inject_mcp_render(reply, b64, img.mime, img.w, img.h, "cpu", "")
+                    }
+                    .Err(err) => {
+                        std.sys.Stdio.eprintln("mcp render warning: $err")
+                    }
+                }
+            }
+        }
+    }
+
+    if st.ctx.doc_mutated || added_assets {
+        st.dirty = true
+        if cm_save_local(mut st, st.ctx.now_ms) is .Err(msg) {
+            std.sys.Stdio.eprintln("mcp save error: $msg")
+        }
+        if cl_room_status(room_shared).active {
+            if st.mode is .LocalFile { leaf, .. } {
+                if std.mem.replace<Option<std.os.DirFd>>(mut st.pinned_dir, .None) is .Some(pfd) {
+                    if cli_file_identity_at(pfd, leaf) is .Ok(.Some(id)) {
+                        cl_sync_leaf_identity(room_shared, id)
+                    }
+                    cm_set_pinned_dir(mut st, move pfd)
+                }
+            }
+            let bundle = cm_make_bundle(st)
+            cl_push_doc(room_shared, st.d, st.assets, newly_granted.view_of(), move bundle)
+        }
+    }
+    reply
+}
+
+""",
+     """priv fn cm_handle_local_doc_call(
+    mut st: CmState,
+    mut sc: CrSidecar,
+    cr_cmd_ch: std.sync.Channel<CrSrvCmd>,
+    cr_ready_ch: std.sync.Channel<CrSrvReady>,
+    cr_slot: std.sync.Shared<std.sync.Mutex<CrDocSlot>>,
+    room_shared: std.sync.Shared<std.sync.Mutex<ClRoomShared>>,
+    tool_name: str,
+    args_raw: str,
+    line: str,
+    id_raw: str,
+) -> str
+    needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, std.sys.Dns, std.sys.Fs, std.os.Libc, std.sys.Env, std.sys.Process, std.sys.Stdio, WinApi }
+{
+    // Hold the room lock while we drain remote ops, apply the tool's edit and push the result.
+    // Otherwise a browser op can land between drain and push, and pushing our stale copy loses it.
+    let reply = std.sync.Shared.with_mutex(room_shared) { mut rst =>
+        if rst.active {
+            if cl_drain_inbound_locked(mut rst) is .Some((nd, nassets)) {
+                st.d = move nd
+                st.assets = move nassets
+                st.images_loaded = false
+                if !st.ctx.page_id.is_some() || !st.d.contains(st.ctx.page_id) {
+                    st.ctx.page_id = if !st.d.pages.is_empty() { st.d.pages[0u64] } else { geom.NodeId.none() }
+                }
+                cr_sidecar_invalidate(mut sc)
+            }
+        }
+        st.ctx.doc_mutated = false
+        st.ctx.pending_render = .None
+        st.ctx.pending_assets.clear()
+        st.ctx.pending_font_loads.clear()
+        st.ctx.now_ms = wall_now_ms()
+
+        let reply = st.bridge.handle_json(
+            line, mut st.ctx, mut st.d, mut st.store, mut st.hist,
+            mut st.snaps, mut st.catalog, mut st.sessions,
+        )
+        let newly_granted: Vec<str> = []
+        for i in 0u64..st.ctx.pending_assets.len() {
+            let pa = st.ctx.pending_assets[i]
+            if !pa.bytes.is_empty() && cl_is_canon_hex64(pa.hash) {
+                newly_granted.push(pa.hash.clone())
+            }
+        }
+        let added_assets = cli_bleed_merge_pending_assets(mut st.assets, st.ctx.pending_assets.view_of())
+        if added_assets { st.images_loaded = false }
+
+        if st.ctx.doc_mutated || added_assets {
+            st.dirty = true
+            if cm_save_local(mut st, st.ctx.now_ms) is .Err(msg) {
+                std.sys.Stdio.eprintln("mcp save error: $msg")
+            }
+            if rst.active && !rst.stop {
+                if st.mode is .LocalFile { leaf, .. } {
+                    if std.mem.replace<Option<std.os.DirFd>>(mut st.pinned_dir, .None) is .Some(pfd) {
+                        if cli_file_identity_at(pfd, leaf) is .Ok(.Some(id)) {
+                            rst.leaf_id = .Some(id)
+                        }
+                        cm_set_pinned_dir(mut st, move pfd)
+                    }
+                }
+                let bundle = cm_make_bundle(st)
+                cl_push_doc_locked(mut rst, st.d, st.assets, newly_granted.view_of(), move bundle)
+            }
+        }
+        reply
+    }
+
+    if st.ctx.pending_render is .Some(rreq) && !reply.is_empty() {
+        let orig_args = cm_extract_render_orig_args(tool_name, args_raw)
+        let rendered_by_browser = false
+        let browser_failed_hard = false
+        if !(sc.mode is .Cpu) {
+            match cr_render_req(
+                mut sc, cr_cmd_ch, cr_ready_ch, cr_slot,
+                st.doc_gen, st.d, st.store, st.assets, st.fonts_v, st.luts, st.rules_json,
+                rreq, orig_args, 0u32, false,
+            ) {
+                .Ok(rr) => {
+                    let override_meta = if rreq.kind == "specimen" { rr.meta_json } else { "" }
+                    reply = cm_inject_mcp_render(reply, rr.b64, rr.mime, rr.w, rr.h, rr.backend, override_meta)
+                    rendered_by_browser = true
+                }
+                .Err(err) => {
+                    if sc.mode is .Browser {
+                        reply = agent.format_mcp_tool_err(id_raw, "Browser renderer failed: $err")
+                        browser_failed_hard = true
+                    } else {
+                        std.sys.Stdio.eprintln("mcp render: browser sidecar unavailable ($err); falling back to cpu")
+                    }
+                }
+            }
+        }
+        if !rendered_by_browser && !browser_failed_hard {
+            if rreq.kind == "specimen" {
+                reply = cm_inject_mcp_render(reply, "", "", 0u32, 0u32, "cpu", "")
+            } else {
+                cm_ensure_cpu_images(mut st)
+                match fulfill_render_req(st.d, st.store, st.images, rreq) {
+                    .Ok(img) => {
+                        let b64 = std.enc.base64_str(img.bytes.view_of(), .Standard)
+                        reply = cm_inject_mcp_render(reply, b64, img.mime, img.w, img.h, "cpu", "")
+                    }
+                    .Err(err) => {
+                        std.sys.Stdio.eprintln("mcp render warning: $err")
+                    }
+                }
+            }
+        }
+    }
+    reply
+}
+
 """),
 ]
 

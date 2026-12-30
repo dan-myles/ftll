@@ -33,8 +33,9 @@ and overwrites what the other one saved.
 
 `design:setup` applies a small patch to the pinned Bleed in a separate cache folder. It raises
 Bleed's live message limits so the 29-page file (about 3.9 MB compressed, 45 MB of page text) opens
-in a browser, and stops a browser snapshot from overwriting newer edits. Opening it takes a few
-seconds and uses about 1.2 GB of browser memory. See `scripts/design.py`.
+in a browser, serializes agent edits with the live room, merges a lagging browser snapshot with
+local ops, and restores picture metadata a browser snapshot omits. Opening it takes a few seconds
+and uses about 1.2 GB of browser memory. See `scripts/design.py`.
 
 ## Work in it
 
