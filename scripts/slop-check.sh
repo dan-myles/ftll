@@ -7,7 +7,7 @@ if git grep -nE '^[[:space:]]*//.*(reviews? of #|PR #|\(#[0-9]+\)|(main|review o
   echo 'Explain what the comment protects without citing a review or revision.' >&2
   failed=1
 fi
-if git grep -nIE '(/Users/[^/]+/\.ftll-coord|\.ftll-coord/ref/|native/)' -- . ':!docs/history/**' ':!design/legacy-*/**' ':!scripts/slop-check.sh'; then
+if git grep -nIE '(/Users/[^/]+/\.ftll-coord|\.ftll-coord/ref/|native/)' -- . ':!docs/history/**' ':!design/ftll/**' ':!scripts/slop-check.sh'; then
   echo 'Builds and tests must work from a clean checkout.' >&2
   failed=1
 fi
