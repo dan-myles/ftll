@@ -83,6 +83,8 @@ the canvas feed. The home view uses the same inbox as the rest of the app.
 For snapshots use `construct-home`, `construct-home-empty`,
 `construct-home-checked`, `construct-home-question`, `construct-home-streaming`,
 `construct-home-narrow`, `construct-home-wide`, `construct-home-hover`,
+`construct-home-connecting`, `construct-home-disconnected`,
+`construct-home-chat-offline`, `construct-home-chat-disconnected`,
 `construct-home-offline`, `construct-home-accounts`, `construct-home-unavailable`
 and `construct-home-retry`.
 

@@ -4,6 +4,8 @@ namespace ftll.ui
 
 pub struct HomeStart {
     access: HomeAccess = .Checking
+    link_due: i64 = 0
+    unreachable: bool = false
     fleet: Option<ftll.protocol.machine.Fleet> = .None
     host: Option<ftll.protocol.MachineId> = .None
     revision: Option<u64> = .None
@@ -47,7 +49,7 @@ priv fn check_home(mut app: App) {
     if app.construct.opening != 0 || app.construct.start.first.is_some() { return }
     app.construct.start.catalog = 0
     app.construct.start.host = .None
-    app.construct.start.access = .Checking
+    if app.construct.start.access != .Ready { app.construct.start.access = .Checking }
     app.construct.start.deadline = app.now_ms + 15000
     app.construct.opening = area_request(mut app, .Construct, .Chief(.Snapshot))
 }
@@ -71,7 +73,7 @@ priv fn home_host(mut app: App, fleet: ftll.protocol.machine.Fleet) {
     if host == app.construct.start.host && fleet.catalog_revision == app.construct.start.revision { return }
     app.construct.start.host = host.clone()
     app.construct.start.revision = fleet.catalog_revision
-    app.construct.start.access = .Checking
+    if app.construct.start.access != .Ready { app.construct.start.access = .Checking }
     if app.construct.start.first.is_none() { app.construct.start.deadline = app.now_ms + 15000 }
     app.construct.start.catalog = area_request(mut app, .Construct, .Provider(.List { machine: move host }))
 }
@@ -108,7 +110,7 @@ priv fn home_failed(mut app: App) {
     if app.construct.start.first.is_some() {
         app.construct.start.first = .None
         app.problem = .Local("Iris couldn’t open the chat. Press Send to try again.")
-    } else { app.construct.start.access = .Failed }
+    } else if app.construct.start.access != .Ready { app.construct.start.access = .Failed }
 }
 
 priv fn usable_provider(p: ftll.protocol.provider.Provider) -> bool {
@@ -131,13 +133,13 @@ priv fn home_receive(mut app: App, input: AreaInput) -> bool {
         .Failed(serial, _) | .Reply(serial, _) if serial == app.construct.opening => home_failed(mut app)
         .Failed(serial, _) | .Reply(serial, _) if serial == app.construct.start.catalog => {
             app.construct.start.catalog = 0
-            app.construct.start.access = .Failed
+            if app.construct.start.access != .Ready { app.construct.start.access = .Failed }
         }
         .FeedStopped(id, _) if id == app.construct.fleet_feed => {
             app.construct.fleet_feed = 0
             app.construct.start.catalog = 0
             app.construct.start.fleet = .None
-            app.construct.start.access = .Failed
+            if app.connection == "Connected" { app.construct.start.access = .Failed }
         }
         _ => return false
     }
@@ -145,14 +147,18 @@ priv fn home_receive(mut app: App, input: AreaInput) -> bool {
 }
 
 pub fn home_editor(app: App) -> bool {
-    app.construct.home && app.connection == "Connected" && app.construct.start.access == .Ready &&
-        (app.construct.start.composing || app.construct.session.thread == .Some(app.thread.clone()))
+    app.construct.home && (app.construct.session.thread == .Some(app.thread.clone()) ||
+        (app.construct.start.composing && (app.construct.start.access == .Ready || !app.draft.is_empty() || !app.attachments.is_empty())))
+}
+
+priv fn home_ready(app: App) -> bool {
+    home_editor(app) && app.connection == "Connected" && app.construct.start.access == .Ready
 }
 
 priv fn home_submit(mut app: App) -> bool {
-    if !home_editor(app) || app.construct.start.first.is_some() || app.delivery.checking { return false }
+    if !home_ready(app) || app.construct.start.first.is_some() || app.delivery.checking { return false }
     if !app.construct.start.composing { return true }
-    if app.construct.opening != 0 || (app.draft.trim().is_empty() && app.attachments.is_empty()) { return false }
+    if app.draft.trim().is_empty() && app.attachments.is_empty() { return false }
     if prompt_counter(app.draft) > ftll.protocol.MAX_PROMPT_CHARS { app.problem = .Local("Message is too long"); return false }
     if app.attached.paste || !app.attached.saving.is_empty() { app.problem = .Local("Wait for the paste to finish"); return false }
     app.problem = .None
@@ -164,6 +170,17 @@ priv fn home_submit(mut app: App) -> bool {
 
 pub fn home_turn(mut app: App) -> bool needs { Client, ui.WindowHost } {
     if !app.construct.home || app.preferences.setup.open { return false }
+    if app.connection != "Connected" {
+        if app.construct.start.link_due == 0 { app.construct.start.link_due = app.now_ms + 3000 }
+        if !app.construct.start.unreachable && app.now_ms >= app.construct.start.link_due {
+            app.construct.start.unreachable = true
+            return true
+        }
+        if app.construct.start.first.is_some() && app.now_ms >= app.construct.start.deadline { home_failed(mut app); return true }
+        return false
+    }
+    app.construct.start.link_due = 0
+    app.construct.start.unreachable = false
     let s = app.construct.start
     if !app.side.loaded {
         if s.deadline == 0 { app.construct.start.deadline = app.now_ms + 15000 }

@@ -223,7 +223,7 @@ priv fn deliver_page(mut app: ftll.ui.App, update: ftll.client.Update) {
             app.problem = .None
         }
         .Retrying(reason) | .Problem(reason) => {
-            app.problem = .Raw(reason.clone())
+            if !app.construct.home || !(update is .Retrying(_)) { app.problem = .Raw(reason.clone()) }
             if app.connection != "Connected" { app.preferences.connection.reason = reason.clone() }
         }
         .PaneOutput(pane, frame) => if pane.thread == app.thread {

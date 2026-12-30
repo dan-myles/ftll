@@ -9,6 +9,12 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
         app.construct.home = true
         app.construct.start.access = .Ready
         app.feed.speech_recorder = true
+        if name == "construct-home-connecting" || name == "construct-home-disconnected" {
+            app.connection = "Connecting"
+            app.construct.start.access = .Checking
+            app.construct.start.unreachable = name == "construct-home-disconnected"
+            return .Some(move app)
+        }
         if name == "construct-home-empty" || name == "construct-home-offline" || name == "construct-home-accounts" || name == "construct-home-unavailable" || name == "construct-home-retry" {
             app.construct.start.composing = name != "construct-home-unavailable"
             if name == "construct-home-offline" { app.construct.start.access = .Offline }
@@ -21,6 +27,11 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
         }
         app.thread = ftll.protocol.ThreadId { value: "chief" }
         app.construct.session.thread = .Some(app.thread.clone())
+        if name == "construct-home-chat-offline" { app.construct.start.access = .Offline }
+        if name == "construct-home-chat-disconnected" {
+            app.connection = "Disconnected"
+            app.construct.start.unreachable = true
+        }
         item(mut app, .UserMessage { text: "Keep drafts and photos on this device. They need to survive a restart offline.", attachments: [] })
         let streaming = name == "construct-home-streaming"
         if !streaming {
@@ -35,7 +46,7 @@ priv fn construct_area_scene(name: str, dark: bool) -> Option<App> {
             reply_footer(mut app.transcript, id)
         }
         if name == "construct-home-checked" { fold_calls(mut app.transcript, 1) }
-        if name == "construct-home" || name == "construct-home-wide" {
+        if name == "construct-home" || name == "construct-home-wide" || name.starts_with("construct-home-chat-") {
             item(mut app, .UserMessage { text: "What about switching accounts?", attachments: [] })
             item(mut app, .AssistantMessage { text: "Drafts stay with the account that created them. The sign-out check is still running.", streaming: false })
             item(mut app, .UserMessage { text: "Can we try airplane mode too?", attachments: [] })

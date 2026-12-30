@@ -68,6 +68,14 @@ priv fn home_width(width: f32) -> f32 { (width - 130.0).clamp(40.0, 660.0) }
 
 priv fn home_bottom(height: f32) -> f32 { (height - 580.0).clamp(12.0, 61.0) }
 
+priv fn home_status_height(app: App) -> f32 {
+    if !home_editor(app) { return 0.0 }
+    let s = app.construct.start
+    if !s.unreachable && s.access == .Ready { return 0.0 }
+    let opening = !s.unreachable && (app.connection != "Connected" || s.access == .Checking)
+    ftll.design.FONT_BODY.line_height + 16.0 + (if opening { 0.0 } else { 16.0 + ftll.design.SIZE_CONTROL })
+}
+
 priv fn home_context(app: App) -> f32 {
     context_height(app).min(app.construct.size.h * 0.3)
 }
@@ -100,6 +108,7 @@ priv fn prepare_home(mut app: App, host: u64, size: ui.Size) -> bool needs { ui.
     app.transcript.writing = !app.open_items.is_empty()
     app.transcript.split = false
     let height = size.h - home_bottom(size.h) - home_context(app) - app.prompt_editor.height - 50.0
+    height -= home_status_height(app)
     layout(mut app.transcript, conversation_theme(app.theme, true), host, width, height.max(40.0), .Home) || changed
 }
 
@@ -185,14 +194,18 @@ priv fn home_status(app: App, mut v: ui.View<Msg>) -> bool {
     let t = app.theme
     let es = t.language == .Spanish
     let s = app.construct.start
-    let offline = app.connection != "Connected" || s.access == .Offline
-    let (reason, label, action): (str, str, Msg) = if offline {
+    let (reason, label, action): (str, str, Msg) = if app.connection != "Connected" && s.unreachable {
+        (if es { "FTLL no puede conectarse al Construct." } else { "FTLL can’t reach the Construct." }, t.word("Reconnect"), link_msg(.Retry))
+    } else if app.connection != "Connected" || s.access == .Checking {
+        if s.access == .Ready && home_editor(app) { return false }
+        v.row("status", ui.Box { justify: .Center }) { mut v =>
+            ftll.design.label(mut v, t, "opening", t.word("Opening Construct…"), ftll.design.FONT_BODY, t.ink2)
+        }
+        return true
+    } else if s.access == .Offline {
         (if es { "No hay ningún equipo disponible para Iris." } else { "No machine is available to run Iris." }, t.word("Open Machines"), .Navigate(Route { area: .Machines }))
     } else if s.access == .Accounts {
         (if es { "Iris necesita una cuenta para responder." } else { "Iris needs an account to reply." }, t.word("Open Accounts"), .Preferences(.Page(.Accounts)))
-    } else if s.access == .Checking || (app.construct.opening != 0 && s.first.is_none()) {
-        ftll.design.paragraph(mut v, t, "status", t.word("Opening Construct…"), t.ink2)
-        return true
     } else if app.construct.chief is .Some(chief) && chief.state == .Paused && !home_editor(app) {
         (if es { "Iris está en pausa." } else { "Iris is paused." }, t.word("Resume Construct"), .Construct(.Pause))
     } else if s.access == .Failed || !home_editor(app) {
@@ -221,7 +234,7 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
             }
         }
         if !c.overview && !c.pause { v.key(.Escape, ui.Mods {}, .CloseArea(.Page)) }
-        let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 } else { home_bottom(c.size.h) } }
+        let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 + home_status_height(app) } else { home_bottom(c.size.h) } }
         v.col("conversation", ui.Box { h: .Fill, pad, justify: if empty { .Center } else { .End } }) { mut v =>
             if empty && home_context(app) + app.prompt_editor.height + 130.0 <= c.size.h {
                 v.row("welcome", ui.Box { justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
@@ -233,7 +246,7 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
                 v.spacer("gap", .Hug, .Fixed(24.0))
             }
             if home_status(app, mut v) {
-                if (c.start.composing || c.session.thread == .Some(app.thread.clone())) && (!app.draft.is_empty() || !app.attachments.is_empty()) {
+                if home_editor(app) {
                     v.spacer("status-gap", .Hug, .Fixed(16.0))
                     home_composer(app, mut v)
                 }

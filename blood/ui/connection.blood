@@ -339,6 +339,7 @@ priv fn recovery_banner(app: App, mut v: ui.View<Msg>) {
 priv fn banner_height(app: App) -> f32 {
     let c = app.preferences.connection
     if !c.visible || c.phase is .Connected { return 0.0 }
+    if app.construct.home && (c.phase is .Connecting || recovering(c) || c.phase is .Back) { return 0.0 }
     if recovering(c) { recovery_height(c) } else { ftll.design.SIZE_INBOX_ROW }
 }
 
