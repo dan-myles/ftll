@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs Bleed for the designs in design/. See design/README.md.
 
-  mise run design:setup   fetch and build the pinned Bleed, once per machine
+  mise run design:setup   fetch and build the pinned Bleed with the live-size patch, once per machine
   mise run design         host design/ for agents and browsers until Ctrl-C
 
 Bleed keeps the whole document in memory and doesn't notice when another process
@@ -23,38 +23,109 @@ import threading
 import time
 import urllib.parse
 import urllib.request
-import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 DESIGN = ROOT / "design"
 COMMIT = "c49a9debf5bdc23a3f47447fec9e63d8336f5436"
-BLEED = Path.home() / ".cache/ftll-bleed" / COMMIT[:12]
+PATCH = "live-1"
+BLEED = Path.home() / ".cache/ftll-bleed" / f"{COMMIT[:12]}-{PATCH}"
 MCP_PORT = 29980  # agents
 APP_PORT = 48995  # the editor and its relay
-DEFAULT = "app"
+DEFAULT = "ftll"
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,47}")
-LIVE_LIMIT = 950_000  # Bleed drops a live message over 1 MiB without telling the browser.
 IDLE = 12 * 3600  # Long enough for a laptop that sleeps overnight to find its file again.
 HIDDEN = {"project_connect", "project_share", "project_disconnect"}
 
+# Pinned Bleed caps a live room message at 1 MiB, a room frame at 2 MiB and a decoded wire
+# frame at 16 MiB. One 29-page file is about 3.9 MiB compressed and 45 MiB decoded. Raise those
+# caps in a separate build, and ignore a browser snapshot that would overwrite newer local edits.
+PATCHES = [
+    ("pkg/crdt/wire.blood",
+     "/// Hard maximum encoded `BDSY` frame size (16 MiB).\npub const MAX_FRAME_BYTES: u64 = 16_777_216u64\npub const MAX_PAYLOAD_BYTES: u64 = 16_777_204u64",
+     "/// Hard maximum encoded `BDSY` frame size (128 MiB).\npub const MAX_FRAME_BYTES: u64 = 134_217_728u64\npub const MAX_PAYLOAD_BYTES: u64 = 134_217_716u64"),
+    ("pkg/crdt/wire.blood",
+     "/// Use `try_encode_msg` when you want oversized frames (`> 16 MiB`) or invalid chunks rejected up front.",
+     "/// Use `try_encode_msg` when you want oversized frames or invalid chunks rejected up front."),
+    ("pkg/crdt/wire.blood",
+     'return .Err("encoded frame exceeds 16 MiB limit")',
+     'return .Err("encoded frame exceeds size limit")'),
+    ("pkg/crdt/wire.blood",
+     'if bytes.len() > MAX_FRAME_BYTES { return .Err("frame exceeds 16 MiB limit") }',
+     'if bytes.len() > MAX_FRAME_BYTES { return .Err("frame exceeds size limit") }'),
+    ("apps/server/util.blood",
+     "priv const MAX_ROOM_FRAME_BYTES: u64 = 1_048_576u64",
+     "priv const MAX_ROOM_FRAME_BYTES: u64 = 16_777_216u64"),
+    ("apps/server/util.blood",
+     "priv const MAX_ROOM_TX_BYTES: u64 = 2_097_152u64",
+     "priv const MAX_ROOM_TX_BYTES: u64 = 33_554_432u64"),
+    ("apps/server/util.blood",
+     "priv const MAX_ROOM_TOTAL_TX_BYTES: u64 = 16_777_216u64",
+     "priv const MAX_ROOM_TOTAL_TX_BYTES: u64 = 134_217_728u64"),
+    ("apps/server/util.blood",
+     "priv const MAX_ALL_ROOMS_TX_BYTES: u64 = 67_108_864u64",
+     "priv const MAX_ALL_ROOMS_TX_BYTES: u64 = 536_870_912u64"),
+    ("apps/server/cli_room.blood",
+     "priv const CL_WS_MAX_FRAME: u64 = 2_097_152u64\npriv const CL_WS_MAX_MSG: u64 = 4_194_304u64",
+     "priv const CL_WS_MAX_FRAME: u64 = 16_777_216u64\npriv const CL_WS_MAX_MSG: u64 = 33_554_432u64"),
+    ("apps/server/cli_room.blood",
+     'std.sys.Stdio.eprintln("bleed room: warning: encrypted frame (${frame.len()} bytes) exceeds 1 MiB relay limit; skipped")',
+     'std.sys.Stdio.eprintln("bleed room: warning: encrypted frame (${frame.len()} bytes) exceeds room frame limit; skipped")'),
+    ("apps/server/cli_room.blood",
+     """        .Snapshot { doc_id: _, sv, data } => {
+            if !cl_sv_strictly_newer(sv, ss.log.seen, cfg.peer_id, ss.log.local_seq) {
+                return .Ok(())
+            }
+""",
+     """        .Snapshot { doc_id: _, sv, data } => {
+            if !cl_sv_strictly_newer(sv, ss.log.seen, cfg.peer_id, ss.log.local_seq) {
+                return .Ok(())
+            }
+            // A browser snapshot built before our latest local edits must not overwrite them.
+            let pending_local = std.sync.Shared.with_mutex(shared) { st =>
+                st.session_gen == my_gen && st.outbound_seq != ss.last_out_seq
+            }
+            if pending_local { return .Ok(()) }
+"""),
+]
+
+
+def patched():
+    try:
+        return all(new in (BLEED / path).read_text() for path, _, new in PATCHES)
+    except OSError:
+        return False
+
+
+def patch_bleed():
+    for path, old, new in PATCHES:
+        file = BLEED / path
+        text = file.read_text()
+        if new in text:
+            continue
+        if text.count(old) != 1:
+            sys.exit(f"Bleed {path} no longer matches the live-size patch.")
+        file.write_text(text.replace(old, new))
+
 
 def setup():
-    if (BLEED / "target/blood-design").exists() and (BLEED / "dist/app.html").exists():
-        return print(f"Bleed {COMMIT[:12]} is ready in {BLEED}")
+    if (BLEED / "target/blood-design").exists() and (BLEED / "dist/app.html").exists() and patched():
+        return print(f"Bleed {COMMIT[:12]} ({PATCH}) is ready in {BLEED}")
     tools = {name: shutil.which(name) for name in ("blood", "clang", "wasm-ld", "wasm-opt")}
     if None in tools.values():
         sys.exit("Run this through mise, which brings the build tools: mise run design:setup")
     env = {**os.environ, "BLOOD_BIN": tools["blood"], "BLOOD_CC": tools["clang"], "BLOOD_WASM_LD": tools["wasm-ld"]}
     if sys.platform == "darwin":
         env["SDKROOT"] = subprocess.run(["xcrun", "--show-sdk-path"], check=True, capture_output=True, text=True).stdout.strip()
-    BLEED.mkdir(parents=True, exist_ok=True)
-    git = ["git", "-C", str(BLEED)]
-    subprocess.run([*git, "init", "-q"], check=True)
-    subprocess.run([*git, "fetch", "-q", "--depth=1", "https://github.com/R44VC0RP/bleed.git", COMMIT], check=True)
-    subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], check=True)
+    if not (BLEED / "apps/server/util.blood").exists():
+        BLEED.mkdir(parents=True, exist_ok=True)
+        git = ["git", "-C", str(BLEED)]
+        subprocess.run([*git, "init", "-q"], check=True)
+        subprocess.run([*git, "fetch", "-q", "--depth=1", "https://github.com/R44VC0RP/bleed.git", COMMIT], check=True)
+        subprocess.run([*git, "checkout", "-q", "FETCH_HEAD"], check=True)
+    patch_bleed()
     subprocess.run(["./scripts/b", "pkg", "fetch"], cwd=BLEED, env=env, check=True)
     subprocess.run(["./scripts/build.sh"], cwd=BLEED, env=env, check=True)
-    print(f"Bleed {COMMIT[:12]} is ready in {BLEED}")
+    print(f"Bleed {COMMIT[:12]} ({PATCH}) is ready in {BLEED}")
 
 
 class Project:
@@ -120,6 +191,11 @@ class Host:
     def names(self):
         return sorted(p.parent.name for p in DESIGN.glob("*/project.bd.json"))
 
+    def start(self):
+        """The one merged file if present, else the old app project, else the default."""
+        names = self.names()
+        return "app" if DEFAULT not in names and "app" in names else DEFAULT
+
     def title(self, name):
         return json.loads((DESIGN / name / "project.bd.json").read_text()).get("name") or name
 
@@ -154,7 +230,7 @@ class Host:
     def answer(self, session, message):
         """One MCP request. Each session has its own current project."""
         method, params = message.get("method", ""), message.get("params") or {}
-        current = self.sessions.get(session, DEFAULT)
+        current = self.sessions.get(session) or self.start()
         if method == "ping":
             return {"result": {}}
         if method == "tools/call" and params.get("name") in ("project_list", "project_open", "project_create"):
@@ -173,7 +249,7 @@ class Host:
         if method == "initialize":
             hello = dict(project.hello)
             hello["instructions"] = (
-                f"FTLL's designs, saved in design/ in the repository. You start in the project '{DEFAULT}'. "
+                f"FTLL's designs, saved in design/ in the repository. You start in the project '{current}'. "
                 "project_list names the others and project_open switches. Read design/README.md first. "
                 "People and other agents may be in the same file, so work on your own page or frame. "
                 + hello.get("instructions", ""))
@@ -243,12 +319,11 @@ def handler(host, public):
             name = urllib.parse.urlsplit(self.path).path.strip("/")
             if name == "favicon.ico":
                 return self.send(404)
+            if not name and DEFAULT in host.names():
+                name = DEFAULT
             try:
                 if name:
                     room = host.project(name).room
-                    size = sum(len(zlib.compress(p.read_bytes(), 6)) for p in (DESIGN / name / "pages").glob("*.jsonl"))
-                    if size > LIVE_LIMIT:
-                        raise ValueError(f"{name} is too large to open live. Move some of its pages to another project.")
                     return self.send(302, Location=f"{public}/app#{room}", Cache_Control="no-store")
             except (ValueError, RuntimeError) as error:
                 return self.send(404, str(error).encode(), "text/plain; charset=utf-8")
