@@ -46,10 +46,10 @@ priv fn RailMode.draw(mode: RailMode, app: App, mut v: ui.View<Msg>, selected: b
         }
     }
     v.on_click(match mode {
-        .Home => if app.construct.home { .Latest } else { .Navigate(Route { area: .Construct, path: "construct" }) }
-        .Dev => if app.preferences.open { .Preferences(.Close) } else { .Side(.Code) }
+        .Home => if selected { .Latest } else { .Navigate(Route { area: .Construct, path: "construct" }) }
+        .Dev => .Side(.Code)
         .Machines => .Navigate(Route { area: .Machines })
-        .Settings => if app.preferences.open { .Preferences(.Close) } else { .Preferences(.Open) }
+        .Settings => .Preferences(.Open)
     })
     v.describe_click_label(label)
     v.describe_label(if waiting { "$label, ${t.word("Needs you")}" } else { label })
@@ -62,7 +62,7 @@ priv fn mode_rail(app: App, mut v: ui.View<Msg>) {
     let dev = !settings && !app.construct.home && !machines
     let pad = ui.Insets { left: 9.0, top: 16.0, bottom: 18.0 }
     v.col("rail", ui.Box { w: .Fixed(FRAME_RAIL), h: .Fill, pad, gap: 12.0, style: v.style(ui.Style { bg: .Some(frame_ground(app.theme)) }) }) { mut v =>
-        RailMode.Home.draw(app, mut v, app.construct.home, !app.construct.home && waiting_on_you(app) > 0)
+        RailMode.Home.draw(app, mut v, !settings && app.construct.home, !app.construct.home && waiting_on_you(app) > 0)
         RailMode.Dev.draw(app, mut v, dev, !dev && app.side.list.waiting > 0)
         RailMode.Machines.draw(app, mut v, machines, false)
         v.spacer("space", .Hug, .Fill)

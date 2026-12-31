@@ -440,7 +440,7 @@ priv fn side_device_view(mut side: SideArea, values: ftll.protocol.settings.Valu
 
 priv fn traffic_lights(app: App, mut v: ui.View<Msg>) {
     if !app.headless { v.spacer("lights", .Fixed(86.0), .Hug); return }
-    v.row("lights", ui.Box { w: .Fixed(86.0), gap: 8.0, pad: ui.Insets { left: 17.0 } }) { mut v =>
+    v.row("lights", ui.Box { w: .Fixed(86.0), gap: 8.0, pad: ui.Insets { left: 20.0 } }) { mut v =>
         for i in 0..3 {
             let dot = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(ftll.design.TRAFFIC_LIGHT_COLOURS[i], 1.0)), radius: 6.0 })
             v.rect("light-$i", ui.Box { w: .Fixed(12.0), h: .Fixed(12.0), style: dot })

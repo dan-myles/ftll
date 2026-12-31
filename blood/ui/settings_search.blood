@@ -29,11 +29,11 @@ priv fn translated_search(mut p: Preferences, t: ftll.design.Theme) {
 }
 
 priv fn settings_content(page: ftll.protocol.settings.Page) -> ui.Id {
-    ui.key("page").child("preferences").child("settings").child("body").child("page-${page.slug()}-false").child("content")
+    settings_root().child("body").child("page-${page.slug()}-false").child("content")
 }
 
 priv fn focus_settings_search(mut cmds: ui.Cmds<Msg>) {
-    cmds.focus(ui.key("page").child("preferences").child("settings").child("body").child("results").child("content").child("filter").child("search"))
+    cmds.focus(settings_root().child("body").child("results").child("content").child("filter").child("search"))
 }
 
 priv fn open_match(mut p: Preferences, key: str, mut cmds: ui.Cmds<Msg>) needs { Client } {

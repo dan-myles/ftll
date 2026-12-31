@@ -74,8 +74,8 @@ priv fn tabbed(app: App, width: f32) -> bool {
 }
 
 priv fn navigation_width(app: App, width: f32) -> f32 {
-    if app.demo || (app.construct.active && !app.construct.home) { return 0.0 }
-    FRAME_RAIL + (if !app.construct.home && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) } else { 0.0 })
+    if !app.preferences.open && (app.demo || (app.construct.active && !app.construct.home)) { return 0.0 }
+    FRAME_RAIL + (if (app.preferences.open || !app.construct.home) && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) } else { 0.0 })
 }
 
 priv fn tab_bar(app: App, mut v: ui.View<Msg>) {
@@ -129,7 +129,7 @@ priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
 priv fn title_bar(app: App, mut v: ui.View<Msg>, side: f32, standalone: bool = false) {
     let t = dev_theme(app.theme)
     let start = (FRAME_RAIL + side + 24.0).max(246.0)
-    v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
+    v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), pad: ui.Insets { top: 2.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
         traffic_lights(app, mut v)
         let mark = if t.dark { app.wordmark } else { app.light_wordmark }
         v.col("brand", ui.Box { w: .Fixed(113.0), h: .Fixed(40.0) }) { mut v =>
@@ -137,13 +137,14 @@ priv fn title_bar(app: App, mut v: ui.View<Msg>, side: f32, standalone: bool = f
         }
         v.describe_label("FTLL")
         if standalone { return }
-        if app.construct.home {
+        if app.construct.home && !app.preferences.open {
             v.on_click(.Palette)
             v.describe_click_label(t.word("Commands"))
             return
         }
         let open = if ftll.design.room(v.width()).sidebar { app.sidebar } else { app.side_drawer }
         icon_button(mut v, t, "toggle", ftll.design.GLYPH_PANEL_LEFT, t.word(if open { "Hide sidebar" } else { "Show sidebar" }), .Sidebar)
+        if app.preferences.open { return }
         if app.nav.page is .Some(page) && !(page.area == .Git && app.git.screen == .Repositories) { return }
         v.spacer("offset", .Fixed(start - 227.0), .Hug)
         let width = v.width() - start
@@ -317,15 +318,16 @@ priv fn frame_edge(mut v: ui.View<Msg>, t: ftll.design.Theme, list: bool) {
 
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let canvas = app.construct.active && !app.construct.home
+    let canvas = !app.preferences.open && app.construct.active && !app.construct.home
     v.col("frame", ui.Box.fill()) { mut v =>
-        let side = if !canvas && !app.construct.home && ftll.design.room(v.width()).sidebar { side_motion_width(app, mut v) } else { 0.0 }
+        let side = if !canvas && (app.preferences.open || !app.construct.home) && ftll.design.room(v.width()).sidebar { side_motion_width(app, mut v) } else { 0.0 }
         if !canvas { title_bar(app, mut v, side) }
         v.row("body", ui.Box { h: .Fill }) { mut v =>
             if !canvas { mode_rail(app, mut v) }
             v.row("shell", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 if side > 0.0 { side_list(app, mut v, side) }
-                if app.nav.page is .Some(page) {
+                if app.preferences.open { preferences_body(app, t, mut v) }
+                else if app.nav.page is .Some(page) {
                     v.col("area-page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
                         connection_banner(app, mut v)
                         side_title_error(app, mut v)
@@ -347,6 +349,17 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
     if !canvas {
         let list = navigation_width(app, v.width()) > FRAME_RAIL
         frame_edge(mut v, t, list)
+    }
+    if app.side_drawer && (app.preferences.open || !app.construct.active) && !ftll.design.room(v.width()).sidebar {
+        let inset = ui.Insets { left: FRAME_RAIL + 1.0, top: FRAME_BAR + 1.0 }
+        v.col("shade", ui.Box { h: .Fill, pad: inset, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+            v.rect("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(app.theme.scrim) }) })
+        }
+        v.on_click(.Sidebar)
+        if app.side.menu == .None { v.key(.Escape, ui.Mods {}, .Sidebar) }
+        v.row("drawer", ui.Box { w: .Hug, h: .Fill, pad: inset }) { mut v =>
+            side_area_draw(app, mut v, .Sidebar)
+        }
     }
 }
 

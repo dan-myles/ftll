@@ -340,5 +340,3 @@ priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
         ftll.design.label(mut v, t, "all", t.word("Across all machines"), ftll.design.TEXT_SECTION, t.ink3)
     }
 }
-
-// One transparent print per window. The pattern thins towards the outer edge.

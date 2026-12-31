@@ -406,8 +406,8 @@ priv fn connection_card(app: App, mut v: ui.View<Msg>) {
     let route = connection_route(t, c.route)
     let online = c.phase is .Connected || c.phase is .Back
     let width = std.num.min(ftll.design.SIZE_MACHINE + ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X1, v.width() - ftll.design.SPACE_X6)
-    let left = std.num.max(0.0, std.num.min(ftll.design.SIZE_RAIL + ftll.design.SIZE_SWARM_AGENT + ftll.design.SPACE_X2, v.width() - width - ftll.design.SPACE_X3))
-    let height = std.num.max(ftll.design.SIZE_RAIL, v.height() - ftll.design.SIZE_RAIL)
+    let left = std.num.max(0.0, std.num.min(navigation_width(app, v.width()) + ftll.design.SPACE_X2, v.width() - width - ftll.design.SPACE_X3))
+    let height = std.num.max(FRAME_BAR, v.height() - FRAME_BAR)
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
     let panel = v.style(ui.Style { overlay: true, blocks_input: true, ..ftll.design.surface(t, .Float) })
     v.stack("facts", ui.Box { h: .Fill, style: layer }) { mut v =>

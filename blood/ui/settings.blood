@@ -490,7 +490,7 @@ priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds
                 p.query = ""
                 p.refresh_rows()
                 refresh_providers(mut p)
-                cmds.focus(ui.key("page").child("preferences").child("settings").child("pages").child(origin))
+                cmds.focus(settings_root().child("pages").child(origin))
             }
             else { p.open = false }
         }

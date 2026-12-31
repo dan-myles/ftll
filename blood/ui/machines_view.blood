@@ -167,6 +167,12 @@ priv fn machine_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, titl
     ftll.design.button(mut v, t, key, title, .Machines(move msg))
 }
 
+priv fn machine_connection_actions(mut v: ui.View<Msg>, t: ftll.design.Theme, admin: bool, overview: bool) {
+    if overview && admin { machine_button(mut v,t,"pair",t.word("Pair a machine"),.Page(.Pair)) }
+    else { ftll.design.button(mut v,t,"change",t.word("Change construct…"),.Machines(.ChangeConstruct),ftll.design.Button { tone: .Quiet }) }
+    if admin && !overview { machine_button(mut v, t, "ssh", t.word("Add over SSH"), .Page(.Ssh)) }
+}
+
 priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.View<Msg>) {
     let t = app.theme
     let s = app.machines
@@ -184,8 +190,9 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
     }
     let online: u64 = 0
     for entry in f.machines { if entry.machine.status == .Online { online += 1 } }
-    v.row("hero", ui.Box { align: .Center, gap: ftll.design.SPACE_X4, min_h: if s.overview { 112.0 } else { 154.0 } }) { mut v =>
-        machine_art(s, t, 0, if s.overview { 68.0 } else { 90.0 }, true, mut v)
+    let compact = v.width() - navigation_width(app, v.width()) < 680.0
+    v.row("hero", ui.Box { align: .Center, gap: ftll.design.SPACE_X4, min_h: if s.overview || compact { 112.0 } else { 154.0 } }) { mut v =>
+        machine_art(s, t, 0, if s.overview || compact { 68.0 } else { 90.0 }, true, mut v)
         v.col("copy", ui.Box { gap: ftll.design.SPACE_X2 }) { mut v =>
             let total = t.count(f.machines.len(), "machine", "machines")
             let counts = if t.language == .Spanish { "$total, $online en línea" } else { "$total, $online online" }
@@ -198,9 +205,12 @@ priv fn machine_overview(app: App, f: ftll.protocol.machine.Fleet, mut v: ui.Vie
                 ftll.design.label(mut v,t,"summary",counts,ftll.design.TEXT_UI,t.ink2)
             }
         }
-        if s.overview && f.admin { machine_button(mut v,t,"pair",t.word("Pair a machine"),.Page(.Pair)) }
-        else { ftll.design.button(mut v,t,"change",t.word("Change construct…"),.Machines(.ChangeConstruct),ftll.design.Button { tone: .Quiet }) }
-        if f.admin && !s.overview { machine_button(mut v, t, "ssh", t.word("Add over SSH"), .Page(.Ssh)) }
+        if !compact { machine_connection_actions(mut v, t, f.admin, s.overview) }
+    }
+    if compact {
+        v.row("connection-actions", ui.Box { gap: ftll.design.SPACE_X3 }) { mut v =>
+            machine_connection_actions(mut v, t, f.admin, s.overview)
+        }
     }
     if f.admin && f.rent is .Some(r) && r.provider.connected {
         let updates: Vec<str> = []

@@ -25,24 +25,15 @@ priv fn preferences_draw(app: App, mut v: ui.View<Msg>) -> bool {
         v.key(.Char { ch: 'f' }, ui.Mods { cmd: true }, .Preferences(.Search))
         v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Quit)
     }
-    let side = app.sidebar && ftll.design.room(v.width()).sidebar
     let directory = ftll.design.float_progress(mut v, t, "directory-motion", p.directory)
-    if p.directory {
-        v.stack("directory-layer", ui.Box.fill()) { mut v =>
-            preferences_body(app, t, side, mut v)
-            settings_directory(p, t, if app.headless { 1.0 } else { directory }, mut v)
-        }
-    } else if preference_sheet(p) {
-        v.stack("settings-layer", ui.Box { h: .Fill }) { mut v =>
-            preferences_body(app, t, side, mut v)
-            settings_sheet(p, t, mut v)
-        }
-    } else if p.services.review.is_some() {
-        v.stack("update-layer", ui.Box { h: .Fill }) { mut v =>
-            preferences_body(app, t, side, mut v)
-            update_sheet(p, t, mut v)
-        }
-    } else { preferences_body(app, t, side, mut v) }
+    let layer = if p.directory { "directory-layer" } else if preference_sheet(p) { "settings-layer" } else if p.services.review.is_some() { "update-layer" } else { "layers" }
+    v.stack(layer, ui.Box.fill()) { mut v =>
+        shell_view(app, mut v)
+        side_overlay(app, mut v)
+        if p.directory { settings_directory(p, t, if app.headless { 1.0 } else { directory }, mut v) }
+        else if preference_sheet(p) { settings_sheet(p, t, mut v) }
+        else if p.services.review.is_some() { update_sheet(p, t, mut v) }
+    }
     true
 }
 
@@ -50,11 +41,15 @@ priv fn preference_sheet(p: Preferences) -> bool {
     replacing_secret(p) || (p.rent.is_some() && p.vault.open) || p.catalog.key == "usage.prices" || (p.page == .Accounts && (p.vault.open || p.login.listing)) || (p.page == .Tools && p.services.form.open)
 }
 
-priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.View<Msg>) {
+priv fn settings_root() -> ui.Id {
+    shell_root(ui.key("page").child("layers")).child("preferences").child("settings")
+}
+
+priv fn preferences_body(app: App, t: ftll.design.Theme, mut v: ui.View<Msg>) {
     let p = app.preferences
     v.row("preferences", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
-        if side { navigation(app, mut v) }
-        v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X8, 0.0) }) { mut v =>
+        let inset = if v.width() - navigation_width(app, v.width()) < 500.0 { ftll.design.SPACE_X4 } else { ftll.design.SPACE_X8 }
+        v.col("settings", ui.Box { h: .Fill, pad: ui.Insets.xy(inset, 0.0) }) { mut v =>
             v.row("title", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>
                 ftll.design.label(mut v, t, "label", settings_word(t, "Settings"), ftll.design.TEXT_BAR_TITLE, t.ink)
                 v.spacer("space", .Fill, .Hug)
@@ -67,7 +62,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                     if !group.contains(p.page) { continue }
                     let labels = [settings_word(t, page.title()) for page in group]
                     let selected = for i in 0..group.len() { if group[i] == p.page { break i } } else { 0 }
-                    let available = v.width() - (if side { navigation_width(app, v.width()) } else { 0.0 }) - ftll.design.SIZE_SIDEBAR
+                    let available = v.width() - navigation_width(app, v.width()) - ftll.design.SIZE_SIDEBAR
                     let used: f32 = 0.0
                     for label in labels { used += v.measure_text(label, t.font(ftll.design.TEXT_UI_STRONG)) + ftll.design.SPACE_X5 }
                     if used <= available {
