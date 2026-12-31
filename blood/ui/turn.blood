@@ -1,7 +1,7 @@
 namespace ftll.ui
 
 priv fn thread_margin(width: f32) -> f32 {
-    if width < 540.0 { ftll.design.SPACE_X6 } else { std.num.max(ftll.design.SPACE_X12, (width - ftll.design.SIZE_MEASURE) / 2.0) }
+    if width < 540.0 { ftll.design.SPACE_X4 } else { std.num.max(ftll.design.SPACE_X6, (width - 760.0) / 2.0) }
 }
 
 priv fn turn_time(ms: i64, offset: i64) -> str {

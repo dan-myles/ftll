@@ -1,5 +1,34 @@
 namespace ftll.ui
 
+priv const DEV_BAR: f32 = 72.0
+
+priv fn dev_side_width(app: App, width: f32) -> f32 {
+    if app.nav.page.is_some() { return ftll.design.SIZE_SIDEBAR }
+    (width - 1000.0).clamp(ftll.design.SIZE_SIDEBAR, 322.0)
+}
+
+priv fn dev_theme(t: ftll.design.Theme) -> ftll.design.Theme {
+    if !t.dark { return t.clone() }
+    ftll.design.Theme {
+        base: ui.Color.from_rgb(0x161719, 1.0), panel: ui.Color.from_rgb(0x1a1b1d, 1.0),
+        raised: ui.Color.from_rgb(0x1e1f21, 1.0), bubble: ui.Color.from_rgb(0x232426, 1.0),
+        line: ui.Color.from_rgb(0x2b2c2e, 1.0), line_strong: ui.Color.from_rgb(0x303133, 1.0),
+        ink: ui.Color.from_rgb(0xf3f3f4, 1.0), ink2: ui.Color.from_rgb(0xb9babe, 1.0),
+        ink3: ui.Color.from_rgb(0xa3a4a9, 1.0), select: ui.Color.from_rgb(0x333438, 1.0),
+        ..t.clone()
+    }
+}
+
+priv fn dev_model_mark(app: App, mut v: ui.View<Msg>) {
+    let .Some(i) = active_model(app.models) else { return }
+    let model = app.models.available[i]
+    if (model.provider == "anthropic" || model.id.contains("/claude-")) && app.claude_mark is .Some(mark) {
+        ftll.design.artwork(mut v, "provider", mark, 16.0)
+    } else if ftll.design.provider_glyph(model.provider) is .Some(icon) {
+        ftll.design.icon(mut v, "provider", icon, app.theme.ink2, 16.0)
+    }
+}
+
 priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: str, label: str, move msg: Msg) {
     v.col(key, ui.Box { w: .Fixed(ftll.design.SIZE_ROW), h: .Fixed(ftll.design.SIZE_ROW), align: .Center, justify: .Center }) { mut v =>
         ftll.design.icon(mut v, "icon", glyph, t.ink2)
@@ -10,9 +39,10 @@ priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: 
 }
 
 priv fn side_motion_width(app: App, mut v: ui.View<Msg>) -> f32 {
+    if app.side_drawer && !ftll.design.room(v.width()).sidebar { return ftll.design.SIZE_RAIL + dev_side_width(app, v.width()) }
     let visible = app.sidebar && ftll.design.room(v.width()).sidebar
     let progress = ftll.design.float_progress(mut v, app.theme, "sidebar-motion", visible)
-    (ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR) * progress
+    (ftll.design.SIZE_RAIL + dev_side_width(app, v.width())) * progress
 }
 
 priv fn navigation(app: App, mut v: ui.View<Msg>) { side_area_draw(app, mut v, .Sidebar) }
@@ -23,7 +53,7 @@ priv fn tabbed(app: App, width: f32) -> bool {
 
 priv fn navigation_width(app: App, width: f32) -> f32 {
     if tabbed(app, width) { ftll.design.SIZE_RAIL }
-    else if !app.demo && app.sidebar && ftll.design.room(width).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL }
+    else if !app.demo && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) + ftll.design.SIZE_RAIL }
     else { 0.0 }
 }
 
@@ -78,40 +108,26 @@ priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
 }
 
 priv fn bar(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
-    let find = thread_body(app, v.scope_id().child("panes").child("thread")).child("find").child("query")
+    let t = dev_theme(app.theme)
     let width = v.width() - navigation_width(app, v.width())
-    let branch = app.git.workspace.current
-    let busy = files_waiting(app) || app.run.is_some()
     let linked = app.git.workspace.linked.is_some() && app.git.thread == app.thread.value && app.nav.page.is_none()
-    let show_branch = (!linked || width >= 760.0) && !branch.is_empty() && width >= (if busy { 515.0 } else { 410.0 }) && app.git.thread == app.thread.value
     let compact = width < 540.0
-    v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 }, pad: ui.Insets.xy(if compact { ftll.design.SPACE_X2 } else { ftll.design.SPACE_X5 }, 0.0) }) { mut v =>
+    v.row("bar", ui.Box { h: .Fixed(DEV_BAR), align: .Center, gap: if compact { 4.0 } else { 10.0 }, pad: ui.Insets { left: if compact { 8.0 } else { 28.0 }, right: if compact { 8.0 } else { 16.0 } } }) { mut v =>
         if !ftll.design.room(v.width()).sidebar && app.construct_mark is .Some(mark) {
             v.spacer("lights", .Fixed(76.0), .Hug)
             ftll.design.artwork(mut v, "construct", mark, ftll.design.SIZE_ROW)
             v.on_click(.Construct(.Command(0)))
             v.describe_click_label(t.word("Open Construct"))
         }
-        if !app.sidebar && !tabbed(app, v.width()) { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
+        if !ftll.design.room(v.width()).sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
         if app.transcript.manager && app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Hub && hub_chat_bar(app, mut v, width) { return }
         if tabbed(app, v.width()) {
             ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
             ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
             thread_bar_status(app, mut v)
         }
-        else if app.nav.page is .Some(route) && route.area == .Hub && route.path == "home" {
-            ftll.design.label(mut v, t, "name", t.word("Home"), ftll.design.TEXT_BAR_TITLE, t.ink)
-            v.describe_heading()
-            thread_bar_status(app, mut v)
-        } else {
-            if width >= 345.0 && (!linked || width >= 640.0) {
-                ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
-                let project = t.font(ftll.design.TEXT_UI)
-                v.text_box("project", app.project, .Fixed(std.num.min(if compact { 32.0 } else { 96.0 }, v.measure_text(app.project, project) + 1.0)), .Fixed(project.line_height),
-                    v.style(ui.Style { font: project, color: .Some(t.ink2) }))
-                ftll.design.icon(mut v, "separator", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3)
-            }
+        else {
+            if !compact { dev_model_mark(app, mut v) }
             // Only the title shrinks. Spare room follows the status, before the toolbar.
             let title = t.font(if compact { ftll.design.TEXT_BAR_TITLE } else { ftll.design.TEXT_READ_STRONG })
             let measured = v.measure_text(app.status, title) + 1.0
@@ -132,31 +148,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
         }
         if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if linked { pilot_header(app, mut v, width) }
-        if show_branch {
-            let font = t.font(ftll.design.FONT_META)
-            let cap: f32 = if compact { 96.0 } else if linked { 138.0 } else { 202.0 }
-            let space = v.measure_text(branch,font) + 2.0 * (ftll.design.ICON_SIZE + ftll.design.SPACE_X2) + 1.0
-            v.row("branch", ui.Box { w: .Fixed(std.num.min(cap,space)), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-                ftll.design.icon(mut v, "git", ftll.design.GLYPH_GIT_BRANCH, t.ink2)
-                v.text_box("name", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
-                ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_CHEVRON_DOWN, t.ink3)
-            }
-            v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "branches" }))
-            v.describe_click_label(t.word("Change branch"))
-        }
-        if width >= 690.0 && !show_branch { script_button(app, mut v, false) }
-        if !compact { machine_thread_controls(app,mut v) }
-        if width >= 385.0 && !app.thread.value.is_empty() && !app.transcript.manager {
-            let label = tool_label(t,app.transcript.tools)
-            if app.transcript.tools != .All && width >= 685.0 && !linked && (!show_branch || width >= 945.0) {
-                ftll.design.button(mut v,t,"tools",label,.CycleTools,ftll.design.Button { tone: .Quiet })
-            } else {
-                let icon = if app.transcript.tools == .All { ftll.design.GLYPH_WRENCH } else { ftll.design.GLYPH_LIST_FILTER }
-                icon_button(mut v,t,"tools",icon,label,.CycleTools)
-                ftll.design.tooltip(mut v,t,"tool-mode",label,v.hovered() == v.scope_id().child("tools"))
-            }
-        }
-        if width >= 288.0 { icon_button(mut v, t, "find", ftll.design.GLYPH_SEARCH, t.word("Find in thread"), .FindOpen(find)) }
+        if width >= 690.0 { script_button(app, mut v, false) }
         if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, t.word("Toggle terminal"), .Terminal) }
         let overview = app.transcript.manager && app.nav.page.is_none() && app.nav.panel.is_none()
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, if overview { t.word("Swarm overview") } else { t.word("Toggle panel") },
@@ -165,7 +157,6 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             else { .RecallPanel })
         icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, t.word("Commands"), .Palette)
     }
-    ftll.design.rule(mut v, t, "bar-rule")
 }
 
 priv fn composer_hint(app: App) -> str {
@@ -187,59 +178,75 @@ priv fn composer_hint(app: App) -> str {
     else { t.word("Ask a follow-up…") }
 }
 
-priv fn composer(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
-    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: ftll.design.RADIUS_COMPOSER })
-    v.col("composer", ui.Box { pad: ui.Insets.all(ftll.design.SPACE_X3), gap: ftll.design.SPACE_X3, style }) { mut v =>
+priv fn composer_model(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, dev: bool) {
+    let name = if app.model.is_empty() { t.word("Model") } else { app.model.clone() }
+    if name == app.models.id && name.contains("/") {
+        for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
+    }
+    let font = t.font(ftll.design.TEXT_UI)
+    let style = t.interactive(if app.models.picker == .Model { t.select } else { ui.Color.clear() }, .Rest)
+    style.transition = .Snap
+    let cap = v.measure_text(name, font) + (if dev { 52.0 } else { 28.0 })
+    v.row("model", ui.Box { w: .Fill, max_w: cap, h: .Fixed(ftll.design.SIZE_PILL),
+        pad: ui.Insets.xy(4.0, 0.0), gap: 8.0, align: .Center, style: v.style(ui.Style { radius: ftll.design.RADIUS_CONTROL, ..style }) }) { mut v =>
+        if dev { dev_model_mark(app, mut v) }
+        v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink) }))
+        ftll.design.icon(mut v, "menu", ftll.design.GLYPH_INLINE_DOWN, t.ink2, ftll.design.SIZE_MARK)
+    }
+    v.on_click(.Picker(.Model))
+    v.describe_label("${t.word("Choose a model")} · $name")
+    ftll.design.tooltip(mut v, t, "model-tip", name, v.hovered() == v.scope_id().child("model"))
+    if active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty() || (app.models.catalog.is_none() && !app.models.variant.is_empty()) {
+        let effort = if app.models.variant.is_empty() { t.word("Default") } else { app.models.variant.clone() }
+        let short = app.transcript.width < 300.0 || v.measure_text(effort, font) > 84.0
+        ftll.design.composer_choice(mut v, t, "effort", if short { "" } else { effort.clone() }, if short { ftll.design.GLYPH_GAUGE } else { "" }, app.models.picker == .Effort)
+        v.on_click(.Picker(.Effort))
+        v.describe_label("${t.word("Choose an effort")} · $effort")
+        ftll.design.tooltip(mut v, t, "effort-tip", effort, short && v.hovered() == v.scope_id().child("effort"))
+    }
+}
+
+priv fn composer(app: App, mut v: ui.View<Msg>, dev: bool = false) {
+    let t = if dev { dev_theme(app.theme) } else { app.theme.clone() }
+    let style = v.style(ui.Style { bg: .Some(t.raised), border: .Some(t.line_strong), border_w: ftll.design.SIZE_PIXEL, radius: if dev { 10.0 } else { ftll.design.RADIUS_COMPOSER } })
+    let pad = if dev { ui.Insets { left: 9.0, right: 15.0, top: 6.0, bottom: 14.0 } } else { ui.Insets.all(ftll.design.SPACE_X3) }
+    v.col("composer", ui.Box { pad, gap: ftll.design.SPACE_X3, style }) { mut v =>
         composer_context(app, mut v)
         draft_view(app, mut v, composer_hint(app))
         let length = prompt_counter(app.draft)
         let too_long = length > ftll.protocol.MAX_PROMPT_CHARS
         let field = v.scope_id().child("editor").child("draft")
         let width = app.transcript.width
-        let compact = width > 0.0 && width < ftll.design.CODE_INSPECTOR
+        let compact = width < 540.0
+        let split = dev && width < 430.0
+        if split {
+            v.row("options", ui.Box { h: .Fixed(ftll.design.SIZE_PILL), gap: 4.0, align: .Center }) { mut v =>
+                login_chip(app, mut v, true)
+                composer_model(app, mut v, t, dev)
+            }
+        }
         v.row("controls", ui.Box { h: .Fixed(ftll.design.SIZE_SEND), align: .Center, gap: if compact { ftll.design.SPACE_X1 } else { ftll.design.SPACE_X2 } }) { mut v =>
             icon_button(mut v, t, "attach", ftll.design.GLYPH_PLUS, t.word("Attach files"), .Attach)
-            let name = if app.model.is_empty() { t.word("Model") } else { app.model.clone() }
-            if name == app.models.id && name.contains("/") {
-                for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
-            }
-            if compact && v.measure_text(name, t.font(ftll.design.TEXT_UI)) > 142.0 {
-                for part in app.model.split("/") { if !part.is_empty() { name = part.clone() } }
-                let end = name.floor_char_boundary(std.num.min(name.len(), 64))
-                while end > 0 && v.measure_text(name[0..end], t.font(ftll.design.TEXT_UI)) > 128.0 {
-                    end = name.floor_char_boundary(end - 1)
-                }
-                if end < name.len() { name = name[0..end].clone(); name.push("…") }
-            }
-            ftll.design.composer_choice(mut v, t, "model", name, "", app.models.picker == .Model)
-            v.on_click(.Picker(.Model))
-            v.describe_label(t.word("Choose a model"))
-            let extras = 0.0
-            if active_model(app.models) is .Some(i) && !app.models.available[i].variants.is_empty() || (app.models.catalog.is_none() && !app.models.variant.is_empty()) {
-                let effort = if app.models.variant.is_empty() { t.word("Default") } else { app.models.variant.clone() }
-                extras += v.measure_text(effort,t.font(ftll.design.TEXT_UI)) + ftll.design.SIZE_PILL
-                ftll.design.composer_choice(mut v, t, "effort", effort, "", app.models.picker == .Effort)
-                v.on_click(.Picker(.Effort))
-                v.describe_label(t.word("Choose an effort"))
-            }
-            extras += login_chip(app, mut v)
-            host_chip(app,mut v,compact)
-            let label = mode_label(t, app.runtime_mode)
-            let budget = width - v.measure_text(name, t.font(ftll.design.TEXT_UI)) - extras - 196.0
-            let short = compact && budget < v.measure_text(label, t.font(ftll.design.TEXT_UI))
+            let label = if dev && app.runtime_mode == .ApprovalRequired { if t.language == .Spanish { "Preguntar" } else { "Ask first" } } else { mode_label(t, app.runtime_mode) }
+            let short = if split { width < 310.0 || length > 0 } else { compact || width < 640.0 && app.run.is_some() }
             let open = app.nav.sheet is .Some(sheet) && sheet.area == .Files && sheet.path == "permissions"
             ftll.design.composer_choice(mut v, t, "permissions", if short { "" } else { label.clone() }, ftll.design.GLYPH_SHIELD, open)
             v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "permissions" }))
             v.describe_click_label("${t.word("Change permissions")} · $label")
             v.describe_label("${t.word("Change permissions")} · $label")
-            v.spacer("fill", .Fill, .Hug)
-            if length > 0 {
-                ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })
-            } else if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
+            if !dev { host_chip(app, mut v, compact) }
+            if !split { login_chip(app, mut v, width < 700.0) }
+            v.row("settings", ui.Box { w: .Fill, justify: .End, align: .Center, gap: if compact { 4.0 } else { 8.0 } }) { mut v =>
+                if length > 0 {
+                    ftll.design.label(mut v, t, "length", "$length / ${ftll.protocol.MAX_PROMPT_CHARS}", ftll.design.TEXT_CAPTION, if too_long { t.failure } else { t.ink2 })
+                } else if width >= ftll.design.CODE_INSPECTOR + ftll.design.SIZE_MACHINE / 2.0 { context_usage(app, mut v) }
+                if !split { composer_model(app, mut v, t, dev) }
+            }
             // The snapshot host has no speech sink.
             if speech_available(app) {
+                if !compact { v.spacer("mic-gap", .Fixed(6.0), .Hug) }
                 icon_button(mut v, t, "dictate", ftll.design.GLYPH_MIC, t.word("Start dictation"), .Voice(.Dictate(field)))
+                if !compact { v.spacer("send-gap", .Fixed(2.0), .Hug) }
             }
             delivery_controls(app, mut v, t)
         }
@@ -258,7 +265,7 @@ priv fn delivery_controls(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme) {
 }
 
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
+    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
     let surface = v.style(ui.Style { bg: .Some(t.base) })
     v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
         if tabbed(app, v.width()) {
@@ -268,7 +275,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                 }
                 side_rail(app, mut v)
             }
-        } else if side_motion_width(app, mut v) > 0.0 || (app.sidebar && ftll.design.room(v.width()).sidebar) { navigation(app, mut v) }
+        } else if ftll.design.room(v.width()).sidebar && (side_motion_width(app, mut v) > 0.0 || app.sidebar) { navigation(app, mut v) }
         if app.nav.page is .Some(page) {
             v.col("area-page", ui.Box { h: .Fill }) { mut v =>
                 connection_banner(app, mut v)
@@ -342,10 +349,49 @@ priv fn has_checkout(app: App) -> bool {
     app.git.thread == app.thread.value && !app.thread.value.is_empty() && app.git.workspace.status is .Some(s) && s.repo
 }
 
+priv fn composer_adjustment(app: App, width: f32) -> f32 {
+    if app.nav.page.is_some() || app.demo { return 0.0 }
+    let extra = if width < 430.0 { ftll.design.SIZE_PILL + ftll.design.SPACE_X3 } else { 0.0 }
+    extra + checkout_height(app) - 4.0
+}
+
+priv fn checkout_height(app: App) -> f32 {
+    if has_checkout(app) || app.git.thread == app.thread.value && !app.git.workspace.current.is_empty() ||
+        !app.thread.value.is_empty() && (app.machines.fleet.is_some() || app.side.list.index.lookup(app.thread) is .Some(i) && app.side.list.rows[i].data.machine.is_some()) { 46.0 }
+    else { 0.0 }
+}
+
 priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
+    let height = checkout_height(app)
+    if height == 0.0 { return }
+    let width = app.transcript.width
+    let compact = width < 500.0
+    let t = dev_theme(app.theme)
+    v.row("checkout", ui.Box { h: .Fixed(height), align: .Center, gap: if compact { 8.0 } else { 20.0 }, pad: ui.Insets { left: 8.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+        machine_thread_controls(app, mut v)
+        host_chip(app, mut v, compact)
+        let branch = app.git.workspace.current
+        if app.git.thread == app.thread.value && !branch.is_empty() {
+            let font = t.font(ftll.design.TEXT_UI)
+            let cap = std.num.min(208.0, v.measure_text(branch, font) + 42.0)
+            let style = ui.Style { transition: .Snap, ..t.interactive(ui.Color.clear(), .Rest) }
+            v.row("branch", ui.Box { w: .Fill, max_w: cap, h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: 6.0, style: v.style(style) }) { mut v =>
+                ftll.design.icon(mut v, "git", ftll.design.GLYPH_GIT_BRANCH, t.ink2, ftll.design.ICON_SMALL)
+                v.text_box("name", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
+                ftll.design.icon(mut v, "arrow", ftll.design.GLYPH_INLINE_DOWN, t.ink2, ftll.design.SIZE_MARK)
+            }
+            v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "branches" }))
+            v.describe_click_label("${t.word("Change branch")} · $branch")
+            ftll.design.tooltip(mut v, t, "branch-tip", branch, v.hovered() == v.scope_id().child("branch"))
+        }
+        v.spacer("space", .Fill, .Hug)
+        checkout_actions(app, mut v, t, compact)
+    }
+}
+
+priv fn checkout_actions(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, compact: bool) {
     if !has_checkout(app) { return }
     let .Some(s) = app.git.workspace.status else { return }
-    let t = app.theme
     let spanish = t.language == .Spanish
     let name = if spanish { "Copia local" } else { "Local checkout" }
     if !s.checkouts.is_empty() {
@@ -357,29 +403,30 @@ priv fn checkout_strip(app: App, mut v: ui.View<Msg>) {
     let n = s.staged.to_u64() + s.unstaged.to_u64() + s.untracked.to_u64() + s.conflicted.to_u64()
     let summary = if spanish { if n == 0 { "Sin cambios" } else { "$n con cambios" } }
         else if n == 0 { t.word("No changes") } else { "$n changed" }
-    v.row("checkout", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
-        v.row("workspace", ui.Box { w: .Fill, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
-            ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, t.ink3)
-            let font = t.font(ftll.design.TEXT_CAPTION)
-            v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink2) }))
+    v.row("actions", ui.Box { w: .Hug, h: .Fixed(ftll.design.SIZE_ROW), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
+        v.row("workspace", ui.Box { w: .Hug, h: .Fill, gap: ftll.design.SPACE_X1, align: .Center }) { mut v =>
+            ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3, ftll.design.ICON_SMALL)
+            if !compact && (s.worktree || !s.checkouts.is_empty()) { ftll.design.label(mut v, t, "name", name, ftll.design.TEXT_CAPTION, t.ink2) }
         }
         if s.checkouts.is_empty() { v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "worktrees" })) }
         else { v.on_click(.Git(.Command(7))) }
         let checkout = if s.worktree { "$name · ${s.workspace}" } else { name.clone() }
         v.describe_click_label(checkout)
         v.describe_label(checkout)
-        v.row("changes", ui.Box { w: .Hug, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
-            ftll.design.label(mut v, t, "count", summary, ftll.design.TEXT_CAPTION, t.ink2)
-            if n > 0 && app.git.scope == .Uncommitted && app.git.pending.is_none() && app.git.reader.files.len() == n &&
+        ftll.design.tooltip(mut v, t, "workspace-tip", checkout, v.hovered() == v.scope_id().child("workspace"))
+        v.row("changes", ui.Box { w: .Hug, h: .Fill, gap: ftll.design.SPACE_X2, align: .Center }) { mut v =>
+            if n > 0 { ftll.design.label(mut v, t, "count", if compact { "$n" } else { summary.clone() }, ftll.design.TEXT_CAPTION, t.ink2) }
+            if !compact && n > 0 && app.git.scope == .Uncommitted && app.git.pending.is_none() && app.git.reader.files.len() == n &&
                 app.git.reader.added + app.git.reader.removed > 0 {
                 ftll.design.label(mut v,t,"added","+${app.git.reader.added}",ftll.design.TEXT_CAPTION,t.ok)
                 ftll.design.label(mut v,t,"removed","−${app.git.reader.removed}",ftll.design.TEXT_CAPTION,t.failure)
             }
-            if n > 0 { ftll.design.icon(mut v, "panel", ftll.design.GLYPH_PANEL_RIGHT, t.ink3) }
+            ftll.design.icon(mut v, "panel", ftll.design.GLYPH_FILE_DIFF, t.ink3, ftll.design.ICON_SMALL)
         }
         v.on_click(.Navigate(Route { area: .Git, place: .Panel, path: "changes" }))
         v.describe_click_label(summary)
         v.describe_label(summary)
+        ftll.design.tooltip(mut v, t, "changes-tip", summary, v.hovered() == v.scope_id().child("changes"))
     }
 }
 
@@ -393,7 +440,7 @@ priv fn welcome_thread(app: App, height: f32) -> bool {
 
 priv fn welcome_bottom(app: App) -> f32 {
     ftll.design.SIZE_BAR + ftll.design.SIZE_BAND + context_height(app) + app.prompt_editor.height +
-        ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 3.0 + ftll.design.SPACE_X2
+        ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 3.0 + ftll.design.SPACE_X2 + composer_adjustment(app, app.transcript.width)
 }
 
 priv fn recent_in_project(app: App, mut v: ui.View<Msg>) {
@@ -463,6 +510,15 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 let name = if has_checkout(app) && !app.git.workspace.current.is_empty() { "${app.project}  /  ${app.git.workspace.current}" } else { app.project.clone() }
                 ftll.design.label(mut v, t, "project", name, ftll.design.TEXT_READ, t.ink2)
             }
+        } else if app.side.loaded && app.thread.value.is_empty() && app.transcript.messages.is_empty() && !app.find.open && app.problem is .None {
+            v.col("start", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
+                ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SQUARE_PEN, t.ink3, 24.0)
+                let empty = app.side.list.rows.is_empty()
+                let title = if empty { if t.language == .Spanish { "Aún no hay hilos" } else { "No threads yet" } }
+                    else if t.language == .Spanish { "Elige un hilo" } else { "Choose a thread" }
+                ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_TITLE, t.ink)
+                ftll.design.button(mut v, t, "new", t.word("New thread"), .Side(.Show(.New)))
+            }
         } else { v.stack("history", ui.Box { h: .Fill }) { mut v =>
             transcript_view(app, mut v)
             if !app.transcript.follow && app.transcript.bottom() > app.transcript.scroll {
@@ -485,7 +541,7 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 ftll.design.button(mut v,t,"accept","Tab",.AcceptSuggestion(s.serial))
             }
         }
-        composer(app, mut v)
+        composer(app, mut v, true)
         checkout_strip(app, mut v)
         if welcome { recent_in_project(app, mut v) }
     }

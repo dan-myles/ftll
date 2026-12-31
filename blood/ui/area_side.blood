@@ -34,6 +34,7 @@ pub struct SideArea {
     menu_y: f32 = 218.0
     unread_intent: Option<ftll.protocol.ThreadId> = .None
     menu: SideMenu = .None
+    expanded_swarms: Map<str, bool> = Map.new()
     agents: Set<ftll.protocol.ThreadId> = Set.new()
     title: ui.TextField = ui.TextField {}
     edit: str = ""
@@ -41,7 +42,6 @@ pub struct SideArea {
     color: Option<ftll.protocol.ProjectColor> = .None
     restore_shelf: ftll.protocol.Shelf = .Active
     restores: Vec<SideRestore> = []
-    filter: bool = false
     anchor: Option<ftll.protocol.ThreadId> = .None
     drag: Option<SideDrag> = .None
     regenerating: Set<u64> = Set.new()
@@ -88,6 +88,7 @@ pub struct SideDrag {
 
 @derive(Copy, Eq)
 pub enum SideMenu {
+    Navigation, More,
     None, Thread, Copy, Project(u64), Details(u64), EditProject(u64), Rename, InlineRename, Group, Confirm, Archive, Restore, Snooze, New, Add, Create, Clone, GitHub, Jobs, Workspace(u64), Attach(u64), Publish(u64), Import, Move, MoveReview
 }
 
@@ -119,6 +120,10 @@ pub enum SideMsg {
     NewWindow
     Swarm(ftll.protocol.ProjectId)
     ReorderSwarm(str, f32)
+    ExpandSwarm(str, bool)
+    NewSwarm
+    ToggleSidebar
+    Connection
     Title(ui.FieldChange)
     RenameCurrent
     Regenerate
@@ -465,32 +470,19 @@ priv fn traffic_lights(app: App, mut v: ui.View<Msg>) {
 priv fn side_area_draw(app: App, mut v: ui.View<Msg>, _place: Place) {
     if _place == .Page && side_index_open(app) { side_projects_view(app, mut v); return }
     let inbox = app.nav.page is .Some(route) && route.area == .Files && route.path == "inbox"
-    let t = app.theme
-    let style = v.style(ui.Style { bg: .Some(t.palette.sidebar), clip_children: true })
+    let t = dev_theme(app.theme)
+    let style = v.style(ui.Style { bg: .Some(if t.dark { t.panel } else { t.palette.sidebar }), clip_children: true })
     let width = side_motion_width(app, mut v)
     v.col("navigation", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
-        v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: width - 1.0, y: 0.0, w: 1.0, h: v.height() }, fill: t.line })
+        v.row("toolbar", ui.Box { h: .Fixed(76.0), align: .Center, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
             traffic_lights(app, mut v)
-            v.spacer("after-lights", .Fixed(ftll.design.SPACE_X2), .Hug)
-            icon_button(mut v, t, "sidebar", ftll.design.GLYPH_PANEL_LEFT, t.word("Toggle sidebar"), .Sidebar)
-            icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous thread"), .Side(.History(false)))
-            icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next thread"), .Side(.History(true)))
-            v.spacer("flex", .Fill, .Hug)
-            icon_button(mut v, t, "new", ftll.design.GLYPH_SQUARE_PEN, t.word("New thread"), .Side(.Show(.New)))
+            side_brand(app, mut v)
         }
-        ftll.design.rule(mut v, t, "divider")
         v.row("navigation-body", ui.Box { h: .Fill }) { mut v =>
             side_rail(app, mut v)
-            v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SIZE_LIST_MARGIN, 0.0) }) { mut v =>
-                side_brand(app, mut v)
+            v.col("projects", ui.Box { h: .Fill, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
                 if inbox { files_inbox_sidebar(app, mut v) } else { side_content(app, mut v) }
-                ftll.design.rule(mut v, t, "bottom")
-                v.row("connection", ui.Box { h: .Fixed(58.0), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X2, 0.0) }) { mut v =>
-                    ftll.design.lamp(mut v, t, "lamp", if app.connection == "Connected" { .Live } else { .Offline }, 7.0)
-                    ftll.design.label(mut v, t, "text", t.word(app.connection), ftll.design.TEXT_UI, t.ink2)
-                }
-                v.on_click(.Preferences(.Connection(.Card)))
-                v.describe_click_label(t.word("Connection details"))
             }
         }
     }

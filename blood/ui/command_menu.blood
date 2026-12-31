@@ -31,7 +31,7 @@ priv fn command_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     let pane = branch_width(app, width)
     let left = navigation_width(app, v.width()) + if pane > 0.0 { pane + ftll.design.SPACE_X6 } else { thread_margin(width) }
     let bottom = context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2
-    if has_checkout(app) { bottom += ftll.design.SIZE_ROW }
+    bottom += composer_adjustment(app, app.transcript.width)
     if app.terminal.is_some() && !app.terminal_hidden { bottom += ftll.design.SIZE_MACHINE }
     let room = v.height() - bottom - ftll.design.SIZE_BAR
     let count = std.num.min(6, (std.num.max(0.0, room) / ftll.design.SIZE_THREAD_LOCATION).to_u64())

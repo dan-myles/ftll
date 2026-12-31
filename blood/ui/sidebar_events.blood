@@ -108,20 +108,34 @@ priv fn side_change(mut row: SideThread, event: ftll.protocol.CoreEvent, at: i64
 // left its membership need to move in the thread list.
 pub fn side_hubs(mut side: SideArea, hubs: ftll.protocol.hub.project.Hubs) {
     let next: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    let workers: Map<ftll.protocol.ThreadId, bool> = Map.new()
     let visible: u64 = 0
     for hub in hubs.hubs {
-        if hub.enabled { visible += 1 }
+        if hub.enabled {
+            visible += 1
+            for worker in hub.workers { workers.insert(worker.thread.clone(), true) }
+        }
         for id in hub.sessions { next.insert(id.clone(), true) }
         if hub.pm is .Some(id) { next.insert(id.clone(), true) }
     }
     for captain in hubs.captains {
-        if captain.archived != .Some(true) { visible += 1 }
+        if captain.archived != .Some(true) {
+            visible += 1
+            for worker in captain.crew { workers.insert(worker.thread.clone(), true) }
+        }
         for id in captain.sessions { next.insert(id.clone(), true) }
         if captain.thread is .Some(id) { next.insert(id.clone(), true) }
     }
     side.list.swarm_count = visible
     let old = std.mem.replace(mut side.list.hidden, move next)
+    let previous = std.mem.replace(mut side.list.workers, move workers)
     let changed: Vec<u64> = []
+    for id in previous.keys_view() {
+        if !side.list.workers.contains(id) && side.list.index.lookup(id) is .Some(i) { changed.push(i) }
+    }
+    for id in side.list.workers.keys_view() {
+        if !previous.contains(id) && side.list.index.lookup(id) is .Some(i) { changed.push(i) }
+    }
     for id in old.keys_view() {
         if !side.list.hidden.contains(id) && side.list.index.lookup(id) is .Some(i) { changed.push(i) }
     }

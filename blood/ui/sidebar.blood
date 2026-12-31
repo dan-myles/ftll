@@ -14,7 +14,6 @@ pub struct SideEntry {
     pinned: bool
     rank: u64
     at: i64
-    tall: bool
     location: bool = false
 }
 
@@ -23,7 +22,6 @@ pub struct SideSection {
     name: str
     project: Option<u64> = .None
     rows: Vec<SideEntry> = []
-    tall: Vec<SideEntry> = []
     waiting: u64 = 0
     away: u64 = 0
     fold: bool = false
@@ -56,6 +54,8 @@ pub struct SideList {
     projects: Vec<ftll.protocol.Project> = []
     project_index: Map<ftll.protocol.ProjectId, u64> = Map.new()
     hidden: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    workers: Map<ftll.protocol.ThreadId, bool> = Map.new()
+    filter: bool = false
     swarm_count: u64 = 0
     held_swarms: u64 = 0
     children: Map<ftll.protocol.ThreadId, Vec<u64>> = Map.new()
@@ -157,6 +157,7 @@ priv fn side_destination(s: SideList, i: u64) -> Option<(str, str)> {
         }
         if t.group is .Some(name) { return .Some(("named-${std.text.lower(name)}", name.clone())) }
         if s.working && shelf is .Active && t.status is .Running { return .Some(("working", "Working")) }
+        if !s.filter && shelf is .Active && s.workers.contains(t.id) { return .None }
     }
     .Some(("project-$p", project.name.clone()))
 }
@@ -181,14 +182,13 @@ priv fn side_root(s: SideList, i: u64) -> u64 {
         let .Some(parent) = s.index.lookup(origin.thread) else { break }
         let source = s.rows[parent].data
         if s.hidden.contains(source.id) || s.hidden.contains(row.id) || !source.sidebar.shelf.is_open() || source.project != row.project { break }
+        if !s.filter && (s.workers.contains(source.id) || s.workers.contains(row.id)) { break }
         if parent == i { return i }
         root = parent
     }
     root
 }
 
-// Reindex only the rows whose height changed. Holding a drag defers
-// relocation until release, just like an incoming thread update.
 priv fn side_away(s: SideList, thread: ftll.protocol.Thread) -> bool {
     thread.machine.is_some() && thread.machine != s.home
 }
@@ -198,22 +198,14 @@ priv fn side_branch(mut app: App) -> bool {
         else if app.preferences.fleet.loaded && app.preferences.fleet.home.is_some() { app.preferences.fleet.home.clone() }
         else { app.preferences.connection.machine.clone() }
     let changed = app.side.list.home != home
-    if changed {
-        app.side.list.home = move home
-        if app.side.list.held { app.side.list.rebuild = true } else { app.side.list.layout() }
-    }
+    if changed { app.side.list.home = move home }
     let name = ""
     if app.git.thread == app.thread.value && app.git.project == app.project_id.value && app.git.workspace.status is .Some(status)
         && status.repo && status.branch is .Some(branch) { name = branch.clone() }
     let next: Option<ftll.protocol.ThreadId> = if name.is_empty() { .None } else { .Some(app.thread.clone()) }
     if app.side.list.branch == name && app.side.list.branch_thread == next { return changed }
-    let previous = std.mem.replace(mut app.side.list.branch_thread, next.clone())
+    app.side.list.branch_thread = move next
     app.side.list.branch = move name
-    if previous != next {
-        for thread in [previous, next] {
-            if thread is .Some(id) && app.side.list.index.lookup(id) is .Some(slot) { app.side.list.relocate(slot) }
-        }
-    }
     true
 }
 
@@ -254,18 +246,13 @@ priv fn SideList.place_one(mut s: SideList, i: u64) {
     let entry = SideEntry {
         slot: i, root, location, child_at: t.updated_at, pinned: ranked && parent.sidebar.shelf is .Pinned,
         rank: if ranked && parent.sidebar.rank is .Some(rank) { rank.to_u64() + 1 } else { 0 },
-        at: parent.updated_at, tall: (s.rows[i].moving is .Some(progress) && progress.step != .Done) || t.status is .Failed || t.resume_at.is_some() || t.pr.is_some() ||
-            side_away(s,t) || (t.workspace is .Some(w) && w.worktree) || side_waits(t) || t.sidebar.waiting_for_slot == .Some(true) || s.page != .Threads || (s.branch_thread is .Some(id) && t.id == id)
+        at: parent.updated_at
     }
     if s.rows[i].section == section && s.rows[i].entry == .Some(entry) { return }
     if s.rows[i].section is .Some(old) && s.rows[i].entry is .Some(prev) {
         let pos = side_position(s.groups[old].rows, prev)
         if s.rows[i].waiting { s.groups[old].waiting -= 1 }
         let _ = s.groups[old].rows.remove_copy(pos) ?? prev
-        if prev.tall {
-            let j = side_position(s.groups[old].tall, prev)
-            let _ = s.groups[old].tall.remove_copy(j) ?? prev
-        }
     }
     s.rows[i].revision = s.revision
     s.rows[i].section = section
@@ -273,10 +260,6 @@ priv fn SideList.place_one(mut s: SideList, i: u64) {
     if section is .Some(g) {
         let pos = side_position(s.groups[g].rows, entry)
         s.groups[g].rows.insert_copy(pos, entry) ?? ()
-        if entry.tall {
-            let j = side_position(s.groups[g].tall, entry)
-            s.groups[g].tall.insert_copy(j, entry) ?? ()
-        }
         if s.rows[i].waiting { s.groups[g].waiting += 1 }
     }
 }
@@ -413,23 +396,14 @@ pub fn SideSection.location_rows(g: SideSection) -> bool {
     g.key == "working" || g.key.starts_with("named-")
 }
 
-pub fn SideEntry.height(e: SideEntry) -> f32 {
-    if e.location { ftll.design.SIZE_THREAD_LOCATION + ftll.design.SPACE_X1 }
-    else if e.tall { ftll.design.SIZE_THREAD_TWO } else { ftll.design.SIZE_THREAD }
+priv fn side_row_height(location: bool) -> f32 {
+    if location { ftll.design.SIZE_THREAD_LOCATION + ftll.design.SPACE_X1 } else { 58.0 }
 }
 
 pub fn SideSection.top(g: SideSection, n: u64) -> f32 {
-    if g.location_rows() { return n.to_f32() * (ftll.design.SIZE_THREAD_LOCATION + ftll.design.SPACE_X1) }
-    let extra = if n >= g.rows.len() { g.tall.len() } else { side_position(g.tall, g.rows[n]) }
-    n.to_f32() * ftll.design.SIZE_THREAD + extra.to_f32() * (ftll.design.SIZE_THREAD_TWO - ftll.design.SIZE_THREAD)
+    n.to_f32() * side_row_height(g.location_rows())
 }
 
 pub fn SideSection.first(g: SideSection, y: f32) -> u64 {
-    let lo: u64 = 0
-    let hi = g.rows.len()
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2
-        if g.top(mid + 1) <= y { lo = mid + 1 } else { hi = mid }
-    }
-    lo
+    (y / side_row_height(g.location_rows())).clamp(0.0, g.rows.len().to_f32()).to_u64()
 }

@@ -202,7 +202,7 @@ priv fn mention_view(app: App, mut v: ui.View<Msg>, m: Mentions) {
     if m.prefix == "/" || m.prefix == "$$" { return }
     let t = app.theme
     let left = navigation_width(app,v.width()) + branch_width(app, thread_width(app, v.width())) + thread_margin(thread_width(app, v.width()))
-    let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 5.0 + (if has_checkout(app) { ftll.design.SIZE_ROW } else { 0.0 }))
+    let bottom = std.num.min(v.height()/2.0, context_height(app) + app.prompt_editor.height + ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 5.0 + composer_adjustment(app, app.transcript.width))
     let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X4)
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
     let n = mention_count(m)

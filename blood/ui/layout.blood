@@ -48,7 +48,10 @@ priv fn font(theme: ftll.design.Theme, line: Line) -> ui.Font {
 }
 
 priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, base_font: ui.Font, gap: f32, quoted: bool = false, mode: ConversationLayout = .Thread, wake: bool = false) -> bool needs { ui.WindowHost } {
-    if line.caption != .None && line.caption_language != theme.language { localize_caption(mut line, theme) }
+    let dev = mode == .Thread
+    let changes = dev && line.caption == .ChangedFiles
+    let file = dev && line.call is .Some(info) && info.review_file
+    if line.caption != .None && line.caption_language != theme.language { localize_caption(mut line, theme, dev) }
     if line.kind == .Thought || line.call.is_some() { localize_activity(mut line, theme.language) }
     let f = base_font
     if line.kind == .Body {
@@ -97,21 +100,28 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
             w.advances[i + 1] += shift
         }
     }
-    let bubble = line.kind == .User && mode == .Thread
+    let bubble = line.kind == .User && dev
     let pad = if bubble { ftll.design.SPACE_X4 } else { 0.0 }
-    w.left = if bubble { std.num.max(pad, width - w.advances[last] - pad - ftll.design.SPACE_X1) }
+    let bubble_width = width.min(426.0 * theme.text_scale).min(w.advances[last] + pad * 2.0 + ftll.design.SPACE_X1)
+    w.left = if bubble { width - bubble_width + pad }
         else if line.call.is_some() || line.kind == .Disclosure || line.kind == .Thought || line.kind == .Quote || line.kind == .Image { ftll.design.SIZE_ROW }
         else { 0.0 }
     if line.kind == .Plan { w.left += ftll.design.SIZE_MARK + ftll.design.SPACE_X2 }
     if line.kind == .Code || line.kind == .CodeHeader || line.kind == .Plan { w.left += ftll.design.SPACE_X4 }
-    if line.review.is_some() || (line.call is .Some(info) && info.review_file) { w.left += ftll.design.SPACE_X2 }
+    if changes || file { w.left = 42.0 }
+    else if line.review.is_some() || (line.call is .Some(info) && info.review_file) { w.left += ftll.design.SPACE_X2 }
     w.left += line.indent.to_f32() * ftll.design.SPACE_X4
     w.hang = if line.marker > 0 { advance(w, line.marker) } else { 0.0 }
-    let trailing = if line.review.is_some() { 84.0 } else if line.call.is_some() {
+    let stacked = changes && width < 480.0 * theme.text_scale
+    let trailing = if changes { if stacked { 16.0 } else { 210.0 * theme.text_scale } }
+    else if file { 150.0 * theme.text_scale }
+    else if line.review.is_some() { 84.0 } else if line.call.is_some() {
         if line.fold_end > 0 || (line.expanded && line.kind != .Disclosure) { ftll.design.SIZE_ROW }
         else if line.call is .Some(info) && info.result.len() <= 8 { 86.0 } else { 136.0 }
     } else if line.kind == .Code { ftll.design.SPACE_X4 } else { 0.0 }
-    let available = width - trailing - if bubble { pad * 2.0 } else { w.left }
+    let available = if bubble { bubble_width - pad * 2.0 }
+        else if dev && line.kind == .Body { width.min(620.0 * theme.text_scale) - w.left }
+        else { width - trailing - w.left }
     w.starts.push(lo)
     // Keep the full grapheme index for expansion, copying and accessibility.
     // Running commands can include a multiline preview of their output.
@@ -143,10 +153,14 @@ priv fn shape(mut line: Line, theme: ftll.design.Theme, host: u64, width: f32, b
     if line.kind == .Code && !line.fenced { w.height += ftll.design.SPACE_X1 }
     if line.kind == .User && mode == .Canvas { w.height = content + ftll.design.SPACE_X10 }
     if line.kind == .User && mode == .Home { w.height = content }
+    if dev && line.kind == .Footer && line.reply_actions { w.height = 60.0 }
+    if changes { w.height = std.num.max(52.0, content + 16.0) }
+    if file { w.height = std.num.max(40.0, content + 12.0) }
     if line.kind == .Body && line.indent > 0 { w.height += ftll.design.SPACE_X4 }
     if quoted { w.height = content + ftll.design.SPACE_X5 }
     if wake { w.height = std.num.max(ftll.design.SIZE_THREAD, f.line_height) }
     w.inset = (w.height - content) / 2.0
+    if stacked { w.height += 40.0 }
     if line.code_first { w.inset += ftll.design.SPACE_X3; w.height += ftll.design.SPACE_X3 }
     if line.code_last { w.height += ftll.design.SPACE_X3 }
     w.paragraph_gap = gap
@@ -247,25 +261,26 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         if prompt { f = ftll.design.Theme { text_scale: theme.text_scale / 1.4, ..theme.clone() }.font(ftll.design.FONT_LEAD) }
         let prose = construct && t.messages[i].blocks[k].kind == .Body
         if prose { f.line_height = f.size_pt * (28.0 / 21.0) }
-        let author = !construct && k == 0 && turn_author(t, i)
-        let gap = if author { ftll.design.SIZE_ROW_TWO } else { 0.0 }
+        let gap: f32 = 0.0
         let line = t.messages[i].blocks[k]
-        if line.kind == .Footer && !construct && closed_work(t,i) {
-            gap = ftll.design.SIZE_ROW_TWO + ftll.design.SIZE_ROW + ftll.design.SPACE_X6
+        if !construct {
+            if k == 0 && (i == 0 || turn_author(t,i)) { gap = if i == 0 { 12.0 } else { 24.0 } }
+            if line.kind == .Footer && t.messages[i].work_end > i + 1 { gap = 54.0 }
+            if line.caption == .ChangedFiles || (line.call is .Some(info) && info.review_file) { f = theme.font(ftll.design.TEXT_UI) }
         }
         if k > 0 && (line.kind == .CodeHeader || (line.kind == .Body && t.messages[i].blocks[k-1].code_last)) { gap = ftll.design.SPACE_X3 }
-        if line.review.is_some() { gap = ftll.design.SPACE_X4 }
+        if line.review.is_some() { gap = if !construct && line.caption == .ChangedFiles { 30.0 } else { ftll.design.SPACE_X4 } }
         if line.kind == .CodeHeader && k > 0 && t.messages[i].blocks[k-1].call.is_some() { gap = ftll.design.SPACE_X2 }
-        if k == 0 && i > 0 && line.kind == .User && !construct { gap += ftll.design.SPACE_X2 }
+        if k == 0 && i > 0 && line.kind == .User && !construct { gap += 16.0 }
         if t.messages[i].delegation.is_some() {
             if k == 0 { gap += ftll.design.SPACE_X4 }
             else { gap = ftll.design.SPACE_X3 }
         }
         if line.kind == .Body {
             if k > 0 && t.messages[i].blocks[k-1].kind == .Body {
-                gap = if line.marker > 0 && t.messages[i].blocks[k-1].marker > 0 { 0.0 } else { ftll.design.SPACE_X3 }
-            } else if !home && !author && k == 0 && i > 0 && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].call.is_some() {
-                gap = ftll.design.SPACE_X4
+                gap = if line.marker > 0 && t.messages[i].blocks[k-1].marker > 0 { 0.0 } else if !construct { 20.0 } else { ftll.design.SPACE_X3 }
+            } else if !home && k == 0 && i > 0 && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].call.is_some() {
+                gap = if !construct { 24.0 } else { ftll.design.SPACE_X4 }
             }
         }
         if t.messages[i].blocks[k].kind == .Plan {
@@ -319,6 +334,7 @@ priv fn refresh(mut app: App) needs { ui.WindowHost } {
 
 pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs { ui.WindowHost } {
     app.region_width = width
+    if ftll.design.room(width).sidebar { app.side_drawer = false }
     if app.construct.swarm.launch.is_some() && host != 0 {
         let _ = draft_layout(mut app.construct.swarm.goal, app.theme, host, launch_width(width) - 48.0, 100.0)
     } else if app.construct.swarm.creating && host != 0 {
@@ -361,7 +377,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         changed = true
     }
     let chrome = if app.demo { ftll.design.SPACE_X8 + ftll.design.SPACE_X4 + ftll.design.SIZE_THREAD + ftll.design.TEXT_UI.line_height }
-        else { allowance_height(app) + context_height(app) + ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_SEND }
+        else { allowance_height(app) + context_height(app) + DEV_BAR + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_SEND }
     if !app.demo && host != 0 {
         let available = width - sidebar - panel - margins - ftll.design.SPACE_X6
         if prepare_draft(mut app, host, available) { changed = true }
@@ -369,7 +385,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     }
     if tabbed(app, width) { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
     if app.nav.panel is .Some(panel) && panel.area == .Hub { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_PIXEL }
-    if has_checkout(app) { chrome += ftll.design.SIZE_ROW }
+    chrome += composer_adjustment(app, width - sidebar - panel - margins)
     if app.side_parent.is_some() { chrome += ftll.design.SIZE_THREAD_TWO + ftll.design.SIZE_BAR + ftll.design.SIZE_PIXEL }
     chrome += goal_height(app)
     chrome += banner_height(app)
@@ -379,7 +395,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     let resized = prepare_terminal(mut app, width - sidebar - panel)
     let dock = if !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
     if pane > 0.0 {
-        app.transcript.past_height = std.num.max(ftll.design.SIZE_ROW, height - dock - ftll.design.SIZE_THREAD_TWO * 2.0 - ftll.design.SPACE_X6 - ftll.design.SIZE_ROW)
+        app.transcript.past_height = std.num.max(ftll.design.SIZE_ROW, height - dock - DEV_BAR - ftll.design.SIZE_THREAD_TWO - ftll.design.SPACE_X6 - ftll.design.SIZE_ROW)
     }
     let redraw = layout(mut app.transcript, app.theme, host, std.num.max(ftll.design.SIZE_ROW, width - sidebar - panel - margins),
         std.num.max(ftll.design.SIZE_ROW, height - chrome - dock))

@@ -16,9 +16,17 @@ priv fn side_age(now: i64, at: i64) -> str {
 
 priv fn side_title(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, strong: bool, limit: f32) {
     let font = t.font(if strong { ftll.design.TEXT_LIST_STRONG } else { ftll.design.TEXT_LIST_TITLE })
-    let style = v.style(ui.Style { font, color: .Some(if strong { t.ink } else { t.ink2 }) })
+    side_line(mut v, "title", title, limit, font, t.ink)
+}
+
+priv fn side_meta(mut v: ui.View<Msg>, t: ftll.design.Theme, text: str, limit: f32, ink: ui.Color) {
+    side_line(mut v, "meta", text, limit, t.font(ftll.design.TEXT_UI), ink)
+}
+
+priv fn side_line(mut v: ui.View<Msg>, key: str, title: str, limit: f32, font: ui.Font, ink: ui.Color) {
+    let style = v.style(ui.Style { font, color: .Some(ink) })
     if v.measure_text(title, font) <= limit {
-        v.text_box("title", title, .Fill, .Fixed(font.line_height), style)
+        v.text_box(key, title, .Fill, .Fixed(font.line_height), style)
         return
     }
     let room = limit - v.measure_text("…", font)
@@ -28,7 +36,7 @@ priv fn side_title(mut v: ui.View<Msg>, t: ftll.design.Theme, title: str, strong
         if v.measure_text(title[0..next], font) > room { break }
         end = next
     }
-    v.text_box("title", "${title[0..end]}…", .Fill, .Fixed(font.line_height), style)
+    v.text_box(key, "${title[0..end]}…", .Fill, .Fixed(font.line_height), style)
 }
 
 priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protocol.Thread, age: str, limited: bool) {
@@ -43,6 +51,25 @@ priv fn side_status(mut v: ui.View<Msg>, t: ftll.design.Theme, row: ftll.protoco
         .Failed => ftll.design.mark(mut v, t, "failed", .Failed)
         .Interrupted => ftll.design.mark(mut v, t, "stopped", .Offline)
         .Idle => ftll.design.label(mut v, t, "age", age, ftll.design.TEXT_LIST_META, t.ink3)
+    }
+}
+
+priv fn side_indicator(mut v: ui.View<Msg>, t: ftll.design.Theme, status: ftll.protocol.ThreadStatus, delayed: bool) {
+    if !status.is_running() && delayed {
+        ftll.design.icon(mut v, "clock", ftll.design.GLYPH_CLOCK, t.ink3, 14.0)
+        return
+    }
+    match status {
+        .NeedsApproval | .NeedsInput => v.col("waiting", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0), align: .Center, justify: .Center }) { mut v =>
+            v.rect("dot", ui.Box { w: .Fixed(7.0), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(t.signal), radius: 3.5 }) })
+        }
+        .Running => v.col("working", ui.Box { w: .Fixed(14.0), h: .Fixed(14.0) }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 1.5, y: 1.5, w: 11.0, h: 11.0 }, fill: ui.Color.clear(), radius: 5.5, border_w: 1.4, border_color: t.ink2 })
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: 0.0, w: 6.5, h: 6.5 }, fill: if t.dark { t.panel } else { t.palette.sidebar } })
+        }
+        .Failed => ftll.design.icon(mut v, "failed", ftll.design.GLYPH_X, t.ink3, 14.0)
+        .Interrupted => ftll.design.mark(mut v, t, "stopped", .Offline)
+        .Idle => ftll.design.icon(mut v, "done", ftll.design.GLYPH_CHECK, t.ink3, 14.0)
     }
 }
 
@@ -62,43 +89,39 @@ priv fn side_words(t: ftll.design.Theme, row: SideThread, offset: i64) -> str {
     }
 }
 
-priv fn side_detail(mut v: ui.View<Msg>, t: ftll.design.Theme, row: SideThread, branch: str, machine: str, project: str, offset: i64) {
+priv fn side_detail(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, row: SideThread, branch: str, machine: str, project: str, width: f32) {
     let thread = row.data
-    let words = side_words(t,row,offset)
-    let font = t.font(ftll.design.TEXT_LIST_META)
-    v.row("detail", ui.Box { align: .Center, gap: ftll.design.SPACE_X1 }) { mut v =>
-        if thread.pr is .Some(pr) {
-            let state: ftll.design.PrState = match pr.state { .Draft => .Draft, .Merged => .Merged, .Closed => .Closed, .Open => .Open }
-            let checks: ftll.design.Checks = match pr.checks { .None => .None, .Pending => .Pending, .Passing => .Passing, .Failing => .Failing }
-            ftll.design.pr_badge(mut v, t, "pull", pr.number, state, checks)
-        }
-        if !branch.is_empty() && (words.is_empty() || thread.pr.is_some()) {
-            let ink = if thread.pr.is_some() { t.ink3 } else { t.palette.copper }
-            ftll.design.icon(mut v, "branch", ftll.design.GLYPH_GIT_BRANCH, ink, ftll.design.ICON_SMALL)
-            v.text_box("checkout", branch, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
-        } else if !words.is_empty() {
-            let ink = if side_waits(thread) { t.signal } else if thread.status == .Failed && !row.limited && thread.resume_at.is_none() { t.failure } else { t.ink3 }
-            v.text_box("words", words, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(ink) }))
-        } else if !project.is_empty() {
-            v.text_box("project",project,.Fill,.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink3) }))
-        }
-        if !machine.is_empty() {
-            ftll.design.icon(mut v,"machine",ftll.design.GLYPH_SERVER,t.ink3,ftll.design.ICON_SMALL)
-            let width = if branch.is_empty() && words.is_empty() && project.is_empty() { 120.0 } else { 58.0 }
-            v.text_box("host",machine,.Fixed(std.num.min(width,v.measure_text(machine,font)+1.0)),.Fixed(font.line_height),v.style(ui.Style { font, color: .Some(t.ink3) }))
+    let words = side_words(t, row, app.zone_seconds)
+    if thread.status == .NeedsInput {
+        for ticket in app.files.inbox.rows {
+            if !ticket.stale && ticket.secret.is_none() && ticket.thread is .Some(id) && id == thread.id &&
+                ticket.ask is .Questions(q) && !q.is_empty() && !q[0].question.is_empty() {
+                words = q[0].question.clone()
+                break
+            }
         }
     }
+    let detail = if !words.is_empty() { words.clone() } else if !branch.is_empty() { branch.clone() }
+        else if !project.is_empty() { project.clone() } else { thread.activity.clone() ?? "" }
+    if !machine.is_empty() {
+        if !detail.is_empty() { detail.push("   ·   ") }
+        detail.push(machine)
+    }
+    let reference = if thread.pr is .Some(pr) { "#${pr.number}" } else if thread.issue is .Some(issue) { "#${issue.number}" } else { "" }
+    if !reference.is_empty() { detail = if detail.is_empty() { reference } else { "$reference   ·   $detail" } }
+    else if detail.is_empty() { detail = thread.model.clone() ?? thread.backend.clone() }
+    side_meta(mut v, t, detail, width, t.ink3)
 }
 
 priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let s = app.side.list
-    let t = app.theme
+    let t = dev_theme(app.theme)
     let row = s.rows[e.slot]
     let thread = row.data
     let fleet_page = app.nav.page is .Some(route) && (route.area == .Machines || (route.area == .Files && route.path == "feedback"))
     let selected = !fleet_page && (thread.id == app.thread || s.selected.contains(thread.id))
     let dragging = app.side.drag is .Some(d) && d.slot == e.slot && d.delta != 0.0
-    let h = e.height()
+    let h = side_row_height(e.location)
     if row.deleted { v.spacer("removed-${e.slot}", .Fill, .Fixed(h)); return }
     if app.side.menu == .InlineRename && s.selected.contains(thread.id) && s.selected.len() == 1 {
         let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.ink2), border_w: 1.0, radius: ftll.design.RADIUS_CHOICE,
@@ -110,19 +133,18 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     }
     let age = t.word(side_age(std.num.max(app.now_ms, s.now), thread.updated_at))
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
-        (if e.tall { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
-    let machine = if e.location || side_away(s,thread) { side_machine_name(app, thread.machine) } else { "" }
+        (if e.pinned { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
+    let machine = if e.location || side_away(s,thread) || (thread.machine.is_some() && (selected || (!side_waits(thread) && thread.pr.is_none()))) { side_machine_name(app, thread.machine) } else { "" }
     let branch = ""
-    if thread.workspace is .Some(w) && w.worktree {
-        for part in w.path.split("/") { if !part.is_empty() { branch = part.clone() } }
-    } else if thread.pr is .Some(pr) {
-        branch = if s.branch_thread == .Some(thread.id.clone()) { s.branch.clone() }
-            else if !row.branch.is_empty() { row.branch.clone() } else { pr.head.clone() }
-    } else if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
+    if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
+    else if !row.branch.is_empty() { branch = row.branch.clone() }
+    else if thread.pr is .Some(pr) { branch = pr.head.clone() }
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
-    if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish", stamp ^ side_age_stamp(age)) is .Some(memo) {
-        let fill = if dragging { t.press } else if selected && e.location { t.line_strong } else if selected { ftll.design.code_row(t) } else { t.row_ground }
+    let width = dev_side_width(app, v.width())
+    let inbox = if thread.status == .NeedsInput { app.files.revision } else { 0 }
+    if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish-$width-$inbox", stamp ^ side_age_stamp(age)) is .Some(memo) {
+        let fill = if dragging { t.press } else if selected { if t.dark { t.bubble } else { t.select } } else { t.row_ground }
         let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
             fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
             ..t.interactive(fill, .Rest) })
@@ -135,7 +157,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 else if thread.status is .Failed { ftll.design.mark(mut v, t, "failed", .Failed) }
                 else { ftll.design.lamp(mut v, t, "status", if thread.status is .Running { .Live } else { .Offline }, 7.0) }
                 v.col("body", ui.Box { gap: ftll.design.SPACE_X1, justify: .Center }) { mut v =>
-                    side_title(mut v, t, thread.title, true, 157.0)
+                    side_title(mut v, t, thread.title, true, width - 95.0)
                     let detail = if row.moving is .Some(progress) && !progress.step.is_over() { side_transfer_text(t, progress) } else { "$project · $machine" }
                     v.text_box("location", detail, .Fill, .Fixed(17.0),
                         v.style(ui.Style { font: t.font(ftll.design.TEXT_CAPTION), color: .Some(t.ink3) }))
@@ -143,26 +165,32 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                 if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
             }
         } else {
-            v.row(key, ui.Box { h: .Fixed(h), align: .Center, style, pad: ui.Insets { right: ftll.design.SPACE_X3 } }) { mut v =>
-                v.rect("selection", ui.Box { w: .Fixed(2.0), h: .Fixed(14.0), style: v.style(ui.Style { bg: .Some(if selected { t.palette.copper } else { ui.Color.clear() }) }) })
-                v.spacer("indent", .Fixed(ftll.design.SIZE_LIST_INSET), .Hug)
+            let body_width = width - 74.0 - (if e.root == e.slot { 0.0 } else { 22.0 })
+            v.row(key, ui.Box { h: .Fixed(h - 2.0), align: .Center, style, pad: ui.Insets.xy(14.0, 0.0), gap: 8.0 }) { mut v =>
+                v.col("status", ui.Box { w: .Fixed(14.0), h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: 20.0 } }) { mut v =>
+                    side_indicator(mut v, t, thread.status, (row.limited && thread.status == .Failed) || thread.sidebar.waiting_for_slot == .Some(true) || thread.resume_at.is_some())
+                }
                 if e.root != e.slot { ftll.design.icon(mut v, "side-chat", ftll.design.GLYPH_GIT_BRANCH, t.ink3, 14.0) }
-                v.col("body", ui.Box { justify: .Center }) { mut v =>
-                    v.row("line", ui.Box { align: .Center, gap: ftll.design.SPACE_X3 }) { mut v =>
-                        side_title(mut v, t, thread.title, selected || thread.sidebar.unread, if e.root != e.slot { 146.0 } else if e.pinned { 132.0 } else { 166.0 })
+                v.col("body", ui.Box { justify: .Center, gap: 2.0 }) { mut v =>
+                    v.row("line", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        let limit = body_width - v.measure_text(age, t.font(ftll.design.TEXT_CAPTION)) - (if e.pinned { 34.0 } else { 10.0 })
+                        side_title(mut v, t, thread.title, thread.sidebar.unread, limit)
                         if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
-                        side_status(mut v, t, thread, age, row.limited && thread.status == .Failed)
+                        ftll.design.label(mut v, t, "age", age, ftll.design.TEXT_CAPTION, t.ink3)
                     }
-                    if e.tall {
-                        let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
-                        if row.moving is .Some(progress) && progress.step != .Done {
-                            ftll.design.label(mut v, t, "transfer", side_transfer_text(t, progress), ftll.design.TEXT_LIST_META, if progress.step == .Failed { t.failure } else { t.ink3 })
-                        } else { side_detail(mut v, t, row, branch, machine, name, app.zone_seconds) }
-                    }
+                    let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
+                    if row.moving is .Some(progress) && progress.step != .Done {
+                        side_meta(mut v, t, side_transfer_text(t, progress), body_width, if progress.step == .Failed { t.failure } else { t.ink3 })
+                    } else { side_detail(app, mut v, t, row, branch, machine, name, body_width) }
                 }
             }
         }
         let label = thread.title.clone()
+        if thread.pr is .Some(pr) {
+            let state = match pr.state { .Draft => "draft", .Merged => "merged", .Closed => "closed", .Open => "open" }
+            let checks = match pr.checks { .None => "", .Pending => ", checks running", .Passing => ", checks passing", .Failing => ", checks failing" }
+            label.push(" · ${t.word("Pull request")} ${pr.number}, ${t.word(state)}${t.word(checks)}")
+        } else if thread.issue is .Some(issue) { label.push(" · ${t.word("Issue")} ${issue.number}, ${issue.title}") }
         if !branch.is_empty() { label.push(" · $branch") }
         if !machine.is_empty() { label.push(" · $machine") }
         if thread.sidebar.unread { label.push(" · ${t.word("Unread")}") }
@@ -186,7 +214,7 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             _ => .Pass
         }
     }
-    if e.location { v.spacer("gap-${e.slot}", .Hug, .Fixed(ftll.design.SPACE_X1)) }
+    v.spacer("gap-${e.slot}", .Hug, .Fixed(if e.location { ftll.design.SPACE_X1 } else { 2.0 }))
 }
 
 priv fn side_machine_name(app: App, machine: Option<ftll.protocol.MachineId>) -> str {
@@ -254,13 +282,13 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         side_link(mut v, t, g.key, heading, .Fold(g.key.clone()), if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, "${g.rows.len()}")
         return
     }
-    v.row("head-${g.key}", ui.Box { style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2 }) { mut v =>
-        ftll.design.icon(mut v, "toggle", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, t.ink3, 14.0)
-        if g.project is .Some(p) {
+    v.row("head-${g.key}", ui.Box { style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
+        if closed { ftll.design.icon(mut v, "toggle", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3, 14.0) }
+        if g.project is .Some(p) && s.projects[p].sidebar.icon.is_some() {
             let side = s.projects[p].sidebar
             ftll.design.icon(mut v, "folder", side_glyph(side.icon), if side.icon.is_none() { t.ink2 } else { t.project(side_color(side.color)) })
         }
-        v.text_box("name", heading, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_LIST_STRONG), color: .Some(t.ink) }))
+        v.text_box("name", heading, .Fill, .Fixed(20.0), v.style(ui.Style { font: t.font(ftll.design.TEXT_UI), color: .Some(t.ink3) }))
         if closed && g.waiting > 0 { ftll.design.label(mut v, t, "wait", "${g.waiting}", ftll.design.TEXT_LIST_META, t.signal) }
         if g.project is .Some(p) && s.projects[p].id == app.project_id { script_button(app, mut v, true) }
         if g.project is .Some(p) { icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, t.word("New thread"), .Side(.New(p, false))) }
@@ -272,6 +300,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
 
 priv fn side_rows(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
+    let t = dev_theme(app.theme)
     let extent = side_extent(s)
     let scroll = std.num.min(s.scroll, std.num.max(0.0, extent - ftll.design.SIZE_THREAD))
     let offset: f32 = 0.0
@@ -300,7 +329,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                     let header = side_header_height(g)
                     y += header
                     if y > scroll {
-                        side_header(app, mut v, app.theme, s, g, side_closed(g, s))
+                        side_header(app, mut v, t, s, g, side_closed(g, s))
                     }
                     if side_closed(g, s) { continue }
                     let begin = g.first(scroll - y)
@@ -308,7 +337,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
                         if y + g.top(n) >= scroll + v.height() { break }
                         side_row(app, mut v, g.rows[n])
                     }
-                    if g.after_rows() > 0.0 { v.spacer("space-${g.key}", .Hug, .Fixed(g.after_rows())) }
+                    if g.after_rows() > 0.0 && y + g.body_height() > scroll { v.spacer("space-${g.key}", .Hug, .Fixed(g.after_rows())) }
                     y += g.body_height()
                     if y >= scroll + v.height() { break }
                 }
@@ -318,7 +347,7 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
         // clipped list and the final project already includes trailing space.
         if extent > 0.0 {
             v.col("edge", ui.Box { h: .Fill, justify: .End }) { mut v =>
-                ftll.design.sheet_fade(mut v,"fade",app.theme.palette.sidebar)
+                ftll.design.sheet_fade(mut v,"fade",if t.dark { t.panel } else { t.palette.sidebar })
             }
         }
     }

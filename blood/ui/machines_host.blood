@@ -45,7 +45,7 @@ priv fn host_menu(app: App, mut v: ui.View<Msg>) {
     let pin = app.side.places.lookup(app.project_id.value)
     let here = side_machine_name(app,app.side.list.rows[i].data.machine)
     let left = navigation_width(app,v.width()) + thread_margin(thread_width(app,v.width()))
-    let checkout = if has_checkout(app) { ftll.design.SIZE_ROW } else { 0.0 }
+    let checkout = composer_adjustment(app, app.transcript.width)
     let dock = if !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
     let bottom = std.num.min(v.height()/2.0,checkout + dock + context_height(app) + app.prompt_editor.height +
         ftll.design.SIZE_SEND + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)

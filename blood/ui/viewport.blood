@@ -120,7 +120,64 @@ priv fn wrapped(mut v: ui.View<Msg>, theme: ftll.design.Theme, line: Line, lo: u
     }
 }
 
-priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
+priv fn work_disclosure(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, i: u64, closed: bool, w: Wrap) {
+    let m = app.transcript.messages[i]
+    let duration = elapsed_work(m.work_ms)
+    let label = if m.work_ms <= 0 { t.count(m.work_end - i - 1, "step", "steps") }
+        else if t.language == .Spanish { "Trabajó durante $duration" } else { "Worked for $duration" }
+    v.col("work-gap", ui.Box { h: .Fixed(w.height - 46.0) }) { mut v => edit_choices(app, mut v, i) }
+    v.row("work", ui.Box { w: .Hug, h: .Fixed(45.0), align: .Center, gap: 10.0 }) { mut v =>
+        ftll.design.label(mut v, t, "duration", label, ftll.design.TEXT_UI, t.ink2)
+        ftll.design.icon(mut v, "expand", if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, t.ink2, 14.0)
+    }
+    v.on_click(.ToggleWork(i, app.transcript.revision))
+    v.describe_click_label(label)
+    ftll.design.rule(mut v, t, "separator")
+}
+
+priv fn changes_header(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, run: ftll.protocol.RunId) {
+    let w = line.layout
+    let stacked = w.width < 480.0 * t.text_scale
+    v.spacer("gap", .Hug, .Fixed(w.paragraph_gap))
+    v.row("changes", ui.Box { h: .Fill, align: .Center, gap: 10.0, pad: ui.Insets { left: 16.0, right: 14.0 } }) { mut v =>
+        v.col("mark", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { bottom: if stacked { 40.0 } else { 0.0 } } }) { mut v =>
+            ftll.design.icon(mut v, "files", ftll.design.GLYPH_FILE_DIFF, t.ink2, 14.0)
+        }
+        v.spacer("fill", .Fill, .Hug)
+        v.row("buttons", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { top: if stacked { w.height - w.paragraph_gap - 40.0 } else { 0.0 } } }) { mut v =>
+            v.row("undo", ui.Box { w: .Hug, h: .Fixed(30.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(t.interactive(ui.Color.clear(), .Rest)) }) { mut v =>
+                ftll.design.label(mut v, t, "label", t.word("Undo"), ftll.design.TEXT_UI, t.ink2)
+                ftll.design.icon(mut v, "icon", ftll.design.GLYPH_UNDO_2, t.ink2, 14.0)
+            }
+            v.on_click(.Navigate(Route { area: .Files, place: .Sheet, path: "restore/${run.value}" }))
+            v.describe_click_label(t.word("Review files to restore before this turn"))
+            ftll.design.button(mut v, t, "review", t.word("Review"), .Navigate(Route { area: .Git, place: .Panel, path: "turn/${run.value}" }))
+            v.canvas("expand", ui.Size.new(14.0, 14.0)) { mut ctx, _time =>
+                let edge = if line.expanded { 9.0f32 } else { 5.0f32 }
+                for x in [3.0f32, 11.0] {
+                    ctx.line(ui.canvas.Pt.new(x, edge), ui.canvas.Pt.new(7.0, 14.0-edge), ui.canvas.StrokeStyle { width: 1.3, ink: t.ink2 })
+                }
+            }
+        }
+    }
+}
+
+priv fn speech_button(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, i: u64) {
+    if !speech_available(app) { return }
+    let reading = app.speech.reading == .Some(i)
+    icon_button(mut v, t, "speak", if reading { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_VOLUME_2 },
+        if reading { t.word("Stop reading") } else { t.word("Read aloud") }, .Voice(.Read(i)))
+}
+
+priv fn reply_details(app: App, mut v: ui.View<Msg>, theme: ftll.design.Theme, i: u64, run: ftll.protocol.RunId) {
+    if app.construct.active || !app.transcript.messages[i].has_changes { restore_choice(mut v, theme, run) }
+    if app.construct.details is .Some(thread) && thread.id == app.thread {
+        let paused = limit_card(app) && app.transcript.recovery is .Some(at) && app.transcript.messages[at].turn == .Some(run.clone())
+        reply_facts(mut v, app.theme, app.construct.totals, run, paused, true)
+    }
+}
+
+priv fn block_view(app: App, mut v: ui.View<Msg>, theme: ftll.design.Theme, i: u64, k: u64, y: f32) {
     let line = app.transcript.messages[i].blocks[k]
     let w = line.layout
     if line.hidden || w.starts.len() < 2 { return }
@@ -144,11 +201,13 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
         }
         return
     }
-    let theme = if app.construct.active { conversation_theme(app.theme, app.construct.home) } else { app.theme.clone() }
+    let dev = !app.construct.active
+    let changes = dev && line.caption == .ChangedFiles
+    let file = dev && line.call is .Some(info) && info.review_file
     let top = if app.construct.home && app.transcript.scroll > 0 && app.transcript.height > 300.0 { y } else { 126.0 }
     let quoted = line.kind == .Quote && app.transcript.messages[i].quoted_prompt.is_some()
     let style = if quoted { ui.Style { bg: .Some(ftll.design.surface_tint(theme.palette.chart_3.with_alpha(0.16), theme.base)) } }
-        else if line.kind == .CodeHeader || line.fenced { ui.Style { clip_children: true } }
+        else if changes || file || line.kind == .CodeHeader || line.fenced { ui.Style { clip_children: true } }
         else if line.kind == .Code { ui.Style { bg: .Some(if line.failed { theme.del_bg } else if line.passed { theme.add_bg } else { theme.well }) } }
         else if line.kind == .Rule || line.kind == .Table { ui.Style { bg: .Some(theme.well) } }
         else { ui.Style {} }
@@ -167,9 +226,6 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink2)
             }
             return
-        }
-        if k == 0 && !app.construct.active && turn_author(app.transcript, i) {
-            paint_author(app, mut v, i)
         }
         if k == 0 && app.transcript.messages[i].failure is .Some(kind) {
             if w.paragraph_gap > 0.0 { v.spacer("author-gap",.Hug,.Fixed(w.paragraph_gap)) }
@@ -213,11 +269,9 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 let m = app.transcript.messages[i]
                 if m.work_end > i + 1 && m.work_end < app.transcript.messages.len() {
                     let closed = closed_work(app.transcript,i)
-                    if closed && !app.construct.active {
-                        v.spacer("before-author",.Hug,.Fixed(ftll.design.SIZE_ROW))
-                        v.col("work-author",ui.Box { h: .Fixed(ftll.design.SIZE_ROW_TWO) }) { mut v =>
-                            paint_author(app,mut v,i+1)
-                        }
+                    if dev {
+                        work_disclosure(app, mut v, theme, i, closed, w)
+                        return
                     }
                     v.row("work",ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center }) { mut v =>
                         let glyph = if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }
@@ -235,24 +289,27 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
                 } else { edit_choices(app, mut v, i) }
                 return
             }
-            v.row("actions", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            v.row("actions", ui.Box { h: .Fill, align: .Center, gap: if dev { 4.0 } else { 0.0 } }) { mut v =>
                 icon_button(mut v, theme, "copy", ftll.design.GLYPH_COPY, app.theme.word("Copy reply"), .Voice(.Copy(i)))
-                if speech_available(app) {
-                    let reading = app.speech.reading == .Some(i)
-                    icon_button(mut v, theme, "speak", if reading { ftll.design.GLYPH_SQUARE } else { ftll.design.GLYPH_VOLUME_2 },
-                        if reading { theme.word("Stop reading") } else { theme.word("Read aloud") }, .Voice(.Read(i)))
-                }
+                if !dev { speech_button(app, mut v, theme, i) }
                 if app.transcript.messages[i].reply is .Some(run) {
                     if app.transcript.messages[i].source_item is .Some(item) && can_fork_reply(app, item) {
                         icon_button(mut v, theme, "fork", ftll.design.GLYPH_GIT_FORK, app.theme.word("Fork from here"), .Side(.ForkReply(item.clone())))
                     }
-                    restore_choice(mut v, theme, run)
-                    if app.construct.details is .Some(thread) && thread.id == app.thread {
-                        let paused = limit_card(app) && app.transcript.recovery is .Some(at) && app.transcript.messages[at].turn == .Some(run.clone())
-                        reply_facts(mut v, app.theme, app.construct.totals, run, paused, app.construct.active)
+                    if dev && !app.transcript.messages[i].time.is_empty() {
+                        ftll.design.label(mut v, theme, "time", app.transcript.messages[i].time, ftll.design.FONT_META, theme.ink2)
                     }
+                    if dev {
+                        let reading = app.speech.reading == .Some(i)
+                        let detail = ui.Style { opacity: if reading { 1.0 } else { 0.001 }, inherit_hover: true, hover_opacity: .Some(1.0) }
+                        v.row("details", ui.Box { h: .Fill, align: .Center, gap: 6.0, style: v.style(detail) }) { mut v =>
+                            speech_button(app, mut v, theme, i)
+                            reply_details(app, mut v, theme, i, run)
+                        }
+                    } else { reply_details(app, mut v, theme, i, run) }
                 }
             }
+            if dev { v.on_input_masked(ui.InputMask.of(.Leave), |move _| .Pass) }
             return
         }
         if line.kind == .Files { sent_files(mut v, theme, line.files, app.sent); return }
@@ -293,7 +350,18 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             v.describe_image(line.text)
             return
         }
-        if line.review.is_some() || (line.call is .Some(info) && info.review_file) {
+        if changes || file {
+            let next = if file && !line.expanded && line.until > k { line.until } else { k + 1 }
+            let last = if changes { !line.expanded } else { next >= app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[next].hidden }
+            let radius = ftll.design.RADIUS_PATCH
+            let start = if changes { w.paragraph_gap } else { -radius }
+            let bottom = if last { w.height } else { w.height + radius }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, start, w.width, bottom - start), fill: theme.panel, radius,
+                border_w: 1.0, border_color: theme.line
+            })
+            if file { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, w.width, 1.0), fill: theme.line }) }
+        } else if line.review.is_some() || (line.call is .Some(info) && info.review_file) {
             let top = w.paragraph_gap
             let bottom = k + 1 == app.transcript.messages[i].blocks.len() || app.transcript.messages[i].blocks[k+1].hidden || (line.review.is_some() && !line.expanded)
             let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: top, w: w.width, h: w.height-top }, fill: theme.well })
@@ -337,9 +405,13 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
             if k == 0 && !line.expanded {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: 0.0, y: w.height - 1.0, w: w.width, h: 1.0 }, fill: theme.line })
             }
-            call_icons(mut v, theme, line, info)
+            call_icons(mut v, theme, line, info, dev)
         }
         if line.review is .Some(run) {
+            if changes {
+                changes_header(mut v, theme, line, run)
+                return
+            }
             v.row("changes", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { top: w.paragraph_gap, left: ftll.design.SPACE_X2, right: ftll.design.SPACE_X2 } }) { mut v =>
                 if line.kind == .Disclosure { ftll.design.icon(mut v, "expand", if line.expanded { ftll.design.GLYPH_CHEVRON_DOWN } else { ftll.design.GLYPH_CHEVRON_RIGHT }, theme.ink3) }
                 v.spacer("fill", .Fill, .Hug)
@@ -377,6 +449,7 @@ priv fn block_view(app: App, mut v: ui.View<Msg>, i: u64, k: u64, y: f32) {
 
 pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
     let t = app.transcript
+    let theme = if app.construct.active { conversation_theme(app.theme, app.construct.home) } else { dev_theme(app.theme) }
     let style = ui.Style { clip_children: true, border: if !history && t.keyboard_focus { .Some(app.theme.action) } else { .None }, border_w: if !history && t.keyboard_focus { 2.0 } else { 0.0 } }
     v.col("viewport", ui.Box { h: .Fill, style: v.style(style) }) { mut v =>
         let scroll = if history { t.past_scroll } else { t.scroll }
@@ -412,7 +485,7 @@ pub fn transcript_view(app: App, mut v: ui.View<Msg>, history: bool = false) {
                         let k = a
                         while k < b {
                             let y = ui.engine.points(t.heights.top(i) + m.heights.top(k) - scroll)
-                            block_view(app, mut v, i, k, y)
+                            block_view(app, mut v, theme, i, k, y)
                             let line = m.blocks[k]
                             k = if line.kind == .Disclosure && !line.expanded && line.until > k { line.until } else { k + 1 }
                         }

@@ -219,7 +219,7 @@ pub fn apply(mut app: App, event: ftll.protocol.Event) {
                     }
                     refresh_goal(mut app)
                 }
-                finish_calls(mut app.transcript, run, ms)
+                finish_calls(mut app.transcript, run, ms, !app.construct.active, outcome_ is .Completed)
                 reply_footer(mut app.transcript, run)
                 hub_finish_turn(mut app.transcript, run)
                 lifecycle(mut app.transcript,run,if outcome_ is .Interrupted { .Interrupted } else if outcome_ is .Failed { .Failed } else { .Completed })
@@ -416,7 +416,7 @@ pub fn restore(mut app: App, snapshot: ftll.protocol.ThreadSnapshot) {
         }
         if inherited { app.transcript.inherited = app.transcript.messages.len() }
         if item.run is .Some(id) && completed.lookup(id) is .Some((duration,status)) && (i + 1 == snapshot.items.len() || snapshot.items[i + 1].run != item.run) {
-            finish_calls(mut app.transcript, id, duration)
+            finish_calls(mut app.transcript, id, duration, !app.construct.active, status == .Completed)
             reply_footer(mut app.transcript, id)
             hub_finish_turn(mut app.transcript, id)
             if status != .Failed || (snapshot.thread.status == .Failed && !snapshot.runs.is_empty() && snapshot.runs[snapshot.runs.len()-1].id == id) {

@@ -201,7 +201,12 @@ priv fn toggle_work(mut t: Transcript, row: u64) {
     t.revision += 1
 }
 
-priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
+priv fn changes_label(language: ftll.design.Language, n: u64, dev: bool) -> str {
+    if dev && language == .English { return if n == 1 { "Edited 1 file" } else { "Edited $n files" } }
+    "$n ${language.word(if n == 1 { "file changed" } else { "files changed" })}"
+}
+
+priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64, dev: bool = false, completed: bool = true) {
     let end = t.messages.len()
     let first = end
     while first > 0 && t.messages[first - 1].turn == .Some(run.clone()) { first -= 1 }
@@ -274,10 +279,12 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
         if work {
             t.messages[first].work_end = reply
             t.messages[first].work_ms = ms
+            if dev && completed { toggle_work(mut t, first) }
         }
     }
     if reply < end && !files.is_empty() {
-        let label = if files.len() == 1 { "1 file changed" } else { "${files.len()} files changed" }
+        t.messages[reply].has_changes = true
+        let label = changes_label(.English, files.len(), dev)
         let head = t.messages[reply].blocks.len()
         let summary = Line { text: move label, kind: .Disclosure, columns: files.len(), caption: .ChangedFiles, review: .Some(run.clone()), until: head + names.len() + 2, expanded: true }
         summary.spans.push(syntax.Span { start: 0, end: summary.text.len(), tone: .Plain })
@@ -288,7 +295,7 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
         t.messages[reply].push(move summary)
         for n in 0..names.len() {
             let name = names[n].clone()
-            for part in names[n].split("/") { if !part.is_empty() { name = part.clone() } }
+            if !dev { for part in names[n].split("/") { if !part.is_empty() { name = part.clone() } } }
             let result = if additions[n] + deletions[n] > 0 { "+${additions[n]}  −${deletions[n]}" } else { "" }
             let file = t.messages[reply].blocks.len()
             let expandable = !patches[n].is_empty()
@@ -310,16 +317,19 @@ priv fn finish_calls(mut t: Transcript, run: ftll.protocol.RunId, ms: i64) {
     }
 }
 
-priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: Call) {
+priv fn call_icons(mut v: ui.View<Msg>, t: ftll.design.Theme, line: Line, info: Call, dev: bool) {
     let w = line.layout
-    v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap, left: if info.review_file { 8.0 } else { 0.0 }, right: if info.review_file { 12.0 } else { 0.0 } } }) { mut v =>
+    let file = dev && info.review_file
+    v.row("call", ui.Box { h: .Fill, align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { top: w.paragraph_gap, left: if file { 16.0 } else if info.review_file { 8.0 } else { 0.0 }, right: if info.review_file { 12.0 } else { 0.0 } } }) { mut v =>
         if info.operation && info.result == "Running" && info.output_at > 0 {
             ftll.design.mark(mut v, t, "mark", .Running)
         } else { ftll.design.icon(mut v, "mark", info.glyph, t.ink2) }
         v.spacer("fill", .Fill, .Hug)
         if info.added + info.removed > 0 && (info.review_file || info.paths.len() == 1) {
-            ftll.design.label(mut v, t, "added", "+${info.added}", ftll.design.FONT_META, t.ok)
-            ftll.design.label(mut v, t, "removed", "−${info.removed}", ftll.design.FONT_META, t.failure)
+            if !file || info.added > 0 { ftll.design.label(mut v, t, "added", "+${info.added}", ftll.design.FONT_META, t.ok) }
+            if !file || info.removed > 0 { ftll.design.label(mut v, t, "removed", "−${info.removed}", ftll.design.FONT_META, t.failure) }
+            else { v.spacer("removed", .Fixed(22.0), .Hug) }
+            if file { v.spacer("gap", .Fixed(10.0), .Hug) }
         } else if !info.result.is_empty() && !(info.output_at > 0 && info.result == "Running") && (!line.expanded || line.kind == .Disclosure) {
             ftll.design.label(mut v, t, "result", call_result(t, info.result), ftll.design.FONT_META_SMALL, if info.failed { t.failure } else if info.result == "Passed" { t.ok } else { t.ink2 })
         }
@@ -342,7 +352,7 @@ priv fn folded_title(language: ftll.design.Language, calls: u64, duration: i64, 
     else { "Worked for ${elapsed_work(duration)} · $count" }
 }
 
-priv fn localize_caption(mut line: Line, t: ftll.design.Theme) {
+priv fn localize_caption(mut line: Line, t: ftll.design.Theme, dev: bool) {
     let n = line.columns
     match line.caption {
         .None => return
@@ -353,7 +363,7 @@ priv fn localize_caption(mut line: Line, t: ftll.design.Theme) {
         .ChangedFiles => {
             // Deltas have their own color spans. Only the first span changes length.
             let previous = std.mem.replace(mut line.spans, [])
-            let text = std.mem.replace(mut line.text, t.count(n, "file changed", "files changed"))
+            let text = std.mem.replace(mut line.text, changes_label(t.language, n, dev))
             line.spans.push(syntax.Span { start: 0, end: line.text.len(), tone: .Plain })
             for span in previous {
                 if span.start != 0 { append_span(mut line, text[span.start..span.end], span.tone) }

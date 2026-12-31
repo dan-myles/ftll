@@ -322,6 +322,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     app.headless = snap
     app.version = ftll.link.VERSION
     let mark = brand_art(root, "construct-64")
+    let claude = asset(root, "providers/claude")
     let home = brand_art(root, "construct-small")
     let wordmark = brand_art(root, "wordmark-small")
     let zone: i64 = 0
@@ -359,9 +360,9 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     if live { ftll.ui.start_home(mut desk.pages[0].state) }
     if restore is .Some(p) { desk.pages[0].initial_size = window_size(p) }
     if !live && args.contains("hill") { desk.pages[0].initial_size = ui.Size.new(1440.0, 904.0) }
-    if !live && args.contains("construct-home-narrow") { desk.pages[0].initial_size = ui.Size.new(480.0, 640.0) }
-    else if !live && args.contains("construct-home-wide") { desk.pages[0].initial_size = ui.Size.new(1920.0, 1080.0) }
-    else if !live && args.any(|arg| arg.starts_with("construct-home")) { desk.pages[0].initial_size = ui.Size.new(1440.0, 900.0) }
+    if !live && (args.contains("construct-home-narrow") || args.contains("dev-narrow") || args.contains("dev-drawer")) { desk.pages[0].initial_size = ui.Size.new(480.0, 640.0) }
+    else if !live && (args.contains("construct-home-wide") || args.contains("dev-wide")) { desk.pages[0].initial_size = ui.Size.new(1920.0, 1080.0) }
+    else if !live && args.any(|arg| arg.starts_with("construct-home") || arg.starts_with("dev-")) { desk.pages[0].initial_size = ui.Size.new(1440.0, 900.0) }
     defer {
         if live {
             if !snap && !desk.removed { let _ = prompt_turn(mut desk, prompt_jobs, prompt_results, true) }
@@ -660,6 +661,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                     desk.pages[i].art_loaded = true
                     if home is .Some(pixels) { desk.pages[i].state.home_mark = ftll.design.upload(mut w, pixels) }
                     if mark is .Some(pixels) { desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels) }
+                    if claude is .Some(pixels) { desk.pages[i].state.claude_mark = ftll.design.upload(mut w, pixels) }
                     if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
                 }

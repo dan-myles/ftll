@@ -166,12 +166,21 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
     let m = app.models
     let t = app.theme
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
-    let left = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
-    let bottom = std.num.min(v.height() / 2.0, context_height(app) + ftll.design.SIZE_SEND + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)
+    let dev = app.nav.page.is_none() && !app.demo
+    let left = if dev { navigation_width(app, v.width()) } else if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
+    let dock = if dev && !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
+    let editor = if dev { app.prompt_editor.height + composer_adjustment(app, app.transcript.width) } else { ftll.design.SIZE_CONTROL_LG }
+    let bottom = std.num.min(v.height() / 2.0, dock + context_height(app) + ftll.design.SIZE_SEND + editor + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)
     let below = welcome_thread(app, v.height())
     let top = if below { welcome_bottom(app) } else { 0.0 }
     let list_height = std.num.max(ftll.design.SIZE_ROW, std.num.min(ftll.design.SIZE_MACHINE, v.height() - std.num.max(top, bottom) - ftll.design.SIZE_BAND))
     let width = std.num.min(ftll.design.SIZE_GREETING, v.width() - left - ftll.design.SPACE_X12 * 2.0)
+    let x = left + ftll.design.SPACE_X12
+    if dev && m.picker != .Login {
+        let thread = thread_width(app, v.width())
+        let inset = if app.transcript.split { ftll.design.SPACE_X6 } else { thread_margin(thread) }
+        x = std.num.max(left, left + thread - inset - width)
+    }
     v.stack("model-overlay", ui.Box { h: .Fill, style: layer }) { mut v =>
         v.key(.Escape, ui.Mods {}, .Picker(.Closed))
         v.key(.Up, ui.Mods {}, .PickMove(true))
@@ -179,7 +188,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
         v.key(.Enter, ui.Mods {}, .PickModel(m.selected,model_choice(m,m.selected)))
         v.rect("dismiss", ui.Box.fill())
         v.on_click(.Picker(.Closed))
-        v.col("place", ui.Box { h: .Fill, justify: if below { .Start } else { .End }, pad: ui.Insets { left: left + ftll.design.SPACE_X12, top, bottom: if below { 0.0 } else { bottom - ftll.design.SPACE_X3 * (1.0 - progress) } } }) { mut v =>
+        v.col("place", ui.Box { h: .Fill, justify: if below { .Start } else { .End }, pad: ui.Insets { left: x, top, bottom: if below { 0.0 } else { bottom - ftll.design.SPACE_X3 * (1.0 - progress) } } }) { mut v =>
             let bg = v.style(ui.Style { opacity: 0.78 + 0.22 * progress, blocks_input: true, ..ftll.design.surface(t, .Float) })
             v.col("picker", ui.Box { w: .Fixed(width), style: bg, gap: ftll.design.SPACE_X2, pad: ui.Insets.all(ftll.design.SPACE_X3) }) { mut v =>
                 if m.compare.is_some() { ftll.design.label(mut v,t,"compare",t.word("Compare replies"),ftll.design.TEXT_UI_STRONG,t.ink) }
@@ -283,7 +292,7 @@ priv fn delivery_button(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, sto
     }) { mut v =>
         if stop {
             v.rect("square", ui.Box { w: .Fixed(ftll.design.SIZE_MARK), h: .Fixed(ftll.design.SIZE_MARK), style: v.style(ui.Style { bg: .Some(t.on_action) }) })
-        } else { ftll.design.icon(mut v, "up", ftll.design.GLYPH_ARROW_UP, if app.construct.home { t.base } else if enabled { t.on_action } else { t.ink3 }) }
+        } else { ftll.design.icon(mut v, "up", ftll.design.GLYPH_ARROW_UP, if app.construct.home { t.base } else if enabled { t.on_action } else if app.nav.page.is_none() { t.ink } else { t.ink3 }) }
     }
     if enabled { v.on_click(if stop { .Stop } else { send_action(app, false) }) }
     let label = if stop { t.word("Stop") } else { t.word("Send") }

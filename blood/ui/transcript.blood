@@ -47,6 +47,7 @@ pub struct Line {
 }
 
 pub struct Message {
+    has_changes: bool = false
     quoted_prompt: Option<str> = .None
     reply_source: str = ""
     delegation_tools: ToolVisibility = .All

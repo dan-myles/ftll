@@ -1,5 +1,88 @@
 namespace ftll.ui
 
+priv fn dev_scene(mut app: App) {
+    let s = sample_snapshot("Restore reading position")
+    let mac = fixture_machine("Iris", false)
+    mac.machine.label = .Some("This Mac")
+    let builder = fixture_machine("builder", false)
+    builder.machine.label = .Some("Builder")
+    let folio = ftll.protocol.ProjectId { value: "folio" }
+    let relay = ftll.protocol.ProjectId { value: "relay" }
+    s.thread.project = folio.clone()
+    s.thread.machine = .Some(mac.machine.id.clone())
+    s.thread.model = .Some("anthropic/claude-sonnet-4-6")
+    s.thread.issue = .Some(ftll.protocol.ThreadIssue { number: 184, title: s.thread.title.clone(), url: "https://example.org/folio/issues/184" })
+    s.thread.updated_at = SAMPLE_TIME - 60000
+    s.thread.sidebar.rank = .Some(1)
+    s.thread.sidebar.can.fork = true
+    s.thread.created_at = SAMPLE_TIME - 300000
+    code_step(mut s, 240, 12)
+    sample_reply(mut s, "I found the cause. The editor shares one scroll offset across all notes.")
+    code_step(mut s, 198, 138)
+    sample_item(mut s, .UserMessage { text: "Save a separate position for each note. Check that it still works when I quit and reopen the app." })
+    sample_item(mut s, .Tool { name: "read", input: r#"{"filePath":"src/editor/Reader.ts"}"# })
+    let path = "src/editor/Reader.ts"
+    sample_item(mut s, .FileChange { path: path.clone(), diffs: [
+        ftll.protocol.FilePatch { path, additions: 4, deletions: 2, patch: "@@ -8,2 +8,4 @@\n-offset = 0\n-save = () => offset\n+const positions = new Map()\n+function save(note, offset) {\n+  positions.set(note, offset)\n+}" },
+        ftll.protocol.FilePatch { path: "src/editor/Reader.test.ts", additions: 14, deletions: 0, patch: "@@ -1,0 +1,14 @@\n+test('restart', () => {\n+  open(a)\n+  scroll(32)\n+  close(a)\n+  open(b)\n+  scroll(80)\n+  close(b)\n+  restart()\n+  open(a)\n+  expect(offset()).toBe(32)\n+  close(a)\n+  open(b)\n+  expect(offset()).toBe(80)\n+})" }
+    ] })
+    sample_item(mut s, .CommandExecution { command: "bun test", output: .Some("18 pass"), exit_code: .Some(0) })
+    sample_reply(mut s, "Each note now remembers its own position. I save it when you switch notes and restore it once the text loads.\n\nAll 18 editor tests passed, including the restart case.")
+    let shell = ftll.protocol.ShellSnapshot { seq: s.seq, projects: [
+        ftll.protocol.Project { id: folio.clone(), name: "Folio", path: "~/src/folio", created_at: 0 },
+        ftll.protocol.Project { id: relay.clone(), name: "Relay", path: "~/src/relay", created_at: 0 }
+    ], threads: [s.thread.clone()] }
+    for (title, age) in [("Shared links", 4i64), ("Match the note’s formatting", 22i64), ("Index note titles", 36i64), ("Retry dropped events", 8i64), ("Trim the event log", 120i64)] {
+        shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "note-$age" }, project: if age == 8 || age == 120 { relay.clone() } else { folio.clone() },
+            title: title.clone(), backend: "opencode", status: if age == 4 { .NeedsInput } else if age == 8 { .Running } else { .Idle },
+            sidebar: ftll.protocol.ThreadSidebar { rank: if age == 4 { .None } else { .Some(age.to_u32()) } },
+            machine: .Some(if age == 36 || age == 8 { builder.machine.id.clone() } else { mac.machine.id.clone() }),
+            pr: if age == 22 { .Some(ftll.protocol.ThreadPr { number: 181, url: "https://example.org/folio/pull/181", state: .Open, checks: .Passing, review: .None, head: "fix/paste" }) } else { .None },
+            created_at: 0, updated_at: SAMPLE_TIME - age * 60000 })
+    }
+    for (id, name) in [("offline", "Offline reading"), ("release", "Release the Mac app")] {
+        let tasks: Vec<str> = if id == "offline" { ["Cache photos", "Resume sync", "Test restarts"] } else { ["Sign", "Package", "Verify", "Publish"] }
+        let captain = ftll.protocol.captain.Captain { id: ftll.protocol.captain.CaptainId { value: id.clone() },
+            name: name.clone(), settings: ftll.protocol.hub.project.Settings {}, project: folio.clone(), repositories: [folio.clone(), relay.clone()],
+            state: .Working, runs_on: .Any, turns: 1, session_started_at: 0, created_at: 0 }
+        for i in 0..tasks.len() {
+            let thread = ftll.protocol.ThreadId { value: "$id-$i" }
+            let status: ftll.protocol.ThreadStatus = if i == 2 { .Idle } else { .Running }
+            captain.crew.push(ftll.protocol.hub.project.Worker { thread: thread.clone(), title: tasks[i].clone(), status })
+            shell.threads.push(ftll.protocol.Thread { id: thread, project: if i == 1 { relay.clone() } else { folio.clone() },
+                title: tasks[i].clone(), backend: "opencode", status, created_at: 0, updated_at: SAMPLE_TIME - 3600000 })
+        }
+        app.hub.snapshot.captains.push(move captain)
+    }
+    app.now_ms = SAMPLE_TIME
+    app.zone_seconds = 21600
+    app.connection = "Connected"
+    app.thread = s.thread.id.clone()
+    app.feed.speech_recorder = true
+    app.machines.fixture = true
+    app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", home: s.thread.machine.clone(), admin: true, machines: [move mac, move builder] })
+    app.files.loaded = true
+    app.files.feed = .Some(1)
+    area_receive(mut app, .Shell(move shell))
+    restore(mut app, s)
+    area_receive(mut app, .Thread(s.clone()))
+    side_hubs(mut app.side, app.hub.snapshot)
+    app.files.inbox.rows.push(Ticket { revision: 1, source: "scene", identity: "links", title: "Shared links", detail: "",
+        thread: .Some(ftll.protocol.ThreadId { value: "note-4" }), fields: [FormAnswer {}], ask: .Questions([ftll.protocol.Question { key: "download", header: "Links",
+            question: "Allow guest downloads?", multiple: false, custom: true, required: true, options: [] }]) })
+    for row in mut app.side.list.rows {
+        row.branch = match row.data.id.value {
+            "note-36" => "perf/index", "note-8" => "fix/retry", "note-120" => "chore/logs", _ => ""
+        }
+    }
+    app.models.available = [ftll.protocol.ModelInfo { provider_name: "Anthropic", provider: "anthropic", name: "Sonnet 4.6",
+        id: "anthropic/claude-sonnet-4-6", variants: [], images: true }]
+    update_model(mut app)
+    app.git.workspace.current = "fix/scroll"
+    app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/src/folio", worktree: false, repo: true,
+        branch: .Some("fix/scroll"), ahead: 0, behind: 0, staged: 0, unstaged: 2, untracked: 0, conflicted: 0, at: SAMPLE_TIME })
+}
+
 priv fn code_checkout(mut app: App, mut s: ftll.protocol.ThreadSnapshot, dirty: bool) {
     app.feed.speech_recorder = true
     s.thread.project.value = "ftll"

@@ -272,6 +272,11 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
     }
+    if name == "dev-thread" || name == "dev-wide" || name == "dev-narrow" || name == "dev-drawer" {
+        dev_scene(mut app)
+        app.side_drawer = name == "dev-drawer"
+        return .Some(move app)
+    }
     if name.starts_with("code-") && code_scene(mut app, name) { return .Some(move app) }
     if sample_shell(mut app, name) || sample_transcript(mut app, name) { return .Some(move app) }
     if name == "thread-window" || name == "thread-copy-menu" {

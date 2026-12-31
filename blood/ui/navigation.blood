@@ -11,6 +11,7 @@ priv fn close_area(mut app: App, place: Place, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn navigate(mut app: App, move route: Route, mut cmds: ui.Cmds<Msg>) {
+    if route.place == .Page { app.side_drawer = false }
     app.preferences.open = false
     app.palette = Palette {}
     app.models.picker = .Closed
@@ -48,6 +49,7 @@ pub fn leave_areas(mut app: App) {
 
 priv fn watch_thread(mut app: App, move thread: ftll.protocol.ThreadId, mut cmds: ui.Cmds<Msg>) {
     if thread.value.is_empty() { return }
+    app.side_drawer = false
     app.preferences.open = false
     close_area(mut app, .Sheet, mut cmds)
     close_area(mut app, .Panel, mut cmds)
@@ -155,7 +157,7 @@ pub fn switch_thread(mut app: App, move thread: ftll.protocol.ThreadId) {
     }
     reset_thread(mut app)
     app.thread = move thread
-    app.status = "Loading thread…"
+    app.status = app.theme.word("Loading thread…")
     if app.drafts.remove(app.thread) is .Some(old) { use_thread_draft(mut app, move old) }
 }
 

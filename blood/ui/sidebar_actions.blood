@@ -5,12 +5,12 @@ priv fn side_clear_title(mut side: SideArea, id: ftll.protocol.ThreadId) {
     if side.title_failure is .Some((target, _)) && target == id { side.title_failure = .None }
 }
 
-priv fn side_page(mut side: SideArea, page: SidePage) {
+priv fn side_page(mut side: SideArea, page: SidePage, filter: bool = false) {
     side.list.page = page
     side.filter_text = ""
     side.list.query = ""
     side.list.scroll = 0.0
-    side.filter = false
+    side.list.filter = filter
     side.menu = .None
     side.list.selected.clear()
     side.search_generation += 1
@@ -23,8 +23,10 @@ priv fn side_page(mut side: SideArea, page: SidePage) {
 
 priv fn side_search_page(mut app: App, mut cmds: ui.Cmds<Msg>) {
     app.sidebar = true
+    app.side_drawer = !ftll.design.room(app.region_width).sidebar
     side_page(mut app.side, .Search)
-    cmds.focus(ui.key("page").child("layers").child("shell").child("navigation").child("navigation-body").child("projects").child("search-box").child("query"))
+    let root = ui.key("page").child("layers").child(if app.side_drawer { "drawer" } else { "shell" })
+    cmds.focus(root.child("navigation").child("navigation-body").child("projects").child("search-box").child("query"))
 }
 
 priv fn side_pick(mut s: SideList, i: u64, anchor: Option<ftll.protocol.ThreadId>, extend: bool, toggle: bool) {
@@ -111,7 +113,7 @@ priv fn side_drop(mut app: App, y: f32, mut cmds: ui.Cmds<Msg>) {
     let last_root: Option<u64> = .None
     let from: u64 = 0
     for e in s.groups[g].rows {
-        let height = e.height()
+        let height = side_row_height(e.location)
         if e.slot != e.root {
             if last_root == .Some(e.root) && !sizes.is_empty() { sizes[sizes.len() - 1] += height }
             continue
@@ -140,6 +142,13 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         app.side.preview = .None
     }
     match move msg {
+        .ExpandSwarm(key, expanded) => app.side.expanded_swarms.insert(move key, expanded)
+        .NewSwarm => {
+            navigate(mut app, Route { area: .Construct, path: "swarms" }, mut cmds)
+            cmds.send(.Construct(.Swarm(.Create)))
+        }
+        .ToggleSidebar => { app.side.menu = .None; cmds.send(.Sidebar) }
+        .Connection => { app.side.menu = .None; cmds.send(.Preferences(.Connection(.Card))) }
         .Open(route) => {
             if route.path == "search" { side_search_page(mut app, mut cmds) }
             if route.path == "projects" { side_index_sync(mut app) }
@@ -162,7 +171,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Leave(slot) => if app.side.hover == .Some(slot) { app.side.hover = .None; app.side.preview = .None }
-        .Projects => cmds.send(.Navigate(Route { area: .Side, path: "projects" }))
+        .Projects => { app.side.menu = .None; cmds.send(.Navigate(Route { area: .Side, path: "projects" })) }
         .ProjectsQuery(text) => app.side.projects.query = move text
         .Checkout(i) => {
             let .Some(row) = app.side.projects.locations.get_view(i) else { return }
@@ -217,7 +226,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             let .Some(i) = app.side.list.index.lookup(app.thread) else { return }
             side_pick(mut app.side.list, i, .None, false, false)
             app.sidebar = true
-            cmds.send(.Side(.Show(.InlineRename)))
+            let inline = app.side.list.rows[i].section.is_some() && ftll.design.room(app.region_width).sidebar
+            cmds.send(.Side(.Show(if inline { .InlineRename } else { .Rename })))
         }
         .Command(code) => {
             if code == 19 {
@@ -273,17 +283,17 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 side_organize(mut app, .Shelve(next))
             } else if code == 4 { app.side.setup = SideSetup {}; app.side.menu = .Add }
             else if code == 2 { side_search_page(mut app, mut cmds) }
-            else { side_page(mut app.side, match code { 1 => .Inbox, 3 => .Archive, _ => .Threads }) }
+            else {
+                app.side_drawer = !ftll.design.room(app.region_width).sidebar
+                side_page(mut app.side, match code { 1 => .Inbox, 3 => .Archive, _ => .Threads })
+            }
         }
         .Page(page) => {
-            if page == .Inbox { cmds.send(.Navigate(Route { area: .Files, path: "inbox" })) }
+            if page == .Inbox { app.side.menu = .None; cmds.send(.Navigate(Route { area: .Files, path: "inbox" })) }
             else if page == .Search { side_search_page(mut app, mut cmds) }
             else { side_page(mut app.side, page) }
         }
-        .Filter => {
-            side_page(mut app.side, .Threads)
-            app.side.filter = true
-        }
+        .Filter => side_page(mut app.side, .Threads, true)
         .Working => {
             let working = !app.side.list.working
             if app.preferences.host.active { cmds.send(.Preferences(.Set("threads.working", .Some(.Bool { value: working })))) }
@@ -371,6 +381,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         .Tabs(start) => app.side.tab_start = start
         .CloseTab(n) => side_close_tab(mut app, n, mut cmds)
         .History(forward) => {
+            app.side.menu = .None
             loop {
                 let id = if forward { app.side.forward.pop() catch { std.NotFound {} => return } }
                     else { app.side.back.pop() catch { std.NotFound {} => return } }
@@ -395,6 +406,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Code => {
+            app.side_drawer = false
             side_page(mut app.side, .Threads)
             cmds.send(.CloseArea(.Page))
         }

@@ -24,6 +24,7 @@ pub enum Command {
     CompareModels
     Suggestions
     Find
+    CycleTools
     Stop
     Sidebar
     Terminal
@@ -118,6 +119,11 @@ priv fn default_commands(app: App) -> Vec<CommandEntry> {
         entries.push(CommandEntry { id: "composer.sendAndNextThread", title: "Send and go to the next thread", command: .SendAndMove(false) })
         entries.push(CommandEntry { id: "composer.copyPromptLink", title: "Copy prompt link", command: .CopyPrompt })
         entries.push(CommandEntry { id: "thread.find", title: "Find in thread", command: .Find, chord: 'f', shortcut: "⌘F" })
+        if !app.transcript.manager {
+            let mode = tool_label(app.theme, app.transcript.tools)
+            let title = if app.theme.language == .Spanish { "Cambiar visibilidad de herramientas" } else { "Cycle tool visibility" }
+            entries.push(CommandEntry { id: "thread.cycleTools", title: "$title · $mode", command: .CycleTools })
+        }
     }
     if app.run.is_some() {
         entries.push(CommandEntry { id: "composer.queue", title: "Queue the message", command: .Queue })
@@ -320,6 +326,7 @@ priv fn command_message(command: Command, root: ui.Id) -> Msg {
         .Stop => .Stop
         .Sidebar => .Sidebar
         .Find => .FindOpen(thread.child("body").child("find").child("query"))
+        .CycleTools => .CycleTools
         .Terminal => .Terminal
         .Quit => .Quit
         .Settings => .Preferences(.Open)

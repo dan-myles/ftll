@@ -21,6 +21,7 @@ pub struct App {
     wordmark: Option<ftll.design.Art> = .None
     home_mark: Option<ftll.design.Art> = .None
     construct_mark: Option<ftll.design.Art> = .None
+    claude_mark: Option<ftll.design.Art> = .None
     headless: bool = false
     nav: Navigation = Navigation {}
     area_ops: Vec<AreaOp> = []
@@ -52,6 +53,7 @@ pub struct App {
     terminal: Option<TerminalDock> = .None
     closing_terminals: Vec<(ftll.protocol.ThreadId, ftll.protocol.TerminalId)> = []
     sidebar: bool = true
+    side_drawer: bool = false
     context: bool = false
     find: Find = Find {}
     palette: Palette = Palette {}
@@ -509,7 +511,10 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
                 let _ = request(mut app, move command)
             }
         }
-        .Sidebar => if !app.construct.home { app.sidebar = !app.sidebar }
+        .Sidebar => if !app.construct.home {
+            if !ftll.design.room(app.region_width).sidebar && app.nav.page.is_none() { app.side_drawer = !app.side_drawer }
+            else { app.sidebar = !app.sidebar }
+        }
         .FindOpen(id) => {
             app.palette = Palette {}
             app.find.open = true
@@ -590,6 +595,14 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             }
             let picker_progress = ftll.design.float_progress(mut v, app.theme, "picker-motion", app.models.picker != .Closed)
             shell_view(app, mut v)
+            if app.side_drawer && app.nav.page.is_none() && !ftll.design.room(v.width()).sidebar {
+                v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(app.theme.scrim), overlay: true, blocks_input: true }) })
+                v.on_click(.Sidebar)
+                if app.side.menu == .None { v.key(.Escape, ui.Mods {}, .Sidebar) }
+                v.row("drawer", ui.Box { w: .Hug, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+                    navigation(app, mut v)
+                }
+            }
             hub_overlay(app, mut v)
             side_overlay(app, mut v)
             visual_overlay(app, mut v)
