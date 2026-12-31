@@ -89,7 +89,8 @@ priv fn side_words(t: ftll.design.Theme, row: SideThread, offset: i64) -> str {
     }
 }
 
-priv fn side_detail(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, row: SideThread, branch: str, machine: str, project: str, width: f32) {
+priv fn side_detail(app: App, t: ftll.design.Theme, row: SideThread, branch: str, machine: str) -> str {
+    if row.moving is .Some(progress) && progress.step != .Done { return side_transfer_text(t, progress) }
     let thread = row.data
     let words = side_words(t, row, app.zone_seconds)
     if thread.status == .NeedsInput {
@@ -102,14 +103,15 @@ priv fn side_detail(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, row: Si
         }
     }
     let detail = if !words.is_empty() { words.clone() } else if !branch.is_empty() { branch.clone() }
-        else if !project.is_empty() { project.clone() } else { thread.activity.clone() ?? "" }
+        else if app.side.list.page != .Threads && app.side.list.project_index.lookup(thread.project) is .Some(p) { app.side.list.projects[p].name.clone() }
+        else { thread.activity.clone() ?? "" }
     if !machine.is_empty() {
         if !detail.is_empty() { detail.push("   ·   ") }
         detail.push(machine)
     }
     let reference = if thread.pr is .Some(pr) { "#${pr.number}" } else if thread.issue is .Some(issue) { "#${issue.number}" } else { "" }
     if !reference.is_empty() { detail = if detail.is_empty() { reference } else { "$reference   ·   $detail" } }
-    side_meta(mut v, t, detail, width, t.ink3)
+    move detail
 }
 
 priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
@@ -168,8 +170,10 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
             }
         } else {
             let body_width = width - 74.0 - (if e.root == e.slot { 0.0 } else { 22.0 })
+            let detail = side_detail(app, t, row, branch, machine)
+            let single = detail.trim().is_empty()
             v.row(key, ui.Box { h: .Fixed(h - 2.0), align: .Center, style, pad: ui.Insets.xy(14.0, 0.0), gap: 8.0 }) { mut v =>
-                v.col("status", ui.Box { w: .Fixed(14.0), h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: 20.0 } }) { mut v =>
+                v.col("status", ui.Box { w: .Fixed(14.0), h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: if single { 0.0 } else { 20.0 } } }) { mut v =>
                     side_indicator(mut v, t, thread.status, (row.limited && thread.status == .Failed) || thread.sidebar.waiting_for_slot == .Some(true) || thread.resume_at.is_some())
                 }
                 if e.root != e.slot { ftll.design.icon(mut v, "side-chat", ftll.design.GLYPH_GIT_BRANCH, t.ink3, 14.0) }
@@ -180,10 +184,10 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
                         if e.pinned { ftll.design.icon(mut v, "pin", ftll.design.GLYPH_PIN, t.ink3) }
                         ftll.design.label(mut v, t, "age", age, ftll.design.TEXT_CAPTION, t.ink3)
                     }
-                    let name = if s.page != .Threads && s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { "" }
-                    if row.moving is .Some(progress) && progress.step != .Done {
-                        side_meta(mut v, t, side_transfer_text(t, progress), body_width, if progress.step == .Failed { t.failure } else { t.ink3 })
-                    } else { side_detail(app, mut v, t, row, branch, machine, name, body_width) }
+                    if !single {
+                        let ink = if row.moving is .Some(progress) && progress.step == .Failed { t.failure } else { t.ink3 }
+                        side_meta(mut v, t, detail, body_width, ink)
+                    }
                 }
             }
         }
