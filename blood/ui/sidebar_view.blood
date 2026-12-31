@@ -34,8 +34,20 @@ priv fn side_link(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: st
     v.describe_label(caption)
 }
 
+priv const SWARM_ROW: f32 = 56.0
+priv const SWARM_PAD: f32 = 9.0
+priv const SWARM_HEADER: f32 = 34.0
+priv const SWARM_GAP: f32 = 18.0
+
 priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Option<str>, state: ftll.protocol.hub.project.HubState,
-    pm: Option<ftll.protocol.ThreadId>, workers: [ftll.protocol.hub.project.Worker], waiting: u32, paused: bool, first: bool, project: ftll.protocol.ProjectId) {
+    pm: Option<ftll.protocol.ThreadId>, workers: [ftll.protocol.hub.project.Worker], waiting: u32, paused: bool, first: bool, project: ftll.protocol.ProjectId, mut offset: f32) {
+    let y = offset
+    let height = swarm_height(app.side, key, workers.len(), first)
+    offset += height
+    if y + height <= 0.0 || y >= v.height() {
+        v.spacer("space-$key", .Hug, .Fixed(height))
+        return
+    }
     let t = dev_theme(app.theme)
     let expanded = app.side.expanded_swarms.lookup(key) ?? first
     let projects: Vec<str> = []
@@ -56,21 +68,22 @@ priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Opt
             if s.rows[i].waiting { count += 1 }
         } else if worker.status is .NeedsApproval || worker.status is .NeedsInput { count += 1 }
     }
-    let detail = t.count(workers.len(), "agent", "agents")
+    let detail = if count > 0 { "$count ${t.word("waiting")} · " } else { "" }
+    detail.push(t.count(workers.len(), "agent", "agents"))
     if paused { detail.push("   ·   ${t.word("Paused")}") }
-    if count > 0 { detail.push("   ·   $count ${t.word("waiting")}") }
-    if !projects.is_empty() { detail.push("   ·   ${std.text.join(projects, ", ")}") }
-    else if goal is .Some(text) && !text.is_empty() { detail.push("   ·   $text") }
+    if count == 0 && !projects.is_empty() { detail.push("   ·   ${std.text.join(projects, ", ")}") }
+    else if count == 0 && goal is .Some(text) && !text.is_empty() { detail.push("   ·   $text") }
     let selected = if app.nav.page is .Some(route) {
         if route.area == .Hub { route.path != "home" && key == "project/${app.hub.project.value}" }
         else { route.area == .Construct && route.path.starts_with("swarms") && app.construct.swarm.selected == key }
     } else { pm is .Some(id) && id == app.thread }
     let style = t.interactive(if selected { t.select } else { t.row_ground }, .Rest)
-    v.row("swarm-$key", ui.Box { h: .Fixed(56.0), pad: ui.Insets { left: 14.0, right: 5.0 }, style: v.style(style) }) { mut v =>
+    v.row("swarm-$key", ui.Box { h: .Fixed(SWARM_ROW), pad: ui.Insets { left: 14.0, right: 5.0 }, style: v.style(style) }) { mut v =>
         v.col("summary", ui.Box { h: .Fill, justify: .Center, gap: 2.0 }) { mut v =>
             v.row("name", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 let ink = if state == .Working || state == .Starting { t.ink } else { t.ink2 }
-                ftll.design.icon(mut v, "swarm", ftll.design.GLYPH_BOX, ink, 14.0)
+                if count > 0 { side_indicator(mut v, t, .NeedsInput, false) }
+                else { ftll.design.icon(mut v, "swarm", ftll.design.GLYPH_BOX, ink, 14.0) }
                 side_title(mut v, t, name, unread > 0, dev_side_width(app, v.width()) - 98.0)
                 if unread > 0 { ftll.design.label(mut v, t, "unread", "$unread", ftll.design.TEXT_LIST_META, t.ink2) }
             }
@@ -96,10 +109,14 @@ priv fn side_swarm(app: App, mut v: ui.View<Msg>, key: str, name: str, goal: Opt
         }
     }
     if expanded && !workers.is_empty() {
-        v.row("workers-$key", ui.Box { pad: ui.Insets { left: 20.0, bottom: 9.0 } }) { mut v =>
+        v.row("workers-$key", ui.Box { pad: ui.Insets { left: 20.0, bottom: SWARM_PAD } }) { mut v =>
             v.rect("line", ui.Box { w: .Fixed(1.0), h: .Fixed(workers.len().to_f32() * ftll.design.SIZE_THREAD), style: v.style(ui.Style { bg: .Some(t.line_strong) }) })
             v.col("agents", ui.Box {}) { mut v =>
-                for worker in workers {
+                let begin = ((-y - SWARM_ROW) / ftll.design.SIZE_THREAD).clamp(0.0, workers.len().to_f32()).to_u64()
+                if begin > 0 { v.spacer("above", .Hug, .Fixed(begin.to_f32() * ftll.design.SIZE_THREAD)) }
+                for n in begin..workers.len() {
+                    if y + SWARM_ROW + n.to_f32() * ftll.design.SIZE_THREAD >= v.height() { break }
+                    let worker = workers[n]
                     let row = s.index.lookup(worker.thread)
                     let project_name = if row is .Some(i) && s.project_index.lookup(s.rows[i].data.project) is .Some(p) { s.projects[p].name.clone() }
                         else { "" }
@@ -161,10 +178,38 @@ priv fn move_swarm(mut app: App, key: str, dy: f32) {
     }
 }
 
-priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
+priv fn swarm_height(side: SideArea, key: str, workers: u64, first: bool) -> f32 {
+    if workers == 0 || !(side.expanded_swarms.lookup(key) ?? first) { return SWARM_ROW }
+    SWARM_ROW + workers.to_f32() * ftll.design.SIZE_THREAD + SWARM_PAD
+}
+
+priv struct SwarmList {
+    order: Vec<SwarmPosition> = []
+    height: f32 = 0.0
+}
+
+priv fn swarm_list(app: App) -> SwarmList {
+    let s = app.side.list
+    if s.page != .Threads || s.filter || (if s.held { s.held_swarms } else { s.swarm_count }) == 0 { return SwarmList {} }
+    let list = SwarmList { order: swarm_order(app), height: SWARM_HEADER + SWARM_GAP }
+    let first = true
+    for entry in list.order {
+        let hub = app.hub.snapshot.hubs[entry.hub]
+        list.height += swarm_height(app.side, "project/${hub.project.value}", hub.workers.len(), first)
+        first = false
+    }
+    for captain in app.hub.snapshot.captains {
+        if captain.archived == .Some(true) { continue }
+        list.height += swarm_height(app.side, captain.id.value, captain.crew.len(), first)
+        first = false
+    }
+    move list
+}
+
+priv fn side_swarms(app: App, mut v: ui.View<Msg>, list: SwarmList, scroll: f32) {
     let hubs = app.hub.snapshot
     let t = dev_theme(app.theme)
-    v.row("heading", ui.Box { h: .Fixed(34.0), align: .Center, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
+    v.row("heading", ui.Box { h: .Fixed(SWARM_HEADER), align: .Center, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
         ftll.design.label(mut v, t, "swarms", t.word("Swarms"), ftll.design.TEXT_UI, t.ink3)
         v.on_click(.Navigate(Route { area: .Construct, path: "swarms" }))
         v.describe_click_label(t.word("Swarms"))
@@ -172,16 +217,17 @@ priv fn side_swarms(app: App, mut v: ui.View<Msg>) {
         icon_button(mut v, t, "new", ftll.design.GLYPH_PLUS, t.word("New swarm"), .Side(.NewSwarm))
     }
     let first = true
-    for entry in swarm_order(app) {
+    let y = SWARM_HEADER - scroll
+    for entry in list.order {
         let hub = hubs.hubs[entry.hub]
         let p = entry.project
         let paused = hub.paused || (hub.alert is .Some(alert) && alert.kind.stops())
-        side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, paused, first, hub.project)
+        side_swarm(app, mut v, "project/${hub.project.value}", app.side.list.projects[p].name, hub.settings.goal, hub.state, hub.pm, hub.workers, hub.board.waiting, paused, first, hub.project, mut y)
         first = false
     }
     for captain in hubs.captains {
         if captain.archived == .Some(true) { continue }
-        side_swarm(app, mut v, captain.id.value, captain.name, captain.settings.goal, captain.state, captain.thread, captain.crew, 0, false, first, captain.project)
+        side_swarm(app, mut v, captain.id.value, captain.name, captain.settings.goal, captain.state, captain.thread, captain.crew, 0, false, first, captain.project, mut y)
         first = false
     }
 }
@@ -191,11 +237,6 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     if s.page == .Threads && !s.filter {
         v.spacer("top", .Hug, .Fixed(9.0))
-        let count = if s.held { s.held_swarms } else { s.swarm_count }
-        if count > 0 {
-            v.scroll("swarms", ui.Box { max_h: v.height() * 0.32 }) { mut v => side_swarms(app, mut v) }
-            v.spacer("gap", .Hug, .Fixed(18.0))
-        }
         if s.projects.is_empty() {
             side_link(mut v, t, "add", t.word("Add project"), .Show(.Add), ftll.design.GLYPH_RAIL_ADD_FOLDER, "")
         }
@@ -252,6 +293,15 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
         side_shelves(app,mut v)
         v.row("footer", ui.Box { h: .Fixed(68.0), align: .Center, pad: ui.Insets { left: 5.0, right: 8.0, bottom: 14.0 } }) { mut v =>
             side_link(mut v, t, "archive", t.word("Archived"), .Page(.Archive), ftll.design.GLYPH_ARCHIVE, "")
+            let count = files_inbox_count(app)
+            if count > 0 {
+                v.row("inbox", ui.Box { w: .Hug, h: .Fixed(34.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: v.style(t.interactive(t.row_ground, .Rest)) }) { mut v =>
+                    ftll.design.icon(mut v, "tray", ftll.design.GLYPH_INBOX, t.ink2)
+                    ftll.design.label(mut v, t, "count", if count > 99 { "99+" } else { "$count" }, ftll.design.TEXT_UI, t.ink2)
+                }
+                v.on_click(.Side(.Page(.Inbox)))
+                v.describe_click_label("${t.word("Inbox")}, $count")
+            }
             icon_button(mut v, t, "more", ftll.design.GLYPH_ELLIPSIS, t.word("More"), .Side(.Show(.More)))
         }
     }
@@ -266,7 +316,7 @@ priv fn side_toggle(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, title: 
 }
 
 priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
+    let t = dev_theme(app.theme)
     let side = app.side
     let style = v.style(ui.Style { bg: .Some(t.well), border: .Some(t.line_strong), border_w: 1.0, radius: ftll.design.RADIUS_CONTROL })
     v.spacer("above-search", .Hug, .Fixed(ftll.design.SPACE_X1))

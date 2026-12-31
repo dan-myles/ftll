@@ -351,7 +351,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             app.side.list.groups[g].scroll = std.num.clamp(app.side.list.groups[g].scroll + dy, 0.0, limit)
         }
         .Scroll(dy, height) => {
-            let limit = std.num.max(0.0, side_extent(app.side.list) - height)
+            let limit = std.num.max(0.0, swarm_list(app).height + side_extent(app.side.list) - height)
             app.side.list.scroll = std.num.clamp(app.side.list.scroll + dy, 0.0, limit)
         }
         .Hold(hold) => {

@@ -1,6 +1,6 @@
 namespace ftll.ui
 
-priv fn dev_scene(mut app: App) {
+priv fn dev_scene(mut app: App, local: bool) {
     let s = sample_snapshot("Restore reading position")
     let mac = fixture_machine("Iris", false)
     mac.machine.label = .Some("This Mac")
@@ -36,8 +36,9 @@ priv fn dev_scene(mut app: App) {
         shell.threads.push(ftll.protocol.Thread { id: ftll.protocol.ThreadId { value: "note-$age" }, project: if age == 8 || age == 120 { relay.clone() } else { folio.clone() },
             title: title.clone(), backend: "opencode", status: if age == 4 { .NeedsInput } else if age == 8 { .Running } else { .Idle },
             sidebar: ftll.protocol.ThreadSidebar { rank: if age == 4 { .None } else { .Some(age.to_u32()) } },
-            machine: .Some(if age == 36 || age == 8 { builder.machine.id.clone() } else { mac.machine.id.clone() }),
-            pr: if age == 22 { .Some(ftll.protocol.ThreadPr { number: 181, url: "https://example.org/folio/pull/181", state: .Open, checks: .Passing, review: .None, head: "fix/paste" }) } else { .None },
+            machine: if local && age == 120 { .None } else { .Some(if !local && (age == 36 || age == 8) { builder.machine.id.clone() } else { mac.machine.id.clone() }) },
+            workspace: if local && age == 36 { .Some(ftll.protocol.Workspace { path: "~/worktrees/index-notes", worktree: true }) } else { .None },
+            pr: if !local && age == 22 { .Some(ftll.protocol.ThreadPr { number: 181, url: "https://example.org/folio/pull/181", state: .Open, checks: .Passing, review: .None, head: "fix/paste" }) } else { .None },
             created_at: 0, updated_at: SAMPLE_TIME - age * 60000 })
     }
     for (id, name) in [("offline", "Offline reading"), ("release", "Release the Mac app")] {
@@ -47,7 +48,7 @@ priv fn dev_scene(mut app: App) {
             state: .Working, runs_on: .Any, turns: 1, session_started_at: 0, created_at: 0 }
         for i in 0..tasks.len() {
             let thread = ftll.protocol.ThreadId { value: "$id-$i" }
-            let status: ftll.protocol.ThreadStatus = if i == 2 { .Idle } else { .Running }
+            let status: ftll.protocol.ThreadStatus = if local && id == "release" && i == 0 { .NeedsApproval } else if i == 2 { .Idle } else { .Running }
             captain.crew.push(ftll.protocol.hub.project.Worker { thread: thread.clone(), title: tasks[i].clone(), status })
             shell.threads.push(ftll.protocol.Thread { id: thread, project: if i == 1 { relay.clone() } else { folio.clone() },
                 title: tasks[i].clone(), backend: "opencode", status, created_at: 0, updated_at: SAMPLE_TIME - 3600000 })
@@ -60,7 +61,7 @@ priv fn dev_scene(mut app: App) {
     app.thread = s.thread.id.clone()
     app.feed.speech_recorder = true
     app.machines.fixture = true
-    app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", home: s.thread.machine.clone(), admin: true, machines: [move mac, move builder] })
+    app.machines.fleet = .Some(ftll.protocol.machine.Fleet { commander: "Iris", home: s.thread.machine.clone(), admin: true, machines: if local { [move mac] } else { [move mac, move builder] } })
     app.files.loaded = true
     app.files.feed = .Some(1)
     area_receive(mut app, .Shell(move shell))
@@ -70,14 +71,22 @@ priv fn dev_scene(mut app: App) {
     app.files.inbox.rows.push(Ticket { revision: 1, source: "scene", identity: "links", title: "Shared links", detail: "",
         thread: .Some(ftll.protocol.ThreadId { value: "note-4" }), fields: [FormAnswer {}], ask: .Questions([ftll.protocol.Question { key: "download", header: "Links",
             question: "Allow guest downloads?", multiple: false, custom: true, required: true, options: [] }]) })
+    app.models.available = [ftll.protocol.ModelInfo { provider_name: "Anthropic", provider: "anthropic", name: "Sonnet 4.6",
+        id: "anthropic/claude-sonnet-4-6", variants: [], images: true }]
+    update_model(mut app)
+    if local {
+        app.files.inbox.rows.push(Ticket { revision: 2, source: "scene-sign", identity: "sign", title: "Sign the build?", detail: "",
+            thread: .Some(ftll.protocol.ThreadId { value: "release-0" }), ask: .Permit { once: "Approve", always: [] } })
+        app.files.inbox.rows.push(Ticket { revision: 3, source: "choice:3", identity: "schedule", title: "When should the daily summary arrive?", detail: "",
+            fields: [FormAnswer {}], ask: .Questions([ftll.protocol.Question { key: "choice", header: "", question: "",
+                multiple: false, custom: true, required: true, options: [] }]) })
+        return
+    }
     for row in mut app.side.list.rows {
         row.branch = match row.data.id.value {
             "note-36" => "perf/index", "note-8" => "fix/retry", "note-120" => "chore/logs", _ => ""
         }
     }
-    app.models.available = [ftll.protocol.ModelInfo { provider_name: "Anthropic", provider: "anthropic", name: "Sonnet 4.6",
-        id: "anthropic/claude-sonnet-4-6", variants: [], images: true }]
-    update_model(mut app)
     app.git.workspace.current = "fix/scroll"
     app.git.workspace.status = .Some(ftll.protocol.GitStatus { workspace: "~/src/folio", worktree: false, repo: true,
         branch: .Some("fix/scroll"), ahead: 0, behind: 0, staged: 0, unstaged: 2, untracked: 0, conflicted: 0, at: SAMPLE_TIME })

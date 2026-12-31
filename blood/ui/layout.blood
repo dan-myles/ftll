@@ -265,6 +265,7 @@ priv fn measure_pane(mut t: Transcript, theme: ftll.design.Theme, host: u64, wid
         let line = t.messages[i].blocks[k]
         if !construct {
             if k == 0 && (i == 0 || turn_author(t,i)) { gap = if i == 0 { 12.0 } else { 24.0 } }
+            if k == 0 && i > 0 && line.call.is_some() && !t.messages[i-1].blocks.is_empty() && t.messages[i-1].blocks[0].kind == .Body { gap = 20.0 }
             if line.kind == .Footer && t.messages[i].work_end > i + 1 { gap = 54.0 }
             if line.caption == .ChangedFiles || (line.call is .Some(info) && info.review_file) { f = theme.font(ftll.design.TEXT_UI) }
         }
@@ -364,7 +365,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
     app.transcript.split = pane > 0.0
     let margins = if pane > 0.0 { pane + ftll.design.SPACE_X6 * 2.0 } else if app.demo { ftll.design.SPACE_X8 } else { thread_margin(width - sidebar - panel) * 2.0 }
     let mic = speech_available(app)
-    changed = prepare_answers(mut app.files.inline, app.theme, host, width - sidebar - panel - margins, mic) || changed
+    changed = prepare_answers(mut app.files.inline, app.theme, host, width - sidebar - panel - margins - 2.0 * ftll.design.SPACE_X4, mic) || changed
     let decision = if app.demo { 0 } else { ui.engine.units(files_inline_height(app)) }
     let working = !app.demo && app.run.is_some() && decision == 0
     app.transcript.working = working

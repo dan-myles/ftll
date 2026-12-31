@@ -7,7 +7,7 @@ priv fn rgb(c: ui.Color) -> vt.Rgb {
 pub fn new_pane(dark: bool, rows: u64 = 32, cols: u64 = 75) -> ui.terminal.PaneState {
     let kind: ui.terminal.ThemeKind = if dark { .Dark } else { .Light }
     let pane = ui.terminal.PaneState.with_scrollback(rows, cols, kind, ftll.protocol.HISTORY_LINES, .MacOs)
-    let source = ftll.design.theme(dark)
+    let source = dev_theme(ftll.design.theme(dark))
     let theme = ui.terminal.Theme.for_kind(kind)
     theme.fg = rgb(source.ink)
     theme.bg = rgb(source.base)

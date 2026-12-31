@@ -37,7 +37,7 @@ priv fn pane_view(mut v: ui.View<Msg>, t: ftll.design.Theme, dock: TerminalDock,
 priv fn terminal_view(app: App, mut v: ui.View<Msg>) {
     if app.terminal_hidden { return }
     let .Some(dock) = app.terminal else { return }
-    let t = app.theme
+    let t = dev_theme(app.theme)
     let clip = v.style(ui.Style { clip_children: true, bg: .Some(t.well) })
     v.col("terminal", ui.Box { h: .Fixed(ftll.design.SIZE_MACHINE), style: clip }) { mut v =>
         let .Some(index) = slot_index(dock, dock.selected) else {

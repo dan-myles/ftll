@@ -317,7 +317,7 @@ priv fn git_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
 }
 
 priv fn git_panel(app: App, mut v: ui.View<Msg>, place: Place) {
-    let t = app.theme
+    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
     let g = app.git
     v.col("git", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true, bg: .Some(t.base) }) }) { mut v =>
         if !has_panel_strip(app, place) {

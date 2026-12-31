@@ -55,7 +55,7 @@ priv fn comment_input(mut app: App, target: str, key: ui.Id, move event: ui.Inpu
 }
 
 priv fn comment_editor(app: App, mut v: ui.View<Msg>, e: PromptEditor, hint: str, height: f32) {
-    let t = app.theme
+    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
     let target = comment_target(app)
     let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CARD,
         border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })

@@ -12,6 +12,7 @@ priv fn dev_theme(t: ftll.design.Theme) -> ftll.design.Theme {
     ftll.design.Theme {
         base: ui.Color.from_rgb(0x161719, 1.0), panel: ui.Color.from_rgb(0x1a1b1d, 1.0),
         raised: ui.Color.from_rgb(0x1e1f21, 1.0), bubble: ui.Color.from_rgb(0x232426, 1.0),
+        well: ui.Color.from_rgb(0x1a1b1d, 1.0),
         line: ui.Color.from_rgb(0x2b2c2e, 1.0), line_strong: ui.Color.from_rgb(0x303133, 1.0),
         ink: ui.Color.from_rgb(0xf3f3f4, 1.0), ink2: ui.Color.from_rgb(0xb9babe, 1.0),
         ink3: ui.Color.from_rgb(0xa3a4a9, 1.0), select: ui.Color.from_rgb(0x333438, 1.0),
@@ -19,13 +20,23 @@ priv fn dev_theme(t: ftll.design.Theme) -> ftll.design.Theme {
     }
 }
 
-priv fn dev_model_mark(app: App, mut v: ui.View<Msg>) {
-    let .Some(i) = active_model(app.models) else { return }
+priv enum ModelMark { None, Claude(ftll.design.Art), Glyph(str) }
+
+priv fn model_mark(app: App) -> ModelMark {
+    let .Some(i) = active_model(app.models) else { return .None }
     let model = app.models.available[i]
     if (model.provider == "anthropic" || model.id.contains("/claude-")) && app.claude_mark is .Some(mark) {
-        ftll.design.artwork(mut v, "provider", mark, 16.0)
-    } else if ftll.design.provider_glyph(model.provider) is .Some(icon) {
-        ftll.design.icon(mut v, "provider", icon, app.theme.ink2, 16.0)
+        return .Claude(mark.clone())
+    }
+    if ftll.design.provider_glyph(model.provider) is .Some(icon) { return .Glyph(icon.clone()) }
+    .None
+}
+
+priv fn ModelMark.draw(mark: ModelMark, mut v: ui.View<Msg>, t: ftll.design.Theme) {
+    match mark {
+        .Claude(art) => ftll.design.artwork(mut v, "provider", art, 16.0)
+        .Glyph(icon) => ftll.design.icon(mut v, "provider", icon, t.ink2, 16.0)
+        .None => ()
     }
 }
 
@@ -127,7 +138,7 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
             thread_bar_status(app, mut v)
         }
         else {
-            if !compact { dev_model_mark(app, mut v) }
+            if !compact { model_mark(app).draw(mut v, t) }
             // Only the title shrinks. Spare room follows the status, before the toolbar.
             let title = t.font(if compact { ftll.design.TEXT_BAR_TITLE } else { ftll.design.TEXT_READ_STRONG })
             let measured = v.measure_text(app.status, title) + 1.0
@@ -186,10 +197,11 @@ priv fn composer_model(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, dev:
     let font = t.font(ftll.design.TEXT_UI)
     let style = t.interactive(if app.models.picker == .Model { t.select } else { ui.Color.clear() }, .Rest)
     style.transition = .Snap
-    let cap = v.measure_text(name, font) + (if dev { 52.0 } else { 28.0 })
+    let mark = if dev { model_mark(app) } else { ModelMark.None }
+    let cap = v.measure_text(name, font) + (if mark is .None { 28.0 } else { 52.0 })
     v.row("model", ui.Box { w: .Fill, max_w: cap, h: .Fixed(ftll.design.SIZE_PILL),
         pad: ui.Insets.xy(4.0, 0.0), gap: 8.0, align: .Center, style: v.style(ui.Style { radius: ftll.design.RADIUS_CONTROL, ..style }) }) { mut v =>
-        if dev { dev_model_mark(app, mut v) }
+        mark.draw(mut v, t)
         v.text_box("name", name, .Fill, .Fixed(font.line_height), v.style(ui.Style { font, color: .Some(t.ink) }))
         ftll.design.icon(mut v, "menu", ftll.design.GLYPH_INLINE_DOWN, t.ink2, ftll.design.SIZE_MARK)
     }
@@ -297,7 +309,7 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
 }
 
 priv fn docked_panel(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
+    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
     if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
         let overview = panel.area == .Hub
         let limit = hub_limit(v.width() - navigation_width(app, v.width()))
@@ -472,7 +484,6 @@ priv fn recent_in_project(app: App, mut v: ui.View<Msg>) {
                     if !detail.is_empty() { detail.push(" · ") }
                     detail.push(branch)
                 }
-                if detail.is_empty() { detail = thread.backend.clone() }
             }
             ftll.design.rule(mut v,t,"rule-$i")
             v.row("thread-$i",ui.Box { h: .Fixed(ftll.design.SIZE_NEW_THREAD_ROW-1.0), align: .Center, gap: ftll.design.SPACE_X3+1.0,
@@ -511,13 +522,15 @@ priv fn conversation_body(app: App, mut v: ui.View<Msg>, margin: f32) {
                 ftll.design.label(mut v, t, "project", name, ftll.design.TEXT_READ, t.ink2)
             }
         } else if app.side.loaded && app.thread.value.is_empty() && app.transcript.messages.is_empty() && !app.find.open && app.problem is .None {
-            v.col("start", ui.Box { h: .Fill, justify: .Center, align: .Center, gap: 16.0 }) { mut v =>
+            v.col("start", ui.Box { h: .Fill, justify: .Center, align: .Center }) { mut v =>
                 ftll.design.icon(mut v, "icon", ftll.design.GLYPH_SQUARE_PEN, t.ink3, 24.0)
+                v.spacer("before-title", .Hug, .Fixed(16.0))
                 let empty = app.side.list.rows.is_empty()
                 let title = if empty { if t.language == .Spanish { "Aún no hay hilos" } else { "No threads yet" } }
                     else if t.language == .Spanish { "Elige un hilo" } else { "Choose a thread" }
                 ftll.design.label(mut v, t, "title", title, ftll.design.TEXT_TITLE, t.ink)
-                ftll.design.button(mut v, t, "new", t.word("New thread"), .Side(.Show(.New)))
+                v.spacer("before-button", .Hug, .Fixed(20.0))
+                ftll.design.button(mut v, ftll.design.Theme { reduced_motion: true, ..t.clone() }, "new", t.word("New thread"), .Side(.Show(.New)))
             }
         } else { v.stack("history", ui.Box { h: .Fill }) { mut v =>
             transcript_view(app, mut v)

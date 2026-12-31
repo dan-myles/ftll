@@ -46,7 +46,7 @@ priv fn answer_input(mut r: Requests, revision: u64, n: u64, mut clipboard: Opti
 
 priv fn answer_editor(app: App, mut v: ui.View<Msg>, row: Ticket, inbox: bool, n: u64) {
     let e = row.fields[n].editor
-    let t = app.theme
+    let t = if inbox || app.construct.active { app.theme } else { dev_theme(app.theme) }
     let hint = t.word("Or type your own")
     let style = v.style(ui.Style { bg: .Some(t.well), clip_children: true, radius: ftll.design.RADIUS_CARD,
         border: .Some(if e.focused { t.line_strong } else { t.line }), border_w: 1.0 })

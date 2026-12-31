@@ -109,7 +109,6 @@ priv fn side_detail(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, row: Si
     }
     let reference = if thread.pr is .Some(pr) { "#${pr.number}" } else if thread.issue is .Some(issue) { "#${issue.number}" } else { "" }
     if !reference.is_empty() { detail = if detail.is_empty() { reference } else { "$reference   ·   $detail" } }
-    else if detail.is_empty() { detail = thread.model.clone() ?? thread.backend.clone() }
     side_meta(mut v, t, detail, width, t.ink3)
 }
 
@@ -134,19 +133,22 @@ priv fn side_row(app: App, mut v: ui.View<Msg>, e: SideEntry) {
     let age = t.word(side_age(std.num.max(app.now_ms, s.now), thread.updated_at))
     let stamp = row.revision * 64 + (if selected { 1 } else { 0 }) + (if dragging { 2 } else { 0 }) +
         (if e.pinned { 4 } else { 0 }) + (if e.location { 32 } else { 0 }) + (if t.dark { 8 } else { 0 }) + (if t.reduced_motion { 16 } else { 0 })
-    let machine = if e.location || side_away(s,thread) || (thread.machine.is_some() && (selected || (!side_waits(thread) && thread.pr.is_none()))) { side_machine_name(app, thread.machine) } else { "" }
+    let multiple = app.machines.fleet is .Some(fleet) && fleet.machines.len() > 1
+    let machine = if e.location || (!side_waits(thread) && (side_away(s,thread) || (thread.machine.is_some() && (selected || (multiple && thread.pr.is_none()))))) { side_machine_name(app, thread.machine) } else { "" }
     let branch = ""
     if s.branch_thread is .Some(id) && thread.id == id && s.page == .Threads { branch = s.branch.clone() }
     else if !row.branch.is_empty() { branch = row.branch.clone() }
     else if thread.pr is .Some(pr) { branch = pr.head.clone() }
+    if branch.is_empty() && thread.workspace is .Some(w) && w.worktree {
+        for part in w.path.split("/") { if !part.is_empty() { branch = part.clone() } }
+    }
     let key = "thread-${thread.id.value}"
     let spanish = t.language == .Spanish
     let width = dev_side_width(app, v.width())
     let inbox = if thread.status == .NeedsInput { app.files.revision } else { 0 }
     if v.begin_memo("$key-$machine-$branch-${t.text_scale}-$spanish-$width-$inbox", stamp ^ side_age_stamp(age)) is .Some(memo) {
         let fill = if dragging { t.press } else if selected { if t.dark { t.bubble } else { t.select } } else { t.row_ground }
-        let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, fade_enter: !t.reduced_motion,
-            fade_exit: false, enter_dy: if t.reduced_motion { 0.0 } else { -4.0 }, transition: t.transition(ftll.design.SETTLE), clip_children: true,
+        let style = v.style(ui.Style { radius: ftll.design.RADIUS_CHOICE, transition: .Snap, clip_children: true,
             ..t.interactive(fill, .Rest) })
         if e.location {
             let project = if s.project_index.lookup(thread.project) is .Some(p) { s.projects[p].name.clone() } else { thread.project.value.clone() }
@@ -268,7 +270,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
     }
     if g.location_rows() {
         v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_ROW), align: .Center,
-            gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }) }) { mut v =>
+            gap: ftll.design.SPACE_X2, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0) }) { mut v =>
             if g.key != "working" { ftll.design.icon(mut v, "group", ftll.design.GLYPH_LIST_TREE, t.ink3, 14.0) }
             ftll.design.label(mut v, t, "title", heading, ftll.design.TEXT_SECTION, t.ink3)
             v.spacer("fill", .Fill, .Hug)
@@ -282,7 +284,7 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
         side_link(mut v, t, g.key, heading, .Fold(g.key.clone()), if closed { ftll.design.GLYPH_CHEVRON_RIGHT } else { ftll.design.GLYPH_CHEVRON_DOWN }, "${g.rows.len()}")
         return
     }
-    v.row("head-${g.key}", ui.Box { style: v.style(ui.Style { animate: !t.reduced_motion, transition: t.transition(ftll.design.SETTLE) }), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
+    v.row("head-${g.key}", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, gap: ftll.design.SPACE_X2, pad: ui.Insets { left: 14.0, right: 8.0 } }) { mut v =>
         if closed { ftll.design.icon(mut v, "toggle", ftll.design.GLYPH_CHEVRON_RIGHT, t.ink3, 14.0) }
         if g.project is .Some(p) && s.projects[p].sidebar.icon.is_some() {
             let side = s.projects[p].sidebar
@@ -301,12 +303,15 @@ priv fn side_header(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme, s: Side
 priv fn side_rows(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
     let t = dev_theme(app.theme)
-    let extent = side_extent(s)
+    let swarms = swarm_list(app)
+    let extent = swarms.height + side_extent(s)
     let scroll = std.num.min(s.scroll, std.num.max(0.0, extent - ftll.design.SIZE_THREAD))
-    let offset: f32 = 0.0
+    let offset = swarms.height
     let at = ui.ListAt { first: 0, end: 1, count: 1, anchor: 0, top: 0.0, sticky: .None }
     v.stack("threads", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if scroll < swarms.height { at.top = -scroll }
         for group_id in s.display {
+            if scroll < swarms.height { break }
             let g = s.groups[group_id]
             if g.fold || !side_visible(g, s) { continue }
             let start = offset
@@ -322,7 +327,11 @@ priv fn side_rows(app: App, mut v: ui.View<Msg>) {
         }
         v.list("viewport", ui.Box { h: .Fill }, at) { mut v =>
             v.col("content", ui.Box {}) { mut v =>
-                let y: f32 = 0.0
+                if scroll < swarms.height {
+                    side_swarms(app, mut v, swarms, scroll)
+                    v.spacer("gap", .Hug, .Fixed(SWARM_GAP))
+                }
+                let y = swarms.height
                 for group_id in s.display {
                     let g = s.groups[group_id]
                     if g.fold || !side_visible(g, s) { continue }

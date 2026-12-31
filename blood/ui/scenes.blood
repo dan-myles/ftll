@@ -272,8 +272,8 @@ priv fn conversation_scene(name: str, dark: bool) -> Option<App> {
         project_id: ftll.protocol.ProjectId { value: "p-ftll" }, status: "Stream replies into the transcript", project: "ftll", model: "Big pickle", age: "4h",
         recent: ["Event log in SQLite", "Split the protocol into modules"]
     }
-    if name == "dev-thread" || name == "dev-wide" || name == "dev-narrow" || name == "dev-drawer" {
-        dev_scene(mut app)
+    if name == "dev-thread" || name == "dev-wide" || name == "dev-narrow" || name == "dev-drawer" || name == "dev-local" {
+        dev_scene(mut app, name == "dev-local")
         app.side_drawer = name == "dev-drawer"
         return .Some(move app)
     }

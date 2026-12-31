@@ -443,7 +443,7 @@ priv fn patch_content(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>) 
 priv fn patch_body(app: App, mut v: ui.View<Msg>, comments: Vec<GitComment>, language: str) {
     let r = app.git.reader
     let file = r.files[r.file]
-    let t = app.theme
+    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
     if r.folded.contains(r.file) { v.spacer("folded", .Fill, .Fill); return }
     let pitch = ftll.design.code_font(t, .Plain).line_height
     if r.count() == 0 {
