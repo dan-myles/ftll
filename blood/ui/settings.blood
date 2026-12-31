@@ -285,6 +285,14 @@ priv fn start_setup_ticks(mut ob: Onboarding, reduced: bool, mut cmds: ui.Cmds<M
     cmds.after(std.time.millis(if reduced { 1000 } else { 125 }), .Preferences(.SetupTick(ob.work_start)))
 }
 
+priv fn leave_settings(mut app: App) {
+    if !app.preferences.open { return }
+    app.shortcuts.recording = ""
+    app.shortcuts.confirm = false
+    app.preferences.open = false
+    settings_feeds(mut app)
+}
+
 priv fn preferences_update(mut app: App, move action: PreferenceAction, mut cmds: ui.Cmds<Msg>) needs { Client, ui.WindowHost } {
     if action is .Edit("models.default", _) || action is .Save("models.default") || action is .Set("models.default", _) {
         let current = app.preferences

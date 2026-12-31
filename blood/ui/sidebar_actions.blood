@@ -407,7 +407,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Code => {
-            app.preferences.open = false
+            leave_settings(mut app)
             app.side_drawer = false
             side_page(mut app.side, .Threads)
             cmds.send(.CloseArea(.Page))
