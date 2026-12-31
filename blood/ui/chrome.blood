@@ -26,7 +26,7 @@ priv fn model_mark(app: App) -> ModelMark {
     let .Some(i) = active_model(app.models) else { return .None }
     let model = app.models.available[i]
     if (model.provider == "anthropic" || model.id.contains("/claude-")) && app.claude_mark is .Some(mark) {
-        return .Claude(mark.clone())
+        return .Claude(mark)
     }
     if ftll.design.provider_glyph(model.provider) is .Some(icon) { return .Glyph(icon.clone()) }
     .None
