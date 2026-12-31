@@ -20,6 +20,7 @@ pub struct App {
     tomorrow_nine_ms: Option<i64> = .None
     wordmark: Option<ftll.design.Art> = .None
     light_wordmark: Option<ftll.design.Art> = .None
+    window_controls: ui.Rect = ui.Rect { x: 58.0, y: 18.0, w: 16.0, h: 16.0 }
     home_mark: Option<ftll.design.Art> = .None
     construct_mark: Option<ftll.design.Art> = .None
     claude_mark: Option<ftll.design.Art> = .None

@@ -26,6 +26,18 @@ priv fn window_size(p: Placement) -> ui.Size {
     ui.Size.new((p.w.to_f64()/p.scale).clamp(480.0,16384.0).to_f32(), (p.h.to_f64()/p.scale).clamp(320.0,16384.0).to_f32())
 }
 
+priv fn window_controls(handle: u64) -> Option<ui.Rect> needs { Cocoa } {
+    let .Some(window) = native_window(handle) else { return .None }
+    if (Cocoa.style(window) & 16384) != 0 { return .None }
+    let .Some(view_) = Cocoa.content(window) else { return .None }
+    let .Some(zoom) = Cocoa.window_button(window, 2) else { return .None }
+    let bounds = Cocoa.sel_register(c"bounds")
+    let rect = Cocoa.convert_rect(zoom, Cocoa.sel_register(c"convertRect:toView:"), Cocoa.frame(zoom, bounds), view_)
+    let top = Cocoa.frame(view_, bounds).h - rect.y - rect.h
+    if rect.w <= 0.0 || rect.h <= 0.0 || top < 0.0 { return .None }
+    .Some(ui.Rect { x: rect.x.to_f32(), y: top.to_f32(), w: rect.w.to_f32(), h: rect.h.to_f32() })
+}
+
 // NSWindowOcclusionStateVisible includes partially covered windows.
 priv fn window_hidden(handle: u64) -> bool needs { Cocoa } {
     let .Some(window) = native_window(handle) else { return false }

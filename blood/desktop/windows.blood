@@ -14,6 +14,7 @@ priv struct Page {
     synth: Option<Object> = .None
     art: SetupArt = SetupArt {}
     art_loaded: bool = false
+    measure_controls: bool = true
     mounted: bool = false
     hidden: bool = false
     fleet_views: Map<u64,str> = Map.new()
@@ -228,6 +229,7 @@ priv fn route(mut desk: Desktop, move action: Action, mut cmds: ui.Cmds<Action>)
             for i in 0..desk.pages.len() {
                 if desk.pages[i].id != id { continue }
                 let host = desk.pages[i].state.transcript.host
+                desk.pages[i].measure_controls = true
                 let _ = ftll.ui.prepare(mut desk.pages[i].state, host, w, h)
                 break
             }

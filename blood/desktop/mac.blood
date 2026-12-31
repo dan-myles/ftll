@@ -74,6 +74,8 @@ pub extern service Cocoa {
     @objc("isMiniaturized") fn minimized(obj: Object) -> u8
     @objc("isZoomed") fn zoomed(obj: Object) -> u8
     @objc("styleMask") fn style(obj: Object) -> u64
+    @objc("standardWindowButton:") fn window_button(obj: Object, button: u64) -> Option<Object>
+    fn convert_rect(obj: Object, sel: Selector, move rect: StudioFrame, view_: Object) -> StudioFrame = "objc_msgSend"
     fn set_frame(obj: Object, sel: Selector, move rect: StudioFrame) = "objc_msgSend"
     @objc_class("NSPasteboard") fn board() -> Class
     @objc("generalPasteboard") fn general(cls: Class) -> Option<Object>

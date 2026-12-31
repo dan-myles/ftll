@@ -129,10 +129,14 @@ priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
 priv fn title_bar(app: App, mut v: ui.View<Msg>, side: f32, standalone: bool = false) {
     let t = dev_theme(app.theme)
     let start = (FRAME_RAIL + side + 24.0).max(246.0)
-    v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), pad: ui.Insets { top: 2.0 }, align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
-        traffic_lights(app, mut v)
+    let zoom = app.window_controls
+    let lights = (zoom.x + zoom.w + 12.0).ceil()
+    let offset = (zoom.y + zoom.h / 2.0).round().clamp(20.0, FRAME_BAR - 20.0) * 2.0 - FRAME_BAR
+    let pad = ui.Insets { top: offset.max(0.0), bottom: (-offset).max(0.0) }
+    v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), pad, align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
+        traffic_lights(app, mut v, lights)
         let mark = if t.dark { app.wordmark } else { app.light_wordmark }
-        v.col("brand", ui.Box { w: .Fixed(113.0), h: .Fixed(40.0) }) { mut v =>
+        v.col("brand", ui.Box { w: .Fixed((199.0 - lights).max(101.0)), h: .Fixed(40.0) }) { mut v =>
             if mark is .Some(art) { ftll.design.artwork(mut v, "wordmark", art, 101.0) }
         }
         v.describe_label("FTLL")

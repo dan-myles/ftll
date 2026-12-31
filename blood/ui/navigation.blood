@@ -14,7 +14,10 @@ priv fn navigate(mut app: App, move route: Route, mut cmds: ui.Cmds<Msg>) {
     if route.place == .Page { app.side_drawer = false }
     let resume = app.preferences.open && app.nav.page is .Some(current) && current == route
     leave_settings(mut app)
-    if resume { return }
+    if resume {
+        if app.construct.home { check_home(mut app) }
+        return
+    }
     app.palette = Palette {}
     app.models.picker = .Closed
     close_area(mut app, .Sheet, mut cmds)

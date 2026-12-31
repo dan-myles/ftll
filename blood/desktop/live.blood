@@ -248,7 +248,7 @@ priv fn reset_peer(mut app: ftll.ui.App) {
         version: ftll.link.VERSION,
         construct: ftll.ui.ConstructArea { wallpaper: app.construct.wallpaper },
         home_mark: app.home_mark, construct_mark: app.construct_mark, claude_mark: app.claude_mark,
-        wordmark: app.wordmark, light_wordmark: app.light_wordmark, window_id: app.window_id,
+        wordmark: app.wordmark, light_wordmark: app.light_wordmark, window_controls: app.window_controls, window_id: app.window_id,
         serial: app.serial, theme: ftll.design.theme(app.theme.dark), status: "New thread"
     }
     ftll.ui.files_after_peer_reset(mut app)

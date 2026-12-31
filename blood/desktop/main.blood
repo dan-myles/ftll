@@ -649,7 +649,14 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
             }
             let redraw = ftll.ui.prepare(mut desk.pages[i].state, r.window_handle(id), info.w, info.h)
             if !snap { input_method(mut desk.pages[i], mut r) }
-            if !snap && mac_changes(mut desk.pages[i].state, info.focused || desk.pages.len() == 1) { redraw = true }
+            if !snap && mac_changes(mut desk.pages[i].state, info.focused || desk.pages.len() == 1) {
+                desk.pages[i].measure_controls = true
+                redraw = true
+            }
+            if !snap && std.mem.replace(mut desk.pages[i].measure_controls, false) && window_controls(r.window_handle(id)) is .Some(controls) {
+                desk.pages[i].state.window_controls = controls
+                redraw = true
+            }
             if !snap && info.focused && check_spelling(mut desk.pages[i].state, r.window_handle(id)) { redraw = true }
             if !desk.pages[i].state.spoken.is_empty() {
                 let caption = std.mem.replace(mut desk.pages[i].state.spoken, "")
