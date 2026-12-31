@@ -359,7 +359,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         if answer_row(app, true).is_some() {
             changed = prepare_answers(mut app.files.inbox, app.theme, host, room, mic) || changed
         }
-        return area_prepare(mut app, r.area, host, width - sidebar - panel, if app.construct.active && !app.construct.home { height } else { height - FRAME_BAR - 1.0 }) || changed
+        return area_prepare(mut app, r.area, host, width - sidebar - panel, if app.construct.active && !app.construct.home { height } else { height - FRAME_BAR }) || changed
     }
     let pane = branch_width(app, width - sidebar - panel)
     app.transcript.split = pane > 0.0
@@ -378,7 +378,7 @@ pub fn prepare(mut app: App, host: u64, width: f32, height: f32) -> bool needs {
         changed = true
     }
     let chrome = if app.demo { ftll.design.SPACE_X8 + ftll.design.SPACE_X4 + ftll.design.SIZE_THREAD + ftll.design.TEXT_UI.line_height }
-        else { allowance_height(app) + context_height(app) + FRAME_BAR + 1.0 + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_SEND }
+        else { allowance_height(app) + context_height(app) + FRAME_BAR + ftll.design.SPACE_X6 + ftll.design.SIZE_CONTROL_LG + ftll.design.SPACE_X6 + ftll.design.SPACE_X3 + ftll.design.SIZE_SEND }
     if !app.demo && host != 0 {
         let available = width - sidebar - panel - margins - ftll.design.SPACE_X6
         if prepare_draft(mut app, host, available) { changed = true }

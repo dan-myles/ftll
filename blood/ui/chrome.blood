@@ -2,7 +2,7 @@ namespace ftll.ui
 
 priv fn dev_side_width(app: App, width: f32) -> f32 {
     if app.nav.page.is_some() { return ftll.design.SIZE_SIDEBAR }
-    (width - 1000.0).clamp(ftll.design.SIZE_SIDEBAR, 319.0)
+    (width - 1000.0).clamp(ftll.design.SIZE_SIDEBAR, 320.0)
 }
 
 priv fn dev_theme(t: ftll.design.Theme) -> ftll.design.Theme {
@@ -75,7 +75,7 @@ priv fn tabbed(app: App, width: f32) -> bool {
 
 priv fn navigation_width(app: App, width: f32) -> f32 {
     if app.demo || (app.construct.active && !app.construct.home) { return 0.0 }
-    FRAME_RAIL + 1.0 + (if !app.construct.home && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) } else { 0.0 })
+    FRAME_RAIL + (if !app.construct.home && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) } else { 0.0 })
 }
 
 priv fn tab_bar(app: App, mut v: ui.View<Msg>) {
@@ -128,7 +128,7 @@ priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
 
 priv fn title_bar(app: App, mut v: ui.View<Msg>, side: f32, standalone: bool = false) {
     let t = dev_theme(app.theme)
-    let start = (FRAME_RAIL + side + 25.0).max(246.0)
+    let start = (FRAME_RAIL + side + 24.0).max(246.0)
     v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
         traffic_lights(app, mut v)
         let mark = if t.dark { app.wordmark } else { app.light_wordmark }
@@ -295,17 +295,24 @@ priv fn delivery_controls(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme) {
 
 priv fn shell_root(root: ui.Id) -> ui.Id { root.child("frame").child("body").child("shell") }
 
+priv fn frame_corner(mut v: ui.View<Msg>, t: ftll.design.Theme, edge: ui.Color, right: bool) {
+    let x: f32 = if right { 0.0 } else { 10.0 }
+    v.col(if right { "right" } else { "left" }, ui.Box { w: .Fixed(10.0), h: .Fixed(10.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 20.0, y: -10.0, w: 40.0, h: 40.0 }, radius: 20.0,
+            fill: ui.Color.clear(), border_color: frame_ground(t), border_w: 10.0 })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: x - 10.0, y: 0.0, w: 20.0, h: 20.0 }, radius: 10.0,
+            fill: ui.Color.clear(), border_color: edge, border_w: 1.0 })
+    }
+}
+
 priv fn frame_edge(mut v: ui.View<Msg>, t: ftll.design.Theme, list: bool) {
     let edge = ui.Color.from_rgb(if t.dark { 0x2a2b2e } else { 0xd6d5d0 }, 1.0)
-    let width = v.width()
-    let right = if list { 0.0 } else { 10.0 }
-    for x in [FRAME_RAIL, width - 20.0] {
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 20.0, h: 20.0 }, fill: frame_ground(t) })
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 20.0, h: 20.0 }, fill: edge, radius: 10.0 })
-        if list { break }
+    v.row("rim", ui.Box { pad: ui.Insets { top: FRAME_BAR, left: FRAME_RAIL } }) { mut v =>
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: FRAME_RAIL, y: FRAME_BAR + 10.0, w: 1.0, h: v.height() - FRAME_BAR - 10.0 }, fill: edge })
+        frame_corner(mut v, t, edge, false)
+        v.rect("edge", ui.Box { w: .Fill, h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(edge) }) })
+        if !list { frame_corner(mut v, t, edge, true) }
     }
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: FRAME_RAIL + 10.0, y: 0.0, w: width - FRAME_RAIL - 10.0 - right, h: 1.0 }, fill: edge })
-    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: FRAME_RAIL, y: 10.0, w: 1.0, h: v.height() - FRAME_BAR - 10.0 }, fill: edge })
 }
 
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
@@ -315,13 +322,8 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
         let side = if !canvas && !app.construct.home && ftll.design.room(v.width()).sidebar { side_motion_width(app, mut v) } else { 0.0 }
         if !canvas { title_bar(app, mut v, side) }
         v.row("body", ui.Box { h: .Fill }) { mut v =>
-            if !canvas {
-                frame_edge(mut v, t, side > 0.0)
-                mode_rail(app, mut v)
-            }
-            let surface = v.style(ui.Style { clip_children: !canvas && side == 0.0, radii: .Some(ui.CornerRadii { tl: 10.0, tr: 10.0 }) })
-            let pad = if canvas { ui.Insets.all(0.0) } else { ui.Insets { top: 1.0, left: 1.0 } }
-            v.row("shell", ui.Box { h: .Fill, pad, style: surface }) { mut v =>
+            if !canvas { mode_rail(app, mut v) }
+            v.row("shell", ui.Box { h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 if side > 0.0 { side_list(app, mut v, side) }
                 if app.nav.page is .Some(page) {
                     v.col("area-page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
@@ -341,6 +343,10 @@ pub fn shell_view(app: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+    }
+    if !canvas {
+        let list = navigation_width(app, v.width()) > FRAME_RAIL
+        frame_edge(mut v, t, list)
     }
 }
 

@@ -458,7 +458,7 @@ priv fn side_list(app: App, mut v: ui.View<Msg>, width: f32) {
     let inbox = app.nav.page is .Some(route) && route.area == .Files && route.path == "inbox"
     let t = dev_theme(app.theme)
     let style = v.style(ui.Style { bg: .Some(if t.dark { ui.Color.from_rgb(0x191a1c, 1.0) } else { t.palette.sidebar }), clip_children: true,
-        overlay: app.side_drawer, radii: .Some(ui.CornerRadii { tl: 9.0 }) })
+        overlay: app.side_drawer, radii: if app.side_drawer { .Some(ui.CornerRadii { tl: 9.0 }) } else { .None } })
     v.col("navigation", ui.Box { w: .Fixed(width), h: .Fill, style }) { mut v =>
         let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: width - 1.0, y: 0.0, w: 1.0, h: v.height() }, fill: t.line })
         v.row("toolbar", ui.Box { h: .Fixed(50.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
