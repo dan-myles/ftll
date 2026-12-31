@@ -31,7 +31,6 @@ pub struct ConstructArea {
     home: bool = false
     start: HomeStart = HomeStart {}
     unsent: Option<ThreadDraft> = .None
-    hovered: Option<u64> = .None
     wallpaper: Option<ftll.design.Art> = .None
     wallpaper_serial: u64 = 0
     overview: bool = false
@@ -62,7 +61,6 @@ pub enum ConstructMsg {
     Origin(ftll.protocol.ForkOrigin)
     Reveal(ftll.protocol.TurnItemId)
     Tools
-    Hover(Option<u64>)
     Errand(str)
     StartErrand
     FullBrief
@@ -238,7 +236,6 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.grip = .None
             app.construct.active = false
             app.construct.home = false
-            app.construct.hovered = .None
             app.construct.previous = .None
             app.construct.pause = false
             app.construct.overview = false
@@ -256,7 +253,6 @@ priv fn construct_area_update(mut app: App, move msg: ConstructMsg, mut cmds: ui
             app.construct.error = .None
             app.construct.errand_request = area_request(mut app, .Construct, .Chief(.Errand { spec }))
         }
-        .Hover(i) => app.construct.hovered = i
         .Tools => app.construct.tools = !app.construct.tools
         .FullBrief => app.construct.full_brief = !app.construct.full_brief
         .ReadBrief(dismiss) => {

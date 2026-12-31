@@ -325,6 +325,11 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
     let claude = asset(root, "providers/claude")
     let home = brand_art(root, "construct-small")
     let wordmark = brand_art(root, "wordmark-small")
+    let light_wordmark: Option<image.Image> = if wordmark is .Some(original) {
+        let pixels = original.clone()
+        ftll.design.chrome_horizon(mut pixels, ftll.design.theme(false), 0)
+        .Some(move pixels)
+    } else { .None }
     let zone: i64 = 0
     let calendar_minute: i64 = -1
     let tomorrow: Option<i64> = .None
@@ -663,6 +668,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
                     if mark is .Some(pixels) { desk.pages[i].state.construct_mark = ftll.design.upload(mut w, pixels) }
                     if claude is .Some(pixels) { desk.pages[i].state.claude_mark = ftll.design.upload(mut w, pixels) }
                     if wordmark is .Some(pixels) { desk.pages[i].state.wordmark = ftll.design.upload(mut w, pixels) }
+                    if light_wordmark is .Some(pixels) { desk.pages[i].state.light_wordmark = ftll.design.upload(mut w, pixels) }
                     redraw = true
                 }
                 if !live && (args.contains("fleet-devices-preview") || args.contains("fleet-device-focus") || args.contains("fleet-thread-device")) && sample_screens(mut desk.pages[i].state,mut w,root) { redraw = true }
@@ -740,7 +746,7 @@ priv fn run_window(root: str, saves: std.sync.Channel<ftll.client.Save>, written
         if snap {
             if !ready && std.sys.Clock.now() - began < 15000000000 { continue }
             if hover_frames > 0 {
-                if hover_frames == 2 { let _ = r.with_window(first) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, 52 * 16, 421 * 16) } }
+                if hover_frames == 2 { let _ = r.with_window(first) { mut w => let _ = w.post_event(ui.engine.EV_MOVE, 0, 27 * 16, 129 * 16) } }
                 hover_frames -= 1
                 r.invalidate(first)
                 continue

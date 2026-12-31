@@ -25,7 +25,7 @@ priv fn side_search_page(mut app: App, mut cmds: ui.Cmds<Msg>) {
     app.sidebar = true
     app.side_drawer = !ftll.design.room(app.region_width).sidebar
     side_page(mut app.side, .Search)
-    let root = ui.key("page").child("layers").child(if app.side_drawer { "drawer" } else { "shell" })
+    let root = if app.side_drawer { ui.key("page").child("layers").child("drawer") } else { shell_root(ui.key("page").child("layers")) }
     cmds.focus(root.child("navigation").child("navigation-body").child("projects").child("search-box").child("query"))
 }
 
@@ -171,6 +171,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
             }
         }
         .Leave(slot) => if app.side.hover == .Some(slot) { app.side.hover = .None; app.side.preview = .None }
+        .Destination(route) => { app.side.menu = .None; cmds.send(.Navigate(move route)) }
         .Projects => { app.side.menu = .None; cmds.send(.Navigate(Route { area: .Side, path: "projects" })) }
         .ProjectsQuery(text) => app.side.projects.query = move text
         .Checkout(i) => {
@@ -419,8 +420,8 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
         }
         .Show(menu) => {
             if app.side.menu == .None {
-                app.side.menu_x = ftll.design.SIZE_RAIL + ftll.design.SPACE_X3
-                app.side.menu_y = ftll.design.SIZE_THREAD_TWO + ftll.design.SPACE_X4
+                app.side.menu_x = FRAME_RAIL + ftll.design.SPACE_X3
+                app.side.menu_y = FRAME_BAR + 44.0
             }
             if menu == .Add || menu == .Clone || menu is .Workspace || menu is .Attach || menu == .Create { app.side.setup = SideSetup {} }
             if menu is .Workspace(p) { app.side.setup.machine = side_saved_machine(app,p) }
@@ -445,7 +446,7 @@ priv fn side_area_update(mut app: App, move msg: SideMsg, mut cmds: ui.Cmds<Msg>
                 app.side.title.select_all()
                 if menu == .InlineRename {
                     let id = app.side.list.rows[i].data.id.value
-                    cmds.focus(ui.key("page").child("layers").child("shell").child("navigation").child("navigation-body").child("projects").child("threads").child("viewport").child("content").child("rename-$id"))
+                    cmds.focus(shell_root(ui.key("page").child("layers")).child("navigation").child("navigation-body").child("projects").child("threads").child("viewport").child("content").child("rename-$id"))
                 } else {
                     cmds.focus(ui.key("page").child("layers").child("import").child("center").child("sheet").child("options").child("edit"))
                 }

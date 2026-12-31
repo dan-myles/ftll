@@ -75,7 +75,7 @@ priv fn answer_files(mut v: ui.View<Msg>, t: ftll.design.Theme, row: Ticket, inb
 // A drop over the composer still belongs to the composer.
 pub fn question_drop<M>(app: App, scene: ui.Scene<M>, x: f32, y: f32, paths: Vec<str>) -> Option<Msg> {
     let root = ui.key("page").child("layers")
-    let shell = root.child("shell")
+    let shell = shell_root(root)
     if app.preferences.connection.card || app.side.menu != .None || app.nav.sheet.is_some() || app.palette.open || app.preferences.open || app.review.is_some() || app.models.picker != .Closed { return .None }
     let inbox = app.construct.home || (app.nav.page is .Some(page) && page.area == .Files && page.path == "inbox")
     if !inbox && app.nav.page.is_some() { return .None }

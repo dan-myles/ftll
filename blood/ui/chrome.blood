@@ -1,10 +1,8 @@
 namespace ftll.ui
 
-priv const DEV_BAR: f32 = 72.0
-
 priv fn dev_side_width(app: App, width: f32) -> f32 {
     if app.nav.page.is_some() { return ftll.design.SIZE_SIDEBAR }
-    (width - 1000.0).clamp(ftll.design.SIZE_SIDEBAR, 322.0)
+    (width - 1000.0).clamp(ftll.design.SIZE_SIDEBAR, 319.0)
 }
 
 priv fn dev_theme(t: ftll.design.Theme) -> ftll.design.Theme {
@@ -50,22 +48,34 @@ priv fn icon_button(mut v: ui.View<Msg>, t: ftll.design.Theme, key: str, glyph: 
 }
 
 priv fn side_motion_width(app: App, mut v: ui.View<Msg>) -> f32 {
-    if app.side_drawer && !ftll.design.room(v.width()).sidebar { return ftll.design.SIZE_RAIL + dev_side_width(app, v.width()) }
+    if app.side_drawer && !ftll.design.room(v.width()).sidebar { return dev_side_width(app, v.width()) }
     let visible = app.sidebar && ftll.design.room(v.width()).sidebar
     let progress = ftll.design.float_progress(mut v, app.theme, "sidebar-motion", visible)
-    (ftll.design.SIZE_RAIL + dev_side_width(app, v.width())) * progress
+    dev_side_width(app, v.width()) * progress
 }
 
-priv fn navigation(app: App, mut v: ui.View<Msg>) { side_area_draw(app, mut v, .Sidebar) }
+priv fn frame_ground(t: ftll.design.Theme) -> ui.Color {
+    if t.dark { ui.Color.from_rgb(0x111214, 1.0) } else { t.panel }
+}
+
+priv fn navigation(app: App, mut v: ui.View<Msg>) {
+    let width = dev_side_width(app, v.width())
+    v.col("side-frame", ui.Box { w: .Fixed(FRAME_RAIL + width), h: .Fill }) { mut v =>
+        title_bar(app, mut v, width, true)
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            mode_rail(app, mut v)
+            side_list(app, mut v, width)
+        }
+    }
+}
 
 priv fn tabbed(app: App, width: f32) -> bool {
-    !app.sidebar && !app.demo && app.nav.page.is_none() && ftll.design.room(width).sidebar
+    app.side.tabs.len() > 1 && !app.sidebar && !app.demo && app.nav.page.is_none() && ftll.design.room(width).sidebar
 }
 
 priv fn navigation_width(app: App, width: f32) -> f32 {
-    if tabbed(app, width) { ftll.design.SIZE_RAIL }
-    else if !app.demo && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) + ftll.design.SIZE_RAIL }
-    else { 0.0 }
+    if app.demo || (app.construct.active && !app.construct.home) { return 0.0 }
+    FRAME_RAIL + 1.0 + (if !app.construct.home && app.sidebar && ftll.design.room(width).sidebar { dev_side_width(app, width) } else { 0.0 })
 }
 
 priv fn tab_bar(app: App, mut v: ui.View<Msg>) {
@@ -74,8 +84,6 @@ priv fn tab_bar(app: App, mut v: ui.View<Msg>) {
         icon_button(mut v, t, "back", ftll.design.GLYPH_CHEVRON_LEFT, t.word("Previous thread"), .Side(.History(false)))
         icon_button(mut v, t, "forward", ftll.design.GLYPH_CHEVRON_RIGHT, t.word("Next thread"), .Side(.History(true)))
         side_tabs(app, mut v)
-        v.spacer("space", .Fill, .Hug)
-        ftll.design.button(mut v, t, "show", t.word("Show sidebar"), .Sidebar, ftll.design.Button { tone: .Quiet })
     }
     ftll.design.rule(mut v, t, "divider")
 }
@@ -88,7 +96,7 @@ priv fn thread_width(app: App, width: f32) -> f32 {
 // The title spans both panes. Keep keyboard focus and drop targets on
 // the same conversation subtree as panels open, resize and close.
 priv fn thread_root(root: ui.Id) -> ui.Id {
-    root.child("shell").child("workspace").child("panes").child("thread")
+    shell_root(root).child("workspace").child("panes").child("thread")
 }
 
 priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
@@ -118,37 +126,47 @@ priv fn thread_bar_status(app: App, mut v: ui.View<Msg>) {
     }
 }
 
-priv fn bar(app: App, mut v: ui.View<Msg>) {
+priv fn title_bar(app: App, mut v: ui.View<Msg>, side: f32, standalone: bool = false) {
     let t = dev_theme(app.theme)
-    let width = v.width() - navigation_width(app, v.width())
+    let start = (FRAME_RAIL + side + 25.0).max(246.0)
+    v.row("bar", ui.Box { h: .Fixed(FRAME_BAR), align: .Center, style: v.style(ui.Style { bg: .Some(frame_ground(t)) }) }) { mut v =>
+        traffic_lights(app, mut v)
+        let mark = if t.dark { app.wordmark } else { app.light_wordmark }
+        v.col("brand", ui.Box { w: .Fixed(113.0), h: .Fixed(40.0) }) { mut v =>
+            if mark is .Some(art) { ftll.design.artwork(mut v, "wordmark", art, 101.0) }
+        }
+        v.describe_label("FTLL")
+        if standalone { return }
+        if app.construct.home {
+            v.on_click(.Palette)
+            v.describe_click_label(t.word("Commands"))
+            return
+        }
+        let open = if ftll.design.room(v.width()).sidebar { app.sidebar } else { app.side_drawer }
+        icon_button(mut v, t, "toggle", ftll.design.GLYPH_PANEL_LEFT, t.word(if open { "Hide sidebar" } else { "Show sidebar" }), .Sidebar)
+        if app.nav.page is .Some(page) && !(page.area == .Git && app.git.screen == .Repositories) { return }
+        v.spacer("offset", .Fixed(start - 227.0), .Hug)
+        let width = v.width() - start
+        thread_bar(app, mut v, width)
+    }
+}
+
+priv fn thread_bar(app: App, mut v: ui.View<Msg>, width: f32) {
+    let t = dev_theme(app.theme)
     let linked = app.git.workspace.linked.is_some() && app.git.thread == app.thread.value && app.nav.page.is_none()
-    let compact = width < 540.0
-    v.row("bar", ui.Box { h: .Fixed(DEV_BAR), align: .Center, gap: if compact { 4.0 } else { 10.0 }, pad: ui.Insets { left: if compact { 8.0 } else { 28.0 }, right: if compact { 8.0 } else { 16.0 } } }) { mut v =>
-        if !ftll.design.room(v.width()).sidebar && app.construct_mark is .Some(mark) {
-            v.spacer("lights", .Fixed(76.0), .Hug)
-            ftll.design.artwork(mut v, "construct", mark, ftll.design.SIZE_ROW)
-            v.on_click(.Construct(.Command(0)))
-            v.describe_click_label(t.word("Open Construct"))
-        }
-        if !ftll.design.room(v.width()).sidebar { icon_button(mut v, t, "show", ftll.design.GLYPH_PANEL_LEFT, t.word("Show sidebar"), .Sidebar) }
+    let compact = width < 400.0
+    v.row("actions", ui.Box { align: .Center, gap: if compact { 4.0 } else { 10.0 }, pad: ui.Insets { right: 18.0 } }) { mut v =>
         if app.transcript.manager && app.nav.page.is_none() && app.nav.panel is .Some(panel) && panel.area == .Hub && hub_chat_bar(app, mut v, width) { return }
-        if tabbed(app, v.width()) {
-            ftll.design.icon(mut v, "folder", ftll.design.GLYPH_FOLDER, t.ink3)
-            ftll.design.label(mut v, t, "project", app.project, ftll.design.TEXT_UI, t.ink2)
-            thread_bar_status(app, mut v)
-        }
-        else {
-            if !compact { model_mark(app).draw(mut v, t) }
-            // Only the title shrinks. Spare room follows the status, before the toolbar.
-            let title = t.font(if compact { ftll.design.TEXT_BAR_TITLE } else { ftll.design.TEXT_READ_STRONG })
-            let measured = v.measure_text(app.status, title) + 1.0
-            v.row("heading", ui.Box { w: .Fill, align: .Center, gap: if compact { 4.0 } else { 8.0 } }) { mut v =>
-                v.col("title", ui.Box { w: .Fill, max_w: measured }) { mut v =>
-                    v.text_box("name", app.status, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
-                    v.describe_heading()
-                }
-                thread_bar_status(app, mut v)
+        if !compact { model_mark(app).draw(mut v, t) }
+        // Only the title shrinks. Spare room follows the status, before the toolbar.
+        let title = t.font(ftll.design.TEXT_LIST_STRONG)
+        let measured = v.measure_text(app.status, title) + 1.0
+        v.row("heading", ui.Box { w: .Fill, align: .Center, gap: if compact { 4.0 } else { 8.0 } }) { mut v =>
+            v.col("title", ui.Box { w: .Fill, max_w: measured }) { mut v =>
+                v.text_box("name", app.status, .Fill, .Fixed(title.line_height), v.style(ui.Style { font: title, color: .Some(t.ink) }))
+                v.describe_heading()
             }
+            thread_bar_status(app, mut v)
         }
         if app.transcript.manager && app.nav.page.is_none() {
             if width >= 760.0 {
@@ -157,10 +175,9 @@ priv fn bar(app: App, mut v: ui.View<Msg>) {
                 ftll.design.button(mut v, t, "filter", if app.hub.all_activity { t.word("For me") } else { t.word("All activity") }, .Hub(.AllActivity(!app.hub.all_activity)))
             }
         }
-        if tabbed(app, v.width()) { v.spacer("gap", .Fill, .Hug) }
         if linked { pilot_header(app, mut v, width) }
         if width >= 690.0 { script_button(app, mut v, false) }
-        if width >= 320.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, t.word("Toggle terminal"), .Terminal) }
+        if width >= 500.0 { icon_button(mut v, t, "term", ftll.design.GLYPH_TERMINAL, t.word("Toggle terminal"), .Terminal) }
         let overview = app.transcript.manager && app.nav.page.is_none() && app.nav.panel.is_none()
         icon_button(mut v, t, "panel", ftll.design.GLYPH_PANEL_RIGHT, if overview { t.word("Swarm overview") } else { t.word("Toggle panel") },
             if app.nav.panel.is_some() { .CloseArea(.Panel) }
@@ -276,32 +293,51 @@ priv fn delivery_controls(app: App, mut v: ui.View<Msg>, t: ftll.design.Theme) {
     if app.run.is_some() { delivery_button(app, mut v, t, true, true) }
 }
 
+priv fn shell_root(root: ui.Id) -> ui.Id { root.child("frame").child("body").child("shell") }
+
+priv fn frame_edge(mut v: ui.View<Msg>, t: ftll.design.Theme, list: bool) {
+    let edge = ui.Color.from_rgb(if t.dark { 0x2a2b2e } else { 0xd6d5d0 }, 1.0)
+    let width = v.width()
+    let right = if list { 0.0 } else { 10.0 }
+    for x in [FRAME_RAIL, width - 20.0] {
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 20.0, h: 20.0 }, fill: frame_ground(t) })
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x, y: 0.0, w: 20.0, h: 20.0 }, fill: edge, radius: 10.0 })
+        if list { break }
+    }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: FRAME_RAIL + 10.0, y: 0.0, w: width - FRAME_RAIL - 10.0 - right, h: 1.0 }, fill: edge })
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect { x: FRAME_RAIL, y: 10.0, w: 1.0, h: v.height() - FRAME_BAR - 10.0 }, fill: edge })
+}
+
 pub fn shell_view(app: App, mut v: ui.View<Msg>) {
-    let t = if app.nav.page.is_none() { dev_theme(app.theme) } else { app.theme }
-    let surface = v.style(ui.Style { bg: .Some(t.base) })
-    v.row("shell", ui.Box { h: .Fill, style: surface }) { mut v =>
-        if tabbed(app, v.width()) {
-            v.col("compact-rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill }) { mut v =>
-                v.row("toolbar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center, justify: .Center }) { mut v =>
-                    traffic_lights(app, mut v)
-                }
-                side_rail(app, mut v)
+    let t = app.theme
+    let canvas = app.construct.active && !app.construct.home
+    v.col("frame", ui.Box.fill()) { mut v =>
+        let side = if !canvas && !app.construct.home && ftll.design.room(v.width()).sidebar { side_motion_width(app, mut v) } else { 0.0 }
+        if !canvas { title_bar(app, mut v, side) }
+        v.row("body", ui.Box { h: .Fill }) { mut v =>
+            if !canvas {
+                frame_edge(mut v, t, side > 0.0)
+                mode_rail(app, mut v)
             }
-        } else if ftll.design.room(v.width()).sidebar && (side_motion_width(app, mut v) > 0.0 || app.sidebar) { navigation(app, mut v) }
-        if app.nav.page is .Some(page) {
-            v.col("area-page", ui.Box { h: .Fill }) { mut v =>
-                connection_banner(app, mut v)
-                side_title_error(app, mut v)
-                area_draw(app, mut v, page)
-            }
-            docked_panel(app, mut v)
-        } else {
-            v.col("workspace", ui.Box { h: .Fill }) { mut v =>
-                if tabbed(app, v.width()) { tab_bar(app, mut v) }
-                bar(app, mut v)
-                v.row("panes", ui.Box { h: .Fill }) { mut v =>
-                    thread_view(app, mut v)
+            let surface = v.style(ui.Style { clip_children: !canvas && side == 0.0, radii: .Some(ui.CornerRadii { tl: 10.0, tr: 10.0 }) })
+            let pad = if canvas { ui.Insets.all(0.0) } else { ui.Insets { top: 1.0, left: 1.0 } }
+            v.row("shell", ui.Box { h: .Fill, pad, style: surface }) { mut v =>
+                if side > 0.0 { side_list(app, mut v, side) }
+                if app.nav.page is .Some(page) {
+                    v.col("area-page", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) }) { mut v =>
+                        connection_banner(app, mut v)
+                        side_title_error(app, mut v)
+                        area_draw(app, mut v, page)
+                    }
                     docked_panel(app, mut v)
+                } else {
+                    v.col("workspace", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(dev_theme(t).base) }) }) { mut v =>
+                        if tabbed(app, v.width()) { tab_bar(app, mut v) }
+                        v.row("panes", ui.Box { h: .Fill }) { mut v =>
+                            thread_view(app, mut v)
+                            docked_panel(app, mut v)
+                        }
+                    }
                 }
             }
         }
@@ -313,7 +349,7 @@ priv fn docked_panel(app: App, mut v: ui.View<Msg>) {
     if app.nav.panel is .Some(panel) && panel_width(app, v.width()) is .Some(width) {
         let overview = panel.area == .Hub
         let limit = hub_limit(v.width() - navigation_width(app, v.width()))
-        v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill })
+        v.rect("panel-grip", ui.Box { w: .Fixed(6.0), h: .Fill, style: v.style(ui.Style { bg: .Some(t.base) }) })
         v.describe_label(app.theme.word("Resize panel"))
         v.on_drag { ev =>
             if overview {

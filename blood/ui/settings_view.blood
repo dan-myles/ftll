@@ -67,7 +67,7 @@ priv fn preferences_body(app: App, t: ftll.design.Theme, side: bool, mut v: ui.V
                     if !group.contains(p.page) { continue }
                     let labels = [settings_word(t, page.title()) for page in group]
                     let selected = for i in 0..group.len() { if group[i] == p.page { break i } } else { 0 }
-                    let available = v.width() - (if side { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }) - ftll.design.SIZE_SIDEBAR
+                    let available = v.width() - (if side { navigation_width(app, v.width()) } else { 0.0 }) - ftll.design.SIZE_SIDEBAR
                     let used: f32 = 0.0
                     for label in labels { used += v.measure_text(label, t.font(ftll.design.TEXT_UI_STRONG)) + ftll.design.SPACE_X5 }
                     if used <= available {

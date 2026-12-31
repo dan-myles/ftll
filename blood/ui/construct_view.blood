@@ -220,9 +220,6 @@ priv fn construct_area_draw(app: App, mut v: ui.View<Msg>, place: Place) {
             }
         }
         ftll.canvas.chrome(mut v, t, ftll.canvas.Conversation { mark: app.construct_mark, paused: c.session.chat.paused }, c.size, construct_chrome, app.headless)
-        if !app.headless {
-            v.row("toolbar", ui.Box.fixed(80.0, 32.0)) { mut v => traffic_lights(app, mut v) }
-        }
         if c.overview {
             if !c.pause { v.key(.Escape, ui.Mods {}, .Construct(.Overview)) }
             construct_panel(mut v, app)

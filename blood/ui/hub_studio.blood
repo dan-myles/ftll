@@ -86,7 +86,7 @@ pub fn hub_studio(app: App) -> Option<StudioSlot> {
     let .Some(route) = app.nav.page else { return .None }
     if route.area != .Hub || route.path != "artifacts" || page.project != app.hub.project ||
         app.nav.sheet.is_some() || app.nav.panel.is_some() || app.preferences.open || app.palette.open || app.review.is_some() { return .None }
-    let id = ui.key("page").child("layers").child("shell").child("area-page").child("studio")
+    let id = shell_root(ui.key("page").child("layers")).child("area-page").child("studio")
     .Some(StudioSlot { generation: app.hub.generation, id })
 }
 

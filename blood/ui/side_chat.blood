@@ -128,7 +128,7 @@ priv fn thread_body(app: App, thread: ui.Id) -> ui.Id {
 }
 
 priv fn home_root() -> ui.Id {
-    ui.key("page").child("layers").child("shell").child("area-page").child("construct").child("conversation")
+    shell_root(ui.key("page").child("layers")).child("area-page").child("construct").child("conversation")
 }
 
 pub fn composer_root(app: App) -> ui.Id {

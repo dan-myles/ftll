@@ -236,7 +236,7 @@ priv fn side_content(app: App, mut v: ui.View<Msg>) {
     let s = app.side.list
     let t = app.theme
     if s.page == .Threads && !s.filter {
-        v.spacer("top", .Hug, .Fixed(9.0))
+        v.spacer("top", .Hug, .Fixed(2.0))
         if s.projects.is_empty() {
             side_link(mut v, t, "add", t.word("Add project"), .Show(.Add), ftll.design.GLYPH_RAIL_ADD_FOLDER, "")
         }
@@ -342,22 +342,3 @@ priv fn side_search_box(app: App, mut v: ui.View<Msg>) {
 }
 
 // One transparent print per window. The pattern thins towards the outer edge.
-priv fn side_texture() -> image.Image {
-    let width: u64 = 84
-    let height: u64 = 1536
-    let pixels = Vec.filled<u8>(width * height * 4, 0)
-    let matrix = [0u64, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
-    for y in 0..height / 3 {
-        for x in 0..width / 3 {
-            let wave = (y + x * 3) % 64
-            let level = x * x * (12 + std.num.min(wave, 64 - wave)) / 2800
-            if matrix[(y % 4) * 4 + x % 4] >= level { continue }
-            let at = (y * width * 3 + x * 3) * 4
-            pixels[at] = if y < 137 { 132 } else { 221 }
-            pixels[at + 1] = if y < 137 { 175 } else { 129 }
-            pixels[at + 2] = if y < 137 { 156 } else { 77 }
-            pixels[at + 3] = 255
-        }
-    }
-    image.Image { w: width.to_u32(), h: height.to_u32(), pixels: move pixels }
-}

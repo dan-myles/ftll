@@ -109,7 +109,7 @@ priv fn side_projects_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let page = app.side.projects
     let query = std.text.lower(page.query.trim())
-    let width = v.width() - (if app.sidebar && ftll.design.room(v.width()).sidebar { dev_side_width(app, v.width()) + ftll.design.SIZE_RAIL } else { 0.0 })
+    let width = v.width() - navigation_width(app, v.width())
     let unit = std.num.max(24.0, (width - ftll.design.SPACE_X6 * 2.0) / 10.0)
     v.col("projects-index", ui.Box { h: .Fill, pad: ui.Insets.xy(ftll.design.SPACE_X6, 0.0), gap: ftll.design.SPACE_X4 }) { mut v =>
         v.row("bar", ui.Box { h: .Fixed(ftll.design.SIZE_THREAD_TWO), align: .Center }) { mut v =>

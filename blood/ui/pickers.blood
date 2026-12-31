@@ -167,7 +167,7 @@ priv fn model_picker(app: App, mut v: ui.View<Msg>, progress: f32) {
     let t = app.theme
     let layer = v.style(ui.Style { overlay: true, blocks_input: true })
     let dev = app.nav.page.is_none() && !app.demo
-    let left = if dev { navigation_width(app, v.width()) } else if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_SIDEBAR + ftll.design.SIZE_RAIL } else { 0.0 }
+    let left = navigation_width(app, v.width())
     let dock = if dev && !app.terminal_hidden && app.terminal.is_some() { ftll.design.SIZE_MACHINE } else { 0.0 }
     let editor = if dev { app.prompt_editor.height + composer_adjustment(app, app.transcript.width) } else { ftll.design.SIZE_CONTROL_LG }
     let bottom = std.num.min(v.height() / 2.0, dock + context_height(app) + ftll.design.SIZE_SEND + editor + ftll.design.SPACE_X3 * 4.0 + ftll.design.SPACE_X2)

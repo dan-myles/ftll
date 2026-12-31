@@ -19,6 +19,7 @@ pub struct App {
     now_ms: i64 = 0
     tomorrow_nine_ms: Option<i64> = .None
     wordmark: Option<ftll.design.Art> = .None
+    light_wordmark: Option<ftll.design.Art> = .None
     home_mark: Option<ftll.design.Art> = .None
     construct_mark: Option<ftll.design.Art> = .None
     claude_mark: Option<ftll.design.Art> = .None
@@ -512,7 +513,7 @@ pub fn update(mut app: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { Clien
             }
         }
         .Sidebar => if !app.construct.home {
-            if !ftll.design.room(app.region_width).sidebar && app.nav.page.is_none() { app.side_drawer = !app.side_drawer }
+            if !ftll.design.room(app.region_width).sidebar { app.side_drawer = !app.side_drawer }
             else { app.sidebar = !app.sidebar }
         }
         .FindOpen(id) => {
@@ -595,12 +596,15 @@ pub fn draw(_id: u64, app: App, mut v: ui.View<Msg>) {
             }
             let picker_progress = ftll.design.float_progress(mut v, app.theme, "picker-motion", app.models.picker != .Closed)
             shell_view(app, mut v)
-            if app.side_drawer && app.nav.page.is_none() && !ftll.design.room(v.width()).sidebar {
-                v.rect("shade", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(app.theme.scrim), overlay: true, blocks_input: true }) })
+            if app.side_drawer && !app.construct.active && !ftll.design.room(v.width()).sidebar {
+                let inset = ui.Insets { left: FRAME_RAIL + 1.0, top: FRAME_BAR + 1.0 }
+                v.col("shade", ui.Box { h: .Fill, pad: inset, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+                    v.rect("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(app.theme.scrim) }) })
+                }
                 v.on_click(.Sidebar)
                 if app.side.menu == .None { v.key(.Escape, ui.Mods {}, .Sidebar) }
-                v.row("drawer", ui.Box { w: .Hug, h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
-                    navigation(app, mut v)
+                v.row("drawer", ui.Box { w: .Hug, h: .Fill, pad: inset }) { mut v =>
+                    side_area_draw(app, mut v, .Sidebar)
                 }
             }
             hub_overlay(app, mut v)

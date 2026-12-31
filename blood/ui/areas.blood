@@ -96,7 +96,7 @@ pub fn area_window(mut app: App, mut window: ui.Window) -> bool needs { ui.Windo
     let changed = false
     if hub_area_window(mut app, mut window) { changed = true }
     if git_area_window(mut app, mut window) { changed = true }
-    if side_area_window(mut app, mut window) { changed = true }
+    if app.preferences.host.loaded && side_device_view(mut app.side, app.preferences.device) { changed = true }
     if construct_area_window(mut app, mut window) { changed = true }
     if files_area_window(mut app, mut window) { changed = true }
     if machines_area_window(mut app, mut window) { changed = true }

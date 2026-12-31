@@ -210,7 +210,7 @@ priv fn review_description(app: App, mut v: ui.View<Msg>, url: str) {
         if runs.is_empty() || line.text.contains("\n") {
             ftll.design.label(mut v, t, "body-$i", line.text, ftll.design.TEXT_READ, t.ink)
         } else {
-            let side = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + ftll.design.SIZE_SIDEBAR } else { 0.0 }
+            let side = navigation_width(app, v.width())
             let pad = 48.0
             let width = std.num.max(100.0, v.width() - side - (panel_width(app, v.width()) ?? 0.0) - (if review_single(app) { 0.0 } else { review_list_width(v.width()) + 1.0 }) - pad)
             ftll.design.prose(mut v, t, "body-$i", width, runs)

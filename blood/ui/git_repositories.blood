@@ -159,7 +159,6 @@ fn repositories_view(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
     let g = app.git
     if g.proposal is .Some(p) { git_confirmation(app, mut v, p); return }
-    bar(app, mut v)
     let compact = v.width() < 690.0
     v.scroll("repositories", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(24.0, 50.0) }) { mut v =>
         v.col("body", ui.Box { max_w: 836.0 }) { mut v =>

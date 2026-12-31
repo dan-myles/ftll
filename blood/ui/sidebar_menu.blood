@@ -128,6 +128,8 @@ priv fn side_menu(app: App, mut v: ui.View<Msg>) {
                 side_option(mut v, t, t.word("Add project"), .Show(.Add), ftll.design.GLYPH_RAIL_ADD_FOLDER)
                 side_option(mut v, t, t.word("Filter threads"), .Filter, ftll.design.GLYPH_LIST_FILTER)
                 side_choice(mut v, t, t.word("Inbox"), .Page(.Inbox), if waiting == 0 { "" } else { "$waiting" })
+                side_option(mut v, t, t.word("Swarms"), .Destination(Route { area: .Construct, path: "swarms" }), ftll.design.GLYPH_RAIL_SWARMS)
+                side_option(mut v, t, t.word("Issues"), .Destination(Route { area: .Git, path: "issues" }), ftll.design.GLYPH_RAIL_ISSUES)
                 ftll.design.rule(mut v, t, "history")
                 side_option(mut v, t, t.word("Previous thread"), .History(false), ftll.design.GLYPH_CHEVRON_LEFT)
                 side_option(mut v, t, t.word("Next thread"), .History(true), ftll.design.GLYPH_CHEVRON_RIGHT)
@@ -304,7 +306,7 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
             let t = app.theme
             let top = std.num.clamp(drag.y + drag.delta - ftll.design.SIZE_THREAD * 0.5, 0.0, std.num.max(0.0, v.height() - ftll.design.SIZE_THREAD))
             let layer = v.style(ui.Style { overlay: true, blocks_input: false })
-            v.col("drag", ui.Box { h: .Fill, style: layer, pad: ui.Insets { top, left: ftll.design.SIZE_RAIL + ftll.design.SIZE_LIST_MARGIN } }) { mut v =>
+            v.col("drag", ui.Box { h: .Fill, style: layer, pad: ui.Insets { top, left: FRAME_RAIL + ftll.design.SIZE_LIST_MARGIN } }) { mut v =>
                 let card = v.style(ui.Style { blocks_input: false, ..ftll.design.surface(t, .Float) })
                 v.row("ghost", ui.Box { w: .Fixed(dev_side_width(app, v.width()) - ftll.design.SIZE_LIST_MARGIN * 2.0), h: .Fixed(ftll.design.SIZE_THREAD), align: .Center, pad: ui.Insets.xy(ftll.design.SPACE_X3, 0.0), style: card }) { mut v =>
                     side_title(mut v, t, row.data.title, true, 188.0)
@@ -335,7 +337,7 @@ priv fn side_overlay(app: App, mut v: ui.View<Msg>) {
     let width = if menu == .Thread || menu is .Project || menu == .Navigation || menu == .More { 256.0 } else { ftll.design.SIZE_MENU }
     let left = std.num.clamp(app.side.menu_x, 0.0, std.num.max(0.0, v.width() - width))
     let rows: f32 = match menu {
-        .Navigation => 7.0
+        .Navigation => 9.0
         .More => 3.0
         .Copy => 7.0
         .Thread => 14.0
@@ -367,7 +369,7 @@ priv fn side_preview(app: App, mut v: ui.View<Msg>, slot: u64, y: f32) {
     let thread = row.data
     let .Some(p) = s.project_index.lookup(thread.project) else { return }
     let machine = side_machine_name(app, thread.machine)
-    let left = ftll.design.SIZE_RAIL + dev_side_width(app, v.width()) + ftll.design.SPACE_X2
+    let left = FRAME_RAIL + dev_side_width(app, v.width()) + ftll.design.SPACE_X2
     if v.width() < left + 320.0 { return }
     let top = std.num.clamp(y, 0.0, std.num.max(0.0, v.height() - 290.0))
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
@@ -407,7 +409,7 @@ priv fn side_title_error(app: App, mut v: ui.View<Msg>) {
 
 priv fn side_toast(app: App, mut v: ui.View<Msg>) {
     let t = app.theme
-    let inset = if app.sidebar && ftll.design.room(v.width()).sidebar { ftll.design.SIZE_RAIL + dev_side_width(app, v.width()) } else { 0.0 }
+    let inset = navigation_width(app, v.width())
     let width = std.num.min(464.0, v.width() - inset - ftll.design.SPACE_X4)
     let layer = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col("toast-layer", ui.Box { h: .Fill, align: .Center, justify: .End, style: layer,

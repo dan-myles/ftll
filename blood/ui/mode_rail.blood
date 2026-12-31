@@ -1,15 +1,13 @@
 namespace ftll.ui
 
 @derive(Copy, Eq)
-priv enum RailMode { Home, Dev, Swarms, Machines, Issues, Settings }
+priv enum RailMode { Home, Dev, Machines, Settings }
 
 priv fn RailMode.label(mode: RailMode, t: ftll.design.Theme) -> str {
     match mode {
         .Home => t.word("Construct")
         .Dev => "Dev"
-        .Swarms => t.word("Swarms")
         .Machines => t.word("Machines")
-        .Issues => t.word("Issues")
         .Settings => t.word("Settings")
     }
 }
@@ -18,104 +16,56 @@ priv fn RailMode.glyph(mode: RailMode) -> str {
     match mode {
         .Home => ftll.design.GLYPH_RAIL_INBOX
         .Dev => ftll.design.GLYPH_RAIL_CODE
-        .Swarms => ftll.design.GLYPH_RAIL_SWARMS
         .Machines => ftll.design.GLYPH_RAIL_MACHINES
-        .Issues => ftll.design.GLYPH_RAIL_ISSUES
         .Settings => ftll.design.GLYPH_RAIL_SETTINGS
     }
 }
 
-priv fn RailMode.bind(mode: RailMode, mut v: ui.View<Msg>, t: ftll.design.Theme, home: bool) {
-    v.on_click(match mode {
-        .Home => if home { .Latest } else { .Navigate(Route { area: .Construct, path: "construct" }) }
-        .Dev => .Side(.Code)
-        .Swarms => .Navigate(Route { area: .Construct, path: "swarms" })
-        .Machines => .Navigate(Route { area: .Machines })
-        .Issues => .Navigate(Route { area: .Hub, path: "issues" })
-        .Settings => .Preferences(.Open)
-    })
+priv const FRAME_RAIL: f32 = 55.0
+priv const FRAME_BAR: f32 = 50.0
+
+priv fn RailMode.draw(mode: RailMode, app: App, mut v: ui.View<Msg>, selected: bool, waiting: bool) {
+    let t = app.theme
     let label = mode.label(t)
+    let key = mode.glyph()
+    let fill = if !selected { ui.Color.clear() } else if t.dark { ui.Color.from_rgb(0x222325, 1.0) } else { t.select }
+    let ink = if !t.dark { if selected { t.ink } else { t.ink2 } }
+        else { ui.Color.from_rgb(if selected { 0xf1f1ef } else { 0x999da2 }, 1.0) }
+    let style = v.style(ui.Style { radius: 6.0, ..t.interactive(fill, .Rest) })
+    v.stack(key, ui.Box { w: .Fixed(36.0), h: .Fixed(34.0), style }) { mut v =>
+        v.col("mark", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            if mode == .Home && app.construct_mark is .Some(art) {
+                ftll.design.artwork(mut v, "iris", art, 22.0, if selected { 1.0 } else { 0.77 })
+            } else { ftll.design.icon(mut v, "glyph", key, ink, 18.0) }
+        }
+        if waiting {
+            v.col("badge", ui.Box { pad: ui.Insets { left: 26.0, top: 5.0 } }) { mut v =>
+                let amber = if t.dark { ui.Color.from_rgb(0xeab86e, 1.0) } else { t.signal }
+                v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(amber), radius: 3.0 }) })
+            }
+        }
+    }
+    v.on_click(match mode {
+        .Home => if app.construct.home { .Latest } else { .Navigate(Route { area: .Construct, path: "construct" }) }
+        .Dev => if app.preferences.open { .Preferences(.Close) } else { .Side(.Code) }
+        .Machines => .Navigate(Route { area: .Machines })
+        .Settings => if app.preferences.open { .Preferences(.Close) } else { .Preferences(.Open) }
+    })
     v.describe_click_label(label)
-    v.describe_label(label)
+    v.describe_label(if waiting { "$label, ${t.word("Needs you")}" } else { label })
+    ftll.design.tooltip(mut v, t, "hint-$key", label, v.hovered() == v.scope_id().child(key))
 }
 
-priv fn home_rail(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
-    let modes = [RailMode.Home, .Dev, .Machines, .Settings]
-    let count = files_inbox_count(app)
-    let panel = ui.Style { bg: .Some(if t.dark { ui.Color.from_rgb(0x191e24, 1.0) } else { t.raised }), radius: 8.0,
-        border: .Some(if t.dark { ui.Color.from_rgb(0x454b53, 1.0) } else { t.line_strong }), border_w: 1.0 }
-    v.col("float", ui.Box { w: .Hug, h: .Fill, justify: .Center, pad: ui.Insets { left: 22.0 } }) { mut v =>
-        v.col("rail", ui.Box { w: .Fixed(60.0), gap: 6.0, align: .Center, pad: ui.Insets.all(8.0), style: v.style(panel) }) { mut v =>
-            for i in 0..modes.len() {
-                if modes[i] == .Settings { v.rect("line", ui.Box { w: .Fixed(30.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
-                let active = modes[i] == .Home
-                let style = if active { ui.Style { bg: .Some(ui.Color.from_rgb(0x443228, 1.0)), border: .Some(ui.Color.from_rgb(0x875b42, 1.0)), border_w: 1.0, radius: 5.0 } }
-                    else { ui.Style { radius: 5.0, ..t.interactive(ui.Color.clear(), .Rest) } }
-                v.col("mode-$i", ui.Box { w: .Fixed(44.0), h: .Fixed(44.0), align: .Center, justify: .Center, style: v.style(style) }) { mut v =>
-                    if active && app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 30.0) }
-                    else { ftll.design.icon(mut v, "icon", modes[i].glyph(), t.ink2, 22.0) }
-                }
-                modes[i].bind(mut v, t, true)
-                v.on_input { move event =>
-                    match event.kind {
-                        .Move if app.construct.hovered != .Some(i) => .Send(.Construct(.Hover(.Some(i))))
-                        .Leave if app.construct.hovered == .Some(i) => .Send(.Construct(.Hover(.None)))
-                        _ => .Pass
-                    }
-                }
-            }
-        }
-    }
-    let y = (app.construct.size.h - 217.0) / 2.0
-    if count > 0 {
-        let badge = if count > 99 { "99+" } else { "$count" }
-        let w = (v.measure_text(badge, t.font(ftll.design.TEXT_CAPTION)) + 10.0).max(18.0)
-        v.row("badge", ui.Box { w: .Hug, pad: ui.Insets { left: 69.0 - w / 2.0, top: y + 3.0 } }) { mut v =>
-            v.col("signal", ui.Box { w: .Fixed(w), h: .Fixed(18.0), align: .Center, justify: .Center,
-                style: v.style(ui.Style { bg: .Some(t.signal), radius: 9.0, border_w: 2.0, border: .Some(t.base) }) }) { mut v =>
-                ftll.design.label(mut v, t, "count", badge, ftll.design.TEXT_CAPTION, t.base)
-            }
-        }
-    }
-    if app.construct.hovered is .Some(i) {
-        v.row("hint", ui.Box { w: .Hug, pad: ui.Insets { left: 92.0, top: y + 14.0 + i.to_f32() * 50.0 + (if i == 3 { 7.0 } else { 0.0 }) } }) { mut v =>
-            v.row("label", ui.Box { w: .Hug, pad: ui.Insets.xy(12.0, 6.0), style: v.style(panel) }) { mut v =>
-                ftll.design.label(mut v, t, "name", modes[i].label(t), ftll.design.TEXT_UI_STRONG, t.ink)
-            }
-        }
-    }
-}
-
-priv fn side_rail(app: App, mut v: ui.View<Msg>) {
-    let t = app.theme
-    let modes = [RailMode.Home, .Dev, .Swarms, .Machines, .Issues, .Settings]
-    let active: RailMode = if app.nav.page is .Some(page) {
-        match page.area { .Construct => if page.path.starts_with("swarms") { .Swarms } else { .Home }, .Hub => if page.path == "issues" { .Issues } else { .Dev }, .Machines => .Machines, _ => .Dev }
-    } else { .Dev }
-    let ground = v.style(ui.Style { bg: .Some(t.rail), clip_children: true })
-    v.stack("rail", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, style: ground }) { mut v =>
-        if t.texture != .Off && app.side.texture is .Some(art) {
-            ftll.design.artwork(mut v, "dither", art, ftll.design.SIZE_RAIL, if t.texture == .Quiet { 0.07 } else if t.dark { 0.18 } else { 0.13 })
-        }
-        v.col("keys", ui.Box { w: .Fixed(ftll.design.SIZE_RAIL), h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { bottom: ftll.design.SIZE_THREAD_TWO } }) { mut v =>
-            let style = v.style(ftll.design.code_frost(t, false))
-            v.col("island", ui.Box { w: .Fixed(ftll.design.CODE_RAIL_WIDTH), align: .Center, pad: ui.Insets.xy(0.0, ftll.design.CODE_GAP), gap: ftll.design.CODE_GAP, style }) { mut v =>
-                for i in 0..modes.len() {
-                    let mode = modes[i]
-                    if mode == .Settings { v.rect("rule", ui.Box { w: .Fixed(ftll.design.SPACE_X6), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(t.line_strong) }) }) }
-                    let selected = mode == active
-                    let working = mode == .Home && app.hub.snapshot.chief is .Some(chief) && chief.state == .Working
-                    let fill = if working { ftll.design.surface_tint(t.live.with_alpha(0.18), t.panel) } else if selected { ftll.design.surface_tint(t.palette.copper.with_alpha(0.20), t.panel) } else { ui.Color.clear() }
-                    let key = v.style(ui.Style { radius: ftll.design.CODE_KEY_RADIUS, border_w: if selected { 1.0 } else { 0.0 },
-                        border: .Some(t.palette.copper.with_alpha(0.4)), ..t.interactive(fill, .Rest) })
-                    v.row_ix(i, ui.Box { w: .Fixed(ftll.design.CODE_KEY), h: .Fixed(if mode == .Settings { ftll.design.SIZE_THREAD } else { ftll.design.CODE_KEY }), align: .Center, justify: .Center, style: key }) { mut v =>
-                        if mode == .Home && app.construct_mark is .Some(art) { ftll.design.artwork(mut v, "construct", art, ftll.design.SIZE_ROW) }
-                        else { ftll.design.icon(mut v, "glyph", mode.glyph(), if selected { t.palette.copper } else { t.ink2 }, ftll.design.ICON_RAIL) }
-                    }
-                    mode.bind(mut v, t, false)
-                }
-            }
-        }
+priv fn mode_rail(app: App, mut v: ui.View<Msg>) {
+    let settings = app.preferences.open
+    let machines = !settings && app.nav.page is .Some(page) && page.area == .Machines
+    let dev = !settings && !app.construct.home && !machines
+    let pad = ui.Insets { left: 9.0, top: 16.0, bottom: 18.0 }
+    v.col("rail", ui.Box { w: .Fixed(FRAME_RAIL), h: .Fill, pad, gap: 12.0, style: v.style(ui.Style { bg: .Some(frame_ground(app.theme)) }) }) { mut v =>
+        RailMode.Home.draw(app, mut v, app.construct.home, !app.construct.home && waiting_on_you(app) > 0)
+        RailMode.Dev.draw(app, mut v, dev, !dev && app.side.list.waiting > 0)
+        RailMode.Machines.draw(app, mut v, machines, false)
+        v.spacer("space", .Hug, .Fill)
+        RailMode.Settings.draw(app, mut v, settings, false)
     }
 }

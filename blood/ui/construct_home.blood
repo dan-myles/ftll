@@ -64,7 +64,17 @@ priv fn home_option(mut v: ui.View<Msg>, t: ftll.design.Theme, revision: u64, i:
     v.describe_click_label(label)
 }
 
-priv fn home_width(width: f32) -> f32 { (width - 130.0).clamp(40.0, 660.0) }
+priv fn home_empty(app: App) -> bool {
+    app.construct.session.thread != .Some(app.thread.clone()) || (app.transcript.messages.is_empty() && home_tail(app) == 0.0)
+}
+
+priv fn home_width(app: App, width: f32) -> f32 {
+    if home_empty(app) {
+        let preferred = (width - 215.0).clamp(450.0, 660.0)
+        return (width - 32.0).clamp(40.0, preferred)
+    }
+    (width - 130.0).clamp(40.0, 660.0)
+}
 
 priv fn home_bottom(height: f32) -> f32 { (height - 580.0).clamp(12.0, 61.0) }
 
@@ -91,7 +101,7 @@ priv fn home_tail(app: App) -> f32 {
 }
 
 priv fn prepare_home(mut app: App, host: u64, size: ui.Size) -> bool needs { ui.WindowHost } {
-    let width = home_width(size.w)
+    let width = home_width(app, size.w)
     let inset = 32.0 + ftll.design.SIZE_ROW + 20.0 + ftll.design.SIZE_SEND
     if speech_available(app) { inset += ftll.design.SIZE_ROW + 10.0 }
     if app.run.is_some() && composer_filled(app) { inset += ftll.design.SIZE_SEND + 10.0 }
@@ -165,9 +175,9 @@ priv fn home_status(app: App, mut v: ui.View<Msg>) -> bool {
 priv fn construct_home(app: App, mut v: ui.View<Msg>) {
     let c = app.construct
     let t = app.theme
-    let width = home_width(c.size.w)
-    let left = ((c.size.w - width) / 2.0 + 19.0).max(106.0)
-    let empty = c.session.thread != .Some(app.thread.clone()) || (app.transcript.messages.is_empty() && app.transcript.decision_height == 0)
+    let width = home_width(app, c.size.w)
+    let left = (c.size.w - width) / 2.0
+    let empty = home_empty(app)
     v.stack("construct", ui.Box.fill()) { mut v =>
         if t.texture != .Off && c.wallpaper is .Some(art) {
             let opacity = if t.dark { if t.texture == .Quiet { 0.52 } else { 1.0 } } else { 0.09 }
@@ -181,8 +191,8 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
         let pad = ui.Insets { left, right: (c.size.w - width - left).max(0.0), bottom: if empty { 24.0 + home_status_height(app) } else { home_bottom(c.size.h) } }
         v.col("conversation", ui.Box { h: .Fill, pad, justify: if empty { .Center } else { .End } }) { mut v =>
             if empty && home_context(app) + app.prompt_editor.height + 130.0 <= c.size.h {
-                v.row("welcome", ui.Box { justify: .Center, pad: ui.Insets { bottom: 32.0 } }) { mut v =>
-                    if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 48.0) }
+                v.row("welcome", ui.Box { justify: .Center, pad: ui.Insets { bottom: 48.0 } }) { mut v =>
+                    if app.construct_mark is .Some(mark) { ftll.design.artwork(mut v, "iris", mark, 38.0) }
                 }
             } else if !empty {
                 let h = ui.engine.points(app.transcript.heights.total() + app.transcript.decision_height).min(app.transcript.height)
@@ -199,8 +209,6 @@ priv fn construct_home(app: App, mut v: ui.View<Msg>) {
             if c.start.first.is_some() { ftll.design.paragraph(mut v, t, "starting", t.word("Opening Construct…"), t.ink2) }
             home_composer(app, mut v)
         }
-        home_rail(app, mut v)
-        if app.headless { traffic_lights(app, mut v) }
         if c.overview {
             v.key(.Escape, ui.Mods {}, .Construct(.Overview))
             construct_panel(mut v, app)
