@@ -13,6 +13,7 @@ priv struct Page {
     reconnect: Option<u64> = .None
     synth: Option<Object> = .None
     art: SetupArt = SetupArt {}
+    launch_wordmark: Option<ftll.design.Art> = .None
     art_loaded: bool = false
     measure_controls: bool = true
     mounted: bool = false

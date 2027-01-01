@@ -62,7 +62,7 @@ priv fn install_art(mut page: Page, result: Artwork, mut w: ui.Window) -> bool n
     if request.slide != result.job.request.slide { return false }
     if result.job.seconds is .Some(elapsed) {
         let .Some(pixels) = result.strand else { page.state.preferences.setup.launch = false; return true }
-        let .Some(mark) = page.state.wordmark else { page.state.preferences.setup.launch = false; return true }
+        let .Some(mark) = page.launch_wordmark else { page.state.preferences.setup.launch = false; return true }
         if page.art.field is .Some(old) {
             let id = w.replace_image(old.id, pixels.pixels, pixels.w.to_u64(), pixels.h.to_u64())
             if !id.is_none() { page.art.field = .Some(ftll.design.Art { id, aspect: old.aspect }) }

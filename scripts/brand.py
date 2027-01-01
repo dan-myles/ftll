@@ -51,7 +51,7 @@ def quant(pos, mask):
 
 
 # ---------- wordmark (the picked 02) ----------
-def wordmark(size=92, pad=6, shadow=True):
+def wordmark_mask(size, pad):
     f = ImageFont.truetype(SG, size)
     f.set_variation_by_axes([700])
     d0 = ImageDraw.Draw(Image.new("L", (10, 10)))
@@ -61,7 +61,20 @@ def wordmark(size=92, pad=6, shadow=True):
     d = ImageDraw.Draw(m)
     d.fontmode = "1"
     d.text((pad - l, pad - t), "FTLL", font=f, fill=255)
-    m = np.array(m) > 127
+    return np.array(m) > 127
+
+
+def bar_wordmark():
+    mask = wordmark_mask(20, 1)
+    ink = Image.fromarray(mask)
+    mask = np.asarray(ink.crop(ink.getbbox()).resize((44, 14), Image.NEAREST))
+    horizon = np.array([0, 0, 0.5, 1, 1, 1, 1, 2, 3.5, 4, 4, 4, 4.5, 5])
+    return quant(np.broadcast_to(horizon[:, None] + 0.5, mask.shape), mask)
+
+
+def wordmark(size=92, pad=6, shadow=True):
+    m = wordmark_mask(size, pad)
+    h, w = m.shape
     ys = np.where(m.any(1))[0]
     yy = np.mgrid[0:h, 0:w][0].astype(float)
     v = (yy - ys.min()) / (ys.max() - ys.min())
@@ -249,7 +262,11 @@ def write_iconset(name, art):
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    for name, mask in [("wordmark", wordmark()), ("wordmark-small", wordmark(40, 4))]:
+    for name, mask in [
+        ("wordmark", wordmark()),
+        ("wordmark-small", wordmark(40, 4)),
+        ("wordmark-bar", bar_wordmark()),
+    ]:
         im = Image.fromarray(mask)
         im.resize((im.width * 2, im.height * 2), Image.NEAREST).save(
             OUT / (name + ".png")

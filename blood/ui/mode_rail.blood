@@ -21,8 +21,11 @@ priv fn RailMode.glyph(mode: RailMode) -> str {
     }
 }
 
-priv const FRAME_RAIL: f32 = 55.0
+priv const FRAME_RAIL: f32 = 48.0
 priv const FRAME_BAR: f32 = 50.0
+priv const RAIL_TARGET: f32 = 36.0
+priv const RAIL_TOP: f32 = 7.0
+priv const RAIL_BOTTOM: f32 = 8.0
 
 priv fn RailMode.draw(mode: RailMode, app: App, mut v: ui.View<Msg>, selected: bool, waiting: bool) {
     let t = app.theme
@@ -31,17 +34,18 @@ priv fn RailMode.draw(mode: RailMode, app: App, mut v: ui.View<Msg>, selected: b
     let fill = if !selected { ui.Color.clear() } else if t.dark { ui.Color.from_rgb(0x222325, 1.0) } else { t.select }
     let ink = if !t.dark { if selected { t.ink } else { t.ink2 } }
         else { ui.Color.from_rgb(if selected { 0xf1f1ef } else { 0x999da2 }, 1.0) }
-    let style = v.style(ui.Style { radius: 6.0, ..t.interactive(fill, .Rest) })
-    v.stack(key, ui.Box { w: .Fixed(36.0), h: .Fixed(34.0), style }) { mut v =>
-        v.col("mark", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+    let hovered = v.hovered() == v.scope_id().child(key)
+    let style = v.style(ui.Style { radius: 5.0, ..t.interactive(fill, if hovered { .Hover } else { .Rest }) })
+    v.stack(key, ui.Box { w: .Fixed(RAIL_TARGET), h: .Fixed(RAIL_TARGET), pad: ui.Insets.all(4.0) }) { mut v =>
+        v.col("mark", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center, style }) { mut v =>
             if mode == .Home && app.construct_mark is .Some(art) {
-                ftll.design.artwork(mut v, "iris", art, 22.0, if selected { 1.0 } else { 0.77 })
-            } else { ftll.design.icon(mut v, "glyph", key, ink, 18.0) }
+                ftll.design.artwork(mut v, "iris", art, 15.0, if selected { 1.0 } else { 0.77 })
+            } else { ftll.design.icon(mut v, "glyph", key, ink, 15.0) }
         }
         if waiting {
-            v.col("badge", ui.Box { pad: ui.Insets { left: 26.0, top: 5.0 } }) { mut v =>
+            v.col("badge", ui.Box { pad: ui.Insets { left: 21.0, top: 3.0 } }) { mut v =>
                 let amber = if t.dark { ui.Color.from_rgb(0xeab86e, 1.0) } else { t.signal }
-                v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: v.style(ui.Style { bg: .Some(amber), radius: 3.0 }) })
+                v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: v.style(ui.Style { bg: .Some(amber), radius: 2.5 }) })
             }
         }
     }
@@ -53,15 +57,34 @@ priv fn RailMode.draw(mode: RailMode, app: App, mut v: ui.View<Msg>, selected: b
     })
     v.describe_click_label(label)
     v.describe_label(if waiting { "$label, ${t.word("Needs you")}" } else { label })
-    ftll.design.tooltip(mut v, t, "hint-$key", label, v.hovered() == v.scope_id().child(key))
+}
+
+priv fn rail_hint(t: ftll.design.Theme, mut v: ui.View<Msg>) {
+    let rail = v.scope_id().child("frame").child("body").child("rail")
+    let hovered = v.hovered()
+    for mode in [RailMode.Home, RailMode.Dev, RailMode.Machines, RailMode.Settings] {
+        if hovered != rail.child(mode.glyph()) { continue }
+        let first = FRAME_BAR + RAIL_TOP + RAIL_TARGET / 2.0
+        let y = match mode {
+            .Home => first
+            .Dev => first + RAIL_TARGET
+            .Machines => first + 2.0 * RAIL_TARGET
+            .Settings => v.height() - RAIL_BOTTOM - RAIL_TARGET / 2.0
+        }
+        let layer = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.col("rail-hint", ui.Box { pad: ui.Insets { left: FRAME_RAIL, top: y - 11.0 }, style: layer }) { mut v =>
+            ftll.design.tooltip(mut v, t, "hint", mode.label(t), true)
+        }
+        return
+    }
 }
 
 priv fn mode_rail(app: App, mut v: ui.View<Msg>) {
     let settings = app.preferences.open
     let machines = !settings && app.nav.page is .Some(page) && page.area == .Machines
     let dev = !settings && !app.construct.home && !machines
-    let pad = ui.Insets { left: 9.0, top: 16.0, bottom: 18.0 }
-    v.col("rail", ui.Box { w: .Fixed(FRAME_RAIL), h: .Fill, pad, gap: 12.0, style: v.style(ui.Style { bg: .Some(frame_ground(app.theme)) }) }) { mut v =>
+    let pad = ui.Insets { left: (FRAME_RAIL - RAIL_TARGET) / 2.0, top: RAIL_TOP, bottom: RAIL_BOTTOM }
+    v.col("rail", ui.Box { w: .Fixed(FRAME_RAIL), h: .Fill, pad, style: v.style(ui.Style { bg: .Some(frame_ground(app.theme)) }) }) { mut v =>
         RailMode.Home.draw(app, mut v, !settings && app.construct.home, !app.construct.home && waiting_on_you(app) > 0)
         RailMode.Dev.draw(app, mut v, dev, !dev && app.side.list.waiting > 0)
         RailMode.Machines.draw(app, mut v, machines, false)
