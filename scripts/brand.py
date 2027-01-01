@@ -41,11 +41,11 @@ def T(h, w):
     return np.tile(t, (h // 4 + 1, w // 4 + 1))[:h, :w]
 
 
-def quant(pos, mask):
+def quant(pos, mask, ramp=RAMP):
     h, w = pos.shape
     k = np.clip(np.floor(pos + T(h, w) - 0.5).astype(int), 0, 5)
     rgba = np.zeros((h, w, 4), np.uint8)
-    rgba[..., :3] = RAMP[k]
+    rgba[..., :3] = ramp[k]
     rgba[..., 3] = np.where(mask, 255, 0)
     return rgba
 
@@ -68,8 +68,10 @@ def bar_wordmark():
     mask = wordmark_mask(20, 1)
     ink = Image.fromarray(mask)
     mask = np.asarray(ink.crop(ink.getbbox()).resize((44, 14), Image.NEAREST))
-    horizon = np.array([0, 0, 0.5, 1, 1, 1, 1, 2, 3.5, 4, 4, 4, 4.5, 5])
-    return quant(np.broadcast_to(horizon[:, None] + 0.5, mask.shape), mask)
+    ramp = RAMP.copy()
+    ramp[2] = (RAMP[1] + RAMP[2]) / 2
+    horizon = np.array([0, 0, 0.5, 1, 1, 1, 1, 2, 2, 4, 4, 4, 4.5, 5])
+    return quant(np.broadcast_to(horizon[:, None] + 0.5, mask.shape), mask, ramp)
 
 
 def wordmark(size=92, pad=6, shadow=True):
